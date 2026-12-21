@@ -1711,6 +1711,97 @@ async fn a_queued_entry_whose_choice_is_refused_stays_queued() {
     fixture.finish().await;
 }
 #[tokio::test]
+async fn stop_and_send_withdraws_only_pending_native_and_acp_guidance() {
+    for acp in [false, true] {
+        let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
+        let routes = &fixture.routes;
+        let lease = routes.admit("owner", "session", false).unwrap();
+        let (native_tx, mut native_rx) = mpsc::channel(2);
+        let (acp_tx, mut acp_rx) = mpsc::channel(2);
+        {
+            let mut turns = routes.active.turns.lock().unwrap();
+            let turn = turns.get_mut("session").unwrap();
+            turn.stream_turn_id = Some("stream".into());
+            turn.steering = Some(if acp {
+                SteeringSender::Acp(acp_tx)
+            } else {
+                SteeringSender::Native(native_tx)
+            });
+        }
+        for id in ["other", if acp { "selected" } else { "alias" }] {
+            let sent = steer_owned(
+                routes,
+                "owner",
+                "session".into(),
+                json!({"message":"same text", "queuedMessageId":id}),
+            );
+            assert_eq!(sent.status(), 200);
+        }
+        fixture.auth.with_database(|db| Ok(chat_queue::store(db, "session", &[
+            json!({"id":"selected","content":"same text","held":true,"pendingSteer":true,"steerQueuedMessageId":" alias "})
+        ], &[])?)).await.unwrap();
+        let binding = routes
+            .select_queued_now("owner", "session", "selected")
+            .await
+            .unwrap();
+        let (other, selected) = if acp {
+            (
+                acp_rx.try_recv().unwrap().ticket,
+                acp_rx.try_recv().unwrap().ticket,
+            )
+        } else {
+            (
+                native_rx.try_recv().unwrap().ticket,
+                native_rx.try_recv().unwrap().ticket,
+            )
+        };
+        assert!(!other.withdrawn());
+        assert!(selected.withdrawn());
+        let (queue, _) = fixture
+            .auth
+            .with_database(|db| Ok(chat_queue::read(db, "session")?))
+            .await
+            .unwrap();
+        assert_eq!(
+            queue,
+            vec![json!({"id":"selected","content":"same text","held":false})]
+        );
+        // Simulate turnover between queue promotion and the cancellation callback.
+        routes
+            .active
+            .turns
+            .lock()
+            .unwrap()
+            .get_mut("session")
+            .unwrap()
+            .control_id = "successor".into();
+        assert!(
+            !routes
+                .stop_owned_chat("owner", "session", Some("selected"), Some(Some(binding)))
+                .await
+                .unwrap()
+        );
+        assert!(!lease.cancellation.is_cancelled());
+        drop(lease);
+        fixture.finish().await;
+    }
+}
+
+#[test]
+fn stop_and_send_failed_queue_write_preserves_pending_steer() {
+    let mut pending = crate::providers::steering_dispatcher::PendingSteers::default();
+    let ticket = pending.register("selected");
+    assert!(
+        ticket
+            .withdraw_on_commit(|| Err::<(), _>("write failed"))
+            .is_err()
+    );
+    assert!(!ticket.withdrawn());
+    drop(ticket);
+    assert!(pending.find("selected").is_none());
+}
+
+#[tokio::test]
 async fn stop_and_send_moves_the_selected_entry_to_the_front_and_runs_it_next() {
     let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
     // Nothing is running yet, so there is no turn to stop for a send.

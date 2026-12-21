@@ -19,6 +19,7 @@ function fixture(t) {
   // Stands in for rustc: records its arguments, then waits until the test releases it.
   const compiler = join(root, 'clippy-driver');
   writeFileSync(compiler, `#!/bin/sh
+printf '%s\\n' "$$" >"$MARKERS/$LABEL.pid"
 printf '%s\\n' "$@" >"$MARKERS/$LABEL.started"
 while [ ! -e "$MARKERS/$LABEL.release" ]; do sleep 0.02; done
 exit "\${EXIT_CODE:-0}"
@@ -96,10 +97,10 @@ test('other crates and bypassed compiles run while a jait_gateway compile holds 
 test('jait_gateway compiles run one at a time and name the holder while waiting', { skip, timeout: 10000 }, async t => {
   const context = fixture(t);
   const first = compile(context, 'first', gateway);
-  t.after(() => first.child.kill('SIGKILL'));
+  t.after(() => first.child.kill('SIGTERM'));
   await until(() => started(context, 'first'), 'the first compile');
   const second = compile(context, 'second', ['--crate-name', 'jait_gateway', '--crate-type', 'bin', '--emit=dep-info,metadata']);
-  t.after(() => second.child.kill('SIGKILL'));
+  t.after(() => second.child.kill('SIGTERM'));
   await until(() => second.stderr().includes('[rust queue] waiting'), 'the waiting notice');
   assert.match(second.stderr(), new RegExp(`held by pid ${first.child.pid} since .*: clippy of lib unit tests in `));
   await delay(200);
@@ -121,14 +122,35 @@ test('jait_gateway compiles run one at a time and name the holder while waiting'
 test('a killed compile releases the slot', { skip, timeout: 10000 }, async t => {
   const context = fixture(t);
   const killed = compile(context, 'killed', gateway);
-  t.after(() => killed.child.kill('SIGKILL'));
+  t.after(() => killed.child.kill('SIGTERM'));
   await until(() => started(context, 'killed'), 'the first compile');
   const next = compile(context, 'next', gateway);
-  t.after(() => next.child.kill('SIGKILL'));
+  t.after(() => next.child.kill('SIGTERM'));
   await until(() => next.stderr().includes('[rust queue] waiting'), 'the waiting notice');
-  killed.child.kill('SIGKILL');
+  process.kill(Number(readFileSync(join(context.root, 'killed.pid'), 'utf8')), 'SIGKILL');
   assert.equal((await killed.result).signal, 'SIGKILL');
   await until(() => started(context, 'next'), 'the queued compile');
+  release(context, 'next');
+  assert.equal((await next.result).exit, 0);
+});
+
+test('compiler admission times out and an overdue compile releases the slot', { skip, timeout: 10000 }, async t => {
+  const context = fixture(t);
+  const holder = compile(context, 'holder', gateway, { JAIT_RUSTC_TIMEOUT_SECONDS: '3' });
+  t.after(() => holder.child.kill('SIGTERM'));
+  await until(() => started(context, 'holder'), 'the compile holding the slot');
+
+  const denied = await compile(context, 'denied', gateway, { JAIT_RUST_QUEUE_WAIT_SECONDS: '1' }).result;
+  assert.equal(denied.exit, 75);
+  assert.match(denied.stderr, /up to 1s, exit 75/);
+  assert.equal(started(context, 'denied'), false);
+
+  const next = compile(context, 'next', gateway);
+  t.after(() => next.child.kill('SIGTERM'));
+  const expired = await holder.result;
+  assert.equal(expired.signal, 'SIGKILL');
+  assert.match(expired.stderr, /sending signal KILL/);
+  await until(() => started(context, 'next'), 'the next compile after the deadline');
   release(context, 'next');
   assert.equal((await next.result).exit, 0);
 });

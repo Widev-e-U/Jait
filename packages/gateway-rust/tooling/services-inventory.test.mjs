@@ -36,7 +36,7 @@ test('finds setInterval, self re-arming timers, literal loops and index.ts start
 
 test('the reviewed inventory covers every background site in the real gateway source', () => {
   const { services, excluded } = backgroundInventory(walkGatewaySource(gatewaySrc));
-  assert.equal(services.length, 39);
+  assert.equal(services.length, 40);
   const usage = services.find((s) => s.name === 'chatUsageRefresh');
   assert.equal(usage.nodeSites.length, 3);
   assert.match(usage.nodeSites[0], /^server\.ts:\d+ startChatUsageRefresh$/);
@@ -57,6 +57,7 @@ test('the reviewed inventory covers every background site in the real gateway so
   assert.match(services.find((s) => s.name === 'teamsWebhookListener').nodeSites[0], /^channels\/msteams\/connector\.ts:\d+ server\.listen$/);
   assert.match(services.find((s) => s.name === 'whatsappConnection').nodeSites[0], /^channels\/whatsapp\/connector\.ts:\d+ this\.buildSocket$/);
   assert.match(services.find((s) => s.name === 'mcpConfiguredConnections').nodeSites[0], /^index\.ts:\d+ mcpManager\.connectAll$/);
+  assert.match(services.find((s) => s.name === 'utcpConfiguredConnections').nodeSites[0], /^index\.ts:\d+ utcpManager\.connectAll$/);
   assert.ok(excluded.some((e) => e.key === 'routes/team-chat.ts|registerTeamChatRoutes' && e.sites[0].includes('!service.isClosed()')));
   assert.match(services.find((s) => s.name === 'meetingJobs').nodeSites[0], /^routes\/meeting-recordings\.ts:\d+ jobs\.start$/);
   assert.match(services.find((s) => s.name === 'teamChatRecovery').nodeSites[0], /^routes\/team-chat\.ts:\d+ service\.recover$/);

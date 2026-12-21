@@ -138,6 +138,25 @@ pub(crate) fn completion_sink(
             else {
                 return;
             };
+            // The reference spends a model call on the notification detail only
+            // for a direct persona chat (`personaProfile &&
+            // teamChat.isDirectProfileChat(...)` at the chat.ts completion
+            // block); ordinary turns publish with the canned body and make no
+            // model request.
+            let direct_lookup = (owner.clone(), session.clone());
+            let direct_profile = matches!(
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    database.run(move |db| {
+                        Ok(crate::runtime::team_chat_mount::with_service(db, |service| {
+                            service.is_direct_profile_chat(&direct_lookup.0, &direct_lookup.1)
+                        })?)
+                    }),
+                )
+                .await,
+                Ok(Ok(true))
+            );
+            let model = if direct_profile { model } else { None };
             if let Some(model) = model {
                 let model = &model;
                 let session_id = &session;

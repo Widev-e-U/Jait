@@ -230,11 +230,19 @@ pub(super) fn find_git() -> Option<PathBuf> {
 }
 
 fn find_program(name: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths)
+    // Mirror execvp: when PATH is unset, search the OS default path instead of
+    // giving up. A gateway launched with a scrubbed environment (service
+    // managers, test binaries) still has to find git/gh.
+    match std::env::var_os("PATH") {
+        Some(paths) => std::env::split_paths(&paths)
             .map(|dir| dir.join(name))
-            .find(|p| p.is_file())
-    })
+            .find(|p| p.is_file()),
+        None => ["/usr/local/bin", "/usr/bin", "/bin"]
+            .into_iter()
+            .map(PathBuf::from)
+            .map(|dir| dir.join(name))
+            .find(|p| p.is_file()),
+    }
 }
 
 fn gh_slug(part: &str) -> bool {

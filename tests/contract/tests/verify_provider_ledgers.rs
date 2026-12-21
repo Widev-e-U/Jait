@@ -347,9 +347,9 @@ async fn launch_plan_resolves_definition_and_rejects_relative_storage() {
 
     let plan = svc.launch_plan(&rec).expect("plan");
     let plan = plan.expect("known provider has a plan");
-    // TS `packages/gateway/src/services/provider-accounts.ts:239` builds the launch name as
-    // `${definition.name} — ${account.label}` (em dash, spaced).
-    assert_eq!(plan.name, "Claude Code \u{2014} Personal");
+    // TS `packages/gateway/src/services/provider-accounts.ts:254,286` builds the
+    // registered account name as `${definition.name}: ${account.label}` (colon).
+    assert_eq!(plan.name, "Claude Code: Personal");
     assert_eq!(plan.command, "claude-code");
     assert!(plan.auth);
     assert_eq!(plan.execution_node_id, None);

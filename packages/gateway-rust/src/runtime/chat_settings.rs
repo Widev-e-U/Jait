@@ -286,6 +286,7 @@ impl SettingsChatFactory {
         wake: crate::services::chat_loops::Wake,
         _state_dir: std::path::PathBuf,
         terminal_monitor: crate::services::background_command_monitor::BackgroundCommandMonitor,
+        session_waits: Option<super::session_waits_host::SessionWaits>,
     ) -> Self {
         self.loops = HttpDecisionTransport::new(1 << 20).ok().map(|transport| {
             Arc::new(MonitoredLoopTools {
@@ -297,6 +298,18 @@ impl SettingsChatFactory {
                         events(owner, "chat.updated", event["payload"].clone());
                         Ok(())
                     })),
+                    pending_blocking_question: session_waits.map(|waits| {
+                        Arc::new(move |session: &str| {
+                            waits.snapshot_blocking().iter().any(|wait| {
+                                wait.blocking
+                                    && matches!(
+                                        wait.kind,
+                                        crate::services::session_waits::SessionWaitKind::Question
+                                    )
+                                    && String::from_utf16_lossy(&wait.session_id.0) == session
+                            })
+                        }) as crate::services::chat_loops::PendingBlockingQuestion
+                    }),
                     ..LoopRuntime::default()
                 },
                 engine: Arc::new(SystemOne::new(Arc::new(transport))),
@@ -688,6 +701,27 @@ impl TurnProvider for Model {
                     rejected = Some(rejection);
                 })
                 .await;
+            // The transport reports a context rejection as ContextTooLarge,
+            // which carries the same status, message and parsed window as the
+            // HTTP failure below. Normalize it so the remembered-window retry
+            // budget (reported * 0.85, capped by the previous budget and the
+            // scaled estimate, as in agent-loop.ts) actually runs on this
+            // native path instead of falling through to a weaker refit.
+            let result = match result {
+                Err(StreamFailure::ContextTooLarge {
+                    status,
+                    message,
+                    window,
+                    input,
+                }) => {
+                    rejected = Some(crate::services::model_context_limit::ContextRejection {
+                        window,
+                        input,
+                    });
+                    Err(StreamFailure::Http { status, message })
+                }
+                other => other,
+            };
             match (result, rejected) {
                 (
                     Err(
@@ -1168,6 +1202,7 @@ mod tests {
             std::sync::Arc::new(|_| Ok(())),
             std::env::temp_dir(),
             crate::services::background_command_monitor::BackgroundCommandMonitor::new(),
+            None,
         );
         let loops = factory.loops.as_ref().expect("saved loops configured");
         assert!(

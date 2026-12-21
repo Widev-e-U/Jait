@@ -2980,7 +2980,57 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         .unwrap();
     assert_eq!(retried["taskId"], "crash");
     assert_ne!(retried["attemptId"], active["attemptId"]);
-    tokio::time::timeout(Duration::from_secs(5), async {
+    // Command gates request workflow consent even on the resumed legacy
+    // path; approve the retry gate, then the dependent task's gate.
+    let wait_run_approval = |session: String, previous: Option<String>| {
+        let call = &call;
+        let owner = &owner;
+        tokio::time::timeout(Duration::from_secs(5), async move {
+            loop {
+                let (status, pending) =
+                    call(M::GET, "/api/consent/pending".into(), owner, None).await;
+                assert_eq!(status, 200, "{pending}");
+                if let Some(request) = pending["requests"].as_array().unwrap().iter().find(|request| {
+                    request["sessionId"] == session
+                        && request["id"].as_str() != previous.as_deref()
+                }) {
+                    assert_eq!(request["toolName"], "terminal.run");
+                    return request["id"].as_str().unwrap().to_owned();
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+    };
+    let crash_session = format!("workflow:{run_id}");
+    let crash_approval = wait_run_approval(crash_session.clone(), None)
+        .await
+        .expect("retry gate requests command consent");
+    let (status, approved) = call(
+        M::POST,
+        format!("/api/mobile/consent/{crash_approval}/approve"),
+        &owner,
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{approved}");
+    let dependent = tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(dependent["taskId"], "dependent");
+    let dependent_approval = wait_run_approval(crash_session, Some(crash_approval))
+        .await
+        .expect("dependent gate requests command consent");
+    let (status, approved) = call(
+        M::POST,
+        format!("/api/mobile/consent/{dependent_approval}/approve"),
+        &owner,
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{approved}");
+    let mut last_run = Value::Null;
+    let polled = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let (status, run) = call(M::GET, crash_run.clone(), &owner, None).await;
             assert_eq!(status, 200, "{run}");
@@ -2988,11 +3038,14 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
                 assert_eq!(run["run"]["status"], "passed", "{run}");
                 break;
             }
+            last_run = run;
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     })
-    .await
-    .unwrap();
+    .await;
+    if polled.is_err() {
+        panic!("run never left running within 5s; last state: {last_run}");
+    }
     let (status, history) = call(M::GET, attempts, &owner, None).await;
     assert_eq!(status, 200, "{history}");
     assert_eq!(history["attempts"].as_array().unwrap().len(), 2);
@@ -3000,9 +3053,6 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     assert_eq!(history["attempts"][0]["state"], "interrupted");
     assert_eq!(history["attempts"][1]["id"], retried["attemptId"]);
     assert_eq!(history["attempts"][1]["state"], "passed");
-    let dependent = received
-        .try_recv()
-        .expect("dependent task dispatched after retry");
     assert_eq!(dependent["taskId"], "dependent");
     let stored: String = db
         .query_row(
@@ -3026,8 +3076,8 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         Some(json!({
             "title":"Halt with ready work",
             "tasks":[
-                {"id":"first", "title":"Hold", "status":"approved", "verification":[{"id":"ok","label":"Ok","check":{"kind":"command","command":"true"}}]},
-                {"id":"next", "title":"Next", "status":"approved", "verification":[{"id":"ok","label":"Ok","check":{"kind":"command","command":"true"}}]},
+                {"id":"first", "title":"Hold", "status":"approved", "resources":{}, "verification":[{"id":"ok","label":"Ok","check":{"kind":"command","command":"true"}}]},
+                {"id":"next", "title":"Next", "status":"approved", "resources":{}, "verification":[{"id":"ok","label":"Ok","check":{"kind":"command","command":"true"}}]},
             ],
         })),
     )
@@ -3044,10 +3094,13 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     assert_eq!(status, 201, "{run}");
     let run_id = run["run"]["id"].as_str().unwrap();
     let run_path = format!("/api/plan-runs/{run_id}");
-    let first = tokio::time::timeout(Duration::from_secs(5), received.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let first = match tokio::time::timeout(Duration::from_secs(5), received.recv()).await {
+        Ok(Some(first)) => first,
+        other => {
+            let (status, state) = call(M::GET, run_path.clone(), &owner, None).await;
+            panic!("first task never dispatched ({other:?}); status={status} state={state}");
+        }
+    };
     assert_eq!(first["taskId"], "first");
     let agent_control = |action| {
         call(
@@ -3092,6 +3145,19 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         .unwrap()
         .unwrap();
     assert_eq!(next["taskId"], "next");
+    // Approve the next task's verification gate so its attempt finishes
+    // and frees provider capacity for the bounded-concurrency segment.
+    let next_approval = wait_run_approval(format!("workflow:{run_id}"), None)
+        .await
+        .expect("next gate requests command consent");
+    let (status, approved) = call(
+        M::POST,
+        format!("/api/mobile/consent/{next_approval}/approve"),
+        &owner,
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{approved}");
 
     let (status, plan) = call(
         M::POST,
@@ -3120,13 +3186,19 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     .await;
     assert_eq!(status, 201, "{run}");
     let run_path = format!("/api/plan-runs/{}", run["run"]["id"].as_str().unwrap());
-    let started = tokio::time::timeout(Duration::from_secs(5), async {
+    let started = match tokio::time::timeout(Duration::from_secs(5), async {
         let first = received.recv().await.unwrap();
         let second = received.recv().await.unwrap();
         [first, second]
     })
     .await
-    .unwrap();
+    {
+        Ok(started) => started,
+        Err(error) => {
+            let (status, state) = call(M::GET, run_path.clone(), &owner, None).await;
+            panic!("concurrent tasks never dispatched ({error:?}); status={status} state={state}");
+        }
+    };
     let mut started = started
         .each_ref()
         .map(|request| request["taskId"].as_str().unwrap());

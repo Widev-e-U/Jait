@@ -236,6 +236,7 @@ struct ActiveTurn {
     stream_turn_id: Option<String>,
     receipt_stream: Option<ReceiptStream>,
     steering: Option<SteeringSender>,
+    pending_steers: crate::providers::steering_dispatcher::PendingSteers,
     cancellation: ProcessCancellation,
     done: watch::Sender<bool>,
 }
@@ -367,6 +368,18 @@ impl ChatRoutes {
                     let _ = wake.send(session.to_owned());
                     Ok(())
                 }) as Wake
+            }),
+            pending_blocking_question: self.session_waits.clone().map(|waits| {
+                std::sync::Arc::new(move |session: &str| {
+                    waits.snapshot_blocking().iter().any(|wait| {
+                        wait.blocking
+                            && matches!(
+                                wait.kind,
+                                crate::services::session_waits::SessionWaitKind::Question
+                            )
+                            && String::from_utf16_lossy(&wait.session_id.0) == session
+                    })
+                }) as crate::services::chat_loops::PendingBlockingQuestion
             }),
             ..LoopRuntime::default()
         }
@@ -767,6 +780,7 @@ impl ChatRoutes {
                 stream_turn_id: None,
                 receipt_stream: None,
                 steering: None,
+                pending_steers: Default::default(),
                 cancellation: cancellation.clone(),
                 done: done.clone(),
             },
@@ -2353,20 +2367,27 @@ impl ChatRoutes {
         owner: &str,
         session: &str,
         id: &str,
-    ) -> Result<(), Box<Response>> {
-        let running = self
+    ) -> Result<String, Box<Response>> {
+        enum SelectionError {
+            Missing,
+            TurnChanged,
+        }
+        let binding = self
             .active
             .turns
             .lock()
             .unwrap()
             .get(session)
-            .is_some_and(|turn| turn.owner == owner && !turn.cancellation.is_cancelled());
-        if !running {
+            .filter(|turn| turn.owner == owner && !turn.cancellation.is_cancelled())
+            .map(|turn| turn.control_id.clone());
+        let Some(binding) = binding else {
             return Err(Box::new(response(
                 409,
                 json!({"error":"CONFLICT","details":"No active turn to stop"}),
             )));
-        }
+        };
+        let active = self.active.clone();
+        let expected = binding.clone();
         let (session_db, id_db) = (session.to_owned(), id.to_owned());
         let moved = self
             .auth
@@ -2377,25 +2398,48 @@ impl ChatRoutes {
                     .iter()
                     .position(|entry| chat_queue::id_of(entry) == Some(id_db.as_str()))
                 else {
-                    return Ok(None);
+                    return Ok(Err(SelectionError::Missing));
                 };
                 let mut selected = queue.remove(position);
+                let steer_id = selected["steerQueuedMessageId"]
+                    .as_str()
+                    .map(crate::text::js_trim)
+                    .filter(|id| !id.is_empty());
+                let ticket = {
+                    let turns = active.turns.lock().unwrap();
+                    let Some(turn) = turns.get(&session_db).filter(|turn| {
+                        turn.control_id == expected && !turn.cancellation.is_cancelled()
+                    }) else {
+                        return Ok(Err(SelectionError::TurnChanged));
+                    };
+                    steer_id
+                        .and_then(|id| turn.pending_steers.find(id))
+                        .or_else(|| turn.pending_steers.find(&id_db))
+                };
                 if let Some(fields) = selected.as_object_mut() {
                     fields.insert("held".to_owned(), Value::Bool(false));
                     fields.remove("pendingSteer");
                     fields.remove("steerQueuedMessageId");
                 }
                 queue.insert(0, selected);
-                chat_queue::store(db, &session_db, &queue, &consumed)?;
-                Ok(Some(queue))
+                let commit = || chat_queue::store(db, &session_db, &queue, &consumed);
+                match ticket {
+                    Some(ticket) => ticket.withdraw_on_commit(commit)?,
+                    None => commit()?,
+                }
+                Ok(Ok(queue))
             })
             .await;
         match moved {
-            Ok(Some(queue)) => {
+            Ok(Ok(queue)) => {
                 self.publish_queue(owner, session, &queue);
-                Ok(())
+                Ok(binding)
             }
-            Ok(None) => Err(Box::new(response(
+            Ok(Err(SelectionError::TurnChanged)) => Err(Box::new(response(
+                409,
+                json!({"error":"CHAT_TURN_CHANGED"}),
+            ))),
+            Ok(Err(SelectionError::Missing)) => Err(Box::new(response(
                 404,
                 json!({"error":"NOT_FOUND","details":"Queued message not found"}),
             ))),
@@ -4515,10 +4559,9 @@ async fn admit_thread_turn(
                 json!({"error": "Start a new assignment to authorize this legacy chat handoff."}),
             );
         }
-        let limited = grant.allowed_tools.is_some()
-            && effective_provider.as_deref() != Some("jait");
-        const START_MESSAGE: &str =
-            "The provider cannot enforce this team handoff's tool limits.";
+        let limited =
+            grant.allowed_tools.is_some() && effective_provider.as_deref() != Some("jait");
+        const START_MESSAGE: &str = "The provider cannot enforce this team handoff's tool limits.";
         const ACTIVE_MESSAGE: &str =
             "The active thread cannot enforce this team handoff's permissions.";
         match action {
@@ -4541,9 +4584,7 @@ async fn admit_thread_turn(
             let paired = execution_node
                 .as_deref()
                 .is_some_and(|node| !node.is_empty() && node != "gateway");
-            if !bound
-                && (action == ThreadAction::Steer
-                    || (action == ThreadAction::Send && paired))
+            if !bound && (action == ThreadAction::Steer || (action == ThreadAction::Send && paired))
             {
                 return response(403, json!({"error": ACTIVE_MESSAGE}));
             }
@@ -5535,11 +5576,11 @@ fn steer_owned(state: &ChatRoutes, owner: &str, session: String, value: Value) -
     if crate::text::js_trim(message).is_empty() && attachments.is_empty() {
         return validation("message or attachments are required");
     }
-    let turns = state.active.turns.lock().unwrap();
+    let mut turns = state.active.turns.lock().unwrap();
     let Some((turn, turn_id)) = turns
-        .get(&session)
+        .get_mut(&session)
         .filter(|turn| turn.owner == owner && !turn.cancellation.is_cancelled())
-        .and_then(|turn| turn.stream_turn_id.as_ref().map(|id| (turn, id)))
+        .and_then(|turn| turn.stream_turn_id.clone().map(|id| (turn, id)))
     else {
         return steering_conflict(
             "No active stream for this session — steering only works during streaming",
@@ -5597,12 +5638,14 @@ fn steer_owned(state: &ChatRoutes, owner: &str, session: String, value: Value) -
     if receipt.to_string().len() > max_frame {
         return response(413, json!({"error":"STEERING_FRAME_TOO_LARGE"}));
     }
+    let ticket = turn.pending_steers.register(&id);
     let sent = match sender {
         SteeringSender::Acp(sender) => sender.try_reserve().map(|permit| {
-            permit.send(acp_steering_message(message, &attachments, receipt));
+            permit.send(acp_steering_message(message, &attachments, receipt, ticket));
         }),
         SteeringSender::Native(sender) => sender.try_reserve().map(|permit| {
             permit.send(NativeSteeringMessage {
+                ticket,
                 content: native_steering_content(message, &attachments),
                 receipt,
             });
@@ -5628,6 +5671,7 @@ fn acp_steering_message(
     message: &str,
     attachments: &[Value],
     receipt: Value,
+    ticket: Arc<crate::providers::steering_dispatcher::SteeringTicket>,
 ) -> AcpSteeringMessage {
     let mut images = Vec::new();
     let mut files = Vec::new();
@@ -5646,6 +5690,7 @@ fn acp_steering_message(
         text.push_str(&files.join("\n\n"));
     }
     AcpSteeringMessage {
+        ticket,
         text,
         images,
         receipt,
@@ -6046,13 +6091,16 @@ async fn cancel_request(
     }
     // A stop-and-send first moves the selected entry to the head of the queue. The turn's end then
     // drains the queue, so that entry runs next.
-    if let Some(id) = &send_now
-        && let Err(error) = state.select_queued_now(&user.id, &session, id).await
-    {
-        return *error;
-    }
+    let expected = if let Some(id) = &send_now {
+        match state.select_queued_now(&user.id, &session, id).await {
+            Ok(binding) => Some(Some(binding)),
+            Err(error) => return *error,
+        }
+    } else {
+        None
+    };
     match state
-        .stop_owned_chat(&user.id, &session, send_now.as_deref(), None)
+        .stop_owned_chat(&user.id, &session, send_now.as_deref(), expected)
         .await
     {
         Ok(cancelled) => response(200, json!({"ok":true,"cancelled":cancelled})),

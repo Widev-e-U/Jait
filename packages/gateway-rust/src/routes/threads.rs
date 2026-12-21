@@ -455,7 +455,9 @@ fn thread_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         "createdAt": row.get::<_, Option<ThreadText>>(26)?.map(|text| text.0),
         "updatedAt": row.get::<_, Option<ThreadText>>(27)?.map(|text| text.0),
         "completedAt": row.get::<_, Option<ThreadText>>(28)?.map(|text| text.0),
-        "runtimeMode": row.get::<_, Option<ThreadText>>(29)?.map(|text| text.0).unwrap_or_else(|| "supervised".to_string()),
+        // No runtimeMode: TS ThreadInfo (shared/types/thread.ts) has no such
+        // field; the stored mode is internal (DB column selected at index 29
+        // by THREAD_COLUMNS but deliberately not projected).
     }))
 }
 

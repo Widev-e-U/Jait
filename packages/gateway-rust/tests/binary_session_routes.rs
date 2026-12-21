@@ -1095,15 +1095,17 @@ async fn managed_preview_live_view_works_through_the_binary() {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.jait/artifacts"));
     let id = uuid::Uuid::new_v4().simple().to_string();
+    let gateway_dir = artifact_root.join(format!("pv-{}", &id[..16]));
+    // The gateway binds this socket itself; keep it inside the test
+    // artifact directory so unprivileged runs do not need /run access.
+    let socket_path = gateway_dir.join("f.sock");
+    let socket_path = socket_path.to_string_lossy().into_owned();
     let gateway = Gateway::start_in(
-        artifact_root.join(format!("pv-{}", &id[..16])),
+        gateway_dir,
         &[
             ("PATH", &path),
             ("JAIT_RUST_PREVIEW_DOCKER_EXECUTABLE", fixture),
-            (
-                "JAIT_RUST_PREVIEW_DOCKER_SOCKET",
-                "/run/jait-preview-fixture.sock",
-            ),
+            ("JAIT_RUST_PREVIEW_DOCKER_SOCKET", &socket_path),
         ],
     );
     preview_lifecycle(gateway, true).await;
@@ -1517,7 +1519,11 @@ server.listen(port, "127.0.0.1", () => {
             .unwrap();
         use base64::Engine as _;
         let png = base64::engine::general_purpose::STANDARD
-            .decode(shot["screenshot"].as_str().unwrap())
+            .decode(
+                shot["screenshot"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("no screenshot in response: {shot}")),
+            )
             .unwrap();
         assert!(png.len() > 256 * 1024);
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
@@ -3275,7 +3281,7 @@ async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
     for (check, detail) in [
         (
             json!({"command":" \n "}),
-            "String must contain at least 1 character(s)",
+            "Too small: expected string to have >=1 characters",
         ),
         (
             json!({"command":"test", "criterion":0.5}),
@@ -3287,7 +3293,7 @@ async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
         ),
         (
             json!({"command":"test", "timeoutSeconds":0}),
-            "Number must be greater than 0",
+            "Too small: expected number to be >0",
         ),
     ] {
         let invalid = client

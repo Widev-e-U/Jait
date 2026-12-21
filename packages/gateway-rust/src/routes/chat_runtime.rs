@@ -95,6 +95,7 @@ impl ChatRoutes {
         let runtime = self.loop_runtime();
         let active = self.active.clone();
         let expected_for_pause = expected.clone();
+        let promoted = send_now.is_some();
         let paused = self
             .auth
             .with_database(move |db| {
@@ -110,6 +111,11 @@ impl ChatRoutes {
                         .filter(|turn| turn.owner == who && !turn.cancellation.is_cancelled())
                         .map(|turn| &turn.control_id);
                     if current != binding.as_ref() {
+                        // A promoted message is already durable. A successor may have
+                        // started draining it before the pause reached the DB worker.
+                        if promoted {
+                            return Ok(Some(Ok(())));
+                        }
                         return Ok(None);
                     }
                 }
@@ -140,12 +146,14 @@ impl ChatRoutes {
             if let Some(binding) = expected
                 && turn.map(|t| &t.control_id) != binding.as_ref()
             {
-                return Err(Box::new(response(
-                    409,
-                    json!({"error":"CHAT_TURN_CHANGED"}),
-                )));
-            }
-            if let Some(turn) = turn {
+                if !promoted {
+                    return Err(Box::new(response(
+                        409,
+                        json!({"error":"CHAT_TURN_CHANGED"}),
+                    )));
+                }
+                false
+            } else if let Some(turn) = turn {
                 turn.cancellation.cancel();
                 true
             } else {

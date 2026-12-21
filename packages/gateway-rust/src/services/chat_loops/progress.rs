@@ -91,30 +91,35 @@ impl ChatLoopService<'_> {
         user: Option<&str>,
         input: &Value,
         root: Option<&Path>,
-        node: Option<&str>,
     ) -> Result<ChatLoop, String> {
-        let mut state = self.get(id, user)?.ok_or("No active loop")?;
-        let src = input
-            .get("progressSource")
-            .ok_or("Missing progressSource")?;
+        // Mirrors the reference guard: every failure here is the same error,
+        // and a root mismatch only rejects when the loop already has one.
+        const ERR: &str = "Check the current loop revision and project";
+        let mut state = self.get(id, user)?.ok_or(ERR)?;
+        let src = input.get("progressSource").ok_or(ERR)?;
         let session = SessionService::new(self.db)
             .get(id, user)
             .map_err(|e| e.to_string())?
             .ok_or("Missing session")?;
         let meta: Value = serde_json::from_str(session.metadata.as_deref().unwrap_or_default())
             .map_err(|e| e.to_string())?;
+        let existing_root = meta["loop"]["workspaceRoot"]
+            .as_str()
+            .filter(|s| !s.is_empty());
+        let root_str = root.and_then(Path::to_str);
         if input["revision"].as_f64() != Some(state.revision)
             || (!src.is_null() && !valid(src))
-            || node.is_some_and(|s| s != "gateway")
-            || root.is_none()
-            || root.and_then(Path::to_str) != meta["loop"]["workspaceRoot"].as_str()
+            || existing_root.is_some_and(|existing| Some(existing) != root_str)
         {
-            return Err("Check progress source, project and revision".into());
+            return Err(ERR.into());
         }
         state.progress_source = (!src.is_null()).then(|| src.clone());
         state.progress_snapshot = None;
         state.measurement = None;
-        self.save(id, state, user, LoopWrite::Configure)
+        let workspace_root = root_str
+            .map(String::from)
+            .map(|s| serde_json::to_string(&s).unwrap_or_default());
+        self.save(id, state, user, LoopWrite::Configure { workspace_root })
     }
     pub fn refresh_progress(&self) -> Result<(), String> {
         let mut stmt=self.db.prepare("SELECT id,metadata FROM sessions WHERE status='active' AND instr(metadata,'\"progressSource\"')>0").map_err(|e|e.to_string())?;
@@ -159,6 +164,12 @@ impl ChatLoopService<'_> {
                     .as_deref()
                     .and_then(|s| serde_json::from_str::<String>(s).ok()),
             ),
+            LoopWrite::Configure { workspace_root } => (
+                workspace_root
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str::<String>(s).ok()),
+                meta["loop"]["executionNodeId"].as_str().map(String::from),
+            ),
             _ => (
                 meta["loop"]["workspaceRoot"].as_str().map(String::from),
                 meta["loop"]["executionNodeId"].as_str().map(String::from),
@@ -196,12 +207,38 @@ fn progress_sources() {
     std::fs::write(&path, r#"{"rows":[{"status":"done"},{}]}"#).unwrap();
     assert_eq!(read(&dir, &src).unwrap().completed, 1);
     assert!(!valid(&json!({"type":"file","path":"../data.json"})));
-    std::fs::write(path, r#"{"completed":2,"total":3,"unit":"tasks"}"#).unwrap();
+    std::fs::write(&path, r#"{"completed":2,"total":3,"unit":"tasks"}"#).unwrap();
     assert_eq!(
         read(&dir, &json!({"type":"file","path":"data.json"}))
             .unwrap()
             .total,
         3
     );
+    for invalid in [
+        r#"{"rows":[{}, null]}"#,
+        r#"{"rows":[[]]}"#,
+        r#"{"rows":{}}"#,
+        "{",
+    ] {
+        std::fs::write(&path, invalid).unwrap();
+        assert!(read(&dir, &src).is_none());
+    }
+    let mut multi = src.clone();
+    multi["completedWhen"]["scope"] = json!("local");
+    std::fs::write(
+        &path,
+        r#"{"rows":[{"status":"done","scope":"local"},{"status":"done"},{"scope":"local"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(read(&dir, &multi).unwrap().completed, 1);
+    #[cfg(unix)]
+    {
+        let link = dir.join("link.json");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        multi["path"] = json!("link.json");
+        assert!(read(&dir, &multi).is_none());
+        std::fs::hard_link(&path, dir.join("second.json")).unwrap();
+        assert!(read(&dir, &src).is_none());
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }

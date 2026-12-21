@@ -367,6 +367,18 @@ test('Rust gateway browser smoke: streamed chat waits for file and terminal appr
     await expect(readFile(terminalNote, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
     const fileTurn = ['call', 'requested', 'approved', 'streaming', 'complete']
     await expect.poll(() => events).toEqual([...fileTurn, 'call', 'requested'])
+    // A reconnect must restore this exact approval without replaying the tool.
+    const requestId = pendingConsent
+    expect(requestId).toBeTruthy()
+    gatewaySocketAuthenticated = false
+    await page.reload()
+    await expect.poll(() => gatewaySocketAuthenticated, { timeout: 15_000 }).toBe(true)
+    await expect(approveOnce).toBeVisible({ timeout: 15_000 })
+    const restored = await request.get(`${API_URL}/api/consent/${requestId}`, { headers })
+    expect(restored.status()).toBe(200)
+    expect(await restored.json()).toMatchObject({ id: requestId, status: 'pending' })
+    await expect(readFile(terminalNote, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(events).toEqual([...fileTurn, 'call', 'requested'])
     await approveOnce.click()
     await expect(page.getByText(/^The tool finished\./)).toHaveCount(2, { timeout: 25_000 })
     expect(await readFile(terminalNote, 'utf8')).toBe('terminal-smoke-ok\n')
@@ -520,8 +532,13 @@ test('Rust gateway browser smoke: ACP terminal consent and turn cancellation', a
       expect(requestId).toBeTruthy()
       for (const path of [`${requestId}/approve-all`, `pending/${id}/approve-all`]) {
         const batch = await request.post(`${API_URL}/api/consent/${path}`, { headers, data: {} })
-        expect(batch.ok()).toBeTruthy()
-        expect(await batch.json()).toMatchObject({ approvedCount: 0, requestIds: [] })
+        if (path === `${requestId}/approve-all`) {
+          expect(batch.status()).toBe(409)
+          expect(await batch.json()).toMatchObject({ error: 'INDIVIDUAL_APPROVAL_REQUIRED' })
+        } else {
+          expect(batch.status()).toBe(200)
+          expect(await batch.json()).toMatchObject({ approvedCount: 0, requestIds: [] })
+        }
         const current = await request.get(`${API_URL}/api/consent/${requestId}`, { headers })
         expect(current.ok()).toBeTruthy()
         expect(await current.json()).toMatchObject({ id: requestId, status: 'pending' })

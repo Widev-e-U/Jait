@@ -622,3 +622,16 @@ async fn acp_retry_can_follow_session_metadata_and_fences_output_consent_and_can
         }
     }
 }
+
+#[test]
+fn opencode_free_quota_is_terminal_and_hides_provider_details() {
+    use jait_gateway::providers::{openai_stream::format_llm_error, provider_retry::classify};
+    let body = r#"{"error":{"type":"FreeUsageLimitError","message":"private account detail"}}"#;
+    assert!(classify(Some(429), Some(body)).is_none());
+    assert_eq!(
+        format_llm_error(429, body),
+        "The provider's free usage limit has been reached."
+    );
+    // Ordinary throttling must still allow backoff.
+    assert!(classify(Some(429), Some("retry in 5s")).is_some());
+}

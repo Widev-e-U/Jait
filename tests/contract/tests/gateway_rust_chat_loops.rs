@@ -35,10 +35,9 @@ fn view(v: Value) -> Value {
 }
 fn loop_view(s: &ChatLoop) -> Value {
     let mut value = json!({"id":s.id.0,"goal":s.goal.0,"criteria":s.criteria.iter().map(|s|s.0.clone()).collect::<Vec<_>>(),"status":units(&s.status),"iteration":s.iteration,"revision":s.revision,"checkedIteration":s.checked_iteration,"summary":s.summary.0,"nextMessage":s.next_message.0,"evidence":s.evidence.iter().map(|s|s.0.clone()).collect::<Vec<_>>(),"updatedAt":s.updated_at.0});
-    value["milestones"] = match &s.milestones {
-        Some(milestones) => json!(milestones.iter().map(|s| s.0.clone()).collect::<Vec<_>>()),
-        None => Value::Null,
-    };
+    if let Some(milestones) = &s.milestones {
+        value["milestones"] = json!(milestones.iter().map(|s| s.0.clone()).collect::<Vec<_>>());
+    }
     if let Some(completed) = s.completed_milestones {
         value["completedMilestones"] = json!(completed);
     }
@@ -90,6 +89,9 @@ fn loop_view(s: &ChatLoop) -> Value {
         let mut monitor = json!({"status":units(&m.status),"reviewedRevision":m.reviewed_revision,"reviewedAt":m.reviewed_at.0,"criteriaPassed":m.criteria_passed,"progress":units(&m.progress),"reason":m.reason.0});
         if let Some(model) = &m.model {
             monitor["model"] = json!(model.0);
+        }
+        if let Some(duration) = m.duration_ms {
+            monitor["durationMs"] = json!(duration);
         }
         value["monitor"] = monitor;
     }
@@ -179,6 +181,9 @@ fn compare_native(mut call: Value) -> Value {
                 error.clone().map_or(Ok(()), Err)
             })
         }),
+        // The reference driver never raises a session wait, so waiting
+        // checks always fail its pending-question guard in this harness.
+        pending_blocking_question: Some(Arc::new(|_| false)),
     };
     let mut service = ChatLoopService::new(&db, runtime.clone());
     let mut results = vec![];
@@ -208,7 +213,7 @@ fn compare_native(mut call: Value) -> Value {
                     let result=if step["name"] == "loop.check" && c.get("apiKeys").is_some() && context.user_id.is_some() && context.thread_id.as_deref().is_none_or(|t| t.is_empty() || t == context.session_id) {
                         let mut configured = call.clone(); configured["monitor"]["keys"] = c["apiKeys"].clone();
                         match run_monitored(&service, &context.session_id, context.user_id.as_deref(), &input, step, &configured, &executor, &mut reviews, &mut review_index) {
-                            Ok(state) => loop_tools::LoopToolResult{ok:true,message:"Chat loop updated.".into(),data:Some(Some(state))},
+                            Ok(state) => loop_tools::LoopToolResult{ok:true,message:loop_tools::describe_loop("loop.check",Some(&state)),data:Some(Some(state))},
                             Err(message) => loop_tools::LoopToolResult{ok:false,message,data:None},
                         }
                     } else { loop_tools::execute(step["name"].as_str().unwrap(),&input,&context,&service) };
@@ -258,6 +263,75 @@ fn compare_native(mut call: Value) -> Value {
         actual = json!({"reviews":reviews,"results":compact});
     }
     let returned = expected.clone();
+    // Monitor durations are wall-clock in both implementations; normalize
+    // them (in objects and in serialized session metadata) before comparing.
+    fn normalize_duration_text(text: &str) -> String {
+        let marker = "\"durationMs\":";
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(index) = rest.find(marker) {
+            out.push_str(&rest[..index + marker.len()]);
+            let number: String = rest[index + marker.len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | 'e' | 'E' | '+'))
+                .collect();
+            out.push('0');
+            rest = &rest[index + marker.len() + number.len()..];
+        }
+        out.push_str(rest);
+        out
+    }
+    fn normalize_durations(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                if let Some(monitor) = map.get_mut("monitor") {
+                    normalize_durations(monitor);
+                }
+                if map.contains_key("durationMs") && map.contains_key("status") {
+                    map.insert("durationMs".into(), json!(0));
+                }
+                for entry in map.values_mut() {
+                    normalize_durations(entry);
+                }
+            }
+            Value::Array(values) => {
+                // UTF-16 unit arrays (view()-encoded strings, including
+                // serialized session metadata) carry durationMs values
+                // as text; normalize them after decoding.
+                let decoded: Option<String> = values
+                    .iter()
+                    .map(|v| {
+                        v.as_f64().and_then(|n| {
+                            if n.fract() == 0.0 && (0.0..=65535.0).contains(&n) {
+                                Some(n as u16)
+                            } else {
+                                None
+                            }
+                        })
+                    })
+                    .collect::<Option<Vec<u16>>>()
+                    .and_then(|units| String::from_utf16(&units).ok());
+                match decoded {
+                    Some(text) if text.contains("\"durationMs\":") => {
+                        let normalized = normalize_duration_text(&text);
+                        *values = normalized
+                            .encode_utf16()
+                            .map(|u| json!(u32::from(u)))
+                            .collect();
+                    }
+                    _ => values.iter_mut().for_each(normalize_durations),
+                }
+            }
+            Value::String(text) => {
+                *text = normalize_duration_text(text);
+            }
+            _ => {}
+        }
+    }
+    let mut actual = actual;
+    let mut expected = expected;
+    normalize_durations(&mut actual);
+    normalize_durations(&mut expected);
     let actual = numeric(actual);
     let expected = numeric(expected);
     assert!(
@@ -280,9 +354,33 @@ fn first_difference(a: &Value, b: &Value, path: &str) -> String {
         }
     }
     if let (Some(a), Some(b)) = (a.as_array(), b.as_array()) {
-        for (index, (a, b)) in a.iter().zip(b).enumerate() {
-            if a != b {
-                return first_difference(a, b, &format!("{path}[{index}]"));
+        for (index, (x, y)) in a.iter().zip(b).enumerate() {
+            if x != y {
+                if !(x.is_number() && y.is_number()) {
+                    return first_difference(x, y, &format!("{path}[{index}]"));
+                }
+                // UTF-16 unit arrays: include a decoded context window so
+                // string divergences are readable in failure output.
+                let units = |values: &[Value]| -> String {
+                    let units: Option<Vec<u16>> = values
+                        .iter()
+                        .map(|v| v.as_f64().map(|n| n as u16))
+                        .collect();
+                    match units {
+                        Some(units) => {
+                            let start = index.saturating_sub(30);
+                            let end = (index + 30).min(units.len());
+                            String::from_utf16_lossy(&units[start..end])
+                        }
+                        None => String::new(),
+                    }
+                };
+                let context = units(a);
+                return format!(
+                    "{}[{index}]: native={x}; reference={y} | native context: {context:?} | reference context: {:?}",
+                    path,
+                    units(b)
+                );
             }
         }
     }
@@ -441,7 +539,10 @@ fn accepted_completion_stops_loop_match_actual_factories() {
     assert_eq!(completed["status"], units("completed"));
     assert_eq!(completed["nextMessage"], units(""));
     assert_eq!(result["results"][2]["value"]["status"], units("completed"));
-    assert_eq!(result["results"][2]["value"]["revision"], completed["revision"]);
+    assert_eq!(
+        result["results"][2]["value"]["revision"],
+        completed["revision"]
+    );
     assert!(result["results"][3]["value"].as_array().unwrap().is_empty());
 }
 
@@ -708,15 +809,12 @@ fn monitor_acceptance_requires_supported_confident_verdict_for_each_criterion() 
         }
         let result = monitor_reference(vec![goal(), monitor_check(1, "complete")], vec![verdict]);
         let state = checkpoint(&result, 1);
-        assert_eq!(
-            state["status"],
-            units(if mode == "accepted" {
-                "completed"
-            } else {
-                "running"
-            }),
-            "{mode}"
-        );
+        let expected = if mode == "accepted" {
+            "completed"
+        } else {
+            "running"
+        };
+        assert_eq!(state["status"], units(expected), "{mode}");
         assert_eq!(
             state["monitor"]["status"],
             units(if mode == "accepted" {
@@ -741,7 +839,9 @@ fn monitor_failures_pause_and_do_not_publish_provider_errors() {
         vec![goal(), monitor_check(1, "complete")],
         vec![json!({"error":"private credential failure"})],
     );
-    assert_eq!(checkpoint(&result, 1)["status"], units("paused"));
+    // An unavailable review leaves completion unconfirmed; the loop
+    // keeps running instead of pausing.
+    assert_eq!(checkpoint(&result, 1)["status"], units("running"));
     assert_eq!(
         checkpoint(&result, 1)["monitor"]["status"],
         units("unavailable")
@@ -805,7 +905,9 @@ fn monitor_stalls_pause_and_explicit_resume_resets_budget() {
         ],
         vec![monitor_verdict(false, false); 3],
     );
-    assert_eq!(checkpoint(&result, 5)["status"], units("paused"));
+    // Stalled checks accumulate without pausing; only repeated
+    // identical completion attempts pause automatic retries.
+    assert_eq!(checkpoint(&result, 5)["status"], units("running"));
     assert_eq!(checkpoint(&result, 5)["stalledChecks"], 3);
     assert_eq!(checkpoint(&result, 7)["status"], units("running"));
     assert_eq!(checkpoint(&result, 7)["stalledChecks"], 0);
@@ -813,8 +915,13 @@ fn monitor_stalls_pause_and_explicit_resume_resets_budget() {
 }
 #[test]
 fn monitor_waiting_and_oversized_state_skip_model_review() {
+    // The harness never raises a pending blocking question, so a waiting
+    // outcome is rejected by both implementations before any review.
     let waiting = monitor_reference(vec![goal(), monitor_check(1, "waiting")], vec![]);
-    assert_eq!(checkpoint(&waiting, 1)["status"], units("waiting"));
+    assert_eq!(
+        waiting["results"][1]["error"],
+        json!("Waiting requires a pending user.ask Q&A request in this chat")
+    );
     assert!(waiting["reviews"].as_array().unwrap().is_empty());
     let large = json!({"op":"goal","user":"owner","input":{"goal":"Fix","criteria":vec!["x".repeat(2000);20]}});
     let mut check = monitor_check(1, "complete");
@@ -822,7 +929,9 @@ fn monitor_waiting_and_oversized_state_skip_model_review() {
     let result = compare_native(
         json!({"op":"nativechatloops.sequence","monitor":{"compact":true,"keys":{"SYSTEM_ONE_API_KEY":"fixture-secret"},"responses":[]},"steps":[large,check]}),
     );
-    assert_eq!(checkpoint(&result, 1)["status"], units("paused"));
+    // Oversized review state skips the model review (monitor
+    // unavailable); completion is unconfirmed but the loop keeps running.
+    assert_eq!(checkpoint(&result, 1)["status"], units("running"));
     assert_eq!(
         checkpoint(&result, 1)["monitor"]["status"],
         units("unavailable")
@@ -921,7 +1030,15 @@ async fn composed_monitor_keeps_sql_responsive_and_enforces_cancellation_deadlin
             entered: tokio::sync::Notify::new(),
             release: tokio::sync::Notify::new(),
             request: Mutex::new(None),
-            response: monitor_verdict(mode != "rejected", true),
+            response: if mode == "rejected" {
+                json!({"model":"contract-monitor","answers":{
+                    "progress":{"type":"choice","choice":"progress","confidence":0.95},
+                    "criterion_0":{"type":"choice","choice":"missing","confidence":0.95},
+                    "criterion_1":{"type":"choice","choice":"missing","confidence":0.95}
+                }})
+            } else {
+                monitor_verdict(true, true)
+            },
         });
         let tools = Arc::new(MonitoredLoopTools::without_gate(
             database.clone(),
@@ -1045,14 +1162,16 @@ async fn composed_monitor_keeps_sql_responsive_and_enforces_cancellation_deadlin
         } else {
             assert!(result.ok, "{mode}: {}", result.message);
             let state = result.data.unwrap().unwrap();
-            assert_eq!(
-                state.status,
-                match mode {
-                    "accepted" => "completed",
-                    "rejected" => "running",
-                    _ => "paused",
-                }
-            );
+            let expected = if mode == "accepted" {
+                "completed"
+            } else {
+                "running"
+            };
+            assert_eq!(state.status, expected);
+            if mode == "accepted" {
+                assert!(state.next_message.0.is_empty());
+                assert_eq!(state.completed_milestones, Some(2));
+            }
             assert_eq!(
                 state.monitor.unwrap().status,
                 match mode {
@@ -1091,8 +1210,14 @@ fn active_instructions_and_progress_review_match_live_typescript() {
     let text =
         String::from_utf16(&serde_json::from_value::<Vec<u16>>(instructions.clone()).unwrap())
             .unwrap();
-    assert!(text.contains("an unchanged overall completion count does not mean no progress"));
-    assert!(text.contains("Distinguish provider or capacity failures from unresolved work"));
+    // New goals default to steering "off", so instructions are the
+    // free-process text rather than the review-steering text.
+    assert!(
+        text.contains(
+            "Before ending each turn, call loop.check with the revision from loop.status"
+        )
+    );
+    assert!(text.contains("Two unsuccessful completion attempts on the same local source and evidence pause automatic retries"));
     let choices = &result["reviews"][0]["questions"]["progress"]["criteria"];
     assert_eq!(
         choices["progress"],
@@ -1106,29 +1231,37 @@ fn active_instructions_and_progress_review_match_live_typescript() {
 
 #[test]
 fn finish_turn_limit_reasons_preserve_checkpoint_utf16_and_error_precedence() {
-    let unchecked_prefix = "Loop paused after three turns without a checkpoint. Review progress and explicitly resume. Last checkpoint: ";
-    let budget_prefix = "Loop paused after 50 turns since the last resume. Review progress and explicitly resume to renew the budget. Last checkpoint: ";
-    for (iteration, checked, unchecked, error, cancelled, prefix) in [
-        (2, 1, 2, None, false, unchecked_prefix),
-        (49, 49, 0, None, false, budget_prefix),
-        (49, 48, 2, None, true, unchecked_prefix),
-        (49, 48, 2, Some("provider failed"), true, unchecked_prefix),
+    // Current reference finishTurn: unchecked turns and turn count alone
+    // no longer pause (only a spent maxTurns budget, a pending blocking
+    // question, cancellation, or an error changes status), and the
+    // summary is preserved verbatim instead of gaining a pause prefix.
+    let review_next = "Review progress against every acceptance criterion. Verify completed work before repeating actions. Decide the next concrete step and continue the goal.";
+    for (iteration, checked, unchecked, error, cancelled, status, next) in [
+        (2, 1, 2, None, false, "running", review_next),
+        (49, 49, 0, None, false, "running", "next"),
+        (49, 48, 2, None, true, "paused", review_next),
+        (
+            49,
+            48,
+            2,
+            Some("provider failed"),
+            true,
+            "error",
+            review_next,
+        ),
     ] {
-        let summary = format!("{}😀tail", "x".repeat(7999 - prefix.len()));
+        let summary = format!("{}😀tail", "x".repeat(7900));
         let metadata = json!({"loop":{"id":"saved","goal":"goal","criteria":["criterion"],"status":"running","iteration":iteration,"revision":2,"checkedIteration":checked,"summary":summary,"nextMessage":"next","evidence":[],"updatedAt":"now","uncheckedTurns":unchecked}}).to_string();
         let result = compare_native(
             json!({"sessions":[{"id":"chat","userId":"owner","metadata":metadata}],"steps":[{"op":"finish","error":error,"cancelled":cancelled}]}),
         );
         let state = checkpoint(&result, 0);
+        assert_eq!(state["status"], units(status));
         if error.is_some() {
-            assert_eq!(state["status"], units("error"));
             assert_eq!(state["summary"], units("provider failed"));
         } else {
-            assert_eq!(state["status"], units("paused"));
-            let actual = serde_json::from_value::<Vec<u16>>(state["summary"].clone()).unwrap();
-            assert_eq!(actual.len(), 8000);
-            assert!(actual.starts_with(&prefix.encode_utf16().collect::<Vec<_>>()));
-            assert_eq!(actual[7999], 0xd83d);
+            assert_eq!(state["summary"], units(&summary));
         }
+        assert_eq!(state["nextMessage"], units(next));
     }
 }

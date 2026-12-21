@@ -1300,9 +1300,13 @@ impl Application {
         let terminals = terminals.with_control(local_terminals.clone());
         let terminal_monitor =
             crate::services::background_command_monitor::BackgroundCommandMonitor::new();
-        let floorplan = Arc::new(crate::services::floorplan::FloorplanService::from_env(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../gateway/skills/floorplan"),
-        ));
+        let floorplan = Arc::new(
+            crate::services::floorplan::FloorplanService::from_env(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../gateway/skills/floorplan"),
+            )
+            .with_ws_hub(ws_hub.clone()),
+        );
         let chat_terminals = cfg!(unix).then(|| {
             super::chat_terminal::ChatTerminals::new(
                 terminals.clone(),
@@ -1572,6 +1576,7 @@ impl Application {
                     },
                     state_dir.clone(),
                     terminal_monitor.clone(),
+                    Some(session_waits.clone()),
                 )
                 // Only Unix builds attach a local terminal runtime to the routes.
                 .with_terminals(chat_terminals.clone()),

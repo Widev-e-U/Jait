@@ -96,7 +96,7 @@ test('metadata-only work finishes while tests hold binary publication admission'
   const root = fixture(t);
   const env = compilerQueue(root);
   const holder = start(root, touch + 'setInterval(() => {}, 1000)', { ...env, MARKER: join(root, 'tests-running') });
-  t.after(() => holder.child.kill('SIGKILL'));
+  t.after(() => holder.child.kill('SIGTERM'));
   await waitFor(join(root, 'tests-running'));
   const check = start(root, touch, { ...env, MARKER: join(root, 'checked') }, 'compile-only');
   t.after(() => check.child.kill('SIGKILL'));
@@ -244,20 +244,40 @@ test('Git worktrees and frozen copies share one queue and cancellation releases 
   git('worktree', 'add', '-q', '--detach', worktree, 'HEAD');
   mkdirSync(frozen);
   const holder = start(checkout, touch + 'setInterval(() => {}, 1000)', { ...fixtureEnv, MARKER: join(root, 'holder') });
-  t.after(() => holder.child.kill('SIGKILL'));
+  t.after(() => holder.child.kill('SIGTERM'));
   await waitFor(join(root, 'holder'));
   const cancelled = start(worktree, touch, { ...fixtureEnv, MARKER: join(root, 'cancelled') });
   const pending = start(frozen, touch, { ...fixtureEnv, JAIT_RUST_BUILD_QUEUE_ROOT: worktree, MARKER: join(root, 'pending') });
-  t.after(() => pending.child.kill('SIGKILL'));
+  t.after(() => pending.child.kill('SIGTERM'));
   await delay(250);
   assert.equal(existsSync(join(root, 'cancelled')), false);
   assert.equal(existsSync(join(root, 'pending')), false);
   cancelled.child.kill('SIGTERM');
   assert.equal((await cancelled.result).signal, 'SIGTERM');
-  holder.child.kill('SIGKILL');
-  assert.equal((await holder.result).signal, 'SIGKILL');
+  holder.child.kill('SIGTERM');
+  assert.equal((await holder.result).signal, 'SIGTERM');
   assert.equal((await pending.result).exit, 0);
   assert.ok(existsSync(join(root, 'pending')));
+});
+
+test('command admission times out and an overdue command releases the queue', { skip: process.platform !== 'linux', timeout: 10000 }, async t => {
+  const root = fixture(t);
+  const holder = start(root, `
+    const { spawn } = require('node:child_process');
+    spawn(process.execPath, ['-e', ${JSON.stringify(touch + 'setInterval(() => {}, 1000)')}], {stdio: 'inherit'});
+  `, { ...fixtureEnv, MARKER: join(root, 'holder'), JAIT_RUST_COMMAND_TIMEOUT_SECONDS: '3' });
+  t.after(() => holder.child.kill('SIGTERM'));
+  await waitFor(join(root, 'holder'));
+
+  const denied = start(root, touch, { ...fixtureEnv, MARKER: join(root, 'denied'), JAIT_RUST_QUEUE_WAIT_SECONDS: '1' });
+  assert.equal((await denied.result).exit, 75);
+  assert.equal(existsSync(join(root, 'denied')), false);
+
+  const next = start(root, touch, { ...fixtureEnv, MARKER: join(root, 'next') });
+  t.after(() => next.child.kill('SIGTERM'));
+  assert.equal((await holder.result).signal, 'SIGKILL');
+  assert.equal((await next.result).exit, 0);
+  assert.ok(existsSync(join(root, 'next')));
 });
 
 test('runner builds pass the owning checkout compile queue to Cargo', { skip: process.platform !== 'linux', timeout: 10000 }, async t => {

@@ -149,16 +149,25 @@ async fn resume(
     Path(run): Path<String>,
     body: Result<Json<ResumeBody>, JsonRejection>,
 ) -> Response {
+    // Fastify validates the schema before the handler authenticates.
+    let Ok(Json(body)) = body else {
+        return validation_error("body must be object");
+    };
+    if body.decisions.len() > 200 {
+        return validation_error("body/decisions must NOT have more than 200 items");
+    }
+    if let Some(message) = body
+        .decisions
+        .iter()
+        .enumerate()
+        .find_map(|(index, decision)| decision.validation_message(index))
+    {
+        return validation_error(message);
+    }
     let user = match auth::require_user(&state.auth, &headers).await {
         Ok(user) => user,
         Err(response) => return *response,
     };
-    let Ok(Json(body)) = body else {
-        return response(400, json!({"error":"Invalid inspection decisions"}));
-    };
-    if body.decisions.len() > 200 || !body.decisions.iter().all(InspectionDecision::valid) {
-        return response(400, json!({"error":"Invalid inspection decisions"}));
-    }
     let Some(worker) = state.worker else {
         return response(501, json!({"error":"Native plan workers are unavailable"}));
     };
@@ -197,6 +206,8 @@ async fn create(
     request: Request,
 ) -> Response {
     let (parts, body) = request.into_parts();
+    // The reference authenticates /api/* in a global onRequest hook,
+    // before body parsing and schema validation.
     let user = match auth::require_user(&state.auth, &parts.headers).await {
         Ok(user) => user,
         Err(response) => return *response,
@@ -508,10 +519,7 @@ async fn apply(
     request: Request,
 ) -> Response {
     let headers = request.headers().clone();
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
+    // Fastify validates the schema before the handler authenticates.
     let raw = match auth::parse_body(request.into_body(), &headers).await {
         Ok(v) => v,
         Err(r) => return *r,
@@ -524,8 +532,12 @@ async fn apply(
     } else {
         match serde_json::from_value(raw) {
             Ok(v) => v,
-            Err(_) => return response(400, json!({"error": "Invalid apply options"})),
+            Err(_) => return validation_error("Invalid apply options"),
         }
+    };
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(user) => user,
+        Err(response) => return *response,
     };
     let path = match state
         .finished_checkout(user.id, id.clone(), body.allow_partial)
@@ -556,10 +568,7 @@ async fn cleanup(
     request: Request,
 ) -> Response {
     let headers = request.headers().clone();
-    let user = match auth::require_user(&state.auth, &headers).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
+    // Fastify validates the schema before the handler authenticates.
     let raw = match auth::parse_body(request.into_body(), &headers).await {
         Ok(v) => v,
         Err(r) => return *r,
@@ -569,8 +578,12 @@ async fn cleanup(
     } else {
         match serde_json::from_value(raw) {
             Ok(v) => v,
-            Err(_) => return response(400, json!({"error": "Invalid cleanup options"})),
+            Err(_) => return validation_error("Invalid cleanup options"),
         }
+    };
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(user) => user,
+        Err(response) => return *response,
     };
     let repo = match state.finished_checkout(user.id, id.clone(), true).await {
         Ok(path) => path,

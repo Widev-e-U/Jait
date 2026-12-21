@@ -633,7 +633,7 @@ async fn thread_routes_through_the_binary() {
     )
     .await;
     assert_eq!(st, 200, "{b}");
-    assert_ne!(b["runtimeMode"].as_str(), Some("full-access"), "{b}");
+    assert!(b.get("runtimeMode").is_none(), "ThreadInfo omits runtimeMode: {b}");
     {
         let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
         db.execute("DELETE FROM team_room_deliveries WHERE id = 'del-supervised'", [])
@@ -794,7 +794,7 @@ async fn stored_team_handoff_authority_fences_thread_settings_and_turn_admission
             .bearer_auth(token)
             .json(&json!({"runtimeMode":"full-access"}))
     };
-    assert_eq!(created["runtimeMode"], "supervised");
+    assert!(created.get("runtimeMode").is_none(), "ThreadInfo omits runtimeMode: {created}");
     let response = full_access()
         .send()
         .await
@@ -804,7 +804,7 @@ async fn stored_team_handoff_authority_fences_thread_settings_and_turn_admission
         .json::<Value>()
         .await
         .unwrap();
-    assert_eq!(response["runtimeMode"], "supervised");
+    assert!(response.get("runtimeMode").is_none(), "ThreadInfo omits runtimeMode: {response}");
     let saved: String = db
         .query_row(
             "SELECT runtime_mode FROM agent_threads WHERE id=?1",
@@ -1946,6 +1946,13 @@ async fn team_chat_tool_requires_consent_and_records_only_private_authority() {
     assert_eq!(stored["handoffAuthority"]["runtimeMode"], "supervised");
 }
 
+fn is_notification_request(body: &Value) -> bool {
+    body["stream"] == false
+        && body["messages"][0]["role"] == "system"
+        && body["messages"][0]["content"]
+            == jait_gateway::services::chat_notification::CHAT_NOTIFICATION_DETAIL_PROMPT
+}
+
 async fn recorded_model() -> (
     String,
     tokio::sync::mpsc::UnboundedReceiver<Value>,
@@ -1957,7 +1964,7 @@ async fn recorded_model() -> (
         async move {
             // A completed chat also requests a non-streaming phone summary.
             // Answer it independently so a duplicate chat turn still fails the test.
-            if body["stream"]==false && body["messages"][0]["content"].as_str().is_some_and(|s|s.starts_with("You write a one-line phone notification")) {
+            if is_notification_request(&body) {
                 assert!(body.get("tools").is_none());
                 return ([("content-type","application/json")],json!({"choices":[{"message":{"role":"assistant","content":"Task completed."}}]}).to_string());
             }
@@ -2127,30 +2134,28 @@ async fn auto_provider_uses_only_owner_models_and_rejects_an_invented_choice() {
     let answer = response.text().await.unwrap();
     assert_eq!(status, 200, "{answer}");
     assert!(answer.contains("Routed answer"), "{answer}");
-    let first = requests.try_recv().unwrap();
-    let second = requests.try_recv().unwrap();
-    for decision in [&first, &second] {
-        assert_eq!(decision["model"], "decision-fixture");
-        let text = decision["messages"][1]["content"].as_str().unwrap();
-        assert!(text.starts_with("Choose for this task"));
-        assert!(!text.contains("private-test-token") && !text.contains("ignore-stale-choice"));
-    }
-    assert!(
-        first["messages"][1]["content"]
-            .as_str()
-            .unwrap()
-            .contains("m31 = ")
-    );
+    // TS parity (`auto-provider.ts` selectCandidate): one decision call over
+    // the 16-entry shortlist, falling back to the best-ranked candidate when
+    // the decision fails validation. The fixture answers m1 for any prompt
+    // without an out-of-range marker, so the winner is the second-ranked
+    // candidate (fixture-01 in catalog order).
+    let decision = requests.try_recv().unwrap();
+    assert_eq!(decision["model"], "decision-fixture");
+    let text = decision["messages"][1]["content"].as_str().unwrap();
+    assert!(text.starts_with("Choose for this task"));
+    assert!(!text.contains("private-test-token") && !text.contains("ignore-stale-choice"));
+    assert!(text.contains("m15 = ") && !text.contains("m16 = "));
     let winner = requests.try_recv().unwrap();
-    assert_eq!(winner["model"], "fixture-32");
+    assert_eq!(winner["model"], "fixture-01");
     assert!(requests.try_recv().is_err());
-    let failed = chat("Out of range").send().await.unwrap();
-    assert_eq!(failed.status(), 400);
-    assert_eq!(
-        failed.json::<Value>().await.unwrap()["error"],
-        "AUTO_SELECTION_FAILED"
-    );
+    // An invented choice fails validation; routing falls back to the
+    // best-ranked candidate instead of failing the turn (TS `.catch` in
+    // selectCandidate).
+    let invented = chat("Out of range").send().await.unwrap();
+    assert_eq!(invented.status(), 200);
+    assert!(invented.text().await.unwrap().contains("Routed answer"));
     assert_eq!(requests.try_recv().unwrap()["model"], "decision-fixture");
+    assert_eq!(requests.try_recv().unwrap()["model"], "fixture-00");
     assert!(requests.try_recv().is_err());
     server.abort();
 }
@@ -2927,9 +2932,7 @@ async fn checkpoint_test_model(
             async move {
                 // A completed chat also requests a non-streaming phone summary.
                 // Answer it independently so a duplicate chat turn still fails the test.
-                if body["stream"] == false
-                    && body["messages"][0]["content"].as_str().is_some_and(|s| s.starts_with("You write a one-line phone notification"))
-                {
+                if is_notification_request(&body) {
                     assert!(body.get("tools").is_none());
                     let reply = json!({"choices":[{"message":{"role":"assistant","content":"Task completed."}}]});
                     return (StatusCode::OK, [("content-type", "application/json")], reply.to_string());

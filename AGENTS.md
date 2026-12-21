@@ -30,6 +30,7 @@ Jait is a local-first, general-purpose agent harness. It connects the user's cho
 - Before claiming Rust coverage, check the ledger against live source and run the coverage gate. Preserve client-facing contracts and follow the migration gates for production cutover.
 - Save screenshots in `.jait/shots/` and other generated artifacts in `.jait/artifacts/`. Use the artifact retention helper for disposable builds and fixture copies.
 - Build and test `packages/gateway-rust` with `node packages/gateway-rust/run.mjs`, whose target stays warm, rather than a fresh retention target. Each `jait_gateway` compile needs about 7 GB and waits for any other one. See [local Rust verification](docs/map/release-deployment-rust.md#local-rust-verification).
+- Give each migration verification command its own terminal deadline of at most 60 minutes. Wait on that command's tracked execution. If admission times out, inspect the holder and record the blocker before retrying. Avoid a separate watcher that waits for the entire Rust queue to empty.
 - When given a Jait chat ID, use `chat.traces` or `session.search` and discover those tools if needed. Follow the linked chat lookup procedure.
 - Before opening a PR, run lint, typecheck, and tests, plus E2E checks for UI behavior changes.
 

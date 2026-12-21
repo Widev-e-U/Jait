@@ -391,19 +391,25 @@ fn conflict_response_marks_binary_sides_and_suppresses_both_blobs() {
 }
 
 #[test]
-fn pushed_outcome_uses_the_reference_message_while_merged_only_pins_status() {
+fn pushed_outcome_uses_the_reference_message_while_merged_message_interpolates_branches() {
     let pushed = ConflictOutcome::Pushed.into_json();
     assert_eq!(pushed["status"], "pushed");
     // Same literal in packages/gateway/src/services/github-pull-requests.ts
     // (`status: "pushed", message: "Conflicts resolved and pushed."`).
     assert_eq!(pushed["message"], "Conflicts resolved and pushed.");
 
-    // DIVERGENCE (reported, deliberately not asserted): the reference builds its
-    // merged message by interpolating base/head branch names, whereas the native
-    // port emits a fixed sentence. Only the status field is pinned here.
-    let merged = ConflictOutcome::Merged.into_json();
+    // The reference interpolates base/head branch names into the merged
+    // message (`Merged ${base} into ${head} and pushed. ...`); pin it exactly.
+    let merged = ConflictOutcome::Merged {
+        base_branch: "main".into(),
+        head_branch: "topic".into(),
+    }
+    .into_json();
     assert_eq!(merged["status"], "merged");
-    assert!(merged.get("message").is_some(), "merged carries a message");
+    assert_eq!(
+        merged["message"],
+        "Merged main into topic and pushed. The pull request is now mergeable."
+    );
 }
 
 // ===========================================================================

@@ -76,6 +76,8 @@ pub struct ExportedPage {
     pub file_name: String,
 }
 
+pub type WsHubSlot = std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>;
+
 pub struct FloorplanService {
     skill_dir: PathBuf,
     node_bin: PathBuf,
@@ -83,6 +85,7 @@ pub struct FloorplanService {
     build_timeout: Duration,
     max_output_chars: usize,
     running: Mutex<HashMap<String, Arc<OnceCell<FloorplanScriptRun>>>>,
+    ws_hub: Option<WsHubSlot>,
 }
 
 impl FloorplanService {
@@ -96,7 +99,19 @@ impl FloorplanService {
             build_timeout: Duration::from_secs(10 * 60),
             max_output_chars: DEFAULT_MAX_OUTPUT_CHARS,
             running: Mutex::new(HashMap::new()),
+            ws_hub: None,
         }
+    }
+
+    /// Attach the websocket hub so `floorplan.build` tool runs can tell the
+    /// chat to refresh, mirroring the HTTP routes' `floorplan.update`.
+    pub fn with_ws_hub(mut self, hub: WsHubSlot) -> Self {
+        self.ws_hub = Some(hub);
+        self
+    }
+
+    pub fn ws_hub(&self) -> Option<WsHubSlot> {
+        self.ws_hub.clone()
     }
 
     /// `JAIT_FLOORPLAN_SKILL_DIR` wins, then the caller's fallback. The fallback
