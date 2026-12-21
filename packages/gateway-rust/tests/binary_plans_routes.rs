@@ -2990,10 +2990,16 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
                 let (status, pending) =
                     call(M::GET, "/api/consent/pending".into(), owner, None).await;
                 assert_eq!(status, 200, "{pending}");
-                if let Some(request) = pending["requests"].as_array().unwrap().iter().find(|request| {
-                    request["sessionId"] == session
-                        && request["id"].as_str() != previous.as_deref()
-                }) {
+                if let Some(request) =
+                    pending["requests"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|request| {
+                            request["sessionId"] == session
+                                && request["id"].as_str() != previous.as_deref()
+                        })
+                {
                     assert_eq!(request["toolName"], "terminal.run");
                     return request["id"].as_str().unwrap().to_owned();
                 }

@@ -11762,7 +11762,7 @@
       "kind": "service",
       "nodeSites": [
         "index.ts:186 primaryLink.start",
-        "index.ts:1865 primaryLink.start"
+        "index.ts:1867 primaryLink.start"
       ],
       "rustKeywordHint": true,
       "rustFile": "main.rs",
@@ -11937,7 +11937,7 @@
       "name": "chatLoopRecovery",
       "kind": "service",
       "nodeSites": [
-        "routes/chat.ts:3204 wakeLoop"
+        "routes/chat.ts:3191 wakeLoop"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -11972,7 +11972,7 @@
       "name": "wsHub",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1816 ws.start",
+        "index.ts:1818 ws.start",
         "ws.ts:328 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11990,7 +11990,7 @@
       "name": "databaseRetention",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1837 scheduleDatabaseRetention",
+        "index.ts:1839 scheduleDatabaseRetention",
         "services/database-retention-scheduler.ts:13 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -12012,7 +12012,7 @@
       "name": "diskJanitor",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1839 diskJanitor.start",
+        "index.ts:1841 diskJanitor.start",
         "services/disk-janitor.ts:343 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -12030,7 +12030,7 @@
       "name": "sandboxMaintenance",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1843 jaitProvider.startSandboxMaintenance",
+        "index.ts:1845 jaitProvider.startSandboxMaintenance",
         "providers/jait-provider.ts:195 setInterval"
       ],
       "rustKeywordHint": true,
@@ -12048,7 +12048,7 @@
       "name": "channelAutoStart",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1853 channelManager.startEnabled"
+        "index.ts:1855 channelManager.startEnabled"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12110,7 +12110,7 @@
       "name": "graphifyBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1834 ensureGraphifyRuntime"
+        "index.ts:1836 ensureGraphifyRuntime"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12144,7 +12144,7 @@
       "name": "terminalReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1870 setInterval"
+        "index.ts:1872 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12161,7 +12161,7 @@
       "name": "browserReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1935 setInterval"
+        "index.ts:1937 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12384,7 +12384,7 @@
       "name": "browserSandboxBootCleanup",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1844 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1846 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -12495,14 +12495,14 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5052 setInterval",
-        "routes/chat.ts:7392 setInterval",
-        "routes/chat.ts:7507 setInterval",
-        "routes/chat.ts:7515 setInterval",
-        "routes/chat.ts:7603 setInterval",
-        "routes/chat.ts:7637 setInterval",
-        "routes/chat.ts:7715 setInterval",
-        "routes/chat.ts:7731 setInterval"
+        "routes/chat.ts:5034 setInterval",
+        "routes/chat.ts:7367 setInterval",
+        "routes/chat.ts:7482 setInterval",
+        "routes/chat.ts:7490 setInterval",
+        "routes/chat.ts:7578 setInterval",
+        "routes/chat.ts:7612 setInterval",
+        "routes/chat.ts:7690 setInterval",
+        "routes/chat.ts:7706 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
@@ -12545,7 +12545,7 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5941 while (!streamAbort.signal.aborted && !sessionError)"
+        "routes/chat.ts:5917 while (!streamAbort.signal.aborted && !sessionError)"
       ],
       "reason": "bridge for one SSE response, cancelled on disconnect"
     },
@@ -12679,21 +12679,21 @@
     {
       "key": "tools/agent-loop.ts|parseOllamaStream",
       "sites": [
-        "tools/agent-loop.ts:1510 while (true)"
+        "tools/agent-loop.ts:1514 while (true)"
       ],
       "reason": "parses one provider stream"
     },
     {
       "key": "tools/agent-loop.ts|parseOpenAIStream",
       "sites": [
-        "tools/agent-loop.ts:1948 while (true)"
+        "tools/agent-loop.ts:1952 while (true)"
       ],
       "reason": "parses one provider stream"
     },
     {
       "key": "index.ts|main.reapBrowserResources",
       "sites": [
-        "index.ts:1922 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1924 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "reason": "work already counted by the browser reaper timer"
     }

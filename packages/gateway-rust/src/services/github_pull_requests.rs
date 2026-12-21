@@ -562,7 +562,10 @@ pub struct ConflictFile {
 #[derive(Debug, PartialEq, Eq)]
 pub enum ConflictOutcome {
     Conflicts(Vec<ConflictFile>),
-    Merged { base_branch: String, head_branch: String },
+    Merged {
+        base_branch: String,
+        head_branch: String,
+    },
     Pushed,
 }
 impl ConflictOutcome {
@@ -577,7 +580,10 @@ impl ConflictOutcome {
                 json!({"path":f.path,"binary":binary,"ours":text(f.ours),"theirs":text(f.theirs)})
             }).collect::<Vec<_>>() })
             }
-            Self::Merged { base_branch, head_branch } => {
+            Self::Merged {
+                base_branch,
+                head_branch,
+            } => {
                 json!({"status":"merged","message":format!("Merged {base_branch} into {head_branch} and pushed. The pull request is now mergeable.")})
             }
             Self::Pushed => json!({"status":"pushed","message":"Conflicts resolved and pushed."}),

@@ -1483,9 +1483,7 @@ impl<'a> ChatLoopService<'a> {
         if state.progress_source.is_some()
             && !matches!(
                 write,
-                LoopWrite::Replace { .. }
-                | LoopWrite::Configure { .. }
-                | LoopWrite::Restore { .. }
+                LoopWrite::Replace { .. } | LoopWrite::Configure { .. } | LoopWrite::Restore { .. }
             )
             && let Some(old) = current
         {
@@ -1683,18 +1681,38 @@ impl<'a> ChatLoopService<'a> {
         let mut issues = vec![];
         let goal = string_input(goal, vec![json!("goal")], 1, 8000, true, &mut issues);
         let criteria_input = criteria;
-        let criteria = array_input(criteria_input, "criteria", 1, 20, 1, 2000, true, &mut issues);
+        let criteria = array_input(
+            criteria_input,
+            "criteria",
+            1,
+            20,
+            1,
+            2000,
+            true,
+            &mut issues,
+        );
         // The reference schema validates the milestones field it derives
         // from criteria, so absent milestones repeat the criteria issues
         // under the milestones path.
         let milestones = match milestones {
-            Some(input) => array_input(Some(input), "milestones", 1, 20, 1, 2000, true, &mut issues),
+            Some(input) => {
+                array_input(Some(input), "milestones", 1, 20, 1, 2000, true, &mut issues)
+            }
             None => {
                 // An absent (undefined) criteria value leaves the derived
                 // milestones field absent too; only a present value is
                 // validated under the milestones path.
                 if criteria_input.is_some() {
-                    array_input(criteria_input, "milestones", 1, 20, 1, 2000, true, &mut issues);
+                    array_input(
+                        criteria_input,
+                        "milestones",
+                        1,
+                        20,
+                        1,
+                        2000,
+                        true,
+                        &mut issues,
+                    );
                 }
                 criteria.clone()
             }
@@ -3183,7 +3201,8 @@ impl PreparedLoopCheck {
                 } else {
                     vec![]
                 };
-                let generality_rejected = self.gate.is_some() && supported("generality", "special_cased");
+                let generality_rejected =
+                    self.gate.is_some() && supported("generality", "special_cased");
                 let accepted = self.input["outcome"] != "complete"
                     || (criteria.iter().all(|p| *p) && !generality_rejected);
                 self.monitor.status = if accepted { "accepted" } else { "rejected" }.into();
@@ -3230,7 +3249,9 @@ impl PreparedLoopCheck {
                             Some("uncertain") => {
                                 "Evidence is ambiguous, unsupported, or insufficient to verify the criterion"
                             }
-                            _ => "Evidence was not adequately verified; specific reason unavailable",
+                            _ => {
+                                "Evidence was not adequately verified; specific reason unavailable"
+                            }
                         };
                         parts.push(format!("Criterion {}: {}.", i + 1, detail));
                     }
@@ -3250,8 +3271,7 @@ impl PreparedLoopCheck {
                 ));
             }
         }
-        self.monitor.duration_ms =
-            Some((review_started.elapsed().as_secs_f64() * 1000.0).round());
+        self.monitor.duration_ms = Some((review_started.elapsed().as_secs_f64() * 1000.0).round());
         self
     }
     fn questions(&self) -> Value {

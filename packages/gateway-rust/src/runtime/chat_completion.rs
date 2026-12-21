@@ -148,9 +148,12 @@ pub(crate) fn completion_sink(
                 tokio::time::timeout(
                     std::time::Duration::from_secs(5),
                     database.run(move |db| {
-                        Ok(crate::runtime::team_chat_mount::with_service(db, |service| {
-                            service.is_direct_profile_chat(&direct_lookup.0, &direct_lookup.1)
-                        })?)
+                        Ok(crate::runtime::team_chat_mount::with_service(
+                            db,
+                            |service| {
+                                service.is_direct_profile_chat(&direct_lookup.0, &direct_lookup.1)
+                            },
+                        )?)
                     }),
                 )
                 .await,

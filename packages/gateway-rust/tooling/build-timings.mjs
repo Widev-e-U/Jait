@@ -14,8 +14,8 @@ export async function timing(run, lines, now = Date.now()) {
   const builds = [];
   let waiting = false;
   for await (const line of lines) {
-    if (line.startsWith('[rust queue] waiting for ')) waiting = true;
-    const queue = /^\[rust queue\] acquired after (\d+) ms$/.exec(line);
+    if (/^\[rust queue\] waiting (?:up to \d+s )?for /.test(line)) waiting = true;
+    const queue = /^\[rust queue\] acquired after (\d+) ms(?: \(command deadline \d+s\))?$/.exec(line);
     if (queue) waits.push(Number(queue[1]));
     const cargo = /^\s*Finished `[^`]+` profile .* in (?:(\d+)m )?([\d.]+)s$/.exec(line);
     if (cargo) builds.push(Math.round((Number(cargo[1] ?? 0) * 60 + Number(cargo[2])) * 1000));

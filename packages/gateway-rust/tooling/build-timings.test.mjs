@@ -23,4 +23,10 @@ test('unfinished receipts show last observed state without implying process live
   assert.equal(row.status, 'waiting at last log');
   assert.equal(row.elapsed_ms, 500);
   assert.equal((await timing(pending, [waiting, queue], 500)).status, 'running');
+  const boundedWait = '[rust queue] waiting up to 900s for lock (exit 75 if still busy)';
+  const boundedAdmission = `${queue} (command deadline 3600s)`;
+  assert.equal((await timing(pending, [boundedWait], 500)).status, 'waiting at last log');
+  const acquired = await timing(pending, [boundedWait, boundedAdmission], 500);
+  assert.equal(acquired.status, 'running');
+  assert.equal(acquired.queue_ms, 6);
 });

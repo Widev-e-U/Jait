@@ -308,7 +308,8 @@ impl SettingsChatFactory {
                                     )
                                     && String::from_utf16_lossy(&wait.session_id.0) == session
                             })
-                        }) as crate::services::chat_loops::PendingBlockingQuestion
+                        })
+                            as crate::services::chat_loops::PendingBlockingQuestion
                     }),
                     ..LoopRuntime::default()
                 },
