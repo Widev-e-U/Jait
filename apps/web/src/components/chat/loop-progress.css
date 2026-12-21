@@ -8,7 +8,7 @@
 .loop-focus:is([data-status="paused"], [data-status="stopped"], [data-status="waiting"], [data-status="Waiting"]) {
   --loop-color: hsl(var(--muted-foreground));
 }
-.loop-focus:is([data-status="error"], [data-status="Stalled"]) {
+.loop-focus[data-status="error"] {
   --loop-color: hsl(var(--destructive));
 }
 .loop-plan {
@@ -36,7 +36,8 @@
 .loop-state { color: var(--loop-color); text-transform: capitalize; flex: none; }
 .loop-count { flex: none; gap: .125rem; }
 .loop-reading { flex-wrap: wrap; row-gap: 0; overflow-wrap: anywhere; }
-.loop-reading > :last-child:not(.loop-count) { flex: 1 1 0; }
+.loop-reading > .loop-next { flex: 1 1 0; }
+.loop-reading > .loop-advisory { flex-basis: 100%; }
 .loop-meter {
   display: flex;
   height: 4px;

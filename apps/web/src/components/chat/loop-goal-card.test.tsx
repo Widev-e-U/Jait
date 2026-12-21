@@ -61,12 +61,20 @@ describe('compact chat progress', () => {
     expect(loopProgress({ ...checked, revision: 14 }).verified).toBe(0)
   })
 
-  it('keeps waiting, approval, stalled and accepted goals distinct', () => {
+  it('keeps waiting, approval and accepted goals distinct', () => {
     const running = { ...loop, status: 'running' as const }
     expect(loopProgress(running, true).status).toBe('Needs approval')
-    expect(loopProgress({ ...running, stalledChecks: 2 }).status).toBe('Stalled')
     expect(loopProgress({ ...running, waitForExecution: { executionId: 'e', terminalId: 't' } }).active).toBe(false)
     expect(loopProgress({ ...running, completedMilestones: 1 }).status).toBe('Goal met')
+  })
+
+  it('shows unconfirmed progress without replacing the running status', () => {
+    const running = { ...loop, status: 'running' as const, stalledChecks: 2 }
+    expect(loopProgress(running)).toMatchObject({ status: 'Running', active: true, unconfirmedChecks: 2 })
+    expect(render(false, running)).toContain('>Progress unconfirmed</span>')
+    expect(render(true, running)).toContain('data-live=')
+    expect(render(false, { ...running, stalledChecks: 1 })).not.toContain('Progress unconfirmed')
+    expect(render(false, { ...running, status: 'paused' })).not.toContain('Progress unconfirmed')
   })
 })
 

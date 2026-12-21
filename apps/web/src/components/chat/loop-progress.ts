@@ -9,8 +9,10 @@ export function loopProgress(loop: ChatLoop, approval = false) {
   const running = loop.status === 'running'
   const waiting = running && (loop.waitForExecution || (loop.continuation?.waitUntil ?? 0) > Date.now())
   const status = !running ? loop.status : approval ? 'Needs approval' : waiting ? 'Waiting'
-    : finished ? 'Goal met' : (loop.stalledChecks ?? 0) >= 2 ? 'Stalled' : 'Running'
+    : finished ? 'Goal met' : 'Running'
   const active = status === 'Running'
+  const flaggedChecks = loop.stalledChecks ?? 0
+  const unconfirmedChecks = running && flaggedChecks >= 2 ? flaggedChecks : 0
   const observed = loop.measurement
   const measured = observed?.milestone === undefined || observed.milestone === done ? observed : undefined
   const ratio = measured ? measured.completed / measured.total : undefined
@@ -32,5 +34,5 @@ export function loopProgress(loop: ChatLoop, approval = false) {
     return { title, verdict, evidence, execution: hidden ? undefined : execution }
   })
   const verified = conditions.filter(item => item.verdict).length
-  return { steps, done, status, active, finished, measured, reading, ratio, percent, conditions, verified, gate, review }
+  return { steps, done, status, active, finished, unconfirmedChecks, measured, reading, ratio, percent, conditions, verified, gate, review }
 }

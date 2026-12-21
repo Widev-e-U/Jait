@@ -61,7 +61,7 @@ function LoopControls({ loop, onControl }: { loop: ChatLoop; onControl: Control 
 }
 
 function Milestones({ progress, loop }: { progress: Progress; loop: ChatLoop }) {
-  const { steps, done, status, measured, reading } = progress
+  const { steps, done, status, measured, reading, unconfirmedChecks } = progress
   return <>
     <p className="flex flex-wrap justify-between gap-1 text-muted-foreground">
       <span>{done} of {steps.length} done</span><span className="capitalize">{status} · Loop {loop.iteration}</span>
@@ -71,7 +71,7 @@ function Milestones({ progress, loop }: { progress: Progress; loop: ChatLoop }) 
     </p>}
     {loop.summary && <p role={loop.status === 'error' ? 'alert' : undefined}>{loop.summary}</p>}
     {loop.status === 'error' && <p>Resolve the error, then resume the goal.</p>}
-    {(loop.stalledChecks ?? 0) >= 2 && loop.status === 'running' && <p role="status">{loop.stalledChecks} consecutive checkpoints were flagged as stalled or unconfirmed.</p>}
+    {unconfirmedChecks > 0 && <p role="status">Progress was not confirmed in the last {unconfirmedChecks} checkpoints.</p>}
     <ol className="space-y-3">
       {steps.map((step, index) => {
         const current = index === done
@@ -148,7 +148,8 @@ export function ChatLoopProgress({ loop, mobile, gutter = false, approval, onCon
   onControl?: Control
 }) {
   const progress = loopProgress(loop, approval)
-  const { status, steps, done, reading, verified, finished } = progress
+  const { status, active, steps, done, reading, verified, finished, unconfirmedChecks } = progress
+  const advisory = active && unconfirmedChecks > 0 ? 'Progress unconfirmed' : undefined
   const count = `${done}/${steps.length}`
   const current = finished ? loop.goal : steps[done]
   const showSummary = loop.status === 'error' || status === 'Needs approval' || status === 'Waiting' || loop.status === 'waiting'
@@ -160,12 +161,13 @@ export function ChatLoopProgress({ loop, mobile, gutter = false, approval, onCon
     data-layout={gutter ? 'gutter' : mobile ? 'phone' : sideRail ? 'strip' : 'side'} data-status={status}>
     {historyControl && <div className="loop-history shrink-0">{historyControl}</div>}
     <Details key={loop.id + '-plan'} initial="Milestones" {...details}>
-      <button type="button" className="loop-plan" aria-label={`Review milestones, ${count} done. ${status}. ${current}. ${reading ?? ''}`} title="Review milestones">
+      <button type="button" className="loop-plan" aria-label={`Review milestones, ${count} done. ${status}. ${advisory ? `${advisory}. ` : ''}${current}. ${reading ?? ''}`} title="Review milestones">
         <span className="loop-heading"><span className="truncate">Milestones</span> {count} <ChevronDown className="size-3 shrink-0" /></span>
         {gutter ? <>
           <span className="loop-overview" aria-live="polite">
             <span className="loop-state" role="status">{status}</span>
             {reading && <span className="font-medium text-foreground">{reading}</span>}
+            {advisory && <span className="loop-advisory">{advisory}</span>}
             {(showSummary || finished) && loop.summary && <span className="truncate">{loop.summary}</span>}
           </span>
           <span className="loop-labels">
@@ -183,6 +185,7 @@ export function ChatLoopProgress({ loop, mobile, gutter = false, approval, onCon
             {reading && <span className="font-medium text-foreground">{reading}</span>}
             <span className="loop-count">{count} <ChevronDown className="size-3" /></span>
             {next && <span className="loop-next min-w-0 truncate">{next}</span>}
+            {advisory && <span className="loop-advisory">{advisory}</span>}
           </span>
         </>}
         {!sideRail && <Meter progress={progress} />}

@@ -1,6 +1,25 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 
+for (const width of [390, 1280]) {
+  test(`a running loop keeps its status when progress is unconfirmed at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 })
+    await page.goto('/src/e2e-fixtures/chat-loop.html?unconfirmed')
+    const card = page.getByTestId('loop-goal-card')
+    await expect(card.getByRole('status')).toHaveText('Running')
+    await expect(card.getByText('Progress unconfirmed', { exact: true })).toBeVisible()
+    await expect(card.locator('[data-live]')).toBeVisible()
+    if (width === 1280) await card.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-loop-progress-unconfirmed.png'), animations: 'disabled' })
+
+    await card.getByRole('button', { name: /Review milestones/ }).click()
+    const details = page.getByRole('dialog', { name: 'Milestones', exact: true })
+    await expect(details.getByText('Progress was not confirmed in the last 5 checkpoints.')).toBeVisible()
+    await details.getByRole('button', { name: 'Pause goal loop' }).click()
+    await expect(card.getByRole('status')).toHaveText('paused')
+    await expect(card.getByText('Progress unconfirmed', { exact: true })).toHaveCount(0)
+  })
+}
+
 test('a branching chat keeps its loading indicator before the title as a loop starts', async ({ page }) => {
   await page.goto('/src/e2e-fixtures/chat-loop.html?starting')
   const rows = page.locator('main > div').first()

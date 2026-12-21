@@ -9,15 +9,17 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import '@/index.css'
 
 function Fixture() {
+  const params = new URLSearchParams(location.search)
   const isMobile = useIsMobile()
   const [sessionId, setSessionId] = useState('fixture-a')
   const [loop, setLoop] = useState<ChatLoop>({
-    ...(new URLSearchParams(location.search).has('auto') ? {
+    ...(params.has('unconfirmed') ? { stalledChecks: 5 } : {}),
+    ...(params.has('auto') ? {
       measurement: { workId: 'automatic', completed: 18, total: 25, unit: 'devices' },
       progressSnapshot: { sequence: 1, observedAt: new Date().toISOString(), status: 'current' as const },
     } : {}), id: 'goal', goal: 'Fix the failing network inventory check and verify the result', criteria: ['Regression check passes', 'Existing authorization boundaries remain enforced'], milestones: ['Reproduce the failing check', 'Fix the inventory check', 'Run the regression suite', 'Verify authorization boundaries'], completedMilestones: 1, status: 'running', iteration: 3, revision: 7, checkedIteration: 2, summary: 'The cause is identified. Preparing the regression check.', nextMessage: 'Run the regression check', evidence: [], updatedAt: new Date().toISOString() })
   const [history, setHistory] = useState<ChatLoop[]>([{ ...loop, id: "earlier", goal: "Audit inventory access", status: "stopped", summary: "Found two access checks to verify." }])
-  const [starting, setStarting] = useState(new URLSearchParams(location.search).has('starting'))
+  const [starting, setStarting] = useState(params.has('starting'))
   const [fail, setFail] = useState(false)
   const [branchCollapsed, setBranchCollapsed] = useState(false)
   const control = async (action: 'pause' | 'resume' | 'stop', loopId: string) => {
@@ -28,7 +30,7 @@ function Fixture() {
   }
   // Narrow widths reproduce the desktop gutter card, where milestone text wraps
   // tightly around the numbered badge.
-  const width = new URLSearchParams(location.search).get('width')
+  const width = params.get('width')
   return <TooltipProvider><main className="mx-auto max-w-5xl p-4">
     <div className="mb-6 max-w-64">
       <SessionRow
@@ -50,7 +52,7 @@ function Fixture() {
     <div className="max-w-[26rem]" style={width ? { width } : undefined}>
       <div className="mb-2 rounded-md border px-2 py-1 text-xs text-muted-foreground">2 files changed</div>
       <ChatLoopHistory key={sessionId} loop={loop} history={history} onResume={loopId => control('resume', loopId)} />
-      <LoopGoalCard key={sessionId} sessionId={sessionId} loop={loop} mobile={isMobile} onControl={control} />
+      <LoopGoalCard key={sessionId} sessionId={sessionId} loop={loop} mobile={isMobile} gutter={!isMobile && params.has('unconfirmed')} onControl={control} />
     </div>
     <div className="mt-8 flex flex-wrap gap-4 text-xs">
       <button onClick={() => setLoop(current => ({ ...current, completedMilestones: 2, summary: 'The inventory check is fixed. Running the regression suite.' }))}>Advance milestone</button>
