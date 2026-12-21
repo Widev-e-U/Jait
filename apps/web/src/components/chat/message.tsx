@@ -6,6 +6,7 @@ import { AgentAvatar } from '@/components/manager/agent-avatar'
 import type { ChatPersona } from '@/lib/chat-persona'
 import { AttachmentList, collectAttachments } from './attachment-list'
 import { MessageAgentActivity } from './message-agent-activity'
+import { ConversationMessageTime } from './conversation-bubble'
 import { PersonaProviderChip } from './persona-provider-chip'
 import { UserMessageImages } from './user-message-images'
 import { UserMessageDisplaySegments } from './user-message-display-segments'
@@ -87,6 +88,7 @@ interface MessageProps {
     attachment?: ReactNode
   }
   persona?: ChatPersona
+  createdAt?: string
   messageId?: string
   messageIndex?: number
   messageFromEnd?: number
@@ -209,6 +211,7 @@ function ThinkingDots() {
 function MessageInner({
   messenger,
   persona,
+  createdAt,
   messageId,
   messageIndex,
   messageFromEnd,
@@ -939,17 +942,23 @@ function MessageInner({
       )}>
         {!isUser && persona && <div data-persona-agent-id={persona.id} className="flex min-w-0 gap-1.5">
           <div data-avatar-gutter className="w-9 shrink-0 select-none pt-0.5"><AgentAvatar avatar={persona.avatar} className="h-8 w-8" /></div>
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            <span className="font-semibold text-primary">{persona.name}</span>
-            <PersonaProviderChip persona={persona} />
-            {personaSource && <a className="text-primary underline-offset-2 hover:underline focus-visible:underline" href={personaSource.href} onClick={(event) => { navigateInternalLink(event, personaSource.href) }} aria-label={`Open ${persona.name}’s ${personaSource.label.toLowerCase()}`}>{personaSource.label}</a>}
-            {persona.sourceThreadId && (
-              <MessageAgentActivity
-                key={persona.sourceThreadId}
-                agent={{ id: persona.id, name: persona.name, avatar: persona.avatar }}
-                threadId={persona.sourceThreadId}
-              />
-            )}
+          <div className="flex min-w-0 flex-1 flex-col justify-center gap-y-0.5 text-xs text-muted-foreground sm:flex-row sm:flex-wrap sm:items-center sm:justify-start sm:gap-x-2 sm:gap-y-1">
+            <div className="flex min-w-0 items-center gap-2 sm:contents">
+              <span className="min-w-0 truncate font-semibold text-primary">{persona.name}</span>
+              {createdAt && <span className="shrink-0 whitespace-nowrap tabular-nums"><ConversationMessageTime timestamp={Date.parse(createdAt)} /></span>}
+            </div>
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:contents">
+              <div className="flex min-w-0 flex-1 sm:contents"><PersonaProviderChip persona={persona} /></div>
+              {personaSource && <a className="shrink-0 whitespace-nowrap text-primary underline-offset-2 hover:underline focus-visible:underline" href={personaSource.href} onClick={(event) => { navigateInternalLink(event, personaSource.href) }} aria-label={`Open ${persona.name}’s ${personaSource.label.toLowerCase()}`}>{personaSource.label}</a>}
+              {persona.sourceThreadId && (
+                <MessageAgentActivity
+                  key={persona.sourceThreadId}
+                  agent={{ id: persona.id, name: persona.name, avatar: persona.avatar }}
+                  threadId={persona.sourceThreadId}
+                  className="max-w-full"
+                />
+              )}
+            </div>
           </div>
         </div>}
         <div data-persona-bubble={!isUser && persona ? '' : undefined} className={cn(!isUser && persona

@@ -229,6 +229,13 @@ describe('reconcileChatHistory', () => {
 })
 
 describe('reuseUnchangedMessages', () => {
+  it('refreshes an older cached message when its timestamp becomes available', () => {
+    const previous = Array.from({ length: 20 }, (_, index) => message(String(index)))
+    const updated = { ...previous[0]!, createdAt: '2026-10-06T16:42:00.000Z' }
+
+    expect(reuseUnchangedMessages([updated, ...previous.slice(1)], previous)[0]).toBe(updated)
+  })
+
   it('preserves object identity for messages whose content is unchanged', () => {
     const prev = [message('0'), message('1'), message('2')]
     // A fresh snapshot fetch always parses brand-new objects, even when the

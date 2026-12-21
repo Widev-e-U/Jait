@@ -132,7 +132,7 @@ export function MessageAgentActivity({
   // mount point is observable and React does not remount it when the snapshot
   // settles. The chip itself still stays silent when there is nothing to report.
   return (
-    <div data-agent-activity-mount={agent.id}>
+    <div data-agent-activity-mount={agent.id} className="min-w-0 max-w-full">
       {threads !== null && (
         <MessageAgentActivityChip
           agent={agent}

@@ -37,6 +37,7 @@ const SIZE = {
   md: 'h-9 w-9 text-xs',
   lg: 'h-10 w-10 text-sm',
   list: 'size-7 text-2xs',
+  typing: 'size-6 text-2xs',
 } as const
 
 /**
@@ -134,7 +135,7 @@ export function MessengerPeerAvatar({ name, mxcUrl, presence = 'unknown', size =
   >
     {url
       ? <img src={url} alt="" className={'h-full w-full animate-in fade-in duration-200 object-cover ' + roundClass} />
-      : <span aria-hidden className="truncate px-1">{fallback ?? initials(name)}</span>}
+      : <span aria-hidden className={size === 'typing' ? 'truncate' : 'truncate px-1'}>{fallback ?? initials(name)}</span>}
     {withPresence && <TooltipHint content={status}><span
       data-presence-dot={presence}
       className={'absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-background ' + DOT[presence]}

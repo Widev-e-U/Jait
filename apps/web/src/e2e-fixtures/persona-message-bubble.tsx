@@ -26,10 +26,10 @@ function Harness() {
                 <Message role="assistant" content="The answer is ready." persona={persona} sessionId="conversation-1" />
               </div>
               <div data-testid="verified-reply">
-                <Message role="assistant" content="I verified the final artifact." persona={{ ...persona, sourceThreadId: 'verified-run' }} />
+                <Message role="assistant" content="I verified the final artifact." createdAt="2026-10-06T16:42:00.000Z" persona={{ ...persona, providerId: bugzilla.providerId, model: bugzilla.model, sourceThreadId: 'verified-run' }} />
               </div>
               <div data-testid="failed-reply">
-                <Message role="assistant" content="The separate build stopped." persona={{ ...persona, sourceThreadId: 'failed-run' }} />
+                <Message role="assistant" content="The separate build stopped." createdAt="2026-10-06T16:57:00.000Z" persona={{ ...persona, sourceThreadId: 'failed-run' }} />
               </div>
             </> : <>
               <Message role="user" content="Status please?" />

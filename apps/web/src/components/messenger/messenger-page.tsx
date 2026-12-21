@@ -33,7 +33,7 @@ import { useIsMobile } from '@/hooks/useIsMobile'
 import { useMessageArrival } from '@/hooks/useMessageArrival'
 import { MessengerContext, useMessenger, useMessengerBadge } from './messenger-provider'
 import { MAX_ATTACHMENT_BYTES, isStatusRoom, messengerError, presenceLabel, type MessengerMessage, type MessengerRoom } from '@/lib/messenger/model'
-import { chatListAvatarProps, messageAvatarProps } from '@/lib/messenger/room-avatar'
+import { chatListAvatarProps, messageAvatarProps, messageAvatarUrl } from '@/lib/messenger/room-avatar'
 import { MessengerPeerAvatar } from './messenger-peer'
 import { CenteredBadgeText } from '@/components/ui/centered-badge-text'
 import { TooltipHint } from '@/components/ui/tooltip'
@@ -652,10 +652,6 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
               </div>
               {snapshot.historyLimited && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">10,000 events loaded. Open WhatsApp for older history.</p>}
               <ConversationComposer>
-                {!!snapshot.typing?.length && <ConversationTypingIndicator
-                  className="pointer-events-none absolute inset-x-0 bottom-full mb-1 text-muted-foreground"
-                  label={`${snapshot.typing.join(', ')} ${snapshot.typing.length === 1 ? 'is' : 'are'} typing`}
-                />}
                 {replies[room.id] && <div data-reply-preview className="mb-1.5 flex items-center gap-2 rounded-lg border-l-2 border-primary bg-muted px-3 py-1.5">
                   <Reply className="h-4 w-4 shrink-0 text-muted-foreground" />
                   <div className="min-w-0 flex-1">
@@ -677,6 +673,15 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">Text typed below is sent as the caption.</p>
                 </div>}
+                <ConversationTypingIndicator label={snapshot.typing?.length
+                  ? `${snapshot.typing.join(', ')} ${snapshot.typing.length === 1 ? 'is' : 'are'} typing`
+                  : undefined}
+                >
+                  {(snapshot.typing ?? []).map((name, index) => <span key={`${index}:${name}`} title={name}>
+                    <MessengerPeerAvatar name={name} size="typing" showPresence={false}
+                      mxcUrl={room.peer?.name === name ? messageAvatarUrl(room, room.peer.userId) : undefined} />
+                  </span>)}
+                </ConversationTypingIndicator>
                 <MessengerComposer
                   key={room.id}
                   ref={composerRef}

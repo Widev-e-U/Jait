@@ -1780,8 +1780,9 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
                     // while the sizer was current: a row that grew ahead of its
                     // measurement overflowed past it, so pinning to the bottom
                     // alternated between flush and padded — a 4–12px jiggle.
+                    // Room composers reserve part of that gap for typing avatars.
                     className={cn(
-                      virtualItem.index === childItems.length - 1 && (variant === 'messenger' ? 'pb-6' : 'pb-1 sm:pb-3'),
+                      virtualItem.index === childItems.length - 1 && (variant === 'messenger' ? 'pb-2' : 'pb-1 sm:pb-3'),
                       // Translated rows create stacking contexts. Keep the toolbar above the next row while in use.
                       'has-[[data-user-message-actions]]:hover:z-10 has-[[data-user-message-actions]]:focus-within:z-10',
                     )}

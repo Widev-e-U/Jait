@@ -207,8 +207,9 @@ fn deliver(db: &Connection, input: &Value, ctx: &ToolExecutionContext) -> Result
                 persona[key] = value.clone()
             }
         }
+        let created_at = chrono_now();
         tx.execute("INSERT INTO messages(id,session_id,role,content,persona,created_at) VALUES(?1,?2,'assistant',?3,?4,?5)",
-            params![message_id,session.id,body,persona.to_string(),chrono_now()])?;
+            params![message_id, session.id, body, persona.to_string(), created_at])?;
         crate::runtime::chat_projection::register_briefing(&tx, &session.id, &message_id)?;
         sessions.touch(&session.id)?;
         let Some(session) = sessions.get(&session.id, Some(owner))? else {
@@ -216,7 +217,7 @@ fn deliver(db: &Connection, input: &Value, ctx: &ToolExecutionContext) -> Result
         };
         reply = Some((
             session.clone(),
-            json!({"type":"invited_reply","id":message_id,"content":body,"persona":persona}),
+            json!({"type":"invited_reply","id":message_id,"content":body,"persona":persona,"createdAt":created_at}),
         ));
         (session, body.to_owned())
     };

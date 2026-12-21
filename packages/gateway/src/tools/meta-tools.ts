@@ -12,9 +12,11 @@
  * Both are tier: "core" so they're always available.
  */
 
+import { JAIT_CORE_MCP_SERVER_NAME, JAIT_DEFERRED_MCP_SERVER_NAME } from "@jait/shared";
 import type { ToolDefinition, ToolCategory } from "./contracts.js";
-import { isUtcpToolVisibleToUser, type ToolRegistry } from "./registry.js";
+import { MCP_EXPOSED_CORE_TOOL_NAMES, isUtcpToolVisibleToUser, type ToolRegistry } from "./registry.js";
 import { toOpenAIName } from "./agent-loop.js";
+import { encodeMcpToolName } from "./mcp-tool-names.js";
 import { ellipsizeText, formatEllipsedList, summarizeWithPreview } from "./list-preview.js";
 import { LOOP_TOOL_NAMES } from "./loop-tools.js";
 
@@ -152,9 +154,10 @@ export function createToolsSearchTool(registry: ToolRegistry): ToolDefinition<To
     source: "builtin",
     async execute(input, context) {
       const limit = Math.max(1, Math.min(20, Math.floor(input.limit ?? 3)));
+      const isMcp = context.requestedBy === "mcp-client";
       const candidates = withoutLoopToolsForAgent(
         visibleForUser(
-          context.requestedBy === "mcp-client" ? registry.listForMcp(undefined, context.userId) : registry.list(),
+          isMcp ? registry.listForMcp(undefined, context.userId) : registry.list(),
           context.userId,
         ),
         context.personaAgentId,
@@ -173,6 +176,12 @@ export function createToolsSearchTool(registry: ToolRegistry): ToolDefinition<To
       const schemas = ranked.map(({ tool, score, matchedTerms }) => ({
         name: tool.name,
         openai_name: toOpenAIName(tool.name),
+        ...(isMcp && {
+          mcp: {
+            server: MCP_EXPOSED_CORE_TOOL_NAMES.has(tool.name) ? JAIT_CORE_MCP_SERVER_NAME : JAIT_DEFERRED_MCP_SERVER_NAME,
+            name: encodeMcpToolName(tool.name),
+          },
+        }),
         description: tool.description,
         tier: tool.tier ?? "standard",
         category: tool.category ?? "external",
@@ -181,10 +190,13 @@ export function createToolsSearchTool(registry: ToolRegistry): ToolDefinition<To
         parameters: tool.parameters,
       }));
 
+      const callHint = isMcp
+        ? "Call the tool on its listed MCP server using mcp.name, or use that server's tools_execute with the canonical name."
+        : "You can now call these tools directly.";
       return {
         ok: true,
         message: summarizeWithPreview(
-          `Found ${ranked.length} tool(s) matching "${input.query}". You can now call these tools directly.`,
+          `Found ${ranked.length} tool(s) matching "${input.query}". ${callHint}`,
           schemas.map((schema) =>
             `• **${schema.name}** (score ${schema.score}): ${ellipsizeText(schema.description)}`,
           ),

@@ -1796,6 +1796,8 @@ fn display_history_row(
     }
     if persisted_id.starts_with(VOICE_TRANSCRIPT_MESSAGE_PREFIX) {
         value["historyRowId"] = json!(persisted_id);
+    }
+    if value.get("persona").is_some() || persisted_id.starts_with(VOICE_TRANSCRIPT_MESSAGE_PREFIX) {
         value["createdAt"] = json!(row.get::<_, String>(8)?);
     }
     if summarize

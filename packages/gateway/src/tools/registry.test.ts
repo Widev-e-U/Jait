@@ -284,8 +284,13 @@ describe("ToolRegistry discovery ranking", () => {
 
     const search = await createToolsSearchTool(registry).execute({ query: "workout history" }, mcpContext);
     expect(search.data).toMatchObject({
-      matches: [{ name: "mcp.opengym.get_workout_history", openai_name: "mcp_opengym_get_workout_history" }],
+      matches: [{
+        name: "mcp.opengym.get_workout_history",
+        openai_name: "mcp_opengym_get_workout_history",
+        mcp: { server: "jait", name: "mcp_opengym_get_workout_history" },
+      }],
     });
+    expect(search.message).toContain("that server's tools_execute");
 
     // The bridged tool is listed; the internal core `read` tool still is not.
     const list = await createToolsListTool(registry).execute({}, mcpContext);

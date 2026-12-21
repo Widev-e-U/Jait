@@ -179,6 +179,7 @@ test('clicking a linked thread in an agent opens that specific thread', async ({
     () => page.goto(`/chat?sessionId=${encodeURIComponent(savedAgent.chatSessionId)}`, { waitUntil: 'domcontentloaded' }),
     workThreadLink,
   )
+  await expect(workThreadLink.locator('xpath=ancestor::*[@data-persona-agent-id]').locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/)
   await workThreadLink.click()
   await expect(page).toHaveURL(new RegExp(`/threads\\?threadId=${threadId}$`))
   await expect(page.getByRole('button', { name: 'Back', exact: true })).toBeVisible()

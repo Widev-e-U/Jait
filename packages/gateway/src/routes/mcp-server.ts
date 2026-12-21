@@ -30,7 +30,7 @@ import type { ToolContext, ToolResult } from "../tools/contracts.js";
 import { uuidv7 } from "../db/uuidv7.js";
 import type { ThreadService } from "../services/threads.js";
 import type { WsControlPlane } from "../ws.js";
-import type { WsEventType } from "@jait/shared";
+import { JAIT_CORE_MCP_SERVER_NAME, JAIT_DEFERRED_MCP_SERVER_NAME, type WsEventType } from "@jait/shared";
 
 type McpToolExecutor = (
   toolName: string,
@@ -808,7 +808,9 @@ export async function handleMcpRequest(
               return {
                 name: encodeMcpToolName(tool.name),
                 ...(tool.displayName ? { title: tool.displayName } : {}),
-                description: tool.description,
+                description: tool.name === CODE_MODE && toolSet !== "all"
+                  ? `Runs tools from the ${toolSet === "core" ? JAIT_CORE_MCP_SERVER_NAME : JAIT_DEFERRED_MCP_SERVER_NAME} server only. ${tool.description}`
+                  : tool.description,
                 inputSchema: hasProperties
                   ? { ...(pruneToolSchemaDepth(tool.parameters) as Record<string, unknown>), type: "object" }
                   : { type: "object", properties: {} },

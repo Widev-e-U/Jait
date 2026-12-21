@@ -81,8 +81,8 @@ export function PersonaProviderChip({ persona }: { persona: Pick<ChatPersona, 'p
           ? <RemoteProviderLogo url={remoteIconUrl} className="size-icon-md shrink-0" />
           : <Icon className="size-icon-md shrink-0" />}
         <span className="max-w-32 truncate text-foreground/90">{display.providerLabel}</span>
-        <span className="h-3 w-px shrink-0 bg-border" aria-hidden="true" />
-        <span className="max-w-36 truncate font-mono text-[11px] font-normal opacity-75">{display.modelLabel}</span>
+        <span className="hidden h-3 w-px shrink-0 bg-border sm:block" aria-hidden="true" />
+        <span className="hidden max-w-36 truncate font-mono text-[11px] font-normal opacity-75 sm:block">{display.modelLabel}</span>
       </span>
     </TooltipHint>
   )

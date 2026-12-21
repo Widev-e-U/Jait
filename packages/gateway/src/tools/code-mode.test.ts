@@ -92,7 +92,13 @@ describe("Code Mode", () => {
             })
           ).json();
         const list = await post("tools/list");
-        expect(list.result.tools.some((tool: { name: string }) => tool.name === "tools_execute")).toBe(guarded);
+        const codeTool = list.result.tools.find((tool: { name: string }) => tool.name === "tools_execute");
+        if (guarded) {
+          const server = toolSet === "core" ? "jait_core" : "jait";
+          expect(codeTool?.description).toContain(`Runs tools from the ${server} server only.`);
+        } else {
+          expect(codeTool).toBeUndefined();
+        }
         const response = await post("tools/call", {
           name: "tools_execute",
           arguments: { code: `return (await call('${name}')).data.length` },

@@ -524,7 +524,7 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
       db: deps.db, config, users: deps.userService, providers: deps.providerRegistry, control: agentControl,
       team: teamChat, threads,
       chatBusy: (userId, agentId) => getPersonaChatRuntime(userId, agentId, hasPendingConsent).state !== "idle",
-      startThread: async (userId, threadId, message, signal, teamWork) => {
+      startThread: async (userId, threadId, message, signal, teamWork, titleTask) => {
         if (teamWork) {
           const thread = teamChat.threadById(userId, threadId);
           if (!thread) throw new Error("Self-check thread unavailable.");
@@ -538,7 +538,7 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
         signal.throwIfAborted();
         agentControl.assertCanRun(userId, "agent-self-check");
         const response = await app.inject({ method: "POST", url: `/api/threads/${encodeURIComponent(threadId)}/start`,
-          headers: getInternalChatRequestHeaders(config, token), payload: { message, titleTask: "", displayContent: "Agent self-check" },
+          headers: getInternalChatRequestHeaders(config, token), payload: { message, titleTask, displayContent: "Agent self-check" },
         });
         if (response.statusCode >= 400) throw new Error(`Agent self-check thread returned HTTP ${response.statusCode}.`);
       },

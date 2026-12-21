@@ -434,8 +434,7 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
   const goalInGutter = !mobile && transcriptGutterWidth >= 136
   const workingAgentsInGutter = !mobile && transcriptGutterWidth >= 200
   const goal = snapshot?.room.goal ? <TeamGoalCard roomId={roomId} goal={snapshot.room.goal} mobile={mobile} /> : null
-  const activeMembers = (identity?.members ?? []).filter(member => { const state = memberStates.get(member.id); return state && state !== 'idle' })
-  const activeLabel = activeMembers.map(member => `${member.name} · ${agentLiveStatePresentation(memberStates.get(member.id)).label}`).join(' · ')
+  const workingMembers = (identity?.members ?? []).filter(member => memberStates.get(member.id) === 'running')
   return <div className="flex min-h-0 flex-1 flex-col">
     {!embedded && <ConversationHeader
       back={showBack ? { label: backLabel, onClick: onBack } : undefined}
@@ -536,7 +535,14 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
       </DialogContent>
     </Dialog>
     <ConversationComposer>
-      {activeMembers.length > 0 && <ConversationTypingIndicator className="mb-1.5" label={activeLabel} />}
+      <ConversationTypingIndicator label={workingMembers.length
+        ? `${workingMembers.map(member => member.name).join(', ')} ${workingMembers.length === 1 ? 'is' : 'are'} working`
+        : undefined}
+      >
+        {workingMembers.map(member => <span key={member.id} title={member.name}>
+          <AgentAvatar avatar={member.avatar || 'Nova'} running stateBadge={false} className="size-6" />
+        </span>)}
+      </ConversationTypingIndicator>
       <PromptInput key={roomId} ref={composer} layout="compact" draftStateKey={`team-room:${roomId}`} value={input} onChange={changeInput} onSubmit={(_files, attachments, segments) => { void send(attachments, segments) }}
         mentionMembers={identity?.members ?? []} disabled={!snapshot || sending} submitLoading={sending} placeholder="Message the team…" showSendTargetSelector={false} />
       {!embedded && <p className="mt-2 text-xs text-muted-foreground">Use @ to mention a team member directly; otherwise the team chooses who responds based on roles and conversation context.</p>}

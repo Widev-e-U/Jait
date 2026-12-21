@@ -798,6 +798,7 @@ export function DeveloperChatWorkspace({
         msg.role,
         msg.kind,
         msg.persona,
+        msg.createdAt,
         msg.content,
         msg.steered,
         msg.sendState,
@@ -831,6 +832,7 @@ export function DeveloperChatWorkspace({
           role={msg.role}
           kind={msg.kind}
           persona={msg.persona}
+          createdAt={msg.createdAt}
           content={msg.content}
           steered={msg.steered}
           sendState={msg.sendState}

@@ -1882,7 +1882,7 @@ function getRequestBaseUrl(request: FastifyRequest): string | undefined {
   return `${proto}://${host}`;
 }
 
-export function publishInvitedReply(sessionId: string, reply: { id: string; content: string; persona: ChatPersona }): void {
+export function publishInvitedReply(sessionId: string, reply: { id: string; content: string; persona: ChatPersona; createdAt: string }): void {
   const history = sessionHistory.get(sessionId);
   if (history) {
     // Keep an active tool-call sequence together. The next turn can see the reply.
@@ -1896,7 +1896,7 @@ export function publishInvitedReply(sessionId: string, reply: { id: string; cont
 }
 
 type StreamEvent =
-  | ({ type: "invited_reply" } & { id: string; content: string; persona: PersonaChatSnapshot })
+  | ({ type: "invited_reply" } & { id: string; content: string; persona: PersonaChatSnapshot; createdAt: string })
   | { type: "request"; turnId?: string; authorUserId?: string; persona?: PersonaChatSnapshot; content: string; provider: string; model?: string; autoProviderLabel?: string; mode: string; runtimeMode?: string; attachmentCount?: number; queuedMessageId?: string; systemNotice?: boolean; noticeText?: string; displaySegments?: ReturnType<typeof parseUserDisplaySegments> }
   | { type: "token"; content: string }
   | { type: "thinking"; content: string }
@@ -2342,6 +2342,8 @@ function rowToUIMsg(sessionId: string, row: PersistedUIMessageRow, visibleIndex:
   };
   if (row.id.startsWith(VOICE_TRANSCRIPT_MESSAGE_PREFIX)) {
     msg.historyRowId = row.id;
+  }
+  if (msg.persona || row.id.startsWith(VOICE_TRANSCRIPT_MESSAGE_PREFIX)) {
     msg.createdAt = row.createdAt;
   }
   if (row.role === "user" && row.authorUserId) msg.authorUserId = row.authorUserId;

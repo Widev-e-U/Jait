@@ -144,6 +144,7 @@ interface InvitedReply {
   sessionId: string;
   content: string;
   persona: ChatPersona;
+  createdAt: string;
 }
 
 interface DeliveryCompletion {
@@ -247,7 +248,7 @@ export class TeamChatService {
         ...(sourceThreadId ? { sourceThreadId } : {}),
       };
       const createdAt = new Date().toISOString();
-      const reply = { id, content, persona };
+      const reply = { id, content, persona, createdAt };
       tx.insert(messages).values({ id, sessionId: session.id, role: "assistant", content,
         persona: JSON.stringify(persona), createdAt }).run();
       this.sessions.touch(session.id);
@@ -1212,7 +1213,7 @@ export class TeamChatService {
     const source = this.sessions.getById(message.sender.sourceSessionId, userId);
     if (!source || source.userId !== userId || source.id === delivery.sessionId) return;
     return {
-      id: `team-reply-${delivery.id}`, sessionId: source.id, content,
+      id: `team-reply-${delivery.id}`, sessionId: source.id, content, createdAt: new Date().toISOString(),
       persona: {
         id: agent.id, name: agent.name, avatar: agent.avatar, role: agent.role,
         providerId: agent.providerId, model: agent.model,
@@ -1260,7 +1261,7 @@ export class TeamChatService {
       this.db.transaction(tx => {
         if (invitedReply) tx.insert(messages).values({
           id: invitedReply.id, sessionId: invitedReply.sessionId, role: "assistant",
-          content: invitedReply.content, persona: JSON.stringify(invitedReply.persona), createdAt: new Date().toISOString(),
+          content: invitedReply.content, persona: JSON.stringify(invitedReply.persona), createdAt: invitedReply.createdAt,
         }).onConflictDoNothing().run();
         tx.update(teamDeliveries).set({ status: response.delivered ? "delivered" : "completed", error: null })
           .where(eq(teamDeliveries.id, delivery.id)).run();

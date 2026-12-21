@@ -2903,14 +2903,16 @@ async fn user_notify_delivers_one_live_private_reply_per_agent_run() {
     assert_eq!(reply["content"], "The test report is ready.");
     let retry = read(notify(&source["id"], "A different retry.")).await;
     assert_eq!(retry["data"]["id"], result["data"]["id"]);
-    let stored: (i64, String) = db
+    let stored: (i64, String, String) = db
         .query_row(
-            "SELECT count(*),max(content) FROM messages WHERE session_id=?1",
+            "SELECT count(*),max(content),max(created_at) FROM messages WHERE session_id=?1",
             [session],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap();
-    assert_eq!(stored, (1, "The test report is ready.".to_owned()));
+    assert_eq!(stored.0, 1);
+    assert_eq!(stored.1, "The test report is ready.");
+    assert_eq!(reply["createdAt"], stored.2);
 }
 
 async fn checkpoint_test_model(

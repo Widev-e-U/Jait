@@ -561,8 +561,8 @@ export function mapSnapshotMessages(rawMsgs: RawSnapshotMessage[], snapshotStrea
       return { id: m.id, role: 'user', kind: 'system-notice', content: safeContent }
     }
     const msg: ChatMessage = { id: m.id, role: m.role, content: safeContent, thinking: m.thinking, persona: parseChatPersona(m.persona), ...(m.historyRowId ? { historyRowId: m.historyRowId } : {}), ...(m.clientMessageId ? { clientMessageId: m.clientMessageId } : {}), ...(m.authorUserId ? { authorUserId: m.authorUserId } : {}) }
-    if (m.createdAt && m.historyRowId) {
-      msg.createdAt = m.createdAt
+    if (m.createdAt) msg.createdAt = m.createdAt
+    if (m.createdAt && m.historyRowId && !msg.persona) {
       msg.renderId = m.historyRowId
     }
     if (m.role === 'user') msg.sendState = 'sent'
@@ -1210,7 +1210,8 @@ export function useChat(
         const persona = parseChatPersona(data.persona)
         const { id, content } = data
         if (!persona || typeof id !== 'string' || typeof content !== 'string') return
-        const message: ChatMessage = { id, content, persona, role: 'assistant' }
+        const createdAt = typeof data.createdAt === 'string' ? data.createdAt : undefined
+        const message: ChatMessage = { id, content, persona, createdAt, role: 'assistant' }
         setState(prev => prev.messages.some(row => row.id === id) ? prev : {
           ...prev, messages: [...prev.messages, message], totalMessages: prev.totalMessages + 1,
         })

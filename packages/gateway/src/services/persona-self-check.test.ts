@@ -46,7 +46,7 @@ describe("saved-agent self-checks", () => {
     const chat = team.openProfileChat(owner, agentId)!;
     return database.db.select().from(messages).where(eq(messages.sessionId, chat.id)).all();
   };
-  const startThread = vi.fn(async (_userId: string, _threadId: string, _prompt: string, _signal: AbortSignal, _teamWork: boolean) => {});
+  const startThread = vi.fn(async (_userId: string, _threadId: string, _prompt: string, _signal: AbortSignal, _teamWork: boolean, _titleTask: string) => {});
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -264,7 +264,20 @@ describe("saved-agent self-checks", () => {
     const thread = threads.list(owner)[0]!;
     expect(thread.status).toBe("error");
     threads.markError(thread.id, "Provider unavailable");
-    expect(chatMessages()).toMatchObject([{ role: "assistant", content: expect.stringContaining("Provider unavailable") }]);
+    expect(chatMessages()).toMatchObject([{ role: "assistant", content: "My 30-minute self-check failed. The error was `Provider unavailable`." }]);
+    expect(publishFailure).toHaveBeenCalledExactlyOnceWith(owner,
+      expect.objectContaining({ reply: expect.objectContaining({ persona: expect.objectContaining({ sourceThreadId: thread.id }) }) }));
+  });
+
+  it("reports an execution stop as a blocker even if the thread later completes", async () => {
+    vi.mocked(evaluateDecision).mockResolvedValue(decision("update"));
+    await runner.sweep();
+    const thread = threads.list(owner)[0]!;
+    threads.markError(thread.id, "Execution blocked: 20 tool calls produced no new evidence, edits, or test results.");
+    expect(threads.getById(thread.id)?.status).toBe("blocked");
+    threads.markCompleted(thread.id);
+    expect(chatMessages()).toMatchObject([{ role: "assistant",
+      content: "My 30-minute self-check was blocked. 20 tool calls produced no new evidence, edits, or test results." }]);
     expect(publishFailure).toHaveBeenCalledExactlyOnceWith(owner,
       expect.objectContaining({ reply: expect.objectContaining({ persona: expect.objectContaining({ sourceThreadId: thread.id }) }) }));
   });
@@ -282,6 +295,8 @@ describe("saved-agent self-checks", () => {
     expect(threads.handoffAuthority("other", thread.id)).toBeUndefined();
     expect(startThread.mock.calls[0]?.[2]).toContain("Stay quiet by default");
     expect(startThread.mock.calls[0]?.[2]).toContain("do not call user.notify");
+    expect(startThread.mock.calls[0]?.[2]).toContain("unavailable after one discovery attempt");
+    expect(startThread.mock.calls[0]?.[5]).toMatch(/^Check authorized sources for a requested result or alert/);
     await runner.sweep();
     expect(startThread).toHaveBeenCalledTimes(1);
   });

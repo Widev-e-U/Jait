@@ -27,16 +27,24 @@ export function ConversationDayDivider({ timestamp }: { timestamp: number }) {
   return <p data-day-divider className="mx-auto my-2 w-fit rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">{dayDividerLabel(timestamp)}</p>
 }
 
-/** "X is typing" row with bouncing dots, shown above the composer in room conversations. */
-export function ConversationTypingIndicator({ label, className }: { label: string; className: string }) {
+/** Composer avatars use a fixed-height row so the transcript stays still as activity changes. */
+export function ConversationTypingIndicator({ label, className, children }: { label: string | undefined; className?: string; children?: ReactNode }) {
+  const withAvatars = children !== undefined
   return (
-    <span role="status" className={`flex min-w-0 items-center gap-1.5 text-xs leading-4 ${className}`}>
-      <span className="truncate">{label}</span>
-      <span aria-hidden="true" className="inline-flex shrink-0 items-center gap-0.5">
-        {[0, 120, 240].map(delay => (
-          <span key={delay} className="size-1 rounded-full bg-current motion-safe:animate-bounce" style={{ animationDelay: `${delay}ms` }} />
-        ))}
-      </span>
+    <span role="status" className={cn(
+      'flex min-w-0 items-center gap-1.5 text-xs leading-4',
+      withAvatars && 'relative z-0 h-4 pl-6 text-muted-foreground',
+      className,
+    )}>
+      <span className={withAvatars ? 'sr-only' : 'truncate'}>{label}</span>
+      {label && <>
+        {withAvatars && <span aria-hidden="true" className="flex h-6 min-w-0 flex-wrap gap-1 self-start overflow-hidden">{children}</span>}
+        <span data-typing-dots aria-hidden="true" className="inline-flex shrink-0 items-center gap-0.5">
+          {[0, 120, 240].map(delay => (
+            <span key={delay} className="size-1 rounded-full bg-current motion-safe:animate-bounce" style={{ animationDelay: `${delay}ms` }} />
+          ))}
+        </span>
+      </>}
     </span>
   )
 }

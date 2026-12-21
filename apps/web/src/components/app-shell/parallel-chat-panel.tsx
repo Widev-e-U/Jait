@@ -471,6 +471,7 @@ function ParallelChatPanelImpl({
             messageFromEnd={messages.length - 1 - index}
             role={message.role}
             persona={message.persona}
+            createdAt={message.createdAt}
             kind={message.kind}
             content={message.content}
             steered={message.steered}

@@ -132,7 +132,7 @@ export function AgentActivityChip({
             }
           }}
           // `relative` keeps the panel above the trigger's expanded hit area.
-          className="relative mt-1 w-64 max-w-[calc(100vw-2rem)] rounded-md border bg-popover p-2 text-xs shadow-md"
+          className="relative mt-1 w-64 max-w-[min(100%,calc(100vw-2rem))] rounded-md border bg-popover p-2 text-xs shadow-md"
         >
           <p className="font-medium text-foreground">{model.agentName}</p>
           <p className="mt-0.5 text-muted-foreground">{model.description}</p>

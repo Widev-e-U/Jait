@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { expectBadgeInkCentered } from './badge-ink'
 import { expect, test, type Page } from '@playwright/test'
@@ -7,6 +8,9 @@ test.use({ screenshot: 'off' })
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZksAAAAASUVORK5CYII='
 
 async function mount(page: Page, presence = false, typing = false, services: string[] = []) {
+  const avatar = typing
+    ? readFileSync(path.resolve(__dirname, '../../packages/ui-shared/assets/agent-avatars/pixel.png'), 'base64')
+    : png
   const state = { user: '@alice:test', avatar: 'mxc://test/avatar-v1', unread: 2, teamsInvite: false, hidden: new Set<string>(), commands: [] as any[], requests: [] as string[] }
   await page.route('**/api/messenger**', async route => {
     const url = new URL(route.request().url())
@@ -21,19 +25,19 @@ async function mount(page: Page, presence = false, typing = false, services: str
     if (url.pathname.endsWith('/search')) return route.fulfill({ json: { results: [] } })
     if (url.pathname.endsWith('/media')) {
       state.requests.push(route.request().postDataJSON().url)
-      return route.fulfill({ json: { data: png } })
+      return route.fulfill({ json: { data: avatar } })
     }
     const roomId = url.searchParams.get('roomId')
     return route.fulfill({ json: { snapshot: {
       status: 'ready', error: null, notifications: false, assistantAccess: false, hasEarlier: false,
       session: { homeserver: 'https://matrix.test', userId: state.user, deviceId: 'A' },
-      selectedRoomId: roomId, typing: roomId === '!alice:test' ? ['Bob'] : [],
+      selectedRoomId: roomId, typing: roomId === '!alice:test' ? (typing ? ['Alice', 'Bob'] : ['Bob']) : [],
       messages: presence && roomId === '!group:test' ? [
         { id: '$one', sender: 'Bob', senderId: '@bob:test', senderPresence: 'offline', body: 'Checking in', timestamp: 1 },
         { id: '$two', sender: 'Carol', senderId: '@carol:test', body: 'Hello', timestamp: 2 },
       ].map(message => ({ own: false, encrypted: false, unableToDecrypt: false, pending: false, failed: false, ...message })) : [],
       rooms: [
-        { id: '!alice:test', name: 'Alice', service: 'WhatsApp', network: 'Personal', membership: 'join', encrypted: true, unread: state.unread, timestamp: 2, preview: 'Firewall ready', avatarUrl: state.avatar, hidden: state.hidden.has('!alice:test'), ...(typing ? { typing: ['Bob'] } : {}), ...(presence ? { peer: { userId: '@alice-other:test', name: 'Alice', presence: 'unavailable' } } : {}) },
+        { id: '!alice:test', name: 'Alice', service: 'WhatsApp', network: 'Personal', membership: 'join', encrypted: true, unread: state.unread, timestamp: 2, preview: 'Firewall ready', avatarUrl: state.avatar, hidden: state.hidden.has('!alice:test'), ...(typing ? { typing: ['Bob'] } : {}), ...(presence || typing ? { peer: { userId: '@alice-other:test', name: 'Alice', presence: 'unavailable' } } : {}) },
         { id: '!bob:test', name: 'Bob', service: 'Teams', network: 'Work', membership: state.teamsInvite ? 'invite' : 'join', encrypted: true, unread: 0, timestamp: 1, preview: 'See you tomorrow', hidden: state.hidden.has('!bob:test'), peer: { userId: '@bob:test', name: 'Bob', avatarUrl: state.avatar, ...(presence ? { presence: 'offline' } : {}) } },
         ...(presence ? [{ id: '!group:test', name: 'Project group', service: 'Teams', network: 'Work', membership: 'join', encrypted: true, unread: 0, timestamp: 3, preview: 'Hello' }] : []),
         ...services.map((service, index) => ({
@@ -265,28 +269,41 @@ test('typing indicator follows the room and drafts survive switching', async ({ 
   const alice = page.getByRole('group', { name: 'Conversation Alice' })
   const listTyping = alice.getByRole('status')
   const composer = page.locator('[data-conversation-composer]')
-  const chatTyping = composer.getByRole('status').filter({ hasText: 'Bob is typing' })
+  const chatTyping = composer.getByRole('status').filter({ hasText: 'Alice, Bob are typing' })
   const editor = composer.locator('[contenteditable="true"]')
 
-  for (const indicator of [listTyping, chatTyping]) {
-    await expect(indicator).toHaveText('Bob is typing')
-    await expect(indicator).toBeVisible()
-    const dots = indicator.locator('[aria-hidden="true"] > span')
+  await expect(listTyping).toHaveText('typing')
+  const listDots = listTyping.locator('[data-typing-dots] > span')
+  const chatDots = chatTyping.locator('[data-typing-dots] > span')
+  for (const dots of [listDots, chatDots]) {
     await expect(dots).toHaveCount(3)
     for (const [index, delay] of ['0s', '0.12s', '0.24s'].entries()) {
       await expect(dots.nth(index)).toHaveCSS('animation-name', 'bounce')
       await expect(dots.nth(index)).toHaveCSS('animation-delay', delay)
     }
   }
-  const typingBounds = (await chatTyping.boundingBox())!
-  const composerBounds = (await composer.boundingBox())!
-  const editorBounds = (await editor.boundingBox())!
-  expect(typingBounds.x).toBeCloseTo(composerBounds.x, 0)
-  expect(typingBounds.y + typingBounds.height).toBeLessThan(editorBounds.y)
+  const photo = chatTyping.getByTitle('Alice').locator('img')
+  const initials = chatTyping.getByTitle('Bob').getByText('BO', { exact: true })
+  await expect(photo).toBeVisible()
+  await expect(initials).toBeVisible()
+  await expect(chatTyping.locator('.sr-only')).toHaveText('Alice, Bob are typing')
+  const frame = composer.getByTestId('chat-composer')
+  const frameTop = (await frame.boundingBox())!.y
+  const photoBounds = (await photo.boundingBox())!
+  const dotsBounds = (await chatTyping.locator('[data-typing-dots]').boundingBox())!
+  expect(photoBounds.y).toBeLessThan(frameTop)
+  expect(photoBounds.y + photoBounds.height).toBeGreaterThan(frameTop)
+  expect(dotsBounds.y + dotsBounds.height).toBeLessThan(frameTop)
+  const photoIsCovered = await photo.evaluate(image => {
+    const { left, width, bottom } = image.getBoundingClientRect()
+    const hit = document.elementFromPoint(left + width / 2, bottom - 1)
+    return Boolean(hit?.closest('[data-testid="chat-composer"]'))
+  })
+  expect(photoIsCovered).toBe(true)
 
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await expect(listTyping.locator('[aria-hidden="true"] > span').first()).toHaveCSS('animation-name', 'none')
-  await expect(chatTyping.locator('[aria-hidden="true"] > span').first()).toHaveCSS('animation-name', 'none')
+  await expect(listDots.first()).toHaveCSS('animation-name', 'none')
+  await expect(chatDots.first()).toHaveCSS('animation-name', 'none')
 
   await editor.fill('Draft for Alice')
   await page.getByRole('group', { name: 'Conversation Bob' }).click()
@@ -296,6 +313,17 @@ test('typing indicator follows the room and drafts survive switching', async ({ 
   await alice.click()
   await expect(editor).toHaveText('Draft for Alice')
   await expect(chatTyping).toBeVisible()
+
+  await editor.fill('')
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 720 })
+    await expect(photo).toBeInViewport()
+    await expect(chatDots.last()).toBeInViewport()
+    expect(await initials.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0)
+    if (width === 390) {
+      await composer.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/messenger-typing-peek.png'), animations: 'disabled' })
+    }
+  }
 })
 
 test('shows provider presence on direct contacts and on individual group sender avatars', async ({ page }) => {
