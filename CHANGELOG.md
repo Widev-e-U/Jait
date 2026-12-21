@@ -4,6 +4,33 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.2.14](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.14) — 2026-12-21
+
+- fix(chat): retain loop progress updates and resolve finished waits — d39671d5a
+- fix(chat): route dictation to the message being edited — 3215e5afc
+- fix(gateway-rust): enable query encoding in integration tests — 76a5bb31b
+- fix(gateway-rust): bound build queue waits and report the holder — 0bada8e05
+- fix(floorplan): show copy feedback on modal actions — 77d22cd3d
+- fix(meetings): reconcile screenshot edits and show copy feedback — f8ae39dc8
+- fix(web): show active loop status and unconfirmed progress separately — f654da241
+- fix(web): lift chats with new activity above saved sidebar order — 142198acd
+- perf(gateway-rust): reduce chat, terminal and login latency — d511ef3f5
+- fix(gateway-rust): reconcile migration candidate verification inputs — 85ac83479
+- Integrate Rust migration candidate and bounded build queue — 5b6c8517b
+- perf(gateway-rust): reduce allocation in runtime and API paths — f399ae250
+- fix(web): simplify completion notification text — 339a9f6ad
+- fix(chat): prevent duplicate steering messages — 3a13bdb3d
+- Update Rust gateway route test fixtures — 64ec7cd70
+- Retire inactive local deployment runtimes safely — e90dd163c
+- Fix resuming agents from the web app — 9d1aa805f
+- Exercise authenticated session recovery after abrupt Rust gateway shutdown — ef4a893f9
+- Assert individual and session consent responses separately — b21e34fb8
+- Redact sensitive UTCP fields in registry audit snapshots without altering execution — bb5d8a78e
+- Verify pending terminal approval survives a browser reload without tool replay — 848d950cd
+- Report queue and Cargo timings from local Rust build evidence — 04654432a
+- Clean up scratch directories after contract tooling tests — 589a69f51
+- Expand Rust gateway route, conversation and profile tests — 88036d138
+
 ## [v0.2.13](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.13) — 2026-12-20
 
 - fix(mobile): equalize visible header gaps when an update is available — 3ec580e79
