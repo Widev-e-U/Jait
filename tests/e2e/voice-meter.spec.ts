@@ -241,3 +241,118 @@ test('mobile transcription can be stopped while a reply keeps running', async ({
     releaseFirstRequest()
   }
 })
+
+async function openSentMessageDictation(page: Page) {
+  await page.setViewportSize({ width: 1100, height: 550 })
+  await page.goto('/src/e2e-fixtures/queue-edit-workspace.html?sent-dictation')
+  await installSyntheticMicrophone(page)
+  const bubbles = page.locator('[data-message-from="user"][class~="rounded-lg"]')
+  const bubble = bubbles.filter({ hasText: 'Ergänze bitte die nächsten Schritte.' })
+  const referenceBubble = bubbles.filter({ hasText: 'Kannst du die Änderungen kurz zusammenfassen?' })
+  const cancelEdit = page.getByRole('button', { name: 'Cancel editing message' })
+  const edit = page.getByTestId('chat-composer').filter({ has: cancelEdit })
+  const dock = page.locator('[data-chat-composer-dock]')
+  return { bubble, referenceBubble, cancelEdit, edit, dock }
+}
+
+test('dictation follows the microphone used and the editor keeps the message color', async ({ page }) => {
+  const { bubble, referenceBubble, edit, dock } = await openSentMessageDictation(page)
+  const draftFrame = dock.locator('.ui-inset-surface')
+  const editText = edit.getByRole('textbox')
+  const draftText = dock.getByRole('textbox')
+  const editMic = edit.getByRole('button', { name: 'Voice input', exact: true })
+  const draftMic = dock.getByRole('button', { name: 'Voice input', exact: true })
+  const editFinish = edit.getByRole('button', { name: 'Finish dictation', exact: true })
+  const draftFinish = dock.getByRole('button', { name: 'Finish dictation', exact: true })
+  let requests = 0
+  await page.route('**/api/voice/transcribe-audio', async (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({ chatDictation: true, sessionId: 'queue-edit-fixture' })
+    const text = ['Und nenne die Zuständigkeiten.', 'Markiere offene Fragen.'][requests++]
+    await route.fulfill({ json: { text } })
+  })
+
+  await page.evaluate(() => document.documentElement.classList.add('dark'))
+  const bubbleColor = await bubble.evaluate(el => getComputedStyle(el).backgroundColor)
+  const draftColor = await draftFrame.evaluate(el => getComputedStyle(el).backgroundColor)
+  await bubble.click()
+  await expect(edit).toHaveCSS('background-color', bubbleColor)
+  await expect(draftFrame).toHaveCSS('background-color', draftColor)
+  expect(bubbleColor).not.toBe(draftColor)
+  await page.evaluate(() => document.documentElement.classList.remove('dark'))
+  await expect.poll(async () => {
+    const [editorColor, referenceColor] = await Promise.all([
+      edit.evaluate(el => getComputedStyle(el).backgroundColor),
+      referenceBubble.evaluate(el => getComputedStyle(el).backgroundColor),
+    ])
+    return editorColor === referenceColor
+  }).toBe(true)
+  await page.evaluate(() => document.documentElement.classList.add('dark'))
+
+  await expect(editText).toHaveText('Ergänze bitte die nächsten Schritte.')
+  await editMic.click()
+  await expect(editFinish).toBeVisible()
+  await expect(draftFinish).toHaveCount(0)
+  await expect(draftMic).toBeDisabled()
+  // Give the synthetic microphone time to produce an audio chunk.
+  await page.waitForTimeout(300)
+  await editFinish.click()
+  await expect(editText).toHaveText('Ergänze bitte die nächsten Schritte. Und nenne die Zuständigkeiten.')
+  await expect(draftText).toHaveText('Vergleiche danach die beiden Entwürfe.')
+  if (process.env.JAIT_EDIT_DICTATION_SCREENSHOT === '1') {
+    const shots = resolve(__dirname, '../../.jait/shots')
+    await mkdir(shots, { recursive: true })
+    await page.mouse.move(8, 8)
+    await page.screenshot({ path: resolve(shots, 'edit-user-message-dictation.png') })
+  }
+
+  await draftMic.click()
+  await expect(draftFinish).toBeVisible()
+  await expect(editFinish).toHaveCount(0)
+  await expect(editMic).toBeDisabled()
+  await page.waitForTimeout(300)
+  await draftFinish.click()
+  await expect(draftText).toHaveText('Vergleiche danach die beiden Entwürfe. Markiere offene Fragen.')
+  await expect(editText).toHaveText('Ergänze bitte die nächsten Schritte. Und nenne die Zuständigkeiten.')
+  await edit.getByRole('button', { name: 'Send message', exact: true }).click()
+  await expect(bubble.getByText('Ergänze bitte die nächsten Schritte. Und nenne die Zuständigkeiten.', { exact: true })).toBeVisible()
+  expect(requests).toBe(2)
+})
+
+test('closing the message editor discards its recording and any pending transcript', async ({ page }) => {
+  const { bubble, cancelEdit, edit, dock } = await openSentMessageDictation(page)
+  const editMic = edit.getByRole('button', { name: 'Voice input', exact: true })
+  const draftMic = dock.getByRole('button', { name: 'Voice input', exact: true })
+  const finish = edit.getByRole('button', { name: 'Finish dictation', exact: true })
+  let releaseTranscription!: () => void
+  const transcription = new Promise<void>(resolve => { releaseTranscription = resolve })
+  await page.route('**/api/voice/transcribe-audio', async (route) => {
+    await transcription
+    await route.abort()
+  })
+
+  try {
+    await bubble.click()
+    await editMic.click()
+    await expect(finish).toBeVisible()
+    await cancelEdit.click()
+    await expect(draftMic).toBeEnabled()
+    await expect(bubble.getByText('Ergänze bitte die nächsten Schritte.', { exact: true })).toBeVisible()
+
+    await bubble.click()
+    await editMic.click()
+    await expect(finish).toBeVisible()
+    await page.waitForTimeout(300)
+    const request = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/api/voice/transcribe-audio'))
+    await finish.click()
+    const pending = await request
+    await expect(edit.getByRole('button', { name: 'Stop transcription', exact: true })).toBeVisible()
+    await expect(dock.getByRole('button', { name: 'Stop transcription', exact: true })).toHaveCount(0)
+    const aborted = page.waitForEvent('requestfailed', { predicate: req => req === pending })
+    await cancelEdit.click()
+    expect((await aborted).failure()?.errorText).toBe('net::ERR_ABORTED')
+    await expect(draftMic).toBeEnabled()
+    await expect(dock.getByRole('textbox')).toHaveText('Vergleiche danach die beiden Entwürfe.')
+  } finally {
+    releaseTranscription()
+  }
+})

@@ -5226,7 +5226,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
   // ── Push-to-talk voice recording ───────────────────────────────
   const {
-    voiceRecording, voiceTranscribing, voiceLevels, handleVoiceInput, stopRecordingAndTranscribe, cancelTranscription,
+    voiceRecording, voiceTranscribing, voiceLevels, voiceInputTargetId,
+    handleVoiceInput, stopRecordingAndTranscribe, cancelTranscription, cancelVoiceInput,
   } = useVoiceRecording({
     token,
     activeSessionId,
@@ -5574,11 +5575,13 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const editComposerBag = useMemo(
     () => ({
       onVoiceInput: handleVoiceInput,
+      voiceInputTargetId,
       voiceRecording,
       voiceLevels,
       voiceTranscribing,
       onVoiceStop: handleVoiceStop,
       onVoiceCancel: cancelTranscription,
+      onVoiceDiscard: cancelVoiceInput,
       mode: chatMode,
       onModeChange: setChatMode,
       sendTarget,
@@ -5601,7 +5604,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       projectNodeId: activeProject?.nodeId ?? activeProjectRecord?.nodeId ?? undefined,
       projectId: activeProjectId,
     }),
-    [handleVoiceInput, voiceRecording, voiceLevels, voiceTranscribing, handleVoiceStop, cancelTranscription, chatMode, setChatMode, sendTarget, setSendTarget, chatProvider, effectiveChatProvider, developerChatProviderLoading, handleChatProviderChange, chatResponseStyle, handleChatResponseStyleChange, composerRuntimeMode, handleChatProviderRuntimeModeChange, cliModel, effectiveCliModel, handleCliModelChange, chatReasoningEffort, handleChatReasoningEffortChange, availableFilesForMention, handleSearchFiles, showProject, sessionInfo, activeProject?.nodeId, activeProjectRecord?.nodeId, activeProjectId],
+    [handleVoiceInput, voiceInputTargetId, voiceRecording, voiceLevels, voiceTranscribing, handleVoiceStop, cancelTranscription, cancelVoiceInput, chatMode, setChatMode, sendTarget, setSendTarget, chatProvider, effectiveChatProvider, developerChatProviderLoading, handleChatProviderChange, chatResponseStyle, handleChatResponseStyleChange, composerRuntimeMode, handleChatProviderRuntimeModeChange, cliModel, effectiveCliModel, handleCliModelChange, chatReasoningEffort, handleChatReasoningEffortChange, availableFilesForMention, handleSearchFiles, showProject, sessionInfo, activeProject?.nodeId, activeProjectRecord?.nodeId, activeProjectId],
   )
 
   const activityEvents: ActivityEvent[] = [

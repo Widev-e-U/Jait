@@ -140,9 +140,12 @@ interface PromptInputProps {
   onDraftChatNodeChange?: (nodeId: string) => void
   placeholder?: string
   className?: string
+  /** Background used for the composer when it draws its own surface. */
+  surfaceClassName?: string
   footerLeadingContent?: ReactNode
   footerTrailingContent?: ReactNode
   onVoiceInput?: () => void
+  voiceInputDisabled?: boolean
   /** True while mic is actively recording */
   voiceRecording?: boolean
   /** Smoothed waveform values for the live mic preview */
@@ -919,6 +922,8 @@ export interface PromptInputHandle {
   reset: () => void
   /** Replace the draft text while retaining inline attachments. */
   replaceDraftText: (text: string) => void
+  /** Append dictated text while keeping the existing text and references. */
+  appendVoiceTranscript: (text: string) => void
   /** Insert a file chip into the input (used by project Send button). */
   insertChip: (file: ReferencedFile) => void
   /** Insert text and/or structured references into the composer. */
@@ -1110,9 +1115,11 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   onDraftChatNodeChange,
   placeholder = 'Ask anything...',
   className,
+  surfaceClassName = 'ui-inset-surface',
   footerLeadingContent,
   footerTrailingContent,
   onVoiceInput,
+  voiceInputDisabled,
   voiceRecording,
   voiceLevels,
   voiceTranscribing,
@@ -1466,6 +1473,17 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     isSyncing.current = false
   }, [handleRemoveChip, syncComposerSegments])
 
+  const appendVoiceTranscript = useCallback((el: HTMLElement, transcript: string) => {
+    pushUndoRef.current(true)
+    const separator = el.hasChildNodes() && !/\s$/.test(el.textContent ?? '') ? ' ' : ''
+    el.append(document.createTextNode(separator + transcript))
+    draftSegmentsRef.current = syncComposerSegments(el)
+    isSyncing.current = true
+    onChangeRef.current(getTextFromEditable(el))
+    isSyncing.current = false
+    setIsEmpty(false)
+  }, [syncComposerSegments])
+
   /** Expose imperative methods for parent components. */
   useImperativeHandle(ref, () => ({
     reset: resetComposer,
@@ -1474,6 +1492,10 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       if (!el) return
       applyDraft(el, text)
       onChangeRef.current(getTextFromEditable(el))
+    },
+    appendVoiceTranscript: (transcript) => {
+      const el = editableRef.current
+      if (el) appendVoiceTranscript(el, transcript)
     },
     insertChip: (file: ReferencedFile) => {
       const el = editableRef.current
@@ -1532,7 +1554,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       isSyncing.current = false
       setIsEmpty(false)
     },
-  }), [handleRemoveChip, segments, syncComposerSegments, resetComposer, applyDraft])
+  }), [handleRemoveChip, segments, syncComposerSegments, resetComposer, applyDraft, appendVoiceTranscript])
 
   // Debounced search when mention query changes
   useEffect(() => {
@@ -2121,19 +2143,12 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       const current = voiceSendStateRef.current
       if (editableRef.current !== el || source.draftStateKey !== current.draftStateKey) return
       const draftChanged = el.innerHTML !== draftHtml || source.sendTarget !== current.sendTarget
-      pushUndoRef.current(true)
-      const separator = el.hasChildNodes() && !/\s$/.test(el.textContent ?? '') ? ' ' : ''
-      el.append(document.createTextNode(separator + transcript))
-      draftSegmentsRef.current = syncComposerSegments(el)
-      isSyncing.current = true
-      onChangeRef.current(getTextFromEditable(el))
-      isSyncing.current = false
-      setIsEmpty(false)
+      appendVoiceTranscript(el, transcript)
       if (draftChanged || !current.canSendDictation) return
       if (current.submitAction === 'submit') current.submitDraft()
       else current.handleSendAction(current.submitAction)
     })
-  }, [onVoiceSend, syncComposerSegments])
+  }, [onVoiceSend, appendVoiceTranscript])
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.nativeEvent.isComposing) return
@@ -2754,8 +2769,8 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         size="icon"
         variant="ghost"
         className={cn('shrink-0 rounded-lg', compactLayout && 'h-9 w-9 rounded-full text-muted-foreground hover:text-foreground [&_svg]:size-[22px]')}
-        disabled={composerDisabled}
-        onClick={onVoiceInput}
+        disabled={composerDisabled || voiceInputDisabled}
+        onClick={() => onVoiceInput()}
         aria-label={compactLayout ? 'Dictate' : 'Voice input'}
       >
         <Mic aria-hidden="true" />
@@ -2876,7 +2891,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
               size="icon"
               variant="ghost"
               className={sendButtonClass}
-              onClick={onVoiceStop}
+              onClick={() => onVoiceStop()}
               aria-label="Finish dictation"
             >
               {/* The slash reaches 3 units farther right than Mic in the 24-unit viewBox. */}
@@ -2909,7 +2924,8 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
           ? 'bg-transparent'
           : cn(
               compactLayout ? 'rounded-[26px]' : 'rounded-2xl',
-              'ui-inset-surface border',
+              'border',
+              surfaceClassName,
               getChatComposerActiveFrameClassName(),
             ),
         // Drag-over borrows the focus treatment so the composer visibly accepts the drop.

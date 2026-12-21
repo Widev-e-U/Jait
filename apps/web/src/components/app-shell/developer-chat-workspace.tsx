@@ -107,7 +107,7 @@ interface DeveloperChatWorkspaceProps {
   developerChatUiState: { showTodoList: boolean }
   developerComposerControlRow: ReactNode
   developerPlaceholder: string
-  editComposerBag: any
+  editComposerBag: ComponentProps<typeof Message>['editComposer']
   error: string | null
   hasMessages: boolean
   inlinePrompts?: ReactNode
@@ -536,6 +536,17 @@ export function DeveloperChatWorkspace({
     projectId: activeProjectId,
   }
 
+  const editorOwnsVoiceInput = editComposerBag?.voiceInputTargetId != null
+  const composerVoiceProps = {
+    onVoiceInput,
+    voiceInputDisabled: editorOwnsVoiceInput,
+    voiceRecording: voiceRecording && !editorOwnsVoiceInput,
+    voiceLevels,
+    voiceTranscribing: voiceTranscribing && !editorOwnsVoiceInput,
+    onVoiceStop: onStopRecording,
+    onVoiceCancel,
+    onVoiceSend,
+  }
   const showNormalComposer = shouldShowNormalChatComposer(isMobile, editingMessageId, editingQueue)
   const panelHideButton = showPanelHideButton ? (
     <TooltipHint content="Hide chat panel">
@@ -682,13 +693,7 @@ export function DeveloperChatWorkspace({
               <ErrorBoundary name="Chat composer" variant="section" resetKeys={[activeSessionId, inputVersion, sendTarget]}>
                 <PromptInput
                   {...composerContext}
-                  onVoiceInput={onVoiceInput}
-                  voiceRecording={voiceRecording}
-                  voiceLevels={voiceLevels}
-                  voiceTranscribing={voiceTranscribing}
-                  onVoiceStop={onStopRecording}
-                  onVoiceCancel={onVoiceCancel}
-                  onVoiceSend={onVoiceSend}
+                  {...composerVoiceProps}
                   ref={promptInputRef}
                   draftStateKey={getChatComposerDraftKey(activeSessionId)}
                   value={inputValueRef.current}
@@ -1080,13 +1085,7 @@ export function DeveloperChatWorkspace({
               <ErrorBoundary name="Chat composer" variant="section" resetKeys={[activeSessionId, inputVersion, sendTarget]}>
                 <PromptInput
                   {...composerContext}
-                  onVoiceInput={onVoiceInput}
-                  voiceRecording={voiceRecording}
-                  voiceLevels={voiceLevels}
-                  voiceTranscribing={voiceTranscribing}
-                  onVoiceStop={onStopRecording}
-                  onVoiceCancel={onVoiceCancel}
-                  onVoiceSend={onVoiceSend}
+                  {...composerVoiceProps}
                   ref={promptInputRef}
                   draftStateKey={getChatComposerDraftKey(activeSessionId)}
                   value={inputValueRef.current}

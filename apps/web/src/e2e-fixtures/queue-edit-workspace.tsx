@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useUICommands } from '@/hooks/useUICommands'
+import { useVoiceRecording } from '@/hooks/useVoiceRecording'
 import { AuthProvider } from '@/hooks/useAuth'
 import { DeveloperChatWorkspace } from '@/components/app-shell/developer-chat-workspace'
 import type { PromptInputHandle } from '@/components/chat/prompt-input'
@@ -36,6 +37,7 @@ function Harness() {
   const longConversation = new URLSearchParams(window.location.search).has('long')
   const approvalMode = new URLSearchParams(window.location.search).has('approval')
   const fileReview = new URLSearchParams(window.location.search).has('file-review')
+  const sentDictation = new URLSearchParams(window.location.search).has('sent-dictation')
   const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>('supervised')
   const changedFiles: ChangedFile[] = fileReview ? [
     { path: 'src/queue-example.ts', name: 'queue-example.ts', state: 'undecided', insertions: 5, deletions: 2 },
@@ -80,6 +82,10 @@ function Harness() {
         { type: 'toolGroup', callIds: [approvalCall.callId] },
       ],
     },
+  ] : sentDictation ? [
+    { id: 'initial-request', role: 'user', content: 'Kannst du die Änderungen kurz zusammenfassen?' },
+    { id: 'initial-reply', role: 'assistant', content: 'Ich habe den Ablauf geprüft und die offenen Punkte gesammelt.' },
+    { id: 'edit-request', role: 'user', content: 'Ergänze bitte die nächsten Schritte.' },
   ] : deferredTool ? [
     { id: 'tool-prompt', role: 'user', content: 'Read the release report' },
     { id: 'tool-reply', historyRowId: 'report-message', role: 'assistant', content: 'The report is ready to review.', toolCalls: [toolPreview] },
@@ -112,13 +118,20 @@ function Harness() {
     { id: 'latest-error', role: 'assistant', content: '', segments: retryMode === 'footer' ? [] : [{ type: 'error', content: providerError }] },
     ...(retryCompleted ? [{ id: 'success', role: 'assistant', content: 'Continued successfully' }] : []),
   ] : [{ id: 'assistant-1', role: 'assistant', content: longConversation ? Array.from({ length: 50 }, (_, i) => `Conversation paragraph ${i}`).join('\n\n') : 'Queue editing conversation' }]
-  const inputValueRef = useRef(approvalMode || fileReview ? '' : 'Keep my unsent draft')
+  const inputValueRef = useRef(approvalMode || fileReview ? '' : sentDictation ? 'Vergleiche danach die beiden Entwürfe.' : 'Keep my unsent draft')
   const promptRef = useRef<PromptInputHandle>(null)
+  const voice = useVoiceRecording({
+    token: sentDictation ? 'fixture-dictation-token' : null,
+    activeSessionId: 'queue-edit-fixture',
+    chatDictationScope: sentDictation ? 'fixture-chat' : undefined,
+    setInputValue: (next) => promptRef.current?.replaceDraftText(typeof next === 'function' ? next(inputValueRef.current) : next),
+    onAuthRequired: noop,
+  })
   const [items, setItems] = useState<QueuedMessage[]>([{ id: 'queued-1', content: 'Edit this queued message', queuedAt: 1, held: true }])
   const props: ComponentProps<typeof DeveloperChatWorkspace> = {
     activeProject: null,
-    activeProjectId: goalProject?.id ?? (fileReview ? 'fixture-project' : null),
-    activeProjectDisplayName: null,
+    activeProjectId: goalProject?.id ?? (fileReview || sentDictation ? 'fixture-project' : null),
+    activeProjectDisplayName: sentDictation ? 'Jait' : null,
     activeProjectRoot: goalProject ? '/fixture-goal' : null,
     activeSessionId: approvalMode || pagedHistory ? 'sample-chat' : 'queue-edit-fixture',
     sessionMetadata: goalMode && showGoal ? JSON.stringify({ loop: goalMode === 'measured' ? {
@@ -135,7 +148,7 @@ function Harness() {
     chatCollapsed: false,
     chatPanelWidth: window.innerWidth,
     chatMode: 'build',
-    chatProvider: approvalMode || fileReview ? 'codex' : 'jait',
+    chatProvider: approvalMode || fileReview || sentDictation ? 'codex' : 'jait',
     chatProviderRuntimeMode: runtimeMode,
     chatResponseStyle: 'normal',
     showDebugPanel: false,
@@ -147,9 +160,25 @@ function Harness() {
     developerChatPanelStyle: { height: '100dvh', width: '100%' },
     developerChatSubmitLoading: false,
     developerChatUiState: { showTodoList: false },
-    developerComposerControlRow: approvalMode || fileReview ? null : <span data-testid="normal-composer-controls">Normal composer</span>,
+    developerComposerControlRow: approvalMode || fileReview || sentDictation ? null : <span data-testid="normal-composer-controls">Normal composer</span>,
     developerPlaceholder: approvalMode || fileReview ? 'Ask anything…' : 'Normal composer draft',
-    editComposerBag: {},
+    editComposerBag: sentDictation ? {
+      onVoiceInput: voice.handleVoiceInput,
+      voiceInputTargetId: voice.voiceInputTargetId,
+      voiceRecording: voice.voiceRecording,
+      voiceTranscribing: voice.voiceTranscribing,
+      voiceLevels: voice.voiceLevels,
+      onVoiceStop: voice.stopRecordingAndTranscribe,
+      onVoiceCancel: voice.cancelTranscription,
+      onVoiceDiscard: voice.cancelVoiceInput,
+      responseStyle: 'normal',
+      onResponseStyleChange: noop,
+      provider: 'codex',
+      onProviderChange: noop,
+      onCliModelChange: noop,
+      providerRuntimeMode: runtimeMode,
+      onProviderRuntimeModeChange: setRuntimeMode,
+    } : {},
     error: retryMode && !retryCompleted ? providerError : null,
     hasMessages: true,
     hasMoreMessages: false,
@@ -165,7 +194,7 @@ function Harness() {
     limitReached: false,
     managerThreads: [],
     messageContents: fixtureMessages.map(message => message.content),
-    messageQueue: approvalMode || fileReview || retryMode || goalMode || messageRailMode || pagedHistory || deferredTool ? [] : items,
+    messageQueue: approvalMode || fileReview || sentDictation || retryMode || goalMode || messageRailMode || pagedHistory || deferredTool ? [] : items,
     messages: fixtureMessages,
     pendingPlan: null,
     promptBeforeProcessingQueuedMessage: false,
@@ -184,9 +213,9 @@ function Harness() {
     threadTargetRepoRuntime: null,
     token: retryMode ? 'fixture-token' : null,
     todoList: [],
-    voiceLevels: [],
-    voiceRecording: false,
-    voiceTranscribing: false,
+    voiceLevels: voice.voiceLevels,
+    voiceRecording: voice.voiceRecording,
+    voiceTranscribing: voice.voiceTranscribing,
     onAcceptAllFiles: noop,
     onAcceptFile: noop,
     onCancelRequest: noop,
@@ -228,15 +257,16 @@ function Harness() {
     onSendTargetChange: noop,
     onSendQueuedAfterInterruptedExit: noop,
     onApproveAll: noop,
-    onStopRecording: noop,
-    onVoiceCancel: noop,
+    onStopRecording: voice.stopRecordingAndTranscribe,
+    onVoiceCancel: voice.cancelTranscription,
+    onVoiceSend: sentDictation ? voice.stopRecordingAndTranscribe : undefined,
     onSubmit: noop,
     onToggleHoldQueueItem: noop,
     onUpdateQueueItem: (id, content, attachments, displaySegments) => setItems(items => items.map(item => item.id === id ? { ...item, content, attachments, displaySegments } : item)),
-    onVoiceInput: noop,
+    onVoiceInput: sentDictation ? voice.handleVoiceInput : noop,
   }
   return <TooltipProvider><ConfirmDialogProvider>
-    {goalMode ? <button className="fixed right-2 bottom-2 z-[80]" onClick={() => setShowGoal(value => !value)}>Toggle goal overlay</button> : !approvalMode && !messageRailMode && <button className="fixed left-2 top-2 z-[80]" onClick={() => setItems([])}>Remove queued item externally</button>}
+    {goalMode ? <button className="fixed right-2 bottom-2 z-[80]" onClick={() => setShowGoal(value => !value)}>Toggle goal overlay</button> : !approvalMode && !messageRailMode && !sentDictation && <button className="fixed left-2 top-2 z-[80]" onClick={() => setItems([])}>Remove queued item externally</button>}
     {retryMode && <div className="fixed right-2 top-2 z-[80] flex gap-2 bg-background">
       <output data-testid="retry-calls">{JSON.stringify(retryCalls)}</output>
       <button onClick={() => finishRetry(true)}>Complete retry</button>

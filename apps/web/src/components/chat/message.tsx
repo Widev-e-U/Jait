@@ -38,6 +38,7 @@ import { AssistantBody, AssistantToolCalls, SystemNoticeLine } from './assistant
 import { LlmContextFlowDialog } from './llm-context-flow-dialog'
 import { getCachedContextFlow, fetchContextFlow } from '@/lib/context-flow-cache'
 import type { ChatAttachment, LlmContextFlow, MessageSegment, SessionInfo } from '@/hooks/useChat'
+import type { VoiceInputOptions } from '@/hooks/useVoiceRecording'
 import type { ProviderId, RuntimeMode } from '@/lib/agents-api'
 import type { ChatMode } from './mode-selector'
 import type { SendTarget } from './send-target-selector'
@@ -152,12 +153,14 @@ interface MessageProps {
   editing?: boolean
   onEditingChange?: (messageId: string, editing: boolean) => void
   editComposer?: {
-    onVoiceInput?: () => void
+    onVoiceInput?: (options: VoiceInputOptions) => void
+    voiceInputTargetId?: string | null
     voiceRecording?: boolean
     voiceLevels?: number[]
     voiceTranscribing?: boolean
     onVoiceStop?: () => void
     onVoiceCancel?: () => void
+    onVoiceDiscard?: (targetId: string) => void
     mode?: ChatMode
     onModeChange?: (mode: ChatMode) => void
     sendTarget?: SendTarget
@@ -366,6 +369,13 @@ function MessageInner({
   const memoryFeedbackTimerRef = useRef<number | null>(null)
   const userBubbleRef = useRef<HTMLDivElement | null>(null)
   const editPromptInputRef = useRef<PromptInputHandle | null>(null)
+  const editOwnsVoiceInput = Boolean(messageId && editComposer?.voiceInputTargetId === messageId)
+  const startEditVoiceInput = editComposer?.onVoiceInput
+  const discardEditVoiceInput = editComposer?.onVoiceDiscard
+  useEffect(() => {
+    if (!isEditing || !messageId) return
+    return () => discardEditVoiceInput?.(messageId)
+  }, [discardEditVoiceInput, isEditing, messageId])
   // Center of the visual viewport (the area above the on-screen keyboard).
   const [mobileEditTop, setMobileEditTop] = useState<number | null>(null)
 
@@ -1040,10 +1050,15 @@ function MessageInner({
                           disabled={isSavingEdit}
                           controlsDisabled={isSavingEdit}
                           placeholder="Edit message..."
-                          onVoiceInput={editComposer?.onVoiceInput}
-                          voiceRecording={editComposer?.voiceRecording}
+                          surfaceClassName="bg-primary/[0.08]"
+                          onVoiceInput={messageId && startEditVoiceInput ? () => startEditVoiceInput({
+                            targetId: messageId,
+                            onTranscript: (text) => editPromptInputRef.current?.appendVoiceTranscript(text),
+                          }) : undefined}
+                          voiceInputDisabled={Boolean(editComposer?.voiceInputTargetId || editComposer?.voiceRecording || editComposer?.voiceTranscribing)}
+                          voiceRecording={editOwnsVoiceInput && editComposer?.voiceRecording}
                           voiceLevels={editComposer?.voiceLevels}
-                          voiceTranscribing={editComposer?.voiceTranscribing}
+                          voiceTranscribing={editOwnsVoiceInput && editComposer?.voiceTranscribing}
                           onVoiceStop={editComposer?.onVoiceStop}
                           onVoiceCancel={editComposer?.onVoiceCancel}
                           mode={editComposer?.mode}

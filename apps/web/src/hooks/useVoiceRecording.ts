@@ -15,7 +15,15 @@ import { cleanDictation } from '@/lib/clean-dictation'
 const API_URL = getApiUrl()
 
 export type VoiceInputOptions = {
+  /** Identifies the editor that started the recording, when dictating into a sent message. */
+  targetId?: string
   onTranscript?: (text: string) => void
+}
+
+interface ActiveVoiceInput extends VoiceInputOptions {
+  scope: string
+  controller: AbortController
+  transcribing: boolean
 }
 
 export interface UseVoiceRecordingOptions {
@@ -38,9 +46,11 @@ export interface UseVoiceRecordingResult {
   voiceRecording: boolean
   voiceTranscribing: boolean
   voiceLevels: number[]
+  voiceInputTargetId: string | null
   handleVoiceInput: (options?: VoiceInputOptions) => Promise<void>
   stopRecordingAndTranscribe: (onTranscript?: (text: string) => void) => Promise<void>
   cancelTranscription: () => void
+  cancelVoiceInput: (targetId: string) => void
 }
 
 /**
@@ -59,13 +69,12 @@ export function useVoiceRecording({
   const [voiceRecording, setVoiceRecording] = useState(false)
   const [voiceTranscribing, setVoiceTranscribing] = useState(false)
   const [voiceLevels, setVoiceLevels] = useState<number[]>(() => createSilentVoiceLevels())
+  const [voiceInputTargetId, setVoiceInputTargetId] = useState<string | null>(null)
   const mountedRef = useRef(true)
-  const startingRecordingRef = useRef(false)
-  const transcriptionRef = useRef<AbortController | null>(null)
+  const voiceInputRef = useRef<ActiveVoiceInput | null>(null)
   const scope = JSON.stringify([token, activeSessionId, chatDictationScope])
   const scopeRef = useRef(scope)
   scopeRef.current = scope
-  const recordingScopeRef = useRef<string | null>(null)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const audioChunksRef = useRef<Blob[]>([])
   const audioStreamRef = useRef<MediaStream | null>(null)
@@ -75,7 +84,6 @@ export function useVoiceRecording({
   const voiceAnalyserRef = useRef<AnalyserNode | null>(null)
   const voiceLevelDataRef = useRef<Uint8Array<ArrayBuffer> | null>(null)
   const voiceLevelFrameRef = useRef<number | null>(null)
-  const voiceTranscriptTargetRef = useRef<((text: string) => void) | null>(null)
 
   const resetVoiceLevels = useCallback(() => {
     const silent = createSilentVoiceLevels()
@@ -191,17 +199,36 @@ export function useVoiceRecording({
     return new Blob([buffer], { type: 'audio/wav' })
   }, [])
 
-  const stopRecordingAndTranscribe = useCallback(async (onTranscript?: (text: string) => void) => {
+  const releaseRecording = useCallback(() => {
     const recorder = mediaRecorderRef.current
-    if (!recorder || transcriptionRef.current) return
-    const controller = new AbortController()
-    const { signal } = controller
-    transcriptionRef.current = controller
-    const recordingScope = recordingScopeRef.current
-    const isCurrent = () => !signal.aborted && mountedRef.current && recordingScope === scopeRef.current
-    const target = voiceTranscriptTargetRef.current ?? onTranscript
-    voiceTranscriptTargetRef.current = null
-    recordingScopeRef.current = null
+    if (recorder) {
+      recorder.onstop = null
+      recorder.onerror = null
+      recorder.ondataavailable = null
+    }
+    audioStreamRef.current?.getTracks().forEach((track) => track.stop())
+    audioStreamRef.current = null
+    mediaRecorderRef.current = null
+    const chunks = audioChunksRef.current
+    audioChunksRef.current = []
+    return chunks
+  }, [])
+
+  const resetVoiceInput = useCallback(() => {
+    voiceInputRef.current = null
+    setVoiceInputTargetId(null)
+    setVoiceRecording(false)
+    setVoiceTranscribing(false)
+  }, [])
+
+  const stopRecordingAndTranscribe = useCallback(async (onTranscript?: (text: string) => void) => {
+    const input = voiceInputRef.current
+    const recorder = mediaRecorderRef.current
+    if (!input || !recorder || input.transcribing) return
+    input.transcribing = true
+    const { signal } = input.controller
+    const isCurrent = () => !signal.aborted && mountedRef.current && input.scope === scopeRef.current
+    const target = input.onTranscript ?? onTranscript
     setVoiceRecording(false)
     setVoiceTranscribing(true)
     stopVoiceVisualizer()
@@ -211,14 +238,7 @@ export function useVoiceRecording({
         const finish = () => {
           window.clearTimeout(timeout)
           signal.removeEventListener('abort', finish)
-          recorder.onstop = null
-          recorder.onerror = null
-          recorder.ondataavailable = null
-          audioStreamRef.current?.getTracks().forEach((track) => track.stop())
-          audioStreamRef.current = null
-          mediaRecorderRef.current = null
-          const chunks = audioChunksRef.current
-          audioChunksRef.current = []
+          const chunks = releaseRecording()
           resolve(signal.aborted ? null : new Blob(chunks, { type: recorder.mimeType }))
         }
         const timeout = window.setTimeout(finish, 1500)
@@ -289,42 +309,49 @@ export function useVoiceRecording({
         onTranscriptionError?.('Could not transcribe the recording.')
       }
     } finally {
-      if (transcriptionRef.current === controller) {
-        transcriptionRef.current = null
-        if (mountedRef.current) setVoiceTranscribing(false)
-      }
+      if (voiceInputRef.current === input) resetVoiceInput()
     }
-  }, [activeSessionId, buildWavBlob, chatDictationScope, onTranscriptionError, setInputValue, sttProvider, stopVoiceVisualizer, token])
+  }, [activeSessionId, buildWavBlob, chatDictationScope, onTranscriptionError, releaseRecording, resetVoiceInput, setInputValue, sttProvider, stopVoiceVisualizer, token])
+
+  const discardVoiceInput = useCallback(() => {
+    voiceInputRef.current?.controller.abort()
+    releaseRecording()
+    stopVoiceVisualizer()
+    resetVoiceInput()
+  }, [releaseRecording, resetVoiceInput, stopVoiceVisualizer])
 
   const cancelTranscription = useCallback(() => {
-    const controller = transcriptionRef.current
-    if (!controller) return
-    transcriptionRef.current = null
-    controller.abort()
-    setVoiceTranscribing(false)
-  }, [])
+    if (voiceInputRef.current?.transcribing) discardVoiceInput()
+  }, [discardVoiceInput])
+
+  const cancelVoiceInput = useCallback((targetId: string) => {
+    if (voiceInputRef.current?.targetId === targetId) discardVoiceInput()
+  }, [discardVoiceInput])
 
   const handleVoiceInput = useCallback(async (options?: VoiceInputOptions) => {
-    if (!mountedRef.current || startingRecordingRef.current || mediaRecorderRef.current || transcriptionRef.current) return
-    voiceTranscriptTargetRef.current = options?.onTranscript ?? null
+    if (!mountedRef.current || voiceInputRef.current) return
     if (!token) {
-      voiceTranscriptTargetRef.current = null
       onAuthRequired()
       return
     }
 
-    startingRecordingRef.current = true
+    const input: ActiveVoiceInput = {
+      targetId: options?.targetId,
+      onTranscript: options?.onTranscript,
+      scope,
+      controller: new AbortController(),
+      transcribing: false,
+    }
+    const isCurrent = () => !input.controller.signal.aborted && mountedRef.current && scope === scopeRef.current
+    voiceInputRef.current = input
+    setVoiceInputTargetId(input.targetId ?? null)
     try {
-      if (hasAndroidPermissions() && !(await requestAndroidMicrophone())) {
-        voiceTranscriptTargetRef.current = null
-        return
-      }
-
-      if (!mountedRef.current || scope !== scopeRef.current) return
+      if (hasAndroidPermissions() && !(await requestAndroidMicrophone())) return
+      if (!isCurrent()) return
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, sampleRate: 16000 },
       })
-      if (!mountedRef.current || scope !== scopeRef.current) {
+      if (!isCurrent()) {
         stream.getTracks().forEach((track) => track.stop())
         return
       }
@@ -340,15 +367,11 @@ export function useVoiceRecording({
       }
 
       recorder.start()
-      recordingScopeRef.current = scope
       setVoiceRecording(true)
     } catch (err) {
-      if (!mountedRef.current) return
-      voiceTranscriptTargetRef.current = null
+      if (!isCurrent()) return
       stopVoiceVisualizer()
-      audioStreamRef.current?.getTracks().forEach((track) => track.stop())
-      audioStreamRef.current = null
-      mediaRecorderRef.current = null
+      releaseRecording()
       console.error('Microphone access failed:', err)
 
       // `navigator.mediaDevices` is undefined on insecure (plain http) origins,
@@ -370,27 +393,29 @@ export function useVoiceRecording({
       }
       window.alert(message)
     } finally {
-      startingRecordingRef.current = false
+      if (voiceInputRef.current === input && !mediaRecorderRef.current) resetVoiceInput()
     }
-  }, [onAuthRequired, scope, startVoiceVisualizer, stopVoiceVisualizer, token])
+  }, [onAuthRequired, releaseRecording, resetVoiceInput, scope, startVoiceVisualizer, stopVoiceVisualizer, token])
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      transcriptionRef.current?.abort()
-      transcriptionRef.current = null
+      voiceInputRef.current?.controller.abort()
+      voiceInputRef.current = null
       stopVoiceVisualizer()
-      audioStreamRef.current?.getTracks().forEach((track) => track.stop())
+      releaseRecording()
     }
-  }, [stopVoiceVisualizer])
+  }, [releaseRecording, stopVoiceVisualizer])
 
   return {
     voiceRecording,
     voiceTranscribing,
     voiceLevels,
+    voiceInputTargetId,
     handleVoiceInput,
     stopRecordingAndTranscribe,
     cancelTranscription,
+    cancelVoiceInput,
   }
 }
