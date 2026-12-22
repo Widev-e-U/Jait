@@ -8,10 +8,18 @@ export function providerTool(tool: string, args: Record<string, unknown>) {
   const title = wrapped ? args.recipient_name ?? args.title : tool
   if (parseJaitMcpToolReference(title)) return null
   const match = typeof title === 'string' ? /^(?:functions\.)?mcp(?:__([\w-]+?)__|\.([\w-]+)\.)([\w.-]+)$/.exec(title) : null
-  const server = wrapped && typeof args.server === 'string' ? args.server : match?.[1] ?? match?.[2]
-  const name = wrapped && typeof args.tool === 'string' ? args.tool : match?.[3]
+  const server = wrapped && typeof args.server === 'string'
+    ? args.server
+    : wrapped && typeof args.ServerName === 'string'
+      ? args.ServerName
+      : match?.[1] ?? match?.[2]
+  const name = wrapped && typeof args.tool === 'string'
+    ? args.tool
+    : wrapped && typeof args.ToolName === 'string'
+      ? args.ToolName
+      : match?.[3]
   if (!server || !name || /^(jait|jait_core)$/i.test(server)) return null
-  if (tool === 'execute' && !match && !('arguments' in args)) return null
+  if (tool === 'execute' && !match && !('arguments' in args) && !('Arguments' in args)) return null
   const parts = name.split(/\.|__/)
   const action = parts.pop()
   if (!action) return null

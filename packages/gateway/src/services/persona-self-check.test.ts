@@ -75,6 +75,21 @@ describe("saved-agent self-checks", () => {
     vi.useRealTimers();
   });
 
+  it("keeps general checks tool-free even with a repository configured", async () => {
+    vi.stubEnv("JAIT_AGENT_AUTONOMY", "1");
+    try {
+      vi.mocked(evaluateDecision).mockResolvedValue(decision("update"));
+      vi.mocked(callJaitLlmCompletion).mockResolvedValue("Reviewed");
+      await runner.sweep();
+      const thread = threads.list(owner)[0]!;
+      expect(thread).toMatchObject({ workingDirectory: null, status: "completed", providerSessionId: null });
+      expect(threads.isGeneralWork(thread.id)).toBe(true);
+      expect(threads.isGeneralTeamWork(thread.id)).toBe(false);
+      expect(startThread).not.toHaveBeenCalled();
+      expect(callJaitLlmCompletion).toHaveBeenCalledOnce();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("checks on startup and every 30 minutes and keeps idle decisions silent", async () => {
     vi.useFakeTimers();
     vi.mocked(evaluateDecision).mockResolvedValue(decision("idle"));
@@ -392,7 +407,7 @@ describe("saved-agent self-checks", () => {
     expect(team.history(owner, room.id)).toEqual(history);
   });
 
-  it("privately reviews a configured board for an active team without an individually assigned milestone", async () => {
+  it.each(["review", "work", "adjust"])("routes %s to a configured source without an individually assigned milestone", async choice => {
     const room = ensureTeam();
     const rules = "Privately check GitHub Project 1 for Ready items in the active sprint.";
     threads.savePersonaAgent(owner, { ...profile, id: "report", name: "Report", reportsToId: profile.id,
@@ -401,7 +416,7 @@ describe("saved-agent self-checks", () => {
     team.bindRoomProject(owner, room.id, project.id);
     team.setGoal(owner, room.id, "Finish the release", ["Verify the deliverable"], sender);
     const history = team.history(owner, room.id);
-    vi.mocked(evaluateDecision).mockResolvedValue(decision("review"));
+    vi.mocked(evaluateDecision).mockResolvedValueOnce(decision("idle")).mockResolvedValue(decision(choice));
 
     await runner.sweep();
 
@@ -411,8 +426,116 @@ describe("saved-agent self-checks", () => {
     expect(teamWork).toBe(true);
     expect(prompt).toContain(rules);
     expect(prompt).toContain("Verify access, status and ownership before acting");
+    expect(prompt).toContain("highest-priority ready, unblocked item");
+    expect(prompt).toContain("If the assignment permits self-selection");
+    expect(prompt).toContain("Confirm ownership");
+    expect(prompt).not.toContain("Take only the next authorized step");
     expect(team.history(owner, room.id)).toEqual(history);
     expect(team.deliveries(owner, room.id)).toEqual([]);
+  });
+
+  it("preserves source and identity restrictions beyond decision excerpts in team work", async () => {
+    const room = ensureTeam();
+    threads.savePersonaAgent(owner, { ...profile,
+      persona: "Role details. ".repeat(400) + "Use only your assigned App identity.",
+      schedule: { kind: "adaptive", rules: "Check the board. ".repeat(180) + "Use Git only for this team's repository." } });
+    team.setGoal(owner, room.id, "Release", ["Verify the build"], sender);
+    vi.mocked(evaluateDecision).mockResolvedValue(decision("review"));
+    await runner.sweep();
+    const prompt = startThread.mock.calls[0]![2];
+    expect(prompt).toContain("Use only your assigned App identity.");
+    expect(prompt).toContain("Use Git only for this team's repository.");
+  });
+
+  it("coalesces overlapping reviews by agent and stops all of the owner's decisions", async () => {
+    const room = ensureTeam();
+    const schedule = { kind: "adaptive" as const, rules: "Review assigned drafts." };
+    threads.savePersonaAgent(owner, { ...profile, schedule });
+    threads.savePersonaAgent(owner, { ...profile, id: "report", name: "Report", reportsToId: profile.id, schedule });
+    team.setGoal(owner, room.id, "Newsletter", ["Check the drafts"], sender);
+    const answers: Array<(result: ReturnType<typeof decision>) => void> = [];
+    vi.mocked(evaluateDecision).mockImplementation(() => new Promise(resolve => answers.push(resolve)));
+    const reviews = [profile.id, "report", profile.id].map(id => team.onAssignmentResult!(owner, id, room.id, 1));
+    expect(answers).toHaveLength(2);
+    expect(runner.halt("other")).toBe(0);
+    expect((await control.halt(owner)).stopped).toBe(2);
+    for (const resolve of answers) resolve(decision("review"));
+    await Promise.all(reviews);
+    expect(startThread).not.toHaveBeenCalled();
+    expect(publishFailure).not.toHaveBeenCalled();
+  });
+
+  it("keeps tool and work source instructions specific to the team even for an owned milestone", async () => {
+    const room = ensureTeam();
+    threads.savePersonaAgent(owner, { ...profile, allowedTools: ["file.read"],
+      schedule: { kind: "adaptive", rules: "Check the editorial calendar for approved drafts." } });
+    team.setGoal(owner, room.id, "Publish the newsletter", ["Verify the draft"], sender);
+    vi.mocked(evaluateDecision).mockResolvedValue(decision("work"));
+    await runner.sweep();
+    const [, id, prompt] = startThread.mock.calls[0]!;
+    expect(prompt).toContain("editorial calendar");
+    expect(prompt).toContain("refresh the goal and work source");
+    expect(prompt).not.toMatch(/\bgit(hub)?\b/i);
+    expect(threads.handoffAuthority(owner, id)?.allowedTools).toEqual(expect.arrayContaining(["file.read"]));
+    expect(threads.handoffAuthority(owner, id)?.allowedTools).not.toContain("jait.terminal");
+  });
+
+  it.each(["result", "verification", "blocked", "implicit", "restricted", "changed", "question"])(
+    "checks for more work after an explicit assignment result only (%s)", async outcome => {
+      const room = ensureTeam();
+      threads.savePersonaAgent(owner, { ...profile, schedule: { kind: "adaptive", rules: "Check the team queue for ready tasks." } });
+      team.setGoal(owner, room.id, "Release", ["Check the release"], sender);
+      vi.mocked(evaluateDecision).mockResolvedValue(decision("review"));
+      team.setDispatcher(async (delivery, agent) => {
+        threads.markCompleted(delivery.sessionId);
+        if (outcome === "changed") team.setGoal(owner, room.id, "New goal", ["New task"], sender);
+        if (outcome !== "implicit") team.post(owner, room.id, {
+          sender: { kind: "agent", id: agent.id, name: agent.name, avatar: null, sourceSessionId: delivery.sessionId },
+          kind: outcome === "blocked" || outcome === "verification" ? outcome : "result",
+          clientKey: "outcome", recipientIds: [], content: "Check recorded",
+        });
+        return { content: "Turn ended" };
+      });
+      const source = new SessionService(database.db).create({ userId: owner });
+      team.post(owner, room.id, { sender: outcome === "restricted"
+        ? { ...sender, kind: "chat", sourceSessionId: source.id } : sender,
+        handoffAuthority: { runtimeMode: "full-access", allowedTools: ["file.read"], consentSessionId: source.id },
+        content: "Check release", kind: outcome === "question" ? "question" : "assignment",
+        clientKey: "assignment", recipientIds: [profile.id] });
+      await vi.waitFor(() => expect(team.deliveries(owner, room.id)[0]?.status).toBe(outcome === "blocked" ? "failed" : "completed"));
+      if (outcome === "result" || outcome === "verification") {
+        await vi.waitFor(() => expect(startThread).toHaveBeenCalledTimes(1));
+        expect(vi.mocked(evaluateDecision).mock.calls[0]![1]).toContain("An assignment result was reported");
+        const [, id, prompt, , teamWork] = startThread.mock.calls[0]!;
+        expect(teamWork).toBe(true);
+        expect(prompt).toContain("Check recorded");
+        expect(team.workForSession(owner, id)).toBeNull();
+        threads.markCompleted(id);
+        team.threadTurnSettled(id);
+        await runner.sweep();
+        expect(startThread).toHaveBeenCalledTimes(1);
+      } else {
+        expect(evaluateDecision).not.toHaveBeenCalled();
+        expect(startThread).not.toHaveBeenCalled();
+      }
+      expect(team.deliveries(owner, room.id)).toHaveLength(1);
+    });
+
+  it("ignores out-of-room results, busy agents and a stale decision after a goal replacement", async () => {
+    const room = ensureTeam();
+    threads.savePersonaAgent(owner, { ...profile, schedule: { kind: "adaptive", rules: "Inspect the current queue." } });
+    team.setGoal(owner, room.id, "Release", ["Check release"], sender);
+    await team.onAssignmentResult!(owner, profile.id, "other-room", 1);
+    chatBusy.mockReturnValueOnce(true);
+    await team.onAssignmentResult!(owner, profile.id, room.id, 1);
+    expect(evaluateDecision).not.toHaveBeenCalled();
+    vi.mocked(evaluateDecision).mockImplementationOnce(async () => {
+      team.setGoal(owner, room.id, "Release", ["Check a different release"], sender);
+      return decision("review");
+    });
+    await team.onAssignmentResult!(owner, profile.id, room.id, 1);
+    expect(reportDecision).toHaveBeenCalledTimes(1);
+    expect(startThread).not.toHaveBeenCalled();
   });
 
   it("reviews live progress even when newer finished threads fill the history, without starting a second run", async () => {
@@ -653,5 +776,101 @@ describe("saved-agent self-checks", () => {
     await vi.waitFor(() => expect(publishFailure).toHaveBeenCalledTimes(1));
     expect(chatMessages()).toMatchObject([{ role: "assistant", content: expect.stringContaining("Provider connection closed") }]);
     expect(threads.getPersonaAgent("report", owner)?.chatSessionId).toBeUndefined();
+  });
+
+  it("triggers a single agent self-check manually and bypasses startup duplicate suppression", async () => {
+    const room = ensureTeam();
+    team.setGoal(owner, room.id, "Finish the existing deliverable", ["Verify the deliverable"], sender);
+    vi.mocked(evaluateDecision).mockResolvedValue(decision("work"));
+
+    // Simulate a recent completed self-check thread that startup would suppress.
+    const prior = threads.createSelfCheck({
+      userId: owner, personaAgentId: profile.id, title: "Prior check",
+      providerId: profile.providerId, model: profile.model ?? undefined, kind: "delivery",
+    });
+    threads.markCompleted(prior.id);
+
+    await runner.sweep(false);
+    expect(startThread).not.toHaveBeenCalled();
+
+    const result = await runner.triggerAgent(owner, profile.id);
+    expect(result).toEqual({
+      status: "started",
+      choice: "work",
+      threadId: startThread.mock.calls[0]![1],
+    });
+    expect(startThread).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports idle, busy, paused, halted, in_progress, and not_found for manual single-agent checks", async () => {
+    expect(await runner.triggerAgent(owner, "missing")).toEqual({ status: "not_found" });
+    expect(await runner.triggerAgent("other-owner", profile.id)).toEqual({ status: "not_found" });
+
+    vi.mocked(evaluateDecision).mockResolvedValueOnce(decision("idle"));
+    expect(await runner.triggerAgent(owner, profile.id)).toEqual({ status: "idle", choice: "idle" });
+    expect(startThread).not.toHaveBeenCalled();
+
+    chatBusy.mockReturnValueOnce(true);
+    expect(await runner.triggerAgent(owner, profile.id)).toEqual({ status: "busy" });
+    expect(evaluateDecision).toHaveBeenCalledTimes(1);
+
+    threads.savePersonaAgent(owner, { ...profile, paused: true });
+    expect(await runner.triggerAgent(owner, profile.id)).toEqual({ status: "paused" });
+    threads.savePersonaAgent(owner, { ...profile, paused: false });
+
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    vi.mocked(evaluateDecision).mockImplementationOnce(async () => {
+      await pending;
+      return decision("idle");
+    });
+    const first = runner.triggerAgent(owner, profile.id);
+    expect(await runner.triggerAgent(owner, profile.id)).toEqual({ status: "in_progress" });
+    release();
+    expect(await first).toEqual({ status: "idle", choice: "idle" });
+
+    await control.halt(owner, { reason: "Pause automation" });
+    expect(await runner.triggerAgent(owner, profile.id)).toEqual({ status: "halted" });
+  });
+
+  it("triggers all eligible unpaused agents for one owner manually and skips paused, busy, and other owners", async () => {
+    threads.savePersonaAgent(owner, { ...profile, id: "paused-agent", name: "Paused", paused: true });
+    threads.savePersonaAgent(owner, { ...profile, id: "busy-agent", name: "Busy", paused: false });
+    threads.savePersonaAgent("other-owner", { ...profile, id: "foreign-agent", name: "Foreign", paused: false });
+    chatBusy.mockImplementation((_userId, agentId) => agentId === "busy-agent");
+    vi.mocked(evaluateDecision).mockResolvedValue(decision("idle"));
+
+    const { summary, done } = runner.triggerAll(owner);
+    expect(summary).toEqual({
+      status: "started",
+      queued: 1,
+      skippedPaused: 1,
+      skippedBusy: 1,
+      skippedInProgress: 0,
+    });
+    // A duplicate trigger before the queued sweep finishes reports in_progress rather than double-queuing.
+    const second = runner.triggerAll(owner);
+    expect(second.summary).toEqual({
+      status: "started",
+      queued: 0,
+      skippedPaused: 1,
+      skippedBusy: 1,
+      skippedInProgress: 1,
+    });
+    await done;
+    await second.done;
+    expect(reportDecision.mock.calls).toEqual([[profile.id, "idle", false]]);
+    expect(evaluateDecision).toHaveBeenCalledTimes(1);
+
+    await control.halt(owner, { reason: "Emergency stop" });
+    const halted = runner.triggerAll(owner);
+    expect(halted.summary).toEqual({
+      status: "halted",
+      queued: 0,
+      skippedPaused: 0,
+      skippedBusy: 0,
+      skippedInProgress: 0,
+    });
+    await halted.done;
   });
 });

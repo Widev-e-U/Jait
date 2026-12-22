@@ -1704,4 +1704,192 @@ describe('external provider tools', () => {
     expect(getToolCallWrapperIconKind([{ ...call, args: { ...args, command: 'pwd' } }])).toBe('terminal')
     expect(getToolCallWrapperIconKind([{ ...call, args: { server: 'jait_core', tool: 'jait_terminal', arguments: { command: 'pwd' } } }])).toBe('terminal')
   })
+
+  it('recognizes Antigravity PascalCase external MCP wrappers', () => {
+    const agExternal: ToolCallInfo = {
+      ...call,
+      args: {
+        ServerName: 'github',
+        ToolName: 'list_issues',
+        Arguments: { repo: 'jait' },
+        title: 'MCP Tool list_issues',
+        kind: 'execute',
+      },
+    }
+    const html = renderToStaticMarkup(createElement(ToolCallCard, { call: agExternal }))
+    expect(html).toContain('GitHub')
+    expect(html).toContain('List Issues')
+    expect(getToolCallWrapperIconKind([agExternal])).toBe('mcp')
+    expect(summarizeCollapsedToolCalls([agExternal])).toBe('1 GitHub tool call')
+  })
+})
+
+describe('persisted Antigravity PascalCase Jait MCP envelopes', () => {
+  const terminalArgs = {
+    ServerName: 'jait_core',
+    ToolName: 'jait_terminal',
+    Arguments: { command: 'cargo test --workspace', terminalId: 'term-ag-1', yieldTimeMs: 10000 },
+    title: 'MCP Tool jait_terminal',
+    kind: 'execute',
+  }
+
+  it('unwraps terminal command, terminalId, running hint, and JSON-string terminal results', () => {
+    const runningCall: ToolCallInfo = {
+      callId: 'ag-term-running',
+      tool: 'execute',
+      args: terminalArgs,
+      status: 'running',
+      startedAt: 1000,
+    }
+    expect(getJaitMcpToolName('execute', null, terminalArgs)).toBe('jait.terminal')
+    expect(getJaitMcpToolArgs(terminalArgs)).toEqual(terminalArgs.Arguments)
+    expect(getCallSummary('execute', terminalArgs)).toBe('cargo test --workspace')
+    expect(getRunningHint('execute', terminalArgs)).toBe('Executing cargo test --workspace...')
+    expect(isTerminalCreationCall(runningCall)).toBe(true)
+
+    const runningHtml = renderToStaticMarkup(createElement(ToolCallCard, { call: runningCall }))
+    expect(runningHtml).toContain('cargo test --workspace')
+
+    const rawJsonResult = JSON.stringify({
+      ok: true,
+      message: 'Command completed (exit code 0)',
+      data: {
+        output: 'test result: ok. 42 passed',
+        exitCode: 0,
+        terminalId: 'term-ag-1',
+        outputOffset: 10,
+      },
+    })
+    expect(formatOutput({ ok: true, message: rawJsonResult, data: rawJsonResult }, 'jait.terminal'))
+      .toBe('test result: ok. 42 passed')
+
+    const truncatedJsonResult = JSON.stringify({
+      ok: true,
+      message: 'Command completed (exit code 0)',
+      data: {
+        truncated: true,
+        originalChars: 16528,
+        preview: 'line 1\nline 2',
+      },
+    })
+    expect(formatOutput({ ok: true, message: truncatedJsonResult, data: truncatedJsonResult }, 'jait.terminal'))
+      .toBe('line 1\nline 2')
+
+    const emptyOutputResult = JSON.stringify({
+      ok: true,
+      message: 'Command completed (exit code 0)',
+      data: {
+        output: '',
+        exitCode: 0,
+        terminalId: 'term-ag-1',
+      },
+    })
+    expect(formatOutput({ ok: true, message: emptyOutputResult, data: emptyOutputResult }, 'jait.terminal'))
+      .toBe('')
+
+    const failedJsonResult = JSON.stringify({
+      ok: true,
+      message: 'Command completed (exit code 2)',
+      data: { output: 'error: boom', exitCode: 2, timedOut: false, terminalId: 'term-ag-1' },
+    })
+    expect(getTerminalOutcomeBadge({
+      ...runningCall,
+      status: 'success',
+      completedAt: 2000,
+      result: { ok: true, message: failedJsonResult, data: failedJsonResult },
+    })).toMatchObject({ label: 'exit 2' })
+
+    const watchedBackgroundResult = JSON.stringify({
+      ok: true,
+      message: 'Command is still running after 10000ms',
+      data: { output: 'compiling...', exitCode: null, timedOut: false, isBackground: true, watched: true, terminalId: 'term-ag-1' },
+    })
+    expect(getTerminalOutcomeBadge({
+      ...runningCall,
+      status: 'success',
+      completedAt: 2000,
+      result: { ok: true, message: watchedBackgroundResult, data: watchedBackgroundResult },
+    })).toBeNull()
+  })
+
+  it('renders non-terminal Jait MCP calls (todo, memory.save, loop.status) and hides terminal.execution inspect', () => {
+    const todoCall: ToolCallInfo = {
+      callId: 'ag-todo',
+      tool: 'execute',
+      args: {
+        ServerName: 'jait_core',
+        ToolName: 'todo',
+        Arguments: {
+          todoList: [
+            { id: 1, title: 'Fix Rust build', status: 'in-progress' },
+            { id: 2, title: 'Run verification', status: 'not-started' },
+          ],
+        },
+        title: 'MCP Tool todo',
+        kind: 'execute',
+      },
+      status: 'success',
+      startedAt: 1000,
+      completedAt: 1200,
+    }
+    const todoHtml = renderToStaticMarkup(createElement(ToolCallCard, { call: todoCall }))
+    expect(todoHtml).toContain('Updated tasks')
+    expect(todoHtml).toContain('Fix Rust build')
+
+    const memorySaveCall: ToolCallInfo = {
+      callId: 'ag-mem',
+      tool: 'execute',
+      args: {
+        ServerName: 'jait',
+        ToolName: 'memory_save',
+        Arguments: { scope: 'project', content: 'Verified Rust queue behavior' },
+        title: 'MCP Tool memory_save',
+        kind: 'execute',
+      },
+      status: 'success',
+      startedAt: 1000,
+      completedAt: 1100,
+    }
+    expect(getCallSummary('execute', memorySaveCall.args)).toBe('project: Verified Rust queue behavior')
+
+    const inspectCall: ToolCallInfo = {
+      callId: 'ag-inspect',
+      tool: 'execute',
+      args: {
+        ServerName: 'jait',
+        ToolName: 'terminal_execution',
+        Arguments: { action: 'inspect', executionId: 'exec-1', terminalId: 'term-1' },
+        title: 'MCP Tool terminal_execution',
+        kind: 'execute',
+      },
+      status: 'success',
+      startedAt: 1000,
+      completedAt: 1050,
+    }
+    expect(shouldRenderToolCall(inspectCall)).toBe(false)
+
+    const zeroArgCall: ToolCallInfo = {
+      callId: 'ag-loop',
+      tool: 'execute',
+      args: {
+        ServerName: 'jait',
+        ToolName: 'loop_status',
+        Arguments: {},
+        title: 'MCP Tool loop_status',
+        kind: 'execute',
+      },
+      status: 'success',
+      startedAt: 1000,
+      completedAt: 1050,
+    }
+    expect(getCallSummary('execute', zeroArgCall.args)).toBe('')
+
+    expect(summarizeCollapsedToolCalls([todoCall, memorySaveCall])).toBe('2 tool calls: 1 todo, 1 memory')
+  })
+
+  it('still ignores ordinary tool arguments that happen to contain ServerName and ToolName without an MCP envelope', () => {
+    const ordinary = { title: 'User supplied title', ServerName: 'jait_core', ToolName: 'todo' }
+    expect(getJaitMcpToolName('example.future_tool', null, ordinary)).toBeNull()
+    expect(getJaitMcpToolArgs(ordinary)).toEqual(ordinary)
+  })
 })

@@ -93,7 +93,14 @@ const EDIT_TOOLS: &[&str] = &[
     "create.file",
     "patch.file",
 ];
-const INVOCATION_FIELDS: &[&str] = &["arguments", "args", "input", "invocation", "parameters"];
+const INVOCATION_FIELDS: &[&str] = &[
+    "arguments",
+    "Arguments",
+    "args",
+    "input",
+    "invocation",
+    "parameters",
+];
 const IMAGE_PATH_FIELDS: &[&str] = &[
     "path",
     "file_path",
@@ -116,17 +123,8 @@ static IMAGE_PATH: LazyLock<Regex> = LazyLock::new(|| {
 fn tool_name(result: &Map<String, Value>) -> String {
     let args = result.get("args").and_then(Value::as_object);
     let wrapped = args
-        .filter(|args| {
-            matches!(
-                args.get("server")
-                    .and_then(Value::as_str)
-                    .map(crate::text::js_trim),
-                Some("jait" | "jait_core")
-            )
-        })
-        .and_then(|args| args.get("tool").and_then(Value::as_str))
-        .map(crate::text::js_trim)
-        .filter(|name| !name.is_empty());
+        .and_then(crate::tools::tool_names::read_jait_mcp_tool_wrapper)
+        .map(|(_, name)| name);
     let tool = result
         .get("tool")
         .and_then(Value::as_str)
@@ -189,6 +187,7 @@ fn can_summarize(result: &Map<String, Value>, tool: &str) -> bool {
     [
         args,
         &args["arguments"],
+        &args["Arguments"],
         &args["input"],
         data,
         &data["result"],
@@ -405,4 +404,73 @@ pub(crate) fn summarize_tool_call(value: &mut Value) -> bool {
     }
     call.insert("detailsDeferred".to_owned(), Value::Bool(true));
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn antigravity_wrapped_arguments_keep_command_preview_and_inline_exemptions() {
+        let large_text = "synthetic output ".repeat(1_000);
+        let mut terminal_call = json!({
+            "callId": "ag-term-1",
+            "tool": "execute",
+            "status": "success",
+            "args": {
+                "ServerName": "jait_core",
+                "ToolName": "jait_terminal",
+                "title": "MCP Tool jait_terminal",
+                "kind": "execute",
+                "Arguments": {
+                    "command": format!("echo start && {large_text}"),
+                    "terminalId": "term-123"
+                }
+            },
+            "data": { "output": large_text }
+        });
+        assert!(summarize_tool_call(&mut terminal_call));
+        assert_eq!(
+            terminal_call["args"]["Arguments"]["terminalId"],
+            json!("term-123")
+        );
+        assert!(
+            terminal_call["args"]["Arguments"]["command"]
+                .as_str()
+                .is_some_and(|cmd| cmd.starts_with("echo start && "))
+        );
+
+        let mut todo_call = json!({
+            "callId": "ag-todo-1",
+            "tool": "execute",
+            "status": "success",
+            "args": {
+                "ServerName": "jait_core",
+                "ToolName": "todo",
+                "title": "MCP Tool todo",
+                "kind": "execute",
+                "Arguments": {
+                    "todoList": [{ "id": 1, "title": large_text, "status": "in-progress" }]
+                }
+            },
+            "data": { "output": large_text }
+        });
+        assert!(!summarize_tool_call(&mut todo_call));
+
+        let mut image_call = json!({
+            "callId": "ag-img-1",
+            "tool": "execute",
+            "status": "success",
+            "args": {
+                "ServerName": "jait",
+                "ToolName": "file_read",
+                "title": "MCP Tool file_read",
+                "kind": "execute",
+                "Arguments": { "path": ".jait/shots/capture.png" }
+            },
+            "data": { "output": large_text }
+        });
+        assert!(!summarize_tool_call(&mut image_call));
+    }
 }

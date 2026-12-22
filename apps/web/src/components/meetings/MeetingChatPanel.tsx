@@ -73,7 +73,7 @@ export function MeetingChatPanel({ state, onAsk, onAdd, voice, onDictate, onClos
   useEffect(() => {
     if (!voice?.result || lastResult.current === voice.result.id) return
     lastResult.current = voice.result.id
-    input.current?.appendVoiceTranscript(voice.result.text)
+    input.current?.insertVoiceTranscript(voice.result.text)
   }, [voice?.result])
   useEffect(() => { if (state.chatOpen) input.current?.focus() }, [state.chatOpen])
   useLayoutEffect(() => {

@@ -159,7 +159,7 @@ interface PromptInputProps {
   /** True while audio is being transcribed */
   voiceTranscribing?: boolean
   /** Called when user clicks "Done" to stop recording */
-  onVoiceStop?: () => void
+  onVoiceStop?: (onTranscript: (text: string) => void) => void
   /** Cancel the pending transcription and discard its result. */
   onVoiceCancel?: () => void
   /** Stop dictation and deliver its transcript to this composer for submission. */
@@ -928,8 +928,8 @@ export interface PromptInputHandle {
   reset: () => void
   /** Replace the draft text while retaining inline attachments. */
   replaceDraftText: (text: string) => void
-  /** Append dictated text while keeping the existing text and references. */
-  appendVoiceTranscript: (text: string) => void
+  /** Insert dictated text at the active or saved selection. */
+  insertVoiceTranscript: (text: string) => void
   /** Insert a file chip into the input (used by project Send button). */
   insertChip: (file: ReferencedFile) => void
   /** Insert text and/or structured references into the composer. */
@@ -1484,10 +1484,36 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     isSyncing.current = false
   }, [handleRemoveChip, syncComposerSegments])
 
-  const appendVoiceTranscript = useCallback((el: HTMLElement, transcript: string) => {
+  const insertVoiceTranscript = useCallback((el: HTMLElement, transcript: string) => {
     pushUndoRef.current(true)
-    const separator = el.hasChildNodes() && !/\s$/.test(el.textContent ?? '') ? ' ' : ''
-    el.append(document.createTextNode(separator + transcript))
+    const focused = document.activeElement === el
+    const selection = focused ? window.getSelection() : null
+    const selectedRange = selection?.rangeCount ? selection.getRangeAt(0) : savedSelectionRef.current
+    const range = selectedRange && el.contains(selectedRange.commonAncestorContainer)
+      ? selectedRange.cloneRange()
+      : document.createRange()
+    if (!el.contains(range.commonAncestorContainer)) {
+      range.selectNodeContents(el)
+      range.collapse(false)
+    }
+
+    const before = range.cloneRange()
+    before.setStart(el, 0)
+    const after = range.cloneRange()
+    after.setEnd(el, el.childNodes.length)
+    const prefix = /\S$/.test(before.toString()) ? ' ' : ''
+    const suffix = /^\S/.test(after.toString()) ? ' ' : ''
+    const inserted = insertTextAtCursor(el, prefix + transcript + suffix, range)
+    if (inserted) {
+      range.setStart(inserted, inserted.length)
+      range.collapse(true)
+      savedSelectionRef.current = range
+      if (selection) {
+        selection.removeAllRanges()
+        selection.addRange(range)
+        scrollCaretIntoView(el)
+      }
+    }
     draftSegmentsRef.current = syncComposerSegments(el)
     isSyncing.current = true
     onChangeRef.current(getTextFromEditable(el))
@@ -1504,9 +1530,9 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       applyDraft(el, text)
       onChangeRef.current(getTextFromEditable(el))
     },
-    appendVoiceTranscript: (transcript) => {
+    insertVoiceTranscript: (transcript) => {
       const el = editableRef.current
-      if (el) appendVoiceTranscript(el, transcript)
+      if (el) insertVoiceTranscript(el, transcript)
     },
     insertChip: (file: ReferencedFile) => {
       const el = editableRef.current
@@ -1565,7 +1591,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       isSyncing.current = false
       setIsEmpty(false)
     },
-  }), [handleRemoveChip, segments, syncComposerSegments, resetComposer, applyDraft, appendVoiceTranscript])
+  }), [handleRemoveChip, segments, syncComposerSegments, resetComposer, applyDraft, insertVoiceTranscript])
 
   // Debounced search when mention query changes
   useEffect(() => {
@@ -2145,21 +2171,33 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const voiceSendState = { draftStateKey, sendTarget, canSendDictation, submitAction, submitDraft, handleSendAction }
   const voiceSendStateRef = useRef(voiceSendState)
   voiceSendStateRef.current = voiceSendState
+  const handleVoiceFinish = useCallback(() => {
+    const el = editableRef.current
+    const { draftStateKey } = voiceSendStateRef.current
+    if (!el || !onVoiceStop) return
+    onVoiceStop(transcript => {
+      if (editableRef.current === el && voiceSendStateRef.current.draftStateKey === draftStateKey) {
+        insertVoiceTranscript(el, transcript)
+      }
+    })
+  }, [onVoiceStop, insertVoiceTranscript])
+
   const handleVoiceSend = useCallback(() => {
     const el = editableRef.current
     const source = voiceSendStateRef.current
     if (!el || !source.canSendDictation || !onVoiceSend) return
-    const draftHtml = el.innerHTML
+    const draftSignature = getPromptDraftSignature(getTextFromEditable(el), getComposerSegments(el))
     onVoiceSend((transcript) => {
       const current = voiceSendStateRef.current
       if (editableRef.current !== el || source.draftStateKey !== current.draftStateKey) return
-      const draftChanged = el.innerHTML !== draftHtml || source.sendTarget !== current.sendTarget
-      appendVoiceTranscript(el, transcript)
+      const draftChanged = source.sendTarget !== current.sendTarget
+        || getPromptDraftSignature(getTextFromEditable(el), getComposerSegments(el)) !== draftSignature
+      insertVoiceTranscript(el, transcript)
       if (draftChanged || !current.canSendDictation) return
       if (current.submitAction === 'submit') current.submitDraft()
       else current.handleSendAction(current.submitAction)
     })
-  }, [onVoiceSend, appendVoiceTranscript])
+  }, [onVoiceSend, insertVoiceTranscript])
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.nativeEvent.isComposing) return
@@ -2685,6 +2723,24 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     }
   }, [variant, onChange, handleRemoveChip, addFilesAsAttachments, syncComposerSegments])
 
+  useEffect(() => {
+    const el = editableRef.current
+    if (!el) return
+    const updateChipSelection = () => {
+      const selection = window.getSelection()
+      const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null
+      if (!range?.intersectsNode(el)) {
+        el.querySelectorAll('[data-composer-selected]').forEach(chip => chip.removeAttribute('data-composer-selected'))
+        return
+      }
+      el.querySelectorAll('[data-chip-ref]').forEach(chip => {
+        chip.toggleAttribute('data-composer-selected', range.intersectsNode(chip))
+      })
+    }
+    document.addEventListener('selectionchange', updateChipSelection)
+    return () => document.removeEventListener('selectionchange', updateChipSelection)
+  }, [])
+
   // Moving focus away from the editor can reset its selection.
   const saveComposerSelection = useCallback(() => {
     const el = editableRef.current
@@ -2905,7 +2961,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
               size="icon"
               variant="ghost"
               className={sendButtonClass}
-              onClick={() => onVoiceStop()}
+              onClick={handleVoiceFinish}
               aria-label="Finish dictation"
             >
               {/* The slash reaches 3 units farther right than Mic in the 24-unit viewBox. */}
@@ -3066,6 +3122,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
                 ? 'min-h-[36px] max-h-[140px] py-2 px-1.5'
                 : 'min-h-[40px] max-h-[200px] py-2 px-2',
               'whitespace-pre-wrap break-words',
+              '[&_[data-composer-selected]]:border-primary [&_[data-composer-selected]]:bg-primary/25 [&_[data-composer-selected]]:ring-1 [&_[data-composer-selected]]:ring-primary',
               messengerService && 'messenger-emoji-text',
               composerDisabled && 'cursor-not-allowed opacity-50',
             )}

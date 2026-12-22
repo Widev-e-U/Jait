@@ -1,0 +1,388 @@
+use super::*;
+use crate::{
+    db::identifiers::uuidv7,
+    services::agent_work::{SOURCES, SQL, enabled},
+    time::default_clock,
+};
+use rusqlite::OptionalExtension;
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+
+type Reply = rusqlite::Result<(u16, Value)>;
+fn error(code: u16, message: &str) -> Reply {
+    Ok((code, json!({"error":message})))
+}
+fn key(s: &str) -> bool {
+    !s.trim().is_empty() && s.encode_utf16().count() <= 512 && !s.chars().any(|c| c < ' ')
+}
+fn rows(db: &Connection, name: &str, user: &str, agent: &str) -> rusqlite::Result<Vec<Value>> {
+    let mut stmt = db.prepare(&SQL[name])?;
+    let columns: Vec<String> = stmt.column_names().into_iter().map(String::from).collect();
+    let result = stmt
+        .query_map([user, agent], |row| {
+            let mut value = json!({});
+            for (i, column) in columns.iter().enumerate() {
+                value[column.as_str()] = match column.as_str() {
+                    "rule" => serde_json::from_str(&row.get::<_, String>(i)?)
+                        .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                    "paused" => json!(row.get::<_, bool>(i)?),
+                    "revision" | "syncedAt" | "noteRevision" | "dueAt" => {
+                        json!(row.get::<_, Option<i64>>(i)?)
+                    }
+                    _ => json!(row.get::<_, Option<String>>(i)?),
+                };
+            }
+            Ok(value)
+        })?
+        .collect();
+    result
+}
+fn create(
+    db: &Connection,
+    user: &str,
+    agent: &str,
+    mut rule: Value,
+    preview: bool,
+    now: i64,
+) -> Reply {
+    let Some(fields) = rule.as_object_mut() else {
+        return error(400, "Invalid rule");
+    };
+    if fields.keys().any(|k| {
+        !matches!(
+            k.as_str(),
+            "source"
+                | "purpose"
+                | "peers"
+                | "roomId"
+                | "dailyRuns"
+                | "leadMinutes"
+                | "expiresAt"
+                | "quietStartUtc"
+                | "quietEndUtc"
+                | "resource"
+                | "accountId"
+        )
+    }) {
+        return error(400, "Invalid rule");
+    }
+    fields.entry("peers").or_insert(json!([]));
+    fields.entry("dailyRuns").or_insert(json!(8));
+    fields.entry("leadMinutes").or_insert(json!(30));
+    let source = rule["source"].as_str().unwrap_or_default();
+    let (tool, table) = match source {
+        "manual" | "webhook" => ("", ""),
+        "memory" => ("memory.search", "sessions"),
+        "reminder" => ("memory.search", "reminders"),
+        "job" => ("cron.list", "scheduled_jobs"),
+        "messenger" => ("messenger.messages", ""),
+        "calendar" => ("calendar_events", "calendar_accounts"),
+        "email" => ("email_list", "email_accounts"),
+        _ => return error(403, "Source unavailable"),
+    };
+    let Some(peers) = rule["peers"].as_array() else {
+        return error(400, "Invalid peers");
+    };
+    let room = rule["roomId"].as_str();
+    let resource = rule["resource"].as_str();
+    let account = rule["accountId"].as_str();
+    if matches!(source, "calendar" | "email" | "messenger") != account.is_some_and(key)
+        || (account.is_none() && rule.get("accountId").is_some())
+    {
+        return error(400, "Invalid account");
+    }
+    if !rule["purpose"]
+        .as_str()
+        .is_some_and(|p| !p.trim().is_empty() && p.encode_utf16().count() <= 2000)
+        || peers.len() > 8
+        || (!peers.is_empty() && room.is_none())
+        || (rule.get("roomId").is_some() && !room.is_some_and(key))
+        || (if matches!(source, "manual" | "webhook" | "email") {
+            rule.get("resource").is_some()
+        } else {
+            !resource.is_some_and(key)
+        })
+        || rule
+            .get("expiresAt")
+            .is_some_and(|t| !t.as_i64().is_some_and(|v| v > now && v <= 8640000000000000))
+        || !rule["dailyRuns"]
+            .as_u64()
+            .is_some_and(|n| (1..=48).contains(&n))
+        || !rule["leadMinutes"].as_u64().is_some_and(|n| n <= 1440)
+        || (["quietStartUtc", "quietEndUtc"]
+            .iter()
+            .any(|k| rule.get(*k).is_some())
+            && !["quietStartUtc", "quietEndUtc"]
+                .iter()
+                .all(|k| rule[*k].as_u64().is_some_and(|n| n <= 23)))
+    {
+        return error(400, "Invalid rule");
+    }
+    let mut audience = vec![agent];
+    for peer in peers {
+        let Some(id) = peer.as_str().filter(|s| key(s) && !audience.contains(s)) else {
+            return error(400, "Invalid peers");
+        };
+        audience.push(id);
+    }
+    if db
+        .prepare(&SQL["denied"])?
+        .exists(params![user, tool, peers.len() as i64])?
+        || (!table.is_empty()
+            && !db
+                .prepare(&format!(
+                    "SELECT 1 FROM {table} WHERE user_id=? AND id=?{}",
+                    if account.is_some() {
+                        " AND status='connected'"
+                    } else {
+                        ""
+                    }
+                ))?
+                .exists(params![user, account.or(resource)])?)
+    {
+        return error(403, "Source unavailable");
+    }
+    for target in &audience {
+        if !db.prepare(&SQL["grant"])?.exists(params![
+            target,
+            user,
+            room,
+            room,
+            tool,
+            tool,
+            peers.len() as i64
+        ])? {
+            return error(403, "Agent unavailable");
+        }
+    }
+    if preview {
+        return Ok((
+            200,
+            json!({"rule":rule,"audience":audience,"workspace":"general"}),
+        ));
+    }
+    let id = uuidv7().to_string();
+    let resource = account
+        .map(|a| json!([a, resource.unwrap_or("inbox")]).to_string())
+        .unwrap_or_else(|| resource.unwrap_or(&id).to_owned());
+    let mut result = json!({"id":id,"revision":1});
+    let hash = if source == "webhook" {
+        let mut bytes = [0u8; 32];
+        getrandom::fill(&mut bytes).map_err(|_| rusqlite::Error::InvalidQuery)?;
+        let secret = hex::encode(bytes);
+        result["secret"] = json!(secret);
+        Some(hex::encode(Sha256::digest(secret.as_bytes())))
+    } else {
+        None
+    };
+    db.execute(
+        &SQL["create"],
+        params![
+            id,
+            user,
+            agent,
+            source,
+            resource,
+            rule.to_string(),
+            now,
+            hash
+        ],
+    )?;
+    if source == "manual" {
+        db.query_row(
+            &SQL["event"],
+            params![user, source, id, id, "1", now, None::<i64>, 0],
+            |_| Ok(()),
+        )?;
+    }
+    Ok((200, result))
+}
+fn handle(db: &Connection, user: &str, agent: &str, body: Option<Value>, now: i64) -> Reply {
+    if !db.prepare(&SQL["owner"])?.exists([user, agent])? {
+        return error(404, "Agent unavailable");
+    }
+    let Some(body) = body else {
+        return Ok((
+            200,
+            json!({"sources":SOURCES,"subscriptions":rows(db,"subscriptions",user,agent)?,"work":rows(db,"work",user,agent)?}),
+        ));
+    };
+    let action = body["action"].as_str().unwrap_or_default();
+    if matches!(action, "preview" | "create") {
+        return create(
+            db,
+            user,
+            agent,
+            body["rule"].clone(),
+            action == "preview",
+            now,
+        );
+    }
+    let (Some(id), Some(rev)) = (
+        body["id"].as_str().filter(|s| key(s)),
+        body["revision"].as_i64().filter(|v| *v >= 0),
+    ) else {
+        return error(400, "Invalid revision");
+    };
+    let changed = match action {
+        "pause" if body["paused"].is_boolean() => db.query_row(
+            &SQL["edit"],
+            params![body["paused"].as_bool(), id, user, agent, rev],
+            |_| Ok(()),
+        ),
+        "note"
+            if body["note"]
+                .as_str()
+                .is_some_and(|s| s.encode_utf16().count() <= 4000) =>
+        {
+            db.query_row(
+                &SQL["note"],
+                params![body["note"].as_str(), id, rev, user, agent],
+                |_| Ok(()),
+            )
+        }
+        "retry" => db.query_row(
+            &SQL["retry"],
+            params![now, id, rev, user, agent],
+            |_| Ok(()),
+        ),
+        "remove" => db.query_row(&SQL["remove"], params![id, user, agent, rev], |_| Ok(())),
+        _ => return error(400, "Invalid responsibility"),
+    }
+    .optional()?;
+    if changed.is_none() {
+        return error(409, "Work changed or unavailable");
+    }
+    Ok((200, json!({"ok":true})))
+}
+pub(super) async fn subscriptions(
+    Path(agent): Path<String>,
+    State(state): State<ThreadRoutes>,
+    request: Request,
+) -> Response {
+    if !enabled() {
+        return error_response(404, "Unavailable");
+    }
+    let user = match auth::require_user(&state.auth, request.headers()).await {
+        Ok(user) => user.id,
+        Err(r) => return *r,
+    };
+    let body = if request.method() == "POST" {
+        let Ok(bytes) = axum::body::to_bytes(request.into_body(), 65536).await else {
+            return error_response(400, "Invalid body");
+        };
+        let Ok(v) = serde_json::from_slice(&bytes) else {
+            return error_response(400, "Invalid body");
+        };
+        Some(v)
+    } else {
+        None
+    };
+    let mut response = match run(&state, move |db| {
+        let tx = db.unchecked_transaction()?;
+        let result = handle(&tx, &user, &agent, body, default_clock()())?;
+        tx.commit()?;
+        Ok(result)
+    })
+    .await
+    {
+        Ok((code, data)) => json_response(code, data),
+        Err(r) => *r,
+    };
+    response.headers_mut().insert(
+        "cache-control",
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    response
+}
+pub(super) async fn hook(
+    Path(id): Path<String>,
+    State(state): State<ThreadRoutes>,
+    request: Request,
+) -> Response {
+    if !enabled() {
+        return error_response(404, "Unavailable");
+    }
+    let Some(token) = request.headers().get("x-hook-token") else {
+        return error_response(401, "Unauthorized");
+    };
+    let hash = hex::encode(Sha256::digest(token.as_bytes()));
+    let Ok(bytes) = axum::body::to_bytes(request.into_body(), 8192).await else {
+        return error_response(400, "Invalid event");
+    };
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Event {
+        item: String,
+        revision: String,
+        timestamp: i64,
+    }
+    let Ok(e) = serde_json::from_slice::<Event>(&bytes) else {
+        return error_response(400, "Invalid event");
+    };
+    match run(&state, move |db| {
+        let now = default_clock()();
+        if now.abs_diff(e.timestamp) > 300000 || !key(&e.item) || !key(&e.revision) {
+            return error(400, "Invalid event");
+        }
+        let tx = db.unchecked_transaction()?;
+        let Some((user, expected)) = tx
+            .query_row(&SQL["webhook"], params![id, now], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            })
+            .optional()?
+        else {
+            return error(401, "Unauthorized");
+        };
+        if !expected.is_some_and(|s| bool::from(s.as_bytes().ct_eq(hash.as_bytes()))) {
+            return error(401, "Unauthorized");
+        }
+        tx.query_row(
+            &SQL["event"],
+            params![user, "webhook", id, e.item, e.revision, now, None::<i64>, 0],
+            |_| Ok(()),
+        )
+        .optional()?;
+        tx.commit()?;
+        Ok((200, json!({"ok":true})))
+    })
+    .await
+    {
+        Ok((code, data)) => json_response(code, data),
+        Err(r) => *r,
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn private_subscription_lifecycle() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute(
+            "INSERT INTO persona_agents VALUES('a','u',?,'v1')",
+            [json!({"providerId":"jait"}).to_string()],
+        )
+        .unwrap();
+        let request =
+            json!({"action":"create","rule":{"purpose":"Prepare brief","source":"manual"}});
+        assert_eq!(
+            handle(&db, "other", "a", Some(request.clone()), 1000)
+                .unwrap()
+                .0,
+            404
+        );
+        let (code, data) = handle(&db, "u", "a", Some(request), 1000).unwrap();
+        assert_eq!(code, 200);
+        let list = handle(&db, "u", "a", None, 1000).unwrap().1;
+        assert_eq!(list["work"][0]["state"], "ready");
+        assert_eq!(list["subscriptions"][0]["paused"], false);
+        let pause = json!({"action":"pause","id":data["id"],"paused":true,"revision":1});
+        for code in [200, 409] {
+            assert_eq!(
+                handle(&db, "u", "a", Some(pause.clone()), 1000).unwrap().0,
+                code
+            );
+        }
+    }
+}

@@ -48,6 +48,7 @@ export default defineConfig({
     'messenger-status.spec.ts',
     'teams-tenant.spec.ts',
     'agent-controls.spec.ts',
+    'agent-responsibilities.spec.ts',
     'agent-composer-lurk.spec.ts',
     'agent-active-threads.spec.ts',
     'team-scroll.spec.ts',

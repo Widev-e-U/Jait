@@ -729,6 +729,65 @@ describe("AcpProvider Codex ACP tool payloads", () => {
     });
   });
 
+  it("unwraps Antigravity PascalCase call_mcp_tool payloads for jait_core and jait servers", () => {
+    const provider = new AcpProvider({
+      id: "antigravity-acp-1",
+      providerType: "antigravity-acp",
+      name: "Google Antigravity",
+      description: "Antigravity via ACP",
+      command: process.execPath,
+      args: ["-e", fakeAcpAgentScript],
+    });
+    const events: ProviderEvent[] = [];
+    const unsubscribe = provider.onEvent((event) => events.push(event));
+
+    provider.handleSessionUpdate("provider-session-1", {
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_term_1",
+        title: "MCP Tool jait_terminal",
+        kind: "execute",
+        status: "in_progress",
+        rawInput: {
+          ServerName: "jait_core",
+          ToolName: "jait_terminal",
+          Arguments: { command: "git status -sb", terminalId: "term-1", yieldTimeMs: 10000 },
+        },
+      },
+    } as any);
+
+    provider.handleSessionUpdate("provider-session-1", {
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_mem_1",
+        title: "MCP Tool memory_save",
+        kind: "execute",
+        status: "in_progress",
+        rawInput: {
+          ServerName: "jait",
+          ToolName: "memory_save",
+          Arguments: { scope: "project", content: "Antigravity uses PascalCase MCP envelopes" },
+        },
+      },
+    } as any);
+    unsubscribe();
+
+    expect(events).toContainEqual({
+      type: "tool.start",
+      sessionId: "provider-session-1",
+      tool: "jait.terminal",
+      callId: "call_term_1",
+      args: { command: "git status -sb", terminalId: "term-1", yieldTimeMs: 10000 },
+    });
+    expect(events).toContainEqual({
+      type: "tool.start",
+      sessionId: "provider-session-1",
+      tool: "memory.save",
+      callId: "call_mem_1",
+      args: { scope: "project", content: "Antigravity uses PascalCase MCP envelopes" },
+    });
+  });
+
   it("unwraps Claude Code's Jait MCP calls (no server field, args nested under 'args')", () => {
     const provider = new AcpProvider({
       id: "claude-code",

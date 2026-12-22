@@ -354,4 +354,5 @@ export function registerMessengerRoutes(
       }
     },
   );
+  return messenger;
 }

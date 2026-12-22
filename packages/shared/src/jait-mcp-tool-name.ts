@@ -19,11 +19,25 @@ export function parseJaitMcpToolReference(value: unknown): JaitMcpToolReference 
   return { server, name };
 }
 
+function readJaitMcpServerName(value: unknown): JaitMcpServerName | undefined {
+  const server = typeof value === "string" ? value.trim() : undefined;
+  return server === JAIT_CORE_MCP_SERVER_NAME || server === JAIT_DEFERRED_MCP_SERVER_NAME
+    ? server
+    : undefined;
+}
+
 export function readJaitMcpToolWrapper(args?: Record<string, unknown>): JaitMcpToolReference | undefined {
-  const server = typeof args?.server === "string" ? args.server.trim() : undefined;
-  if (server !== JAIT_CORE_MCP_SERVER_NAME && server !== JAIT_DEFERRED_MCP_SERVER_NAME) return undefined;
-  const name = typeof args?.tool === "string" ? args.tool.trim() : "";
-  return name ? { server, name } : undefined;
+  const server = readJaitMcpServerName(args?.server);
+  if (server) {
+    const name = typeof args?.tool === "string" ? args.tool.trim() : "";
+    if (name) return { server, name };
+  }
+  const pascalServer = readJaitMcpServerName(args?.ServerName);
+  if (pascalServer) {
+    const name = typeof args?.ToolName === "string" ? args.ToolName.trim() : "";
+    if (name) return { server: pascalServer, name };
+  }
+  return undefined;
 }
 
 /** Compatibility for old records that stored only the encoded name. */

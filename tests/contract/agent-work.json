@@ -1,0 +1,21 @@
+{
+  "now": 1800000000000,
+  "rule": {
+    "purpose": "Prepare one private meeting brief",
+    "source": "webhook",
+    "roomId": "room",
+    "peers": ["scheduler", "accounts"],
+    "leadMinutes": 30,
+    "dailyRuns": 8
+  },
+  "consult": {
+    "note": "Check availability and open decisions",
+    "result": "Awaiting two answers",
+    "questions": [
+      {"agentId":"scheduler","question":"Check availability"},
+      {"agentId":"accounts","question":"Which decisions are open?"}
+    ]
+  },
+  "answer": {"note":"Checked","result":"Tuesday confirmed"},
+  "wait": {"note":"Recheck","result":"Awaiting confirmation","waitMinutes":10}
+}

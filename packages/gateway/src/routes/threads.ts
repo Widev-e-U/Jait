@@ -1,6 +1,7 @@
 import { executionSessionsFor } from "../services/execution-sessions.js";
 import { ExecutionGuard, continuationCheckpoint, isInternalTelemetryTool } from "../services/execution-guard.js";
 import { agentHaltedBody, type AgentStopResult, type AgentControlService } from "../services/agent-control.js";
+import type { PersonaSelfCheck } from "../services/persona-self-check.js";
 import { personaAgentProfileSchema, providerTypeFromId } from "@jait/shared";
 
 /**
@@ -110,6 +111,7 @@ export interface ThreadRouteDeps {
   personaChatRuntime?: (userId: string, personaId: string, chatSessionId?: string) => { count: number; state: "running" | "waiting" | "idle" };
   /** When present, refuses new autonomous work while the user is halted. */
   agentControl?: AgentControlService;
+  personaSelfCheck?: PersonaSelfCheck;
   cancelQueuedTeamDeliveries?: (threadId: string, reason: string) => void;
   onThreadTurnSettled?: (threadId: string) => void;
   threadService: ThreadService;
@@ -1086,6 +1088,48 @@ export function registerThreadRoutes(
     return { ok: true };
   });
 
+  app.post("/api/persona-agents/self-check", async (request, reply) => {
+    const authUser = await requireAuth(request, reply, config.jwtSecret);
+    if (!authUser) return;
+    if (refuseWhenHalted(reply, authUser.id, "agent-self-check")) return;
+    if (!deps.personaSelfCheck) {
+      return reply.status(503).send({ error: "Agent self-check runner is unavailable." });
+    }
+    try {
+      const { summary } = deps.personaSelfCheck.triggerAll(authUser.id);
+      if (summary.status === "halted") {
+        const control = deps.agentControl ?? threadService.agentControl;
+        return reply.status(409).send(control ? agentHaltedBody(control.getState(authUser.id), "agent-self-check") : { error: "Agents are halted." });
+      }
+      return reply.status(202).send(summary);
+    } catch (error) {
+      return reply.status(503).send({ error: error instanceof Error ? error.message : "Agent self-check runner is unavailable." });
+    }
+  });
+
+  app.post("/api/persona-agents/:id/self-check", async (request, reply) => {
+    const authUser = await requireAuth(request, reply, config.jwtSecret);
+    if (!authUser) return;
+    if (refuseWhenHalted(reply, authUser.id, "agent-self-check")) return;
+    if (!deps.personaSelfCheck) {
+      return reply.status(503).send({ error: "Agent self-check runner is unavailable." });
+    }
+    const { id } = request.params as { id: string };
+    try {
+      const result = await deps.personaSelfCheck.triggerAgent(authUser.id, id);
+      if (result.status === "not_found") {
+        return reply.status(404).send({ error: "Agent profile not found" });
+      }
+      if (result.status === "halted") {
+        const control = deps.agentControl ?? threadService.agentControl;
+        return reply.status(409).send(control ? agentHaltedBody(control.getState(authUser.id), "agent-self-check") : { error: "Agents are halted." });
+      }
+      return result;
+    } catch (error) {
+      return reply.status(502).send({ error: error instanceof Error ? error.message : "Agent self-check failed." });
+    }
+  });
+
   /** List threads (optionally filtered by sessionId) */
   app.get("/api/threads", async (request, reply) => {
     const authUser = await requireAuth(request, reply, config.jwtSecret);
@@ -1334,6 +1378,7 @@ export function registerThreadRoutes(
     const { id } = request.params as { id: string };
     const thread = getOwnedThread(id, authUser.id);
     if (!assertOwnership(reply, thread, authUser.id, "Thread not found")) return;
+    if (threadService.isGeneralWork(id)) return reply.status(409).send({ error: "Continue this work from its team or responsibility." });
     if (resumingThreads.has(id) || (thread.status !== "error" && thread.status !== "interrupted" && thread.status !== "blocked")
       || thread.prState === "merged" || thread.prState === "closed") {
       return reply.status(409).send({ error: "Only stopped or failed work can be resumed" });
@@ -1422,6 +1467,7 @@ export function registerThreadRoutes(
     const body = (request.body as Record<string, unknown>) ?? {};
     let thread = getOwnedThread(id, authUser.id);
     if (!assertOwnership(reply, thread, authUser.id, "Thread not found")) return;
+    if (threadService.isGeneralWork(id)) return reply.status(409).send({ error: "Continue this work from its team or responsibility." });
     if (thread.providerSessionId && thread.status === "running") {
       return reply.status(409).send({ error: "Thread already has an active session" });
     }
@@ -2026,6 +2072,7 @@ export function registerThreadRoutes(
 
     const thread = getOwnedThread(id, authUser.id);
     if (!assertOwnership(reply, thread, authUser.id, "Thread not found")) return;
+    if (threadService.isGeneralWork(id)) return reply.status(409).send({ error: "Continue this work from its team or responsibility." });
     // A follow-up sent with a different provider/model/effort/runtime than
     // the live session was started with cannot reuse that session: route it
     // through /start, which retires the old session and replays the saved
@@ -2136,6 +2183,7 @@ export function registerThreadRoutes(
 
     const thread = getOwnedThread(id, authUser.id);
     if (!assertOwnership(reply, thread, authUser.id, "Thread not found")) return;
+    if (threadService.isGeneralWork(id)) return reply.status(409).send({ error: "Continue this work from its team or responsibility." });
     const handoff = threadService.handoffAuthority(authUser.id, id);
     if (handoff?.runtimeMode === "supervised") return rejectLegacyHandoff(reply);
     if ((handoff?.allowedTools && thread.providerId !== "jait") ||

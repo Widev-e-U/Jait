@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { AlertTriangle, ArrowLeft, Maximize2, Minimize2, Plus, UsersRound } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Loader2, Maximize2, Minimize2, Plus, RefreshCw, UsersRound } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { Conversation, Message, PromptInput } from '@/components/chat'
@@ -69,6 +69,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
     } catch { return 'chat' }
   })
   const [busy, setBusy] = useState(false)
+  const [selfCheckingAll, setSelfCheckingAll] = useState(false)
   const resumePending = useRef(new Set<string>())
   const [chatInput, setChatInput] = useState('')
   const [chatInputVersion, setChatInputVersion] = useState(0)
@@ -347,6 +348,30 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
     try { await agentsApi.stopThread(activeChatThreadId); setChatStatus('stopped') }
     catch (error) { toast.error(error instanceof Error ? error.message : 'Could not stop agent') }
   }
+  const runAllSelfChecks = async () => {
+    setSelfCheckingAll(true)
+    try {
+      await saveQueue.current
+      const result = await agentsApi.triggerAllPersonaSelfChecks()
+      const skipped = [
+        result.skippedBusy > 0 ? `${result.skippedBusy} busy` : null,
+        result.skippedPaused > 0 ? `${result.skippedPaused} paused` : null,
+        result.skippedInProgress > 0 ? `${result.skippedInProgress} already checking` : null,
+      ].filter((part): part is string => Boolean(part))
+      if (result.queued > 0) {
+        const suffix = skipped.length > 0 ? ` (${skipped.join(', ')})` : ''
+        toast.success(`Started self-checks for ${result.queued} ${result.queued === 1 ? 'agent' : 'agents'}${suffix}`)
+      } else {
+        const detail = skipped.length > 0 ? ` (${skipped.join(', ')})` : ''
+        toast.message(`No eligible agents to check${detail}`)
+      }
+      onRefreshThreads()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not run self-checks')
+    } finally {
+      setSelfCheckingAll(false)
+    }
+  }
   const startNewChat = (patch: Partial<PersonaAgentDraft> = {}) => {
     if (!selected) return
     const next = { ...selected, ...patch, chatThreadId: undefined, chatSessionId: undefined, legacyChatThreadIds: selected.chatThreadId ? [...(selected.legacyChatThreadIds ?? []), selected.chatThreadId] : selected.legacyChatThreadIds, updatedAt: new Date().toISOString() }
@@ -366,6 +391,12 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
       <div className="ml-auto flex flex-wrap items-center gap-1">
         <Button size="panel" variant={organizationView === 'graph' ? 'selected' : 'ghost'} aria-pressed={organizationView === 'graph'} onClick={() => { setOrganizationView('graph') }}>Graph</Button>
         <Button size="panel" variant={organizationView === 'list' ? 'selected' : 'ghost'} aria-pressed={organizationView === 'list'} onClick={() => { setOrganizationView('list') }}>List</Button>
+        <TooltipHint content="Run a self-check for all unpaused agents now">
+          <Button size="panel" variant="outline" disabled={busy || selfCheckingAll || agents.length === 0} onClick={() => void runAllSelfChecks()}>
+            {selfCheckingAll ? <Loader2 aria-hidden="true" className="animate-spin" /> : <RefreshCw aria-hidden="true" />}
+            {selfCheckingAll ? 'Starting…' : 'Run self-checks'}
+          </Button>
+        </TooltipHint>
         <Button size="panel" onClick={() => { setCreating({ ...newPersonaAgentDraft(), skillIds: availableSkills.map((skill) => skill.id), usesAllSkills: true }) }}><Plus aria-hidden="true" />New agent</Button>
       </div>
     </header>

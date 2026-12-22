@@ -1,4 +1,4 @@
-import { decodeLegacyJaitMcpToolName, parseJaitMcpToolReference } from '@jait/shared'
+import { decodeLegacyJaitMcpToolName, parseJaitMcpToolReference, readJaitMcpToolWrapper } from '@jait/shared'
 import { getMcpToolLabel, normalizeToolArgs, normalizeToolName } from '@/lib/tool-call-body'
 
 export interface SecretInputRequest {
@@ -79,7 +79,8 @@ export function shouldRenderSecretRequestDialog(request: SecretInputRequest | nu
 export function secretRequestMatchesTool(request: SecretInputRequest | null, tool: string, args?: Record<string, unknown>): boolean {
   if (!shouldRenderSecretRequestInline(request)) return false
   const normalizedTool = normalizeToolName(tool)
-  const mcpToolFromName = normalizeMcpToolIdentity(tool)
+  const wrappedJait = readJaitMcpToolWrapper(args)
+  const mcpToolFromName = (wrappedJait ? decodeLegacyJaitMcpToolName(wrappedJait.name) : null) ?? normalizeMcpToolIdentity(tool)
   if (request?.requestedBy && (request.requestedBy === tool || request.requestedBy === normalizedTool || request.requestedBy === mcpToolFromName)) return true
   if ((tool === 'mcp-tool' || normalizedTool.startsWith('mcp.')) && args) {
     const mcpLabel = getMcpToolLabel(normalizeToolArgs(tool, args))

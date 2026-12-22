@@ -1,3 +1,4 @@
+import { autonomyEnabled } from "./agent-work.js";
 import { createHash } from "node:crypto";
 import { evaluateDecision, systemOneEnabled } from "./system-one.js";
 import { personaAgentProfileSchema } from "@jait/shared";
@@ -173,6 +174,7 @@ export function isRetryableDispatchFailure(reason: string): boolean {
 
 export class TeamChatService {
   onDeliveryCompletion?: (completion: DeliveryCompletion) => void;
+  onAssignmentResult?: (userId: string, agentId: string, roomId: string, revision: number) => Promise<void>;
   onSelfCheckDeliveryError?: (userId: string, delivery: TeamDelivery, reason: string) => void;
   private dispatch?: (delivery: TeamDelivery, agent: PersonaAgentProfile, prompt: string, authority?: TeamHandoffAuthority) => Promise<{ content: string; delivered?: boolean }>;
   private decisionKeys?: (userId: string) => Record<string, string> | undefined;
@@ -273,13 +275,14 @@ export class TeamChatService {
     return { sessionId: session.id, agent: profile };
   }
   selfCheckWorkspace(userId: string, agent: PersonaAgentProfile, room?: TeamRoom): string | undefined {
-    if (!room) return this.workspaceForAgent?.(userId, agent);
+    if (!room) return autonomyEnabled() ? undefined : this.workspaceForAgent?.(userId, agent);
     // Preserve the project boundary of a team handoff without opening a chat or posting an assignment.
     const chat = typeof agent.chatSessionId === "string" ? this.sessions.getById(agent.chatSessionId, userId) : undefined;
     const source = chat?.status === "active" ? chat.projectPath : undefined;
     if (source && room.projectPath && normalizeProjectPathForScope(source) !== normalizeProjectPathForScope(room.projectPath)) {
       throw new Error("This self-check is scoped to a different project than the team room.");
     }
+    if (autonomyEnabled()) return room.projectPath ?? source ?? undefined;
     const workspace = room.projectPath ?? source ?? this.workspaceForAgent?.(userId, agent);
     if (!workspace) throw new Error("Assign a project or repository before running team work.");
     return workspace;
@@ -602,13 +605,15 @@ export class TeamChatService {
             })
           : undefined;
         const resolvedTargetId = input.targetSessionId ?? reusable?.id;
+        const project = room.projectPath ?? (handoffAuthority ? boundProject ?? input.sourceProjectRoot : undefined);
+        const general = autonomyEnabled() && !project;
         const thread = resolvedTargetId ? { id: resolvedTargetId } : this.profiles.create({
           userId, personaAgentId: agentId, providerId: agent.providerId, model: agent.model ?? undefined,
           title: agent.name + " · " + message.content.slice(0, 65),
-          workingDirectory: room.projectPath ?? (handoffAuthority ? boundProject ?? input.sourceProjectRoot : undefined)
-            ?? this.workspaceForAgent?.(userId, agent),
+          workingDirectory: general ? undefined : project ?? this.workspaceForAgent?.(userId, agent),
           kind: "delivery", skillIds: agent.usesAllSkills ? null : agent.skillIds,
         });
+        if (!resolvedTargetId && general) this.profiles.markGeneralWork(thread.id);
         if (agent.paused && !resolvedTargetId) this.profiles.markError(thread.id, "Agent is paused.");
         tx.insert(teamDeliveries).values({ id: deliveryId, roomId, messageId: message.id, agentId, sessionId: thread.id,
           status: agent.paused ? "failed" : "queued", error: agent.paused ? "Agent is paused." : null }).run();
@@ -1247,6 +1252,8 @@ export class TeamChatService {
       const source = this.db.select({ data: teamMessages.data }).from(teamMessages).where(eq(teamMessages.id, delivery.messageId)).get();
       const authority = source ? readTeamHandoffAuthority(source.data) : undefined;
       selfCheck = authority?.selfCheck === true;
+      const goal = message.kind === "assignment" && agent.schedule.kind === "adaptive" && agent.schedule.rules.trim()
+        ? this.get(userId, delivery.roomId).goal : undefined;
       const response = await this.dispatch!(delivery, agent, this.deliveryPrompt(userId, message), authority);
       if (this.closed || this.db.select().from(teamDeliveries).where(eq(teamDeliveries.id, delivery.id)).get()?.status !== "running") return;
       const explicit = this.historyAfter(userId, delivery.roomId, message.id).filter(item =>
@@ -1281,6 +1288,17 @@ export class TeamChatService {
         content: roomResult.slice(0,20_000), kind: "result", recipientIds: [], clientKey: delivery.id + ":result", parentMessageId: message.id, workSessionId: delivery.sessionId, ...(this.threadById(userId, delivery.sessionId) ? { workThreadId: delivery.sessionId } : {}),
       });
       if (!response.delivered && latest?.kind !== "blocked") this.queueGoalFollowUp(userId, delivery.roomId);
+      // Only a worker's explicit result can prompt an early private review. A
+      // provider finishing, a synthetic room summary or a review reply cannot.
+      if (!response.delivered && goal?.status === "active" && thread?.status === "completed" &&
+        latest?.sender.kind === "agent" && latest.sender.id === agent.id &&
+        (latest.kind === "result" || latest.kind === "verification")) {
+        // Never turn a restricted handoff into a fresh, broader execution.
+        const scope = this.profiles.handoffAuthority(userId, thread.id);
+        if (!scope?.selfCheck && !scope?.allowedTools && scope?.runtimeMode !== "supervised") {
+          void this.onAssignmentResult?.(userId, agent.id, delivery.roomId, goal.revision ?? 1);
+        }
+      }
     } catch (error) {
       if (this.closed || this.db.select().from(teamDeliveries).where(eq(teamDeliveries.id, delivery.id)).get()?.status !== "running") return;
       // A halt is not a delivery failure. Put the work back in the queue so

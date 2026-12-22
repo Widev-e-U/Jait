@@ -419,6 +419,19 @@ describe("mcp-server", () => {
         },
       });
     }
+    const listing = await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/list" }, registry);
+    expect(listing.result).toMatchObject({ tools: [] });
+
+    const search = await createToolsSearchTool(registry).execute({ query: "team chat room" }, {
+      actionId: "search-collisions",
+      sessionId: "session-1",
+      projectRoot: "/project",
+      requestedBy: "mcp-client",
+    });
+    const matches = (search.data as { matches: Array<{ name: string; mcp?: unknown }> }).matches;
+    expect(matches.map(({ name }) => name).sort()).toEqual(["team.chat_room", "team_chat.room"]);
+    expect(matches.every(({ mcp }) => !mcp)).toBe(true);
+
     const call = (name: string) =>
       handleMcpRequest(
         { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: {} } },
@@ -437,6 +450,50 @@ describe("mcp-server", () => {
     // The exact registered name is never ambiguous.
     expect(await call("team.chat_room")).toMatchObject({ result: { isError: false } });
     expect(executed).toEqual(["team.chat_room"]);
+
+    registry.register(codeModeTool);
+    const script = await handleMcpRequest({
+      jsonrpc: "2.0", id: 2, method: "tools/call",
+      params: { name: "tools_execute", arguments: { code: 'return await call("team_chat.room")' } },
+    }, registry, undefined, { sessionId: "session-1" }, undefined, undefined, "all",
+    (name, args, context) => registry.execute(name, args, context));
+    expect(script.result).toMatchObject({ isError: false });
+    expect(executed).toEqual(["team.chat_room", "team_chat.room"]);
+  });
+
+  it("preserves the advertised binding when a tool has a colliding spelling", async () => {
+    const registry = new ToolRegistry();
+    for (const name of ["fixture.check.status", "fixture.check_status"]) {
+      registry.register({
+        name,
+        description: name,
+        tier: "standard",
+        parameters: { type: "object", properties: {} },
+        async execute() {
+          return { ok: true, message: name };
+        },
+      });
+    }
+    const list = (disabledTools?: Set<string>) => handleMcpRequest(
+      { jsonrpc: "2.0", id: 1, method: "tools/list" }, registry, undefined, { disabledTools },
+    );
+    const call = (name: string, disabledTools?: Set<string>) => handleMcpRequest(
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name } },
+      registry, undefined, { sessionId: "session-1", disabledTools },
+    );
+    const disabled = new Set(["fixture.check.status"]);
+
+    expect((await list()).result).toMatchObject({
+      tools: [{ name: "fixture_check_status", description: "fixture.check.status" }],
+    });
+    expect((await call("fixture_check_status")).result).toMatchObject({
+      isError: false, content: [{ text: "fixture.check.status" }],
+    });
+    expect((await list(disabled)).result).toMatchObject({ tools: [] });
+    expect((await call("fixture_check_status", disabled)).result).toMatchObject({ isError: true });
+    expect((await call("fixture.check_status", disabled)).result).toMatchObject({
+      isError: false, content: [{ text: "fixture.check_status" }],
+    });
   });
 
   it("serves bridged MCP server tools in the deferred catalog and runs them through the tool executor under their real name", async () => {

@@ -2049,4 +2049,220 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    id: 100, name: "agent_responsibilities",
+    run(db) {
+      db.exec(`
+        CREATE TABLE agent_subscriptions (
+          id TEXT PRIMARY KEY, user_id TEXT NOT NULL, agent_id TEXT NOT NULL,
+          revision INTEGER NOT NULL DEFAULT 1, paused INTEGER NOT NULL DEFAULT 0,
+          source TEXT NOT NULL, resource TEXT NOT NULL, rule TEXT NOT NULL,
+          created_ms INTEGER NOT NULL, secret_hash TEXT,
+          FOREIGN KEY(agent_id) REFERENCES persona_agents(id) ON DELETE CASCADE
+        );
+        CREATE INDEX agent_listener ON agent_subscriptions(user_id,source,resource);
+        CREATE INDEX agent_responsible ON agent_subscriptions(agent_id);
+        CREATE TABLE agent_source_cursors (
+          user_id TEXT NOT NULL, source TEXT NOT NULL, resource TEXT NOT NULL,
+          cursor TEXT NOT NULL, synced_ms INTEGER NOT NULL, gap TEXT,
+          PRIMARY KEY(user_id,source,resource)
+        );
+        CREATE TABLE agent_events (
+          seq INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, source TEXT NOT NULL,
+          resource TEXT NOT NULL, item TEXT NOT NULL, revision TEXT NOT NULL,
+          received_ms INTEGER NOT NULL, start_ms INTEGER, cancelled INTEGER DEFAULT 0,
+          UNIQUE(user_id,source,resource,item,revision)
+        );
+        CREATE INDEX agent_event_age ON agent_events(received_ms);
+        CREATE TABLE agent_work (
+          id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+          subscription_id TEXT NOT NULL REFERENCES agent_subscriptions(id) ON DELETE CASCADE,
+          agent_id TEXT NOT NULL, item TEXT NOT NULL, parent_id TEXT REFERENCES agent_work(id) ON DELETE CASCADE,
+          request TEXT, depth INTEGER NOT NULL DEFAULT 0, pending INTEGER NOT NULL,
+          reply_pending INTEGER NOT NULL DEFAULT 0, processed INTEGER NOT NULL DEFAULT 0, through_seq INTEGER NOT NULL DEFAULT 0,
+          due_ms INTEGER, generation INTEGER NOT NULL DEFAULT 0, lease_ms INTEGER,
+          attempts INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'ready',
+          thread_id TEXT, note TEXT NOT NULL DEFAULT '', note_revision INTEGER NOT NULL DEFAULT 0,
+          result TEXT, blocker TEXT, updated_ms INTEGER NOT NULL,
+          UNIQUE(subscription_id,item,agent_id)
+        );
+        CREATE INDEX agent_work_due ON agent_work(state,due_ms);
+        CREATE INDEX agent_work_parent ON agent_work(parent_id);
+        CREATE TABLE agent_memory_owners (
+          id TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+          user_id TEXT NOT NULL, session_id TEXT NOT NULL
+        );
+        CREATE TRIGGER agent_memory_origin AFTER INSERT ON memories
+          WHEN NEW.source_type='agent' AND NEW.source_surface='chat' BEGIN
+          INSERT OR IGNORE INTO agent_memory_owners SELECT NEW.id,user_id,id FROM sessions
+            WHERE id=NEW.source_id AND user_id IS NOT NULL;
+        END;
+        CREATE TRIGGER agent_memory_insert AFTER INSERT ON agent_memory_owners BEGIN
+          INSERT INTO agent_events(user_id,source,resource,item,revision,received_ms)
+            SELECT NEW.user_id,'memory',NEW.session_id,NEW.id,lower(hex(randomblob(16))),
+              CAST((julianday('now')-2440587.5)*86400000+0.5 AS INTEGER)
+            WHERE EXISTS(SELECT 1 FROM agent_subscriptions WHERE user_id=NEW.user_id AND source='memory' AND resource=NEW.session_id);
+        END;
+        CREATE TRIGGER agent_memory_deleted BEFORE DELETE ON memories BEGIN
+          DELETE FROM agent_work WHERE item=OLD.id AND subscription_id IN (
+            SELECT s.id FROM agent_subscriptions s JOIN agent_memory_owners o
+              ON o.user_id=s.user_id AND o.session_id=s.resource WHERE o.id=OLD.id AND s.source='memory');
+        END;
+        CREATE TRIGGER agent_memory_change AFTER UPDATE OF content ON memories WHEN NEW.content<>OLD.content BEGIN
+          INSERT INTO agent_events(user_id,source,resource,item,revision,received_ms)
+          SELECT user_id,'memory',session_id,NEW.id,lower(hex(randomblob(16))),
+            CAST((julianday('now')-2440587.5)*86400000+0.5 AS INTEGER)
+          FROM agent_memory_owners o WHERE o.id=NEW.id AND o.session_id=NEW.source_id
+            AND EXISTS(SELECT 1 FROM agent_subscriptions s WHERE s.user_id=o.user_id AND source='memory' AND resource=o.session_id);
+        END;
+        CREATE TRIGGER agent_reminder_change AFTER UPDATE OF content,status ON reminders
+          WHEN NEW.content<>OLD.content OR NEW.status<>OLD.status BEGIN
+          INSERT INTO agent_events(user_id,source,resource,item,revision,received_ms,cancelled)
+          SELECT NEW.user_id,'reminder',NEW.id,NEW.id,lower(hex(randomblob(16))),
+            CAST((julianday('now')-2440587.5)*86400000+0.5 AS INTEGER),NEW.status<>'active'
+          WHERE EXISTS(SELECT 1 FROM agent_subscriptions WHERE user_id=NEW.user_id AND source='reminder' AND resource=NEW.id);
+        END;
+        CREATE TRIGGER agent_job_finished AFTER UPDATE OF status ON scheduled_job_runs
+          WHEN OLD.status='running' AND NEW.status<>'running' BEGIN
+          INSERT INTO agent_events(user_id,source,resource,item,revision,received_ms)
+          SELECT user_id,'job',NEW.job_id,NEW.id,NEW.status,
+            CAST((julianday('now')-2440587.5)*86400000+0.5 AS INTEGER)
+          FROM scheduled_jobs j WHERE j.id=NEW.job_id AND EXISTS(
+            SELECT 1 FROM agent_subscriptions s WHERE s.user_id=j.user_id AND source='job' AND resource=j.id);
+        END;
+        CREATE TRIGGER agent_profile_pause AFTER UPDATE OF data ON persona_agents
+          WHEN json_valid(NEW.data) AND json_extract(NEW.data,'$.paused')=1 BEGIN
+          UPDATE agent_work SET state='ready',lease_ms=NULL WHERE state='running' AND (agent_id=NEW.id OR
+            subscription_id IN (SELECT id FROM agent_subscriptions WHERE agent_id=NEW.id));
+        END;
+        CREATE INDEX agent_work_pending ON agent_work(pending);
+        CREATE UNIQUE INDEX agent_work_thread ON agent_work(thread_id);
+        CREATE TRIGGER agent_private_thread AFTER INSERT ON agent_threads
+          WHEN EXISTS(SELECT 1 FROM agent_work WHERE thread_id=NEW.id) BEGIN
+          INSERT INTO session_state VALUES(NEW.id,'thread.generalWork','true',NEW.created_at);
+        END;
+        CREATE UNIQUE INDEX agent_work_active ON agent_work(agent_id) WHERE state='running';
+        CREATE TABLE agent_event_receipts (
+          event_seq INTEGER NOT NULL REFERENCES agent_events(seq) ON DELETE CASCADE,
+          subscription_id TEXT NOT NULL REFERENCES agent_subscriptions(id) ON DELETE CASCADE,
+          PRIMARY KEY(event_seq,subscription_id)
+        );
+        CREATE INDEX agent_receipts_by_rule ON agent_event_receipts(subscription_id,event_seq);
+        CREATE TABLE agent_usage (
+          agent_id TEXT NOT NULL, day INTEGER NOT NULL, runs INTEGER NOT NULL,
+          PRIMARY KEY(agent_id,day)
+        );
+
+        -- Both runtimes commit receipts and coalesced work in the producer's transaction.
+        CREATE TRIGGER agent_match AFTER INSERT ON agent_events BEGIN
+          INSERT INTO agent_event_receipts
+            SELECT NEW.seq,id FROM agent_subscriptions
+            WHERE user_id=NEW.user_id AND source=NEW.source AND resource=NEW.resource
+              AND created_ms<=NEW.received_ms
+              AND coalesce(json_extract(rule,'$.expiresAt'),NEW.received_ms+1)>NEW.received_ms;
+        END;
+        CREATE TRIGGER agent_enqueue AFTER INSERT ON agent_event_receipts BEGIN
+          INSERT INTO agent_work(subscription_id,agent_id,item,pending,due_ms,state,updated_ms)
+            SELECT s.id,s.agent_id,e.item,e.seq,
+              CASE WHEN e.cancelled THEN NULL ELSE
+                max(e.received_ms, coalesce(e.start_ms - json_extract(s.rule,'$.leadMinutes')*60000,e.received_ms)) END,
+              CASE WHEN e.cancelled THEN 'cancelled' ELSE 'ready' END,e.received_ms
+            FROM agent_subscriptions s JOIN agent_events e ON e.seq=NEW.event_seq
+            WHERE s.id=NEW.subscription_id
+          ON CONFLICT(subscription_id,item,agent_id) DO UPDATE SET
+            pending=excluded.pending,due_ms=excluded.due_ms,updated_ms=excluded.updated_ms,
+            state=CASE WHEN state='running' AND excluded.state='ready' AND
+              (SELECT source FROM agent_events WHERE seq=NEW.event_seq)<>'calendar'
+              THEN state ELSE excluded.state END, attempts=0,blocker=NULL;
+          DELETE FROM agent_work WHERE parent_id IN (
+            SELECT id FROM agent_work WHERE subscription_id=NEW.subscription_id AND pending=NEW.event_seq
+          ) AND (SELECT source FROM agent_events WHERE seq=NEW.event_seq)='calendar';
+        END;
+
+        -- Resolve explicit rooms and reporting trees from current profiles. A reporting
+        -- relationship alone never authorizes a teammate to see a source.
+        CREATE VIEW agent_room_members AS
+          WITH RECURSIVE tree(room_id,user_id,agent_id) AS (
+            SELECT id,user_id,root_agent_id FROM team_rooms WHERE json_type(data,'$.memberIds') IS NULL
+            UNION
+            SELECT t.room_id,t.user_id,p.id FROM tree t JOIN persona_agents p ON p.user_id=t.user_id
+              AND json_extract(p.data,'$.reportsToId')=t.agent_id
+          )
+          SELECT * FROM tree UNION ALL
+          SELECT r.id,r.user_id,m.value FROM team_rooms r,json_each(r.data,'$.memberIds') m;
+        CREATE VIEW agent_authorized_work AS
+          SELECT w.*,s.user_id,s.source,s.resource,s.rule,s.revision,s.agent_id AS coordinator,
+            p.data AS profile,p.updated_at AS profile_revision
+          FROM agent_work w JOIN agent_subscriptions s ON s.id=w.subscription_id
+          JOIN persona_agents p ON p.user_id=s.user_id AND p.id=w.agent_id
+          JOIN persona_agents a ON a.user_id=s.user_id AND a.id=s.agent_id
+          WHERE s.paused=0 AND NOT EXISTS(SELECT 1 FROM agent_control WHERE user_id=s.user_id AND halted=1)
+            AND coalesce(json_extract(p.data,'$.paused'),0)=0 AND coalesce(json_extract(a.data,'$.paused'),0)=0
+            AND json_extract(p.data,'$.providerId')='jait' AND json_extract(a.data,'$.providerId')='jait'
+            AND NOT EXISTS (
+              SELECT 1 FROM user_settings u,json_each(u.disabled_tools) tool WHERE u.user_id=s.user_id
+              AND ((json_array_length(s.rule,'$.peers')>0 AND tool.value='team.chat') OR tool.value=CASE s.source
+                WHEN 'email' THEN 'email_list' WHEN 'calendar' THEN 'calendar_events'
+                WHEN 'messenger' THEN 'messenger.messages' WHEN 'job' THEN 'cron.list'
+                WHEN 'memory' THEN 'memory.search' WHEN 'reminder' THEN 'memory.search' END)
+            )
+            AND NOT EXISTS (SELECT 1 FROM json_each(s.rule,'$.peers') peer WHERE NOT EXISTS (
+              SELECT 1 FROM persona_agents m WHERE m.user_id=s.user_id AND m.id=peer.value AND json_extract(m.data,'$.providerId')='jait'))
+            AND NOT EXISTS (
+              SELECT 1 FROM persona_agents member WHERE member.user_id=s.user_id AND
+              (member.id=s.agent_id OR member.id IN (SELECT value FROM json_each(s.rule,'$.peers')))
+              AND json_array_length(member.data,'$.allowedTools')>0 AND (
+                (s.source NOT IN ('manual','webhook') AND CASE s.source
+                  WHEN 'email' THEN 'email_list' WHEN 'calendar' THEN 'calendar_events'
+                  WHEN 'messenger' THEN 'messenger.messages' WHEN 'job' THEN 'cron.list'
+                  ELSE 'memory.search' END NOT IN (SELECT value FROM json_each(member.data,'$.allowedTools')))
+                OR (json_array_length(s.rule,'$.peers')>0 AND
+                  'team.chat' NOT IN (SELECT value FROM json_each(member.data,'$.allowedTools')))
+              )
+            )
+            AND (w.agent_id=s.agent_id OR w.agent_id IN (SELECT value FROM json_each(s.rule,'$.peers')))
+            AND (json_extract(s.rule,'$.roomId') IS NULL OR NOT EXISTS (
+              SELECT 1 FROM (SELECT s.agent_id AS id UNION ALL SELECT value FROM json_each(s.rule,'$.peers')) targets
+              WHERE NOT EXISTS (SELECT 1 FROM agent_room_members m WHERE m.room_id=json_extract(s.rule,'$.roomId')
+                AND m.user_id=s.user_id AND m.agent_id=targets.id)
+            ))
+            AND CASE s.source
+              WHEN 'calendar' THEN EXISTS (SELECT 1 FROM calendar_accounts WHERE user_id=s.user_id AND id=json_extract(s.rule,'$.accountId') AND status='connected')
+              WHEN 'email' THEN EXISTS (SELECT 1 FROM email_accounts WHERE user_id=s.user_id AND id=json_extract(s.rule,'$.accountId') AND status='connected')
+              WHEN 'memory' THEN EXISTS (SELECT 1 FROM agent_memory_owners o JOIN sessions ss ON ss.id=o.session_id AND ss.user_id=o.user_id
+                WHERE o.user_id=s.user_id AND o.session_id=s.resource AND o.id=w.item)
+              WHEN 'job' THEN EXISTS (SELECT 1 FROM scheduled_jobs WHERE user_id=s.user_id AND id=s.resource)
+              WHEN 'reminder' THEN EXISTS (SELECT 1 FROM reminders WHERE user_id=s.user_id AND id=s.resource AND status='active')
+              ELSE 1 END;
+        CREATE TRIGGER agent_reserve AFTER UPDATE OF generation ON agent_work
+          WHEN NEW.state='running' AND NEW.generation>OLD.generation BEGIN
+          INSERT INTO agent_usage VALUES(NEW.agent_id,CAST(NEW.updated_ms/86400000 AS INTEGER),1)
+          ON CONFLICT(agent_id,day) DO UPDATE SET runs=runs+1;
+        END;
+        CREATE TRIGGER agent_wake_requester AFTER UPDATE OF state ON agent_work
+          WHEN OLD.state='running' AND NEW.state IN ('done','blocked') AND NEW.parent_id IS NOT NULL BEGIN
+          UPDATE agent_work SET state=CASE WHEN state='running' THEN state ELSE 'ready' END,
+            reply_pending=CASE WHEN state='running' THEN 1 ELSE 0 END,
+            due_ms=NEW.updated_ms,updated_ms=NEW.updated_ms
+          WHERE id=NEW.parent_id AND state IN ('waiting','running')
+            AND NOT EXISTS(SELECT 1 FROM agent_work WHERE parent_id=NEW.parent_id AND state NOT IN ('done','blocked'));
+        END;
+        CREATE TRIGGER agent_note_edit AFTER UPDATE OF note_revision ON agent_work
+          WHEN NEW.state='running' AND NEW.note_revision<>OLD.note_revision BEGIN
+          UPDATE agent_work SET state='ready',lease_ms=NULL WHERE id=NEW.id;
+        END;
+        CREATE TRIGGER agent_pause AFTER UPDATE OF paused ON agent_subscriptions WHEN NEW.paused BEGIN
+          UPDATE agent_work SET state='ready',lease_ms=NULL WHERE subscription_id=NEW.id AND state='running';
+        END;
+        CREATE TRIGGER agent_stop_insert AFTER INSERT ON agent_control WHEN NEW.halted BEGIN
+          UPDATE agent_work SET state='ready',lease_ms=NULL WHERE state='running' AND
+            subscription_id IN (SELECT id FROM agent_subscriptions WHERE user_id=NEW.user_id);
+        END;
+        CREATE TRIGGER agent_stop_update AFTER UPDATE OF halted ON agent_control WHEN NEW.halted BEGIN
+          UPDATE agent_work SET state='ready',lease_ms=NULL WHERE state='running' AND
+            subscription_id IN (SELECT id FROM agent_subscriptions WHERE user_id=NEW.user_id);
+        END;
+      `);
+    },
+  },
 ];

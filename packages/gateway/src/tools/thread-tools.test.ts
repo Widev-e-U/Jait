@@ -132,6 +132,21 @@ function createSelectedProviderContext(
 }
 
 describe("thread.control tool", () => {
+  it("keeps private responsibility threads out of provider restarts and activity reads", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const { userService, sessionState, context } = createSelectedProviderContext(db, "codex");
+      const threadService = new ThreadService(db);
+      const thread = threadService.createSelfCheck({ userId: context.userId, providerId: "jait", title: "Private", general: true });
+      const tool = createThreadControlTool({ threadService, providerRegistry: new ProviderRegistry(), userService, sessionState });
+      for (const action of ["activities", "start", "send"] as const) {
+        expect(await tool.execute({ action, threadId: thread.id, prompt: "Continue" }, context))
+          .toMatchObject({ ok: false, message: "Thread not found." });
+      }
+    } finally { sqlite.close(); }
+  });
+
   it("links scheduled agent runs to an owned profile and pins its skills", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);

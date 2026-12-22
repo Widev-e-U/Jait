@@ -5,16 +5,29 @@ import { Button } from '@/components/ui/button'
 import { emailApi } from '@/lib/email-api'
 import { LoadingIndicator } from '@/components/ui/loading-state'
 
+const emailSanitizer = DOMPurify()
+if (emailSanitizer.isSupported) {
+  emailSanitizer.addHook('beforeSanitizeElements', node => {
+    if (node.nodeName !== 'STYLE') return
+    // Outlook wraps style text in legacy HTML comment delimiters.
+    const css = node.textContent?.trim()
+    if (css?.startsWith('<!--') && css.endsWith('-->')) {
+      node.textContent = css.slice(4, -3)
+    }
+  })
+}
+
 /** Sanitization plus a CSP/sandbox: mail never inherits the workbench's origin. */
 export function prepareEmailHtml(html: string, images: Record<string, string> = {}) {
-  const fragment = DOMPurify.sanitize(html.slice(0, 14 * 1024 * 1024), {
-    RETURN_DOM_FRAGMENT: true,
+  const emailDocument = emailSanitizer.sanitize(html.slice(0, 14 * 1024 * 1024), {
+    WHOLE_DOCUMENT: true, // Outlook puts paragraph and list styles in the document head.
+    RETURN_DOM: true,
     ADD_TAGS: ['style'],
     FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'textarea', 'select', 'video', 'audio', 'link', 'meta', 'base'],
     FORBID_ATTR: ['srcset', 'action', 'formaction', 'autofocus'],
   })
   const urls: string[] = []
-  for (const img of fragment.querySelectorAll('img')) {
+  for (const img of emailDocument.querySelectorAll('img')) {
     const src = img.getAttribute('src') || ''
     if (/^https:\/\//i.test(src)) {
       if (!urls.includes(src)) urls.push(src)
@@ -24,16 +37,16 @@ export function prepareEmailHtml(html: string, images: Record<string, string> = 
     } else if (!/^data:image\/(png|jpeg|gif|webp|avif);base64,/i.test(src)) img.removeAttribute('src')
     img.removeAttribute('srcset')
   }
-  for (const link of fragment.querySelectorAll('a')) {
+  for (const link of emailDocument.querySelectorAll('a')) {
     if (!/^(https?:|mailto:)/i.test(link.getAttribute('href') || '')) link.removeAttribute('href')
     link.setAttribute('target', '_blank')
     link.setAttribute('rel', 'noopener noreferrer')
   }
-  const body = document.createElement('div')
-  body.append(fragment)
+  const headStyles = Array.from(emailDocument.querySelectorAll('head > style'), style => style.outerHTML).join('')
+  const bodyHtml = emailDocument.querySelector('body')?.innerHTML ?? ''
   return {
     urls: urls.slice(0, 12),
-    srcDoc: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src 'none'; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><style>body{font-family:system-ui,Arial,sans-serif;margin:12px;color:#111;background:white;overflow-wrap:anywhere}img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}@media(max-width:600px){*,*::before,*::after{box-sizing:border-box}table{width:100% !important;min-width:0 !important;max-width:100% !important;table-layout:fixed}td,th{min-width:0 !important;overflow-wrap:anywhere;word-break:break-word}img{max-width:100% !important;height:auto !important}body *{overflow-wrap:anywhere}}</style></head><body>${body.innerHTML}</body></html>`,
+    srcDoc: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src 'none'; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><style>body{font-family:system-ui,Arial,sans-serif;margin:12px;color:#111;background:white;overflow-wrap:anywhere}img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}@media(max-width:600px){*,*::before,*::after{box-sizing:border-box}table{width:100% !important;min-width:0 !important;max-width:100% !important;table-layout:fixed}td,th{min-width:0 !important;overflow-wrap:anywhere;word-break:break-word}img{max-width:100% !important;height:auto !important}body *{overflow-wrap:anywhere}}</style>${headStyles}</head><body>${bodyHtml}</body></html>`,
   }
 }
 

@@ -628,5 +628,11 @@ describe('ACP provider built-in tool parity', () => {
     })
     expect(normalizeToolArgs('search_web', { Query: 'jait acp' })).toMatchObject({ query: 'jait acp' })
     expect(normalizeToolArgs('grep_search', { Pattern: 'providerTypeFromId' })).toMatchObject({ query: 'providerTypeFromId' })
+    expect(normalizeToolArgs('execute', {
+      ServerName: 'jait_core',
+      ToolName: 'jait_terminal',
+      Arguments: { command: 'git status -sb' },
+      title: 'MCP Tool jait_terminal',
+    })).toMatchObject({ command: 'git status -sb' })
   })
 })

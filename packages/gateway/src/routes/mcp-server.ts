@@ -24,7 +24,7 @@ import type { SessionStateService } from "../services/session-state.js";
 import type { UserService } from "../services/users.js";
 import { resolveChatSelection } from "../services/thread-defaults.js";
 import { MCP_EXPOSED_CORE_TOOL_NAMES, type ToolRegistry } from "../tools/registry.js";
-import { encodeMcpToolName, listToolsForMcp, resolveMcpTool, type McpToolSet } from "../tools/mcp-tool-names.js";
+import { encodeMcpToolName, listAdvertisedMcpTools, listToolsForMcp, resolveMcpTool, type McpToolSet } from "../tools/mcp-tool-names.js";
 import type { McpSessionActivity } from "../providers/tool-surface.js";
 import type { ToolContext, ToolResult } from "../tools/contracts.js";
 import { uuidv7 } from "../db/uuidv7.js";
@@ -806,7 +806,7 @@ export async function handleMcpRequest(
         jsonrpc: "2.0",
         id: request.id ?? null,
         result: {
-          tools: listToolsForMcp(toolRegistry, toolSet, contextOverrides.disabledTools, contextOverrides.userId)
+          tools: listAdvertisedMcpTools(toolRegistry, toolSet, contextOverrides.disabledTools, contextOverrides.userId)
             .map((tool) => {
               const hasProperties = Object.keys(tool.parameters.properties ?? {}).length > 0;
               const isReadOnly = tool.risk === "low" || tool.category === "gateway" || tool.name === "gateway.status";

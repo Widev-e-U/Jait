@@ -4424,6 +4424,10 @@ async fn admit_thread_turn(
                 return Ok::<_, DbError>(None);
             };
             let persona_agent = match persona_agent_id.as_deref() {
+                Some(_) if db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM session_state WHERE session_id=? AND key='thread.generalWork')",
+                    [&query_lookup], |row| row.get::<_, bool>(0),
+                )? => return Ok(None),
                 Some(agent_id) if resuming => {
                     crate::routes::threads::select_persona_agent(db, agent_id, &query_owner)?
                 }

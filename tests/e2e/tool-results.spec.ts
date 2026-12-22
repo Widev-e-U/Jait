@@ -16,6 +16,30 @@ test('Codex and saved Antigravity searches render the same tool card', async ({ 
   await cards.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/acp-tool-card-parity.png') })
 })
 
+test('persisted Antigravity PascalCase MCP envelopes render commands, task updates, and memory cards instead of empty terminals', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 820 })
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(() => {
+    document.documentElement.classList.add('dark')
+    return import('/src/e2e-fixtures/tool-results.tsx')
+  })
+  const section = page.getByTestId('antigravity-mcp-envelopes')
+  await expect(section).toBeVisible()
+
+  const doneTerminal = section.getByRole('button', { name: /node packages\/gateway-rust\/run\.mjs test --lib -- antigravity_/ })
+  await expect(doneTerminal).toBeVisible()
+  await doneTerminal.click()
+  await expect(section.getByText('test result: ok. 2 passed; 0 failed')).toBeVisible()
+
+  await expect(section.getByRole('button', { name: /Updated tasks: Unwrap Antigravity MCP tool cards/ })).toBeVisible()
+  await expect(section.getByRole('button', { name: /Saved to memory: project: Antigravity sends PascalCase/ })).toBeVisible()
+  await expect(section.getByRole('button', { name: /bun run typecheck && bun run lint/ })).toBeVisible()
+  // Only the 4 visible cards should render; terminal.execution inspect polls stay hidden (no empty `$` row).
+  await expect(section.getByRole('button')).toHaveCount(4)
+
+  await section.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/antigravity-mcp-envelopes.png') })
+})
+
 test('tool cards show readable names and display completed MCP answers and cancellation', async ({ page }) => {
   await page.goto('/src/e2e-fixtures/index.html')
   await page.evaluate(() => import('/src/e2e-fixtures/tool-results.tsx'))

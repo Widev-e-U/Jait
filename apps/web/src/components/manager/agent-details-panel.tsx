@@ -1,6 +1,7 @@
+import { Responsibilities } from './responsibilities'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { jaitDestinationHref } from '@jait/shared'
-import { ArrowLeft, ExternalLink, ListChecks, MessageSquare, Plus, Puzzle, Settings2, Sparkles, Trash2, Wrench, X } from 'lucide-react'
+import { ArrowLeft, ExternalLink, ListChecks, Loader2, MessageSquare, Plus, Puzzle, RefreshCw, Settings2, Sparkles, Trash2, Wrench, X } from 'lucide-react'
 import { toast } from 'sonner'
 
 import type { PromptSkill } from '@/components/chat'
@@ -162,6 +163,8 @@ export function AgentDetailsPanel({
   className = 'absolute inset-y-0 right-0 z-20 flex min-h-0 w-full flex-col border-l bg-background sm:w-[min(560px,50%)]',
 }: AgentDetailsPanelProps) {
   const [internalBusy, setInternalBusy] = useState(false)
+  const [selfCheckingAgentId, setSelfCheckingAgentId] = useState<string | null>(null)
+  const selfChecking = selfCheckingAgentId === agent.id
   const busy = externalBusy || internalBusy
   const [deleteAnchor, setDeleteAnchor] = useState<ConfirmationAnchor | null>(null)
   const [deleteName, setDeleteName] = useState('')
@@ -297,6 +300,36 @@ export function AgentDetailsPanel({
     }
   }
 
+  const runSelfCheck = async () => {
+    const targetId = agent.id
+    const targetName = agent.name
+    setSelfCheckingAgentId(targetId)
+    try {
+      await waitForSaves?.()
+      const result = await agentsApi.triggerPersonaSelfCheck(targetId)
+      if (result.status === 'started') {
+        onRefreshThreads()
+        toast.success(`Started self-check for ${targetName}`, {
+          action: { label: 'Open thread', onClick: () => onOpenThread(result.threadId) },
+        })
+      } else if (result.status === 'idle') {
+        toast.message(`${targetName} has no actionable work right now`)
+      } else if (result.status === 'busy') {
+        toast.message(`${targetName} is already busy`)
+      } else if (result.status === 'in_progress') {
+        toast.message(`A self-check is already running for ${targetName}`)
+      } else if (result.status === 'paused') {
+        toast.message(`${targetName} is paused`)
+      } else {
+        toast.message(`Self-check skipped because ${targetName}’s state changed`)
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not run self-check')
+    } finally {
+      setSelfCheckingAgentId((current) => current === targetId ? null : current)
+    }
+  }
+
   const setPaused = async (paused: boolean) => {
     setInternalBusy(true)
     try {
@@ -406,6 +439,12 @@ export function AgentDetailsPanel({
                     {onPrepareBuilderChat && (
                       <Button variant="secondary" size="sm" onClick={() => onPrepareBuilderChat('task')}><Sparkles aria-hidden="true" />Plan a task with AI</Button>
                     )}
+                    <TooltipHint content={agent.paused ? 'Enable scheduled tasks in Profile to run a self-check' : 'Check this agent’s open work and rules now'}>
+                      <Button variant="outline" size="sm" disabled={busy || selfChecking || agent.paused} onClick={() => void runSelfCheck()}>
+                        {selfChecking ? <Loader2 aria-hidden="true" className="animate-spin" /> : <RefreshCw aria-hidden="true" />}
+                        {selfChecking ? 'Checking…' : 'Run self-check'}
+                      </Button>
+                    </TooltipHint>
                   </div>
                   <AgentTasksList
                     key={agent.id}
@@ -559,6 +598,7 @@ export function AgentDetailsPanel({
                     <Label htmlFor="agent-schedules">Enable scheduled tasks</Label>
                     <Switch id="agent-schedules" checked={!agent.paused} disabled={busy} onCheckedChange={(enabled) => void setPaused(!enabled)} />
                   </div>
+                  <Responsibilities key={agent.id} agent={agent} agents={agents} openThread={onOpenThread} />
                   <AgentGithubConnection agentId={agent.id} agentName={agent.name} />
                 </div>
               )}

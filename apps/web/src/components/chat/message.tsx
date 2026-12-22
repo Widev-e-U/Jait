@@ -160,7 +160,7 @@ interface MessageProps {
     voiceRecording?: boolean
     voiceLevels?: number[]
     voiceTranscribing?: boolean
-    onVoiceStop?: () => void
+    onVoiceStop?: (onTranscript: (text: string) => void) => void
     onVoiceCancel?: () => void
     onVoiceDiscard?: (targetId: string) => void
     mode?: ChatMode
@@ -1062,7 +1062,7 @@ function MessageInner({
                           surfaceClassName="bg-primary/[0.08]"
                           onVoiceInput={messageId && startEditVoiceInput ? () => startEditVoiceInput({
                             targetId: messageId,
-                            onTranscript: (text) => editPromptInputRef.current?.appendVoiceTranscript(text),
+                            onTranscript: (text) => editPromptInputRef.current?.insertVoiceTranscript(text),
                           }) : undefined}
                           voiceInputDisabled={Boolean(editComposer?.voiceInputTargetId || editComposer?.voiceRecording || editComposer?.voiceTranscribing)}
                           voiceRecording={editOwnsVoiceInput && editComposer?.voiceRecording}

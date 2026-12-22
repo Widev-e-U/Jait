@@ -43,6 +43,7 @@ import { isAllowedRequestOrigin } from "./security/request-origin.js";
 import { registerTerminalRoutes } from "./routes/terminals.js";
 import { registerConsentRoutes } from "./routes/consent.js";
 import { registerTrustRoutes } from "./routes/trust.js";
+import { registerAgentWork } from "./routes/agent-work.js";
 import { registerHookRoutes } from "./routes/hooks.js";
 import { registerJobRoutes } from "./routes/jobs.js";
 import { registerMobileRoutes } from "./routes/mobile.js";
@@ -336,7 +337,7 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
       return deps.calendarService?.startTeamsCalendar(userId, `${base}/api/email/oauth/callback`, signal) ?? null;
     })
     : undefined;
-  registerMessengerRoutes(app, config, deps.ws?.messenger, teamsReauth, (owner, message) => {
+  const messenger = registerMessengerRoutes(app, config, deps.ws?.messenger, teamsReauth, (owner, message) => {
     // Connected desktop/web clients are alerted over the socket, phones via push.
     // The shared replaceId collapses it with the web store's own per-room notification.
     deps.ws?.broadcastToUser(owner, {
@@ -667,6 +668,7 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
   if (deps.trustEngine) {
     registerTrustRoutes(app, deps.trustEngine);
   }
+  registerAgentWork(app, config, deps, messenger);
   if (deps.hooks && deps.hookSecret && deps.onWakeHook && deps.onAgentHook) {
     registerHookRoutes(app, {
       hooks: deps.hooks,
@@ -789,6 +791,7 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
       ws: deps.ws,
       gitService: deps.gitService,
       agentControl,
+      personaSelfCheck,
     });
   }
 

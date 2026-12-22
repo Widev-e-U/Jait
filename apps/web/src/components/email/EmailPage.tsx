@@ -257,8 +257,14 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
         to?: string; subject?: string; body?: string; replyToMessageId?: string
       }
       if (!data) return
-      if (data.accountId && data.accountId !== activeAccountId) setActiveAccountId(data.accountId)
       const acct = data.accountId ?? activeAccount?.id
+      if (data.action === 'refresh') {
+        if (!acct || acct !== activeAccount?.id) return
+        void loadMessages(acct, activeFolder, appliedQuery)
+        if (selectedId) void openMsg(selectedId, acct)
+        return
+      }
+      if (data.accountId && data.accountId !== activeAccountId) setActiveAccountId(data.accountId)
       switch (data.action) {
         case 'navigate':
           if (data.folder) { setActiveFolder(data.folder); setSelectedId(null); setOpenMessage(null) }
@@ -269,14 +275,11 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
         case 'compose':
           setCompose({ accountId: acct, to: data.to ?? '', subject: data.subject ?? '', body: data.body ?? '', replyToMessageId: data.replyToMessageId })
           break
-        case 'refresh':
-          if (acct) void loadMessages(acct, activeFolder, query)
-          break
       }
     }
     window.addEventListener('jait:email-control', onControl)
     return () => window.removeEventListener('jait:email-control', onControl)
-  }, [activeAccount, activeAccountId, activeFolder, query, openMsg, loadMessages])
+  }, [activeAccount, activeAccountId, activeFolder, appliedQuery, selectedId, openMsg, loadMessages])
 
   const startReply = useCallback((msg: EmailMessageFull) => {
     setCompose({

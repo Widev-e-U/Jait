@@ -16,7 +16,7 @@ import { JAIT_CORE_MCP_SERVER_NAME, JAIT_DEFERRED_MCP_SERVER_NAME } from "@jait/
 import type { ToolDefinition, ToolCategory } from "./contracts.js";
 import { MCP_EXPOSED_CORE_TOOL_NAMES, isUtcpToolVisibleToUser, type ToolRegistry } from "./registry.js";
 import { toOpenAIName } from "./agent-loop.js";
-import { encodeMcpToolName } from "./mcp-tool-names.js";
+import { encodeMcpToolName, listAdvertisedMcpTools } from "./mcp-tool-names.js";
 import { isToolDisabled } from "./tool-names.js";
 import { ellipsizeText, formatEllipsedList, summarizeWithPreview } from "./list-preview.js";
 import { LOOP_TOOL_NAMES } from "./loop-tools.js";
@@ -174,11 +174,16 @@ export function createToolsSearchTool(registry: ToolRegistry): ToolDefinition<To
         };
       }
 
+      const advertised = isMcp ? new Set([
+        ...listAdvertisedMcpTools(registry, "core", context.disabledTools, context.userId),
+        ...listAdvertisedMcpTools(registry, "deferred", context.disabledTools, context.userId),
+      ].map(({ name }) => name)) : undefined;
+
       // Return full schemas so the LLM can use them
       const schemas = ranked.map(({ tool, score, matchedTerms }) => ({
         name: tool.name,
         openai_name: toOpenAIName(tool.name),
-        ...(isMcp && {
+        ...(advertised?.has(tool.name) && {
           mcp: {
             server: MCP_EXPOSED_CORE_TOOL_NAMES.has(tool.name) ? JAIT_CORE_MCP_SERVER_NAME : JAIT_DEFERRED_MCP_SERVER_NAME,
             name: encodeMcpToolName(tool.name),
@@ -193,7 +198,7 @@ export function createToolsSearchTool(registry: ToolRegistry): ToolDefinition<To
       }));
 
       const callHint = isMcp
-        ? "Call the tool on its listed MCP server using mcp.name, or use that server's tools_execute with the canonical name."
+        ? "Use mcp.name on the listed server or call the canonical name with that server's tools_execute. Code Mode also accepts canonical names without an MCP reference."
         : "You can now call these tools directly.";
       return {
         ok: true,

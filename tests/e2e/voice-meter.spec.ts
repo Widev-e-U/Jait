@@ -86,6 +86,70 @@ test('chat send stops the microphone and sends one cleaned message', async ({ pa
   await expect(messages.locator('p')).toHaveCount(1)
 })
 
+test('dictation follows the caret past an image and select all highlights inline items', async ({ page }) => {
+  await page.setViewportSize({ width: 864, height: 360 })
+  await page.goto('/src/e2e-fixtures/index.html?dictation&reference')
+  await page.evaluate(() => import('/src/e2e-fixtures/voice-meter.tsx'))
+  await installSyntheticMicrophone(page)
+  await page.route('**/api/voice/transcribe-audio', route => route.fulfill({ json: { text: 'Review the diagram.' } }))
+
+  const editor = page.locator('[contenteditable="true"]')
+  const reference = editor.locator('[data-segment-type="file"]')
+  await expect(reference).toHaveText('meeting.md')
+  await editor.press('End')
+  await editor.evaluate(async element => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 96
+    const context = canvas.getContext('2d')!
+    context.fillStyle = '#c9e6f0'
+    context.fillRect(0, 0, 96, 96)
+    context.fillStyle = '#347389'
+    context.fillRect(19, 51, 14, 25)
+    context.fillRect(41, 38, 14, 38)
+    context.fillRect(63, 23, 14, 53)
+    const blob = await new Promise<Blob>(resolve => canvas.toBlob(result => resolve(result!)))
+    const clipboardData = new DataTransfer()
+    clipboardData.items.add(new File([blob], 'diagram.png', { type: 'image/png' }))
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+  })
+  const image = editor.locator('[data-segment-type="image"]')
+  await expect(image.getByAltText('diagram.png')).toBeVisible()
+  await editor.press('ControlOrMeta+End')
+  await page.keyboard.insertText('Then check the notes.')
+  await expect(editor).toContainText('Then check the notes.')
+  await editor.evaluate(element => {
+    const imageChip = element.querySelector('[data-segment-type="image"]')!
+    const range = document.createRange()
+    range.setStartAfter(imageChip)
+    range.collapse(true)
+    window.getSelection()!.removeAllRanges()
+    window.getSelection()!.addRange(range)
+  })
+
+  await page.getByRole('button', { name: 'Voice input', exact: true }).click()
+  const finish = page.getByRole('button', { name: 'Finish dictation' })
+  await expect(finish).toBeVisible()
+  // Allow the synthetic microphone to produce samples before stopping WebM.
+  await page.waitForTimeout(300)
+  await finish.click()
+  await expect.poll(() => image.evaluate(node => node.nextSibling?.textContent?.trim())).toBe('Review the diagram.')
+  await expect(editor).toContainText('Review the diagram. Then check the notes.')
+
+  const unselectedShadow = await image.evaluate(node => getComputedStyle(node).boxShadow)
+  await editor.press('ControlOrMeta+a')
+  await expect(editor.locator('[data-composer-selected]')).toHaveCount(2)
+  for (const chip of [image, reference]) {
+    await expect.poll(() => chip.evaluate(node => getComputedStyle(node).boxShadow)).not.toBe(unselectedShadow)
+  }
+  if (process.env.JAIT_DICTATION_SCREENSHOT === '1') {
+    const shots = resolve(__dirname, '../../.jait/shots')
+    await mkdir(shots, { recursive: true })
+    await page.screenshot({ path: resolve(shots, 'chat-composer-inline-selection.png') })
+  }
+  await editor.press('ArrowRight')
+  await expect(editor.locator('[data-composer-selected]')).toHaveCount(0)
+})
+
 function visibleIconEdges(icon: SVGSVGElement) {
   const bounds = icon.getBBox()
   const toScreen = icon.getScreenCTM()!

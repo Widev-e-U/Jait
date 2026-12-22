@@ -30,7 +30,7 @@ const EDIT_TOOLS = new Set([
   "multi.edit", "replace.string.in.file", "insert.edit.into.file", "multiedit", "write.file",
   "write.to.file", "write.text.file", "create.file", "patch.file",
 ]);
-const INVOCATION_KEYS = new Set(["arguments", "args", "input", "invocation", "parameters"]);
+const INVOCATION_KEYS = new Set(["arguments", "Arguments", "args", "input", "invocation", "parameters"]);
 const IMAGE_PATH_KEYS = ["path", "file_path", "filePath", "file", "filename", "output", "content"] as const;
 
 function toolName(input: HistoryToolResult): string {
@@ -56,7 +56,7 @@ function canSummarizeResult(input: HistoryToolResult, tool: string): boolean {
   if (typeof data?.["mimeType"] === "string" && data["mimeType"].startsWith("image/")) return false;
   if (typeof data?.["dataUri"] === "string" && data["dataUri"].startsWith("data:image/")) return false;
   if (imagePath(input.message)) return false;
-  return ![args, asRecord(args?.["arguments"]), asRecord(args?.["input"]), data, asRecord(data?.["result"])]
+  return ![args, asRecord(args?.["arguments"]), asRecord(args?.["Arguments"]), asRecord(args?.["input"]), data, asRecord(data?.["result"])]
     .some((record) => record && IMAGE_PATH_KEYS.some((key) => imagePath(record[key])));
 }
 

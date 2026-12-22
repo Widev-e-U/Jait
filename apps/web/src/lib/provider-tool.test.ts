@@ -19,5 +19,20 @@ describe('provider results', () => {
     expect(providerTool('example.lookup', { server: 'example', tool: 'search', arguments: {} })).toBeNull()
     expect(providerTool('execute', { code: 'return 1', server: 'example', tool: 'search', arguments: {} })).toBeNull()
     expect(providerTool('mcp__jait__file_read', {})).toBeNull()
+    expect(providerTool('execute', { ServerName: 'jait_core', ToolName: 'jait_terminal', Arguments: { command: 'pwd' } })).toBeNull()
+    expect(providerTool('execute', { ServerName: 'jait', ToolName: 'memory_save', Arguments: { content: 'hi' } })).toBeNull()
+  })
+
+  it('recognizes external Antigravity PascalCase MCP envelopes', () => {
+    expect(providerTool('execute', {
+      ServerName: 'github',
+      ToolName: 'list_issues',
+      Arguments: { repo: 'jait' },
+      title: 'MCP Tool list_issues',
+    })).toEqual({
+      service: 'GitHub',
+      action: 'List Issues',
+      identity: 'github.list_issues',
+    })
   })
 })

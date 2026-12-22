@@ -26,15 +26,25 @@ pub(crate) fn parse_jait_mcp_tool_reference(value: &str) -> Option<(&'static str
     Some((server, matched.get(3)?.as_str()))
 }
 
+fn read_jait_mcp_server_name(value: Option<&Value>) -> Option<&'static str> {
+    match js_trim(value?.as_str()?) {
+        JAIT_CORE_MCP_SERVER_NAME => Some(JAIT_CORE_MCP_SERVER_NAME),
+        JAIT_DEFERRED_MCP_SERVER_NAME => Some(JAIT_DEFERRED_MCP_SERVER_NAME),
+        _ => None,
+    }
+}
+
 pub(crate) fn read_jait_mcp_tool_wrapper(
     args: &Map<String, Value>,
 ) -> Option<(&'static str, &str)> {
-    let server = match js_trim(args.get("server")?.as_str()?) {
-        JAIT_CORE_MCP_SERVER_NAME => JAIT_CORE_MCP_SERVER_NAME,
-        JAIT_DEFERRED_MCP_SERVER_NAME => JAIT_DEFERRED_MCP_SERVER_NAME,
-        _ => return None,
-    };
-    let name = js_trim(args.get("tool")?.as_str()?);
+    if let Some(server) = read_jait_mcp_server_name(args.get("server"))
+        && let Some(name) = args.get("tool").and_then(Value::as_str).map(js_trim)
+        && !name.is_empty()
+    {
+        return Some((server, name));
+    }
+    let server = read_jait_mcp_server_name(args.get("ServerName"))?;
+    let name = js_trim(args.get("ToolName")?.as_str()?);
     (!name.is_empty()).then_some((server, name))
 }
 

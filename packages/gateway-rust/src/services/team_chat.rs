@@ -2090,6 +2090,7 @@ impl<'a> TeamChatService<'a> {
                         room.project_path
                             .clone()
                             .or_else(|| match self.workspace_for_agent {
+                                _ if crate::services::agent_work::enabled() => None,
                                 Some(resolver) => resolver(user_id, &agent),
                                 None => None,
                             });

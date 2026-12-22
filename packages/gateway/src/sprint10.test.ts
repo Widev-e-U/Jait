@@ -2,8 +2,30 @@ import { describe, expect, it } from "vitest";
 import { ScreenShareService } from "@jait/screen-share";
 import { SurfaceRegistry } from "./surfaces/registry.js";
 import { createToolRegistry } from "./tools/index.js";
+import { handleMcpRequest } from "./routes/mcp-server.js";
 
 describe("Sprint 10 — Screen Sharing (WebRTC control plane)", () => {
+  it.each(["all", "deferred"] as const)("advertises the OS tool once in the %s MCP catalog", async (toolSet) => {
+    const tools = createToolRegistry(new SurfaceRegistry(), { screenShare: new ScreenShareService() });
+    const context = { sessionId: "screen-session" };
+    const response = await handleMcpRequest(
+      { jsonrpc: "2.0", id: 1, method: "tools/list" },
+      tools, undefined, context, undefined, undefined, toolSet,
+    );
+    const names = (response.result as { tools: { name: string }[] }).tools.map(tool => tool.name);
+    expect(names.filter(name => name === "os_tool")).toEqual(["os_tool"]);
+    expect(names.every(Boolean)).toBe(true);
+    expect(new Set(names).size).toBe(names.length);
+
+    for (const name of ["os_tool", "os.tool"]) {
+      const call = await handleMcpRequest(
+        { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: { action: "state" } } },
+        tools, undefined, context, undefined, undefined, toolSet,
+      );
+      expect(call.result).toMatchObject({ isError: false });
+    }
+  });
+
   it("registers Sprint 10 tools and returns full os_tool state", async () => {
     const screenShare = new ScreenShareService();
     const tools = createToolRegistry(new SurfaceRegistry(), { screenShare });

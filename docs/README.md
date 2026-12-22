@@ -7,6 +7,7 @@ Public project documentation for Jait lives primarily in the repository root and
 - [README.md](../README.md)
 - [what-is-jait.md](what-is-jait.md) — capability summary and what Jait is not
 - [vision.md](vision.md)
+- [Saved agent responsibilities](agent-autonomy.md) — opt-in setup, team access and implementation limits
 - [channel-assistant.md](channel-assistant.md) — Jait over a messenger: continuity, reminders, model fallback
 - [security-roadmap.md](security-roadmap.md) — security tools, implementation plan, and owned-network pilot
 - [jait.dev](https://jait.dev) — website (maintained in its own repository)

@@ -454,7 +454,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
       // characters from authored commands so they cannot act as ANSI/OSC.
       // eslint-disable-next-line no-control-regex
       const command = next.streamingCommand?.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '')
-      const text = isStatic ? next.staticOutput!
+      const text = isStatic ? next.staticOutput!.replace(/\r?\n/g, '\r\n')
         : (command != null && resetOnOutput ? '$ ' + command.replace(/\n/g, '\r\n') : '')
       if (text && text !== renderedText) {
         const append = renderedText.length > 0 && text.startsWith(renderedText)

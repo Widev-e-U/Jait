@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -91,11 +91,10 @@ describe.skipIf(process.platform !== "linux")("supervised CLI start", () => {
     expect(result.stdout).toContain("--foreground");
   });
 
-  it("opens chat by default only in a terminal and honors explicit foreground mode", async () => {
+  it("opens preconfigured chat by default in a terminal and honors explicit foreground mode", async () => {
     const f = await fixture({ available: false });
     const isolatedCli = join(f.root, "bin/jait.mjs");
-    await writeFile(isolatedCli, await readFile(cliPath));
-    await writeFile(join(f.root, "bin/safe-update.mjs"), await readFile(join(dirname(cliPath), "safe-update.mjs")));
+    await cp(dirname(cliPath), join(f.root, "bin"), { recursive: true });
     await writeFile(join(f.root, "package.json"), JSON.stringify({ type: "module", version: "0.0.0" }));
     await writeFile(join(f.root, "bin/compile-cache.mjs"), "export {};\n");
     await mkdir(join(f.root, "dist"));
@@ -107,7 +106,7 @@ describe.skipIf(process.platform !== "linux")("supervised CLI start", () => {
     `);
     const run = (nodeArgs: string[], ...args: string[]) => spawnSync(process.execPath, [...nodeArgs, isolatedCli, ...args], {
       encoding: "utf8", timeout: 10_000,
-      env: { ...process.env, HOME: f.root, PATH: `${join(f.root, "bin")}:/usr/bin:/bin`, JAIT_TEST_CALLS: f.calls },
+      env: { ...process.env, HOME: f.root, PATH: `${join(f.root, "bin")}:/usr/bin:/bin`, JAIT_TEST_CALLS: f.calls, JAIT_ACCESS_TOKEN: "test-token" },
     });
     const interactive = ["--import", "data:text/javascript,process.stdin.isTTY=true%3Bprocess.stdout.isTTY=true"];
     const chat = run(interactive);

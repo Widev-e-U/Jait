@@ -12,6 +12,7 @@ import type {
 } from "../providers/contracts.js";
 import { ProviderRegistry } from "../providers/registry.js";
 import { signAuthToken } from "../security/http-auth.js";
+import { AgentControlService } from "../services/agent-control.js";
 import type { GitStepResult } from "../services/git.js";
 import { SessionStateService } from "../services/session-state.js";
 import { SkillRegistry } from "../skills/index.js";
@@ -963,6 +964,56 @@ describe("thread routes", () => {
     expect(remaining.json().agents).toMatchObject([{ id: "agent-2", reportsToId: null }]);
     const thread = await app.inject({ method: "GET", url: `/api/threads/${created.json().id}`, headers: owner });
     expect(thread.json().personaAgentId).toBeNull();
+    await app.close();
+    sqlite.close();
+  });
+
+  it("triggers manual self-checks for one agent or all agents with ownership and halt checks", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const providerRegistry = new ProviderRegistry();
+    providerRegistry.register(new MockThreadProvider());
+    const agentControl = new AgentControlService(db);
+    const triggerAgent = vi.fn(async (userId: string, agentId: string) => (
+      userId === "owner" && agentId === "agent-1"
+        ? { status: "started" as const, choice: "review" as const, threadId: "self-check-thread-1" }
+        : { status: "not_found" as const }
+    ));
+    const triggerAll = vi.fn(() => ({
+      summary: { status: "started" as const, queued: 2, skippedPaused: 1, skippedBusy: 0, skippedInProgress: 0 },
+      done: Promise.resolve(),
+    }));
+    registerThreadRoutes(app, config, {
+      threadService,
+      providerRegistry,
+      agentControl,
+      personaSelfCheck: { triggerAgent, triggerAll } as unknown as Parameters<typeof registerThreadRoutes>[2]["personaSelfCheck"],
+    });
+    const owner = await authHeader(config.jwtSecret, "owner");
+    const other = await authHeader(config.jwtSecret, "other");
+
+    const one = await app.inject({ method: "POST", url: "/api/persona-agents/agent-1/self-check", headers: owner });
+    expect(one.statusCode).toBe(200);
+    expect(one.json()).toEqual({ status: "started", choice: "review", threadId: "self-check-thread-1" });
+    expect(triggerAgent).toHaveBeenCalledWith("owner", "agent-1");
+
+    const foreign = await app.inject({ method: "POST", url: "/api/persona-agents/agent-1/self-check", headers: other });
+    expect(foreign.statusCode).toBe(404);
+
+    const all = await app.inject({ method: "POST", url: "/api/persona-agents/self-check", headers: owner });
+    expect(all.statusCode).toBe(202);
+    expect(all.json()).toEqual({ status: "started", queued: 2, skippedPaused: 1, skippedBusy: 0, skippedInProgress: 0 });
+    expect(triggerAll).toHaveBeenCalledWith("owner");
+
+    await agentControl.halt("owner", { reason: "Maintenance" });
+    const haltedOne = await app.inject({ method: "POST", url: "/api/persona-agents/agent-1/self-check", headers: owner });
+    expect(haltedOne.statusCode).toBe(409);
+    const haltedAll = await app.inject({ method: "POST", url: "/api/persona-agents/self-check", headers: owner });
+    expect(haltedAll.statusCode).toBe(409);
+
     await app.close();
     sqlite.close();
   });

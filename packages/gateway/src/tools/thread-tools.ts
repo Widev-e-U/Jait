@@ -416,6 +416,9 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
     const thread = deps.threadService.getById(threadId);
     if (!thread) return undefined;
     if (thread.userId && thread.userId !== userId) return undefined;
+    // Owner-facing history remains available in Threads. A model must not replay
+    // private work or start a general thread with the gateway's default directory.
+    if (deps.threadService.isGeneralWork(threadId)) return undefined;
     return thread;
   };
 

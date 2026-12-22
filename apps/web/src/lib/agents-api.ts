@@ -271,6 +271,24 @@ export interface AgentGithubAppOverview {
   configured: number
 }
 
+export type PersonaSelfCheckChoice = 'idle' | 'work' | 'adjust' | 'clarify' | 'review' | 'update'
+
+export type PersonaSelfCheckResult =
+  | { status: 'started'; choice: Exclude<PersonaSelfCheckChoice, 'idle'>; threadId: string }
+  | { status: 'idle'; choice: PersonaSelfCheckChoice }
+  | { status: 'busy' }
+  | { status: 'in_progress' }
+  | { status: 'paused' }
+  | { status: 'skipped' }
+
+export interface PersonaSelfCheckAllResult {
+  status: 'started'
+  queued: number
+  skippedPaused: number
+  skippedBusy: number
+  skippedInProgress: number
+}
+
 // ── API Client ───────────────────────────────────────────────────────
 
 export class AgentsApi {
@@ -550,6 +568,15 @@ export class AgentsApi {
 
   // ── Threads CRUD ───────────────────────────────────────────────
 
+  async responsibilities<T>(agentId: string, body?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+    const response = await fetch(`${API_URL}/api/persona-agents/${encodeURIComponent(agentId)}/subscriptions`, {
+      method: body ? 'POST' : 'GET', headers: this.getHeaders(!!body), body: JSON.stringify(body), signal,
+    })
+    if (!body && response.status === 404) return null as T
+    if (!response.ok) throw new Error(response.status === 409 ? 'Work changed. Refresh and try again.' : 'Check the source, team membership and agent permissions.')
+    return response.json()
+  }
+
   async listPersonaAgents(): Promise<PersonaAgentDraft[]> {
     const res = await fetch(`${API_URL}/api/persona-agents`, { headers: this.getHeaders() })
     if (!res.ok) throw new Error(`Failed to load agents: ${res.statusText}`)
@@ -578,6 +605,22 @@ export class AgentsApi {
       method: 'DELETE', headers: this.getHeaders(),
     })
     if (!res.ok) throw new Error(`Failed to delete agent: ${res.statusText}`)
+  }
+
+  async triggerPersonaSelfCheck(id: string): Promise<PersonaSelfCheckResult> {
+    const res = await fetch(`${API_URL}/api/persona-agents/${encodeURIComponent(id)}/self-check`, {
+      method: 'POST', headers: this.getHeaders(),
+    })
+    if (!res.ok) throw new Error(await getApiErrorMessage(res, 'Could not run agent self-check'))
+    return res.json() as Promise<PersonaSelfCheckResult>
+  }
+
+  async triggerAllPersonaSelfChecks(): Promise<PersonaSelfCheckAllResult> {
+    const res = await fetch(`${API_URL}/api/persona-agents/self-check`, {
+      method: 'POST', headers: this.getHeaders(),
+    })
+    if (!res.ok) throw new Error(await getApiErrorMessage(res, 'Could not run agent self-checks'))
+    return res.json() as Promise<PersonaSelfCheckAllResult>
   }
 
   // ── Agent GitHub Apps ──────────────────────────────────────────

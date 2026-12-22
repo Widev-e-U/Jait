@@ -41,10 +41,12 @@ Jait brings agent capabilities and practical action into one visible workflow:
 
 ```bash
 npm install -g @jait/gateway
-jait start
+jait
 ```
 
-The gateway starts on **http://localhost:8000** — open it in any browser. On first launch you create a local account (stored in SQLite on your machine) and connect a provider or CLI engine.
+On Linux with systemd, choose **Gateway** to run Jait on this machine and open terminal chat. Create the first account, sign in with an existing account, or paste a Jait access token. To connect a model provider or CLI engine, open **Settings → API** in the [local web app](http://127.0.0.1:8000/settings?tab=api).
+
+Choose **Node** to connect this computer to a gateway you already have. Jait remembers your choice. Run `jait setup` to choose again. On systems without a systemd user service, run `jait start --foreground` in one terminal and `jait` in another.
 
 ### Option B — Desktop app
 
@@ -77,7 +79,7 @@ npm install -g @jait/gateway
 jait node
 ```
 
-Enter your gateway URL and sign in with your gateway username and password. Jait hides the password as you type. You can also pass the URL and an optional device name when you start the command.
+Enter your gateway URL and sign in with your gateway username and password or a Jait access token. Jait hides passwords and tokens as you type. You can also pass the URL and an optional device name when you start the command.
 
 ```sh
 jait node https://gateway.example.com --name "Workshop PC"
@@ -194,7 +196,8 @@ This installs the latest gateway and automatically restarts gateways managed by 
 ## CLI reference
 
 ```
-jait                       Open terminal chat in an interactive shell
+jait                       Set up Jait or launch your configured role
+jait setup                 Choose Gateway or Node again
 jait start                 Install/start the supervised service (Linux systemd)
 jait start --foreground    Run directly for development or containers
 jait node [gateway-url]    Connect this machine to an existing gateway in the foreground
@@ -223,7 +226,7 @@ run `jait daemon install` with the desired flags, then `jait daemon restart`.
 
 ### Terminal chat
 
-With a gateway running and a provider configured, set `JAIT_ACCESS_TOKEN` to your Jait login token (the `access_token` returned by `POST /api/auth/login`) and run `jait` in an interactive terminal. Use `jait chat` to pass chat options or pipe prompts. For example, `jait chat --gateway-url <origin>` selects an HTTPS gateway or a different loopback port, and `jait chat --session <id>` continues a chat. From a source checkout, run `bun packages/cli/src/index.ts chat`.
+Run `jait` in an interactive terminal and choose **Gateway** on first use. Jait remembers your sign-in on this machine and asks you to sign in again when it needs a new token. `jait chat --gateway-url <origin>` opens chat against an existing HTTPS gateway or a different loopback port, and `jait chat --session <id>` continues a chat. For scripts and piped prompts, set `JAIT_ACCESS_TOKEN` to the `access_token` returned by `POST /api/auth/login` and use `jait chat`. The standalone source client `bun packages/cli/src/index.ts chat` also uses `JAIT_ACCESS_TOKEN`.
 
 The interactive terminal uses [Pi’s TUI library](https://github.com/earendil-works/pi/tree/main/packages/tui) for the multiline editor, slash picker, and streaming Markdown. Type `/` to open command suggestions and press Tab to complete commands and enabled skill names. Use `/help` for the command list, `/skills` to refresh available skills, `/session` to show the current ID, `/new` to start a chat, and `/resume <id>` to switch sessions. Use `/provider [id|--default]` and `/model [id|--default]` to inspect or change your overrides. Invoke a skill with `/skill-name [prompt]`. Use `/skill <slug> [prompt]` when a skill shares its name with a terminal command. Use `/exit` or `/quit` to leave.
 

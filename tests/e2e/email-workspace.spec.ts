@@ -211,3 +211,55 @@ test.describe('mobile mail navigation', () => {
     await page.screenshot({ path: path.join(shotsDir, 'mail-folders-mobile.png') })
   })
 })
+
+test('a tool refresh shows the saved formatting of an open Outlook draft', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.addInitScript(() => localStorage.setItem('jait-gateway-url', window.location.origin))
+  const account = { id: 'work', provider: 'outlook', email: 'alex@design.example', status: 'connected' }
+  const outlookHtml = (body: string) => `<!doctype html><html><head><style>
+    <!--
+    p.MsoNormal { margin: 0 0 12px; font-size: 15px; }
+    li.MsoNormal { font-size: 15px; }
+    -->
+  </style></head><body>${body}</body></html>`
+  const draft = { ...message, isDraft: true, subject: 'Site proposal', bodyHtml: outlookHtml('<p class="MsoNormal">Original draft</p>') }
+  let bodyHtml = draft.bodyHtml
+  const searches: string[] = []
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/email/accounts') return route.fulfill({ json: { accounts: [account] } })
+    if (url.pathname === '/api/email/folders') return route.fulfill({ json: { folders: [{ id: 'drafts', name: 'Drafts' }] } })
+    if (url.pathname === '/api/email/messages') {
+      searches.push(url.searchParams.get('q') ?? '')
+      return route.fulfill({ json: { account, messages: [draft] } })
+    }
+    if (url.pathname === '/api/email/messages/m1') return route.fulfill({ json: { message: { ...draft, bodyHtml } } })
+    return route.fulfill({ json: {} })
+  })
+  await page.goto('/src/e2e-fixtures/email-workspace.html?accountId=work&folder=drafts&q=proposal')
+  await page.getByRole('button', { name: /Site proposal/ }).click()
+  const content = page.frameLocator('iframe[title="Email content"]')
+  await expect(content.getByText('Original draft')).toBeVisible()
+  const search = page.getByRole('searchbox', { name: 'Search mail' })
+  await search.fill('unfinished search')
+
+  bodyHtml = outlookHtml(
+    '<p class="MsoNormal">Hello Jordan,</p>' +
+    '<p class="MsoNormal">Here are the latest responses to the site proposal.</p>' +
+    '<ul><li class="MsoNormal"><strong>Northwind</strong> – Meeting on 31 December, 10:00</li>' +
+    '<li class="MsoNormal"><strong>Contoso</strong> – Interested. Date pending.</li></ul>' +
+    '<p class="MsoNormal">Best regards,<br>Alex</p>',
+  )
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('jait:email-control', {
+    detail: { action: 'refresh', accountId: 'work' },
+  })))
+
+  const updatedParagraph = content.getByText('Here are the latest responses to the site proposal.')
+  await expect(updatedParagraph).toBeVisible()
+  await expect(updatedParagraph).toHaveCSS('margin-top', '0px')
+  await expect(content.getByRole('listitem').first()).toHaveCSS('font-size', '15px')
+  await expect(search).toHaveValue('unfinished search')
+  await expect.poll(() => searches.length).toBeGreaterThan(1)
+  expect(searches.every(query => query === 'proposal')).toBe(true)
+  await page.screenshot({ path: path.join(shotsDir, 'email-outlook-draft-formatting.png') })
+})

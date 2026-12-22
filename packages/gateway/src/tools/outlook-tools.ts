@@ -1,3 +1,4 @@
+import { withJaitDestination } from "@jait/shared";
 import { basename, posix, win32 } from "node:path";
 import { z } from "zod";
 import type { EmailService } from "../services/email/index.js";
@@ -31,7 +32,11 @@ const projectPath = z.string().min(1).max(2048).refine((value) =>
 const draftPatch = z.strictObject({
   to: recipients.optional(), cc: recipients.optional(), bcc: recipients.optional(),
   subject: z.string().max(998).optional(),
-  body: content.optional().describe("Entire replacement body, including any quoted history and signature to preserve. " + emailBodyGuidance),
+  body: content.optional().describe(
+    "Entire replacement body, including any quoted history and signature to preserve. " +
+    "When editing HTML, start with bodyHtml from email_read. Keep its styles and match the formatting of adjacent paragraphs and lists. " +
+    emailBodyGuidance,
+  ),
   html: z.boolean().optional().describe("Format of replacement body. Defaults to plain text."),
 }).refine((patch) => patch.html === undefined || patch.body !== undefined, "Provide a body when setting html.")
   .refine((patch) => Object.keys(patch).length > 0, "Provide at least one draft field to update.");
@@ -97,7 +102,15 @@ export function createOutlookTools(email: EmailService, refresh: RefreshMailbox,
       const result = await email.withOutlook(context.userId ?? null, input.accountId,
         (client, token) => operation(client, token, input, context), { write, rules: options.rules });
       if (write) refresh(context, result.accountId);
-      return { message: success, data: { ...result.result, accountId: result.accountId } };
+      const data = { ...result.result, accountId: result.accountId };
+      if (result.result && "folder" in result.result && result.result.folder === "drafts" &&
+          "messageId" in result.result && typeof result.result.messageId === "string") {
+        return {
+          message: success,
+          data: withJaitDestination(data, "email.message", { accountId: result.accountId, messageId: result.result.messageId }, "Open draft in Email"),
+        };
+      }
+      return { message: success, data };
     });
   }
 

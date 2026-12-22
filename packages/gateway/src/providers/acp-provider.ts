@@ -2704,7 +2704,7 @@ function getAcpJaitMcpCall(
   if (!reference) return undefined;
   return {
     tool: resolveName(reference),
-    args: wrapper ? readAcpWrappedToolArgs(input.arguments ?? input.args ?? input.input) : input,
+    args: wrapper ? readAcpWrappedToolArgs(input.arguments ?? input.Arguments ?? input.args ?? input.input) : input,
   };
 }
 

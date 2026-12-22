@@ -573,6 +573,7 @@ pub struct Application {
     devtools: crate::routes::browser_devtools::BrowserDevToolsState,
     /// Shared with the email routes; `serve` owns its background inbox refresh.
     email: Arc<crate::services::email::EmailService>,
+    calendar: Arc<CalendarService>,
     /// Shared with the channel routes; `serve` owns auto-starting enabled channels.
     channels: Arc<super::channels_host::NativeChannelHost>,
     /// Shared with the plugin routes; `serve` owns startup plugin discovery (`pluginBootstrap`).
@@ -2411,7 +2412,7 @@ impl Application {
                 vault: Some(crate::services::user_secrets::UserSecretService::new(
                     &secrets_key,
                 )),
-                calendar: Some(calendar),
+                calendar: Some(calendar.clone()),
                 sign_in: sign_in_enabled.then(|| browser_profiles.clone()),
                 calendar_callback: calendar_callback.clone(),
             }
@@ -2487,6 +2488,7 @@ impl Application {
                 external_mcp,
                 devtools,
                 email,
+                calendar,
                 channels,
                 plugins,
                 provider_updates,
@@ -2860,6 +2862,16 @@ impl Application {
                 })
             });
         let persona_self_check_stop = persona_self_check_sweep.stopped.clone();
+        let private_stop = crate::execution::process_runner::ProcessCancellation::default();
+        let mut private_work = crate::services::agent_work::enabled().then(|| {
+            let db = self.auth.worker();
+            let stop = private_stop.clone();
+            let sources = crate::services::agent_work::sources::Sources::new(self.calendar.clone(), self.email.clone(), self.messenger.clone());
+            PeriodicSweepOwner::start_now(2000, move || {
+                Box::pin(crate::services::agent_work::sweep(db.clone(), stop.clone(), sources.clone()))
+            })
+        });
+        let private_shutdown = private_stop.clone();
         let startup_self_check = self.persona_self_check.clone();
         let startup_self_check_task = tokio::spawn(async move {
             startup_self_check.sweep().await;
@@ -2972,6 +2984,7 @@ impl Application {
             background_sweeps_stop.cancel();
             sandbox_maintenance_stop.cancel();
             persona_self_check_stop.cancel();
+            private_shutdown.cancel();
             shutdown_persona_self_check.close();
             shutdown_messenger.stop_all_reauth();
             shutdown_browser_profiles.shutdown().await;
@@ -3023,6 +3036,11 @@ impl Application {
         background_sweeps.stopped.cancel();
         sandbox_maintenance.stopped.cancel();
         persona_self_check_sweep.stopped.cancel();
+        private_stop.cancel();
+        if let Some(worker) = &mut private_work {
+            worker.stopped.cancel();
+            let _ = (&mut worker.task).await;
+        }
         self.persona_self_check.close();
         if let Some(updates) = &provider_updates {
             updates.stop();

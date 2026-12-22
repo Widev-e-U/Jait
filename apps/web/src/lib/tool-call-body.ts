@@ -173,19 +173,25 @@ function getInvocationObject(
     args.action,
     args.input,
     args.arguments,
+    args.Arguments,
     parseJsonObject(args.action),
     parseJsonObject(args.input),
     parseJsonObject(args.arguments),
+    parseJsonObject(args.Arguments),
     resultData?.result,
     resultData,
     resultData?.input,
     resultData?.arguments,
+    resultData?.Arguments,
     parseJsonObject(resultData?.input),
     parseJsonObject(resultData?.arguments),
+    parseJsonObject(resultData?.Arguments),
     firstObject(resultData?.result)?.input,
     firstObject(resultData?.result)?.arguments,
+    firstObject(resultData?.result)?.Arguments,
     parseJsonObject(firstObject(resultData?.result)?.input),
     parseJsonObject(firstObject(resultData?.result)?.arguments),
+    parseJsonObject(firstObject(resultData?.result)?.Arguments),
   )
 }
 
@@ -193,7 +199,7 @@ export function summarizeToolArguments(
   args: Record<string, unknown>,
   options?: { excludeKeys?: string[]; maxEntries?: number },
 ): string | null {
-  const exclude = new Set(['arguments', 'password', 'secret', 'token', 'apiKey', 'api_key', 'passphrase', 'credentials', 'authToken', 'auth_token', 'secretKey', 'secret_key', ...(options?.excludeKeys ?? [])])
+  const exclude = new Set(['arguments', 'Arguments', 'password', 'secret', 'token', 'apiKey', 'api_key', 'passphrase', 'credentials', 'authToken', 'auth_token', 'secretKey', 'secret_key', ...(options?.excludeKeys ?? [])])
   const maxEntries = options?.maxEntries ?? 3
   const parts = Object.entries(args)
     .filter(([key, value]) => !exclude.has(key) && value !== undefined && value !== null && value !== '')
@@ -219,18 +225,20 @@ export function getMcpToolLabel(
     args.title,
     args.tool,
     args.toolName,
+    args.ToolName,
     args.name,
     nested?.recipient_name,
     nested?.recipientName,
     nested?.tool,
     nested?.toolName,
+    nested?.ToolName,
     nested?.name,
   ) ?? null
 
   const detailsSource = nested ?? args
   // Identity/wrapper fields are already conveyed by the card header + icon, so
   // never repeat them inside the details line (no "tool:" / "server:" noise).
-  const excludes = ['displayName', 'display_name', 'recipient_name', 'recipientName', 'tool', 'toolName', 'name', 'server', 'serverId', 'server_id']
+  const excludes = ['displayName', 'display_name', 'recipient_name', 'recipientName', 'tool', 'toolName', 'ToolName', 'name', 'server', 'ServerName', 'serverId', 'server_id']
   // Drop a redundant `title` that just echoes the tool identity (e.g. an MCP
   // wrapper name like "mcp.jait.file_patch"), but keep titles that carry real
   // content (e.g. a thread title the agent is creating).

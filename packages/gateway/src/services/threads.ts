@@ -195,6 +195,21 @@ export class ThreadService {
 
   // ── CRUD ─────────────────────────────────────────────────────────
 
+  isGeneralWork(id: string) {
+    return !!this.db.select().from(sessionState).where(and(eq(sessionState.sessionId, id),
+      eq(sessionState.key, "thread.generalWork"))).get();
+  }
+
+  isGeneralTeamWork(id: string) {
+    return !!this.db.select().from(sessionState).where(and(eq(sessionState.sessionId, id),
+      eq(sessionState.key, "thread.generalWork"), eq(sessionState.value, "team"))).get();
+  }
+
+  markGeneralWork(id: string) {
+    this.db.insert(sessionState).values({ sessionId: id, key: "thread.generalWork",
+      value: "team", updatedAt: new Date().toISOString() }).onConflictDoNothing().run();
+  }
+
   create(params: CreateThreadParams): ThreadRow {
     const id = uuidv7();
     const now = new Date().toISOString();
@@ -222,9 +237,10 @@ export class ThreadService {
     return this.getById(id)!;
   }
 
-  createSelfCheck(params: CreateThreadParams & { allowedTools?: string[]; recoveryKey?: string }): ThreadRow {
+  createSelfCheck(params: CreateThreadParams & { general?: boolean; allowedTools?: string[]; recoveryKey?: string }): ThreadRow {
     return this.db.transaction(tx => {
       const thread = this.create(params);
+      if (params.general) tx.insert(sessionState).values({ sessionId: thread.id, key: "thread.generalWork", value: "check", updatedAt: thread.createdAt }).run();
       const tools = teamProfileToolScope(params.allowedTools);
       tx.insert(sessionState).values({ sessionId: thread.id, key: PERSONA_SELF_CHECK_SCOPE, value: JSON.stringify(tools ?? true), updatedAt: thread.createdAt }).run();
       if (params.recoveryKey) {
@@ -442,7 +458,7 @@ export class ThreadService {
       .where(eq(agentThreadActivities.threadId, id))
       .run();
     this.db.delete(sessionState).where(and(eq(sessionState.sessionId, id),
-      inArray(sessionState.key, [PERSONA_SELF_CHECK_SCOPE, PERSONA_SELF_CHECK_RECOVERY]))).run();
+      inArray(sessionState.key, [PERSONA_SELF_CHECK_SCOPE, PERSONA_SELF_CHECK_RECOVERY, "thread.generalWork"]))).run();
     this.db.delete(agentThreads).where(eq(agentThreads.id, id)).run();
   }
 

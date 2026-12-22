@@ -541,6 +541,12 @@ impl ThreadWriter for SqlDirectory<'_> {
                 now
             ],
         ));
+        if thread.working_directory.is_none() && crate::services::agent_work::enabled() {
+            self.1.one(self.0.execute(
+                "INSERT INTO session_state VALUES(?1,'thread.generalWork','team',?2)",
+                params![id, now],
+            ));
+        }
         ThreadRef {
             id,
             status: "idle".into(),

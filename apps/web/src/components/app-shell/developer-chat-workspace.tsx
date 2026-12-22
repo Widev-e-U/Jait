@@ -198,7 +198,7 @@ interface DeveloperChatWorkspaceProps {
   onApproveAll: (sessionId: string) => void
   onSteerQueuedMessage?: (id: string) => void
   onStopAndSteerQueuedMessage?: (id: string) => void
-  onStopRecording: () => void
+  onStopRecording: (onTranscript: (text: string) => void) => void
   onVoiceCancel: () => void
   onVoiceSend?: (onTranscript: (text: string) => void) => void
   onSubmit: () => void

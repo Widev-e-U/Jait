@@ -320,6 +320,11 @@ export function getToolInvocationLabels(
   if (normalized === 'execute' && isCodeModeExecute(normalized, args)) {
     return { running: 'Running code', done: 'Ran code' }
   }
+  if (normalized === 'terminal.execution') {
+    const action = displayStr(normalizedArgs.action ?? args.action)
+    if (action === 'cancel') return { running: 'Cancelling command', done: 'Cancelled command' }
+    return { running: 'Checking command', done: 'Checked command' }
+  }
   if (normalized === 'execute' || normalized === 'jait.terminal' || normalized.startsWith('terminal.')) {
     return { running: 'Running command', done: 'Ran command' }
   }
@@ -402,7 +407,7 @@ export function getToolInvocationLabels(
     return { running: 'Waiting for your answer', done: 'Question answered' }
   }
   if (normalized === 'skill') {
-    const names = displayStr(args.skills)
+    const names = displayStr(normalizedArgs.skills ?? args.skills)
     return { running: `Using skills ${names || ''}`.trim(), done: `Using skills ${names || ''}`.trim() }
   }
   if (normalized === 'memory.save') {
@@ -424,7 +429,8 @@ export function getToolInvocationLabels(
     return { running: 'Querying system', done: 'Queried system' }
   }
   if (normalized === 'os.install') {
-    return { running: `Installing ${displayStr(args.package) || 'package'}`, done: `Installed ${displayStr(args.package) || 'package'}` }
+    const pkg = displayStr(normalizedArgs.package ?? args.package) || 'package'
+    return { running: `Installing ${pkg}`, done: `Installed ${pkg}` }
   }
   if (normalized.startsWith('cron.')) {
     const verb = normalized.split('.')[1] ?? 'manage'
@@ -458,7 +464,7 @@ export function getToolInvocationLabels(
     return { running: 'Opening browser', done: 'Opened browser' }
   }
   if (normalized === 'jait') {
-    const action = displayStr(args.action)
+    const action = displayStr(normalizedArgs.action ?? args.action)
     return { running: `Jait: ${action || 'working'}`, done: `Jait: ${action || 'done'}` }
   }
   if (isMcpToolName(normalized)) {
@@ -484,13 +490,21 @@ export function formatMcpHeaderText(
 
 function getStoredJaitMcpWrapper(args?: Record<string, unknown>) {
   // Ordinary tool arguments can also contain server and tool fields.
-  if (args?.title !== 'mcp' && args?.arguments == null && args?.args == null && args?.input == null) return undefined
+  const isAntigravityMcpTitle = typeof args?.title === 'string' && args.title.startsWith('MCP Tool ')
+  if (
+    args?.title !== 'mcp'
+    && !isAntigravityMcpTitle
+    && args?.arguments == null
+    && args?.Arguments == null
+    && args?.args == null
+    && args?.input == null
+  ) return undefined
   return readJaitMcpToolWrapper(args)
 }
 
 export function getJaitMcpToolArgs(args: Record<string, unknown>): Record<string, unknown> {
   if (!getStoredJaitMcpWrapper(args)) return args
-  return parseStructuredRecord(args.arguments ?? args.args ?? args.input) ?? {}
+  return parseStructuredRecord(args.arguments ?? args.Arguments ?? args.args ?? args.input) ?? {}
 }
 
 export function getJaitMcpToolName(
@@ -572,10 +586,11 @@ export function shouldRenderToolCall(call: ToolCallInfo): boolean {
   const mcpLabel = isMcpToolName(normalizedTool) ? getMcpToolLabel(call.args, resultData) : null
   const displayTool = getJaitMcpToolName(normalizedTool, mcpLabel?.title, call.args) ?? normalizedTool
 
-  if (displayTool === 'terminal.execution' && getJaitMcpToolArgs(call.args).action === 'inspect') return false
+  const toolArgs = getJaitMcpToolArgs(call.args)
+  if (displayTool === 'terminal.execution' && toolArgs.action === 'inspect') return false
 
   if (displayTool === 'skill') {
-    const skills = call.args.skills ?? resultData?.names ?? resultData?.skills
+    const skills = toolArgs.skills ?? resultData?.names ?? resultData?.skills
     return (typeof skills === 'string' && skills.trim().length > 0)
       || (Array.isArray(skills) && skills.length > 0)
   }
@@ -1089,23 +1104,23 @@ function getCollapsedToolCategory(tool: string, args?: Record<string, unknown>):
   if (displayTool === 'execute' || displayTool === 'jait.terminal' || displayTool.startsWith('terminal.')) return 'terminal'
   if (displayTool === 'edit' || displayTool === 'file.write' || displayTool === 'file.patch') return 'edit'
   if (displayTool === 'read' || displayTool === 'file.read') return 'read'
-  if (normalized === 'search' || normalized === 'web.search' || normalized === 'browser.search') return 'search'
-  if (normalized === 'web' || normalized === 'web.fetch') return 'web'
-  if (normalized.startsWith('browser.')) return 'browser'
-  if (normalized.startsWith('memory.')) return 'memory'
-  if (normalized.startsWith('cron.')) return 'cron'
-  if (normalized.startsWith('surfaces.')) return 'surface'
-  if (normalized.startsWith('os.')) return 'system'
+  if (displayTool === 'search' || displayTool === 'web.search' || displayTool === 'browser.search') return 'search'
+  if (displayTool === 'web' || displayTool === 'web.fetch') return 'web'
+  if (displayTool.startsWith('browser.')) return 'browser'
+  if (displayTool.startsWith('memory.')) return 'memory'
+  if (displayTool.startsWith('cron.')) return 'cron'
+  if (displayTool.startsWith('surfaces.')) return 'surface'
+  if (displayTool.startsWith('os.')) return 'system'
   // A delegated sub-agent is one unit: its internal tool calls render inside
   // its own card, never as siblings of this wrapper's own calls.
-  if (isAgentToolName(normalized)) return 'sub-agent'
-  if (normalized === 'thread.control') return 'thread'
-  if (normalized === 'todo') return 'todo'
-  if (normalized === 'jait') return 'jait'
-  if (isMcpToolName(normalized)) return 'mcp tool'
-  if (normalized.startsWith('ssh.') || normalized === 'run.ssh') return 'ssh'
+  if (isAgentToolName(displayTool)) return 'sub-agent'
+  if (displayTool === 'thread.control') return 'thread'
+  if (displayTool === 'todo') return 'todo'
+  if (displayTool === 'jait') return 'jait'
+  if (isMcpToolName(displayTool)) return 'mcp tool'
+  if (displayTool.startsWith('ssh.') || displayTool === 'run.ssh') return 'ssh'
 
-  return normalized.replace(/[._-]+/g, ' ').trim() || 'tool'
+  return displayTool.replace(/[._-]+/g, ' ').trim() || 'tool'
 }
 
 export function summarizeCollapsedToolCalls(calls: ToolCallInfo[]): string {
@@ -1139,12 +1154,12 @@ export function getToolCallWrapperIconKind(calls: ToolCallInfo[]): 'terminal' | 
       continue
     }
     if (displayTool === 'execute' || displayTool === 'jait.terminal' || displayTool.startsWith('terminal.')) return 'terminal'
-    if (isMcpToolName(normalized)) hasMcp = true
+    if (isMcpToolName(displayTool)) hasMcp = true
     if (
-      normalized === 'web'
-      || normalized.startsWith('web.')
-      || normalized.startsWith('browser.')
-      || normalized.startsWith('preview.')
+      displayTool === 'web'
+      || displayTool.startsWith('web.')
+      || displayTool.startsWith('browser.')
+      || displayTool.startsWith('preview.')
     ) {
       hasWeb = true
     }
@@ -1222,7 +1237,7 @@ export function getCallSummary(
     return displayStr(normalizedArgs.query)
   }
   if (isAgentToolName(normalized)) {
-    return truncate(displayStr(args.description ?? args.prompt ?? args.message), 80)
+    return truncate(displayStr(normalizedArgs.description ?? normalizedArgs.prompt ?? normalizedArgs.message ?? args.description ?? args.prompt ?? args.message), 80)
   }
   if (normalized === 'thread.control') {
     const action = displayStr(normalizedArgs.action)
@@ -1261,9 +1276,9 @@ export function getCallSummary(
     return questions.length > 1 ? `${label} (+${questions.length - 1} more)` : label
   }
   if (normalized === 'jait') {
-    const action = displayStr(args.action)
-    if (action.startsWith('memory.')) return `${action}: ${truncate(displayStr(args.query ?? args.content), 60)}`
-    if (action.startsWith('cron.')) return `${action}: ${truncate(displayStr(args.name ?? args.id), 40)}`
+    const action = displayStr(normalizedArgs.action ?? args.action)
+    if (action.startsWith('memory.')) return `${action}: ${truncate(displayStr(normalizedArgs.query ?? normalizedArgs.content ?? args.query ?? args.content), 60)}`
+    if (action.startsWith('cron.')) return `${action}: ${truncate(displayStr(normalizedArgs.name ?? normalizedArgs.id ?? args.name ?? args.id), 40)}`
     return action || 'jait'
   }
   if (isMcpToolName(normalized)) {
@@ -1273,6 +1288,9 @@ export function getCallSummary(
     if (mcp.details) return mcp.details
   }
   // ── Legacy tools ─────────────────────────────────────────
+  if (normalized === 'terminal.execution') {
+    return displayStr(normalizedArgs.executionId ?? normalizedArgs.terminalId ?? normalizedArgs.action)
+  }
   if (normalized.startsWith('terminal.')) return displayStr(normalizedArgs.command ?? args.command)
   if (normalized === 'file.write' || normalized === 'file.patch') {
     const path = filePath ?? displayStr(normalizedArgs.path)
@@ -1285,47 +1303,47 @@ export function getCallSummary(
     return formatFileNameAndContext(path, normalizedArgs)
   }
   if (normalized === 'memory.save') {
-    const scope = displayStr(args.scope, 'memory')
-    const content = displayStr(args.content).trim()
+    const scope = displayStr(normalizedArgs.scope ?? args.scope, 'memory')
+    const content = displayStr(normalizedArgs.content ?? args.content).trim()
     return content ? `${scope}: ${truncate(content, 80)}` : `scope: ${scope}`
   }
-  if (normalized === 'memory.search') return displayStr(args.query)
-  if (normalized === 'memory.forget') return displayStr(args.id)
+  if (normalized === 'memory.search') return displayStr(normalizedArgs.query ?? args.query)
+  if (normalized === 'memory.forget') return displayStr(normalizedArgs.id ?? args.id)
   if (normalized === 'cron.add') {
-    const name = displayStr(args.name, 'job')
-    const cron = displayStr(args.cron)
-    const toolName = displayStr(args.toolName)
+    const name = displayStr(normalizedArgs.name ?? args.name, 'job')
+    const cron = displayStr(normalizedArgs.cron ?? args.cron)
+    const toolName = displayStr(normalizedArgs.toolName ?? args.toolName)
     if (cron && toolName) return `${name} (${cron}) -> ${toolName}`
     if (cron) return `${name} (${cron})`
     return name
   }
   if (normalized === 'cron.update') {
-    const id = displayStr(args.id, 'job')
-    const cron = displayStr(args.cron)
+    const id = displayStr(normalizedArgs.id ?? args.id, 'job')
+    const cron = displayStr(normalizedArgs.cron ?? args.cron)
     return cron ? `${id} (${cron})` : id
   }
-  if (normalized === 'cron.remove') return displayStr(args.id)
+  if (normalized === 'cron.remove') return displayStr(normalizedArgs.id ?? args.id)
   if (normalized === 'cron.list') return 'List cron jobs'
-  if (tool === 'os.query') return displayStr(args.query)
-  if (tool === 'os.install') return displayStr(args.package)
+  if (normalized === 'os.query') return displayStr(normalizedArgs.query ?? args.query)
+  if (normalized === 'os.install') return displayStr(normalizedArgs.package ?? args.package)
   if (normalized === 'browser.navigate') return getUrlHost(normalizedArgs.url) ?? displayStr(normalizedArgs.url)
   if (normalized === 'browser.snapshot') return 'Describe page'
-  if (normalized === 'browser.click') return displayStr(args.selector)
-  if (normalized === 'browser.type') return `${displayStr(args.selector)} ← ${displayStr(args.text)}`
-  if (normalized === 'browser.scroll') return `x:${displayStr(args.x, '0')} y:${displayStr(args.y, '0')}`
-  if (normalized === 'browser.select') return `${displayStr(args.selector)} = ${displayStr(args.value)}`
-  if (normalized === 'browser.wait') return `${displayStr(args.selector)} (${displayStr(args.timeoutMs, '10000')}ms)`
-  if (normalized === 'browser.screenshot') return displayStr(args.path, 'auto path')
-  if (normalized === 'browser.record' && args.action === 'capture') return 'GIF'
+  if (normalized === 'browser.click') return displayStr(normalizedArgs.selector ?? args.selector)
+  if (normalized === 'browser.type') return `${displayStr(normalizedArgs.selector ?? args.selector)} ← ${displayStr(normalizedArgs.text ?? args.text)}`
+  if (normalized === 'browser.scroll') return `x:${displayStr(normalizedArgs.x ?? args.x, '0')} y:${displayStr(normalizedArgs.y ?? args.y, '0')}`
+  if (normalized === 'browser.select') return `${displayStr(normalizedArgs.selector ?? args.selector)} = ${displayStr(normalizedArgs.value ?? args.value)}`
+  if (normalized === 'browser.wait') return `${displayStr(normalizedArgs.selector ?? args.selector)} (${displayStr(normalizedArgs.timeoutMs ?? args.timeoutMs, '10000')}ms)`
+  if (normalized === 'browser.screenshot') return displayStr(normalizedArgs.path ?? args.path, 'auto path')
+  if (normalized === 'browser.record' && (normalizedArgs.action ?? args.action) === 'capture') return 'GIF'
   if (normalized === 'browser.search') return displayStr(normalizedArgs.query) || extractSiteFromText(resultMessage) || 'search'
   if (normalized === 'browser.fetch') return getUrlHost(normalizedArgs.url) ?? extractSiteFromText(resultMessage) ?? displayStr(normalizedArgs.url)
   if (normalized === 'browser.open' || normalized === 'preview.open') return displayStr(normalizedArgs.url ?? args.url ?? normalizedArgs.target ?? args.target)
-  if (normalized === 'surfaces.start') return `Start ${displayStr(args.type, 'surface')}`
-  if (normalized === 'surfaces.stop') return `Stop ${displayStr(args.surfaceId, 'surface')}`
+  if (normalized === 'surfaces.start') return `Start ${displayStr(normalizedArgs.type ?? args.type, 'surface')}`
+  if (normalized === 'surfaces.stop') return `Stop ${displayStr(normalizedArgs.surfaceId ?? args.surfaceId, 'surface')}`
   if (normalized === 'surfaces.list') return 'List surfaces'
   const genericSummary = summarizeToolArguments(normalizedArgs)
   if (genericSummary) return genericSummary
-  const argCount = Object.keys(args ?? {}).length
+  const argCount = Object.keys(normalizedArgs ?? {}).length
   if (argCount === 0) return ''
   return `${argCount} argument(s)`
 }
@@ -1823,10 +1841,12 @@ function formatCommandPayloadResult(result: ToolCallInfo['result']): string | nu
     const direct = formatCommandPayloadRecord(record)
     if (direct) return direct
 
-    const nested = parseStructuredOrEmbeddedRecord(record.result)
-    if (nested) {
-      const formatted = formatCommandPayloadRecord(nested)
-      if (formatted) return formatted
+    for (const nestedKey of ['result', 'data'] as const) {
+      const nested = parseStructuredOrEmbeddedRecord(record[nestedKey])
+      if (nested) {
+        const formatted = formatCommandPayloadRecord(nested)
+        if (formatted) return formatted
+      }
     }
   }
 
@@ -1842,11 +1862,27 @@ function formatTerminalResult(result: ToolCallInfo['result']): string | null {
   const messageData = parseStructuredRecord(result.message)
   const source = data ?? messageData
   if (!source) return null
+  const nestedData = parseStructuredRecord(source.data)
+  const payload = nestedData ?? source
 
-  const stdout = firstStructuredText(source.formatted_output, source.formattedOutput, source.output, source.stdout, source.content)
-  const stderr = firstStructuredText(source.stderr, source.error)
+  const stdout = firstStructuredText(
+    payload.formatted_output,
+    payload.formattedOutput,
+    payload.output,
+    payload.stdout,
+    payload.content,
+    payload.truncated === true ? payload.preview : undefined,
+  )
+  const stderr = firstStructuredText(payload.stderr, payload.error)
   const output = [stdout, stderr].filter((part): part is string => Boolean(part?.trim())).join(stdout && stderr ? '\n' : '').trim()
-  return output || null
+  if (output) return output
+  if (nestedData && typeof source.ok === 'boolean') {
+    if (nestedData.output === '' && source.ok) return ''
+    if (typeof source.message === 'string' && source.message.trim() && !isGenericCompletion(source.message)) {
+      return source.message
+    }
+  }
+  return null
 }
 
 function isGenericCompletion(value: string): boolean {
@@ -1871,9 +1907,9 @@ export function formatOutput(result: ToolCallInfo['result'], tool?: string): str
   if (mcpOutput) return mcpOutput
   if (rawDataOutput && Array.isArray(result.data)) return rawDataOutput
 
-  if (normalizedTool === 'execute' || normalizedTool.startsWith('terminal.')) {
+  if (normalizedTool === 'execute' || normalizedTool === 'jait.terminal' || normalizedTool.startsWith('terminal.')) {
     const terminalOutput = formatTerminalResult(result)
-    if (terminalOutput) return terminalOutput
+    if (terminalOutput !== null) return terminalOutput
   }
 
   // Rich system info display
@@ -1953,7 +1989,7 @@ function ElapsedLabel({ startedAt, completedAt, now }: { startedAt: number; comp
 }
 
 function getNestedToolArgs(args: Record<string, unknown>): Record<string, unknown> | null {
-  const rawArguments = args.arguments
+  const rawArguments = args.arguments ?? args.Arguments
   if (rawArguments && typeof rawArguments === 'object' && !Array.isArray(rawArguments)) {
     return rawArguments as Record<string, unknown>
   }
@@ -2010,6 +2046,7 @@ function isTerminalTool(tool: string, args?: Record<string, unknown>): boolean {
   const normalized = normalizeTool(tool)
   const displayTool = getJaitMcpToolName(normalized, undefined, args) ?? normalized
   if (displayTool === 'execute' && args && (providerTool(tool, args) || isCodeModeExecute(displayTool, args))) return false
+  if (displayTool === 'terminal.execution') return false
   return displayTool.startsWith('terminal.') || displayTool === 'jait.terminal' || displayTool === 'execute'
     || displayTool.startsWith('ssh.') || displayTool === 'run.ssh' || displayTool === 'elevated.run'
 }
@@ -2018,7 +2055,8 @@ export function getTerminalOutcomeBadge(call: ToolCallInfo): { label: string; cl
   if (!isTerminalTool(call.tool, call.args)) return null
   if (call.status === 'running' || call.status === 'pending') return null
 
-  const data = parseStructuredRecord(call.result?.data) ?? parseStructuredRecord(call.result?.message) ?? undefined
+  const top = parseStructuredRecord(call.result?.data) ?? parseStructuredRecord(call.result?.message) ?? undefined
+  const data = getStructuredTerminalResult(call) ?? parseStructuredRecord(top?.data) ?? top
 
   // A wait deadline can hand a live command to the background monitor.
   // Its waiting badge describes that state; a red timeout would imply failure.
@@ -3022,7 +3060,12 @@ function useToolTerminalSurface(options: {
 }
 
 function getStructuredTerminalId(call: ToolCallInfo): string | null {
-  const argTerminalId = typeof call.args.terminalId === 'string' ? call.args.terminalId : null
+  const toolArgs = getJaitMcpToolArgs(call.args)
+  const argTerminalId = typeof toolArgs.terminalId === 'string'
+    ? toolArgs.terminalId
+    : typeof call.args.terminalId === 'string'
+      ? call.args.terminalId
+      : null
   if (argTerminalId) return argTerminalId
 
   const record = getStructuredTerminalResult(call)
@@ -3169,7 +3212,7 @@ export function isTerminalCreationCall(call: ToolCallInfo): boolean {
   const normalizedTool = normalizeTool(call.tool)
   const displayTool = getJaitMcpToolName(normalizedTool, undefined, call.args) ?? normalizedTool
   if (displayTool === 'surfaces.start') {
-    if (call.args.type === 'terminal') return getStructuredTerminalId(call) !== null
+    if (getJaitMcpToolArgs(call.args).type === 'terminal') return getStructuredTerminalId(call) !== null
 
     const data = call.result?.data
     if (data && typeof data === 'object') {
@@ -3340,7 +3383,7 @@ function PendingToolLabel({
 }) {
   // Normalise OpenAI name (terminal_run → terminal.run) for meta lookup
   const normalized = normalizeTool(tool)
-  const displayTool = getJaitMcpToolName(normalized) ?? normalized
+  const displayTool = getJaitMcpToolName(normalized, undefined, args) ?? normalized
   const meta = toolMeta[displayTool]
   const streamingCode = displayTool === 'execute' ? extractStreamingStringField(streamingArgs, 'code') : null
   const codeMode = displayTool === 'execute' && (isCodeModeExecute(displayTool, args) || !!streamingCode)
@@ -4221,7 +4264,7 @@ function ToolCallCardInner({
   const snapshotText = typeof resultData?.snapshot === 'string' ? resultData.snapshot : null
   const screenshotPath = getToolImagePath(displayTool, normalizedArgs, resultData, call.result?.message)
   const imageDataUri = getToolImageDataUri(displayTool, normalizedArgs, resultData)
-  const isPersistentTerminal = displayTool.startsWith('terminal.') || displayTool === 'jait.terminal' || (displayTool === 'execute' && !codeModeExecute)
+  const isPersistentTerminal = (displayTool.startsWith('terminal.') && displayTool !== 'terminal.execution') || displayTool === 'jait.terminal' || (displayTool === 'execute' && !codeModeExecute)
   const isTerminal = isPersistentTerminal
     || displayTool.startsWith('ssh.') || displayTool === 'run.ssh' || displayTool === 'elevated.run'
   const terminalOutcomeBadge = getTerminalOutcomeBadge(call)
@@ -5195,7 +5238,7 @@ function TopLevelToolCall({
 }
 
 function ToolCallGroupInner({ calls, collapsible, threadControlThreads, onOpenTerminal, onOpenDiff, renderInlineSecretPrompt, onApprovalResponse }: ToolCallGroupProps) {
-  calls = coalesceQuestionCalls(calls)
+  calls = coalesceQuestionCalls(calls.filter(shouldRenderToolCall))
   const [showAll, setShowAll] = useState(false)
   const [groupOpen, setGroupOpen] = useState(() => !shouldInitiallyCollapseToolCallGroup(calls, collapsible))
   const prevAllDoneRef = useRef(false)
@@ -5374,7 +5417,7 @@ export function shouldInitiallyCollapseAgentToolCallWrapper(calls: ToolCallInfo[
 }
 
 function AgentToolCallWrapperInner({ provider: _provider, calls, isStreaming, threadControlThreads, onOpenTerminal, onOpenDiff, renderInlineSecretPrompt, onApprovalResponse }: AgentToolCallWrapperProps) {
-  calls = coalesceQuestionCalls(calls)
+  calls = coalesceQuestionCalls(calls.filter(shouldRenderToolCall))
   const [open, setOpen] = useState(() => !shouldInitiallyCollapseAgentToolCallWrapper(calls, isStreaming))
   const [showAll, setShowAll] = useState(false)
   const [now, setNow] = useState(() => Date.now())

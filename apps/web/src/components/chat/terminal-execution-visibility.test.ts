@@ -16,6 +16,20 @@ describe('terminal execution visibility', () => {
   it('handles wrapped Jait calls without hiding other servers', () => {
     expect(shouldRenderToolCall(call('mcp', { server: 'jait', tool: 'terminal_execution', arguments: { action: 'inspect' } }))).toBe(false)
     expect(shouldRenderToolCall(call('mcp', { server: 'jait', tool: 'terminal_execution', arguments: { action: 'cancel' } }))).toBe(true)
+    expect(shouldRenderToolCall(call('execute', {
+      ServerName: 'jait',
+      ToolName: 'terminal_execution',
+      Arguments: { action: 'inspect' },
+      title: 'MCP Tool terminal_execution',
+      kind: 'execute',
+    }))).toBe(false)
+    expect(shouldRenderToolCall(call('execute', {
+      ServerName: 'jait',
+      ToolName: 'terminal_execution',
+      Arguments: { action: 'cancel' },
+      title: 'MCP Tool terminal_execution',
+      kind: 'execute',
+    }))).toBe(true)
     expect(shouldRenderToolCall(call('mcp__other__terminal_execution', { action: 'inspect' }))).toBe(true)
   })
 })

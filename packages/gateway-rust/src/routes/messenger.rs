@@ -792,6 +792,13 @@ pub struct NativeMessengerService {
 }
 
 impl NativeMessengerService {
+    pub(crate) fn agent_snapshot(&self, user: &str, room: &str) -> Option<Value> {
+        let sessions = self.sessions.lock().ok()?;
+        let session = sessions.get(user)?;
+        if !session.assistant_access { return None; }
+        serde_json::to_value(messenger_snapshot(Some(session), Some(room))).ok()
+    }
+
     pub fn new(state_dir: PathBuf, ws_hub: Weak<Mutex<Option<Arc<WsHub>>>>) -> Self {
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())

@@ -325,7 +325,10 @@ describe("Outlook mailbox management through registered tools", () => {
       ok: true, data: { messageId: "draft", threadId: "thread", accountId },
     });
     expect(await run("email_draft_update", { id: "draft", patch: { subject: "Re: Site plan", cc: "" } })).toMatchObject({
-      ok: true, data: { messageId: "draft" },
+      ok: true, data: {
+        messageId: "draft",
+        destinationLinks: [{ href: `/emails?accountId=${accountId}&messageId=draft`, label: "Open draft in Email" }],
+      },
     });
     expect(registry.get("email_draft_send")?.defaultConsentLevel).toBe("always");
     expect(await run("email_draft_send", { id: "draft" })).toMatchObject({ ok: true, data: { draftMessageId: "draft" } });

@@ -43,6 +43,25 @@ describe("persistent team coordination", () => {
   afterEach(() => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); });
   const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
 
+  it("keeps unbound team assignments out of the first configured repository", () => {
+    vi.stubEnv("JAIT_AGENT_AUTONOMY", "1");
+    const fallback = vi.fn(() => "/unrelated");
+    const team = new TeamChatService(opened.db, sessions, profiles, fallback);
+    try {
+      team.post(owner, room.id, { content: "Prepare brief", clientKey: "brief", sender: human, recipientIds: ["QA"] });
+      const id = team.deliveries(owner, room.id)[0]!.sessionId;
+      expect(profiles.getById(id)?.workingDirectory).toBeNull();
+      expect(profiles.isGeneralTeamWork(id)).toBe(true);
+      expect(fallback).not.toHaveBeenCalled();
+      const source = sessions.create({ userId: owner, name: "Project", projectPath: "/explicit" });
+      const project = team.createRoom(owner, { name: "Project", memberIds: ["Developer", "QA"], sourceSessionId: source.id });
+      team.post(owner, project.id, { content: "Test", clientKey: "test", sender: human, recipientIds: ["QA"] });
+      const bound = team.deliveries(owner, project.id)[0]!.sessionId;
+      expect(profiles.getById(bound)?.workingDirectory).toBe("/explicit");
+      expect(profiles.isGeneralWork(bound)).toBe(false);
+    } finally { team.close(); vi.unstubAllEnvs(); }
+  });
+
   it("resolves work by either delivery or thread and keeps room access owner-scoped", () => {
     post("Implement fix", "room-resolution", ["Developer"]);
     const [delivery] = service.deliveries(owner, room.id);

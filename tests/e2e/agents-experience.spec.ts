@@ -459,6 +459,40 @@ test('agent graph keeps a larger team inside the viewport on entry and resize', 
   await expect.poll(allCardsFit, { timeout: 10000 }).toBe(true)
 })
 
+test('manual self-check controls trigger checks for one agent and all agents', async ({ page, request }) => {
+  await page.setViewportSize({ width: 1280, height: 860 })
+  await openAgents(page, request)
+  const agent = await createAgent(page)
+
+  await page.route(`**/api/persona-agents/${agent.id}/self-check`, route => route.fulfill({
+    status: 200,
+    json: { status: 'started', choice: 'review', threadId: 'manual-self-check-thread-1' },
+  }))
+  await page.route('**/api/persona-agents/self-check', route => route.fulfill({
+    status: 202,
+    json: { status: 'started', queued: 1, skippedPaused: 0, skippedBusy: 0, skippedInProgress: 0 },
+  }))
+
+  await page.getByRole('button', { name: 'Tasks & runs' }).click()
+  const singleButton = page.getByRole('button', { name: 'Run self-check', exact: true })
+  const allButton = page.getByRole('button', { name: 'Run self-checks', exact: true })
+  await expect(singleButton).toBeVisible()
+  await expect(allButton).toBeVisible()
+
+  await singleButton.click()
+  await expect(page.getByText('Started self-check for Researcher')).toBeVisible()
+  await page.screenshot({ path: path.join(shotsDir, 'agent-manual-self-check.png'), animations: 'disabled' })
+
+  await allButton.click()
+  await expect(page.getByText('Started self-checks for 1 agent')).toBeVisible()
+
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect(singleButton).toBeVisible()
+    expect(await singleButton.evaluate(el => el.getBoundingClientRect().right <= window.innerWidth + 1)).toBe(true)
+  }
+})
+
 
 test.describe('Composite team SVG avatars', () => {
   for (const size of [24, 64]) {

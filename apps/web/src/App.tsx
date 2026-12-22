@@ -5427,8 +5427,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const userInitial = user?.username?.[0]?.toUpperCase() ?? '?'
 
   // ── Memoised edit-composer bag (prevents every Message from re-rendering) ──
-  const handleVoiceStop = useCallback(() => {
-    void stopRecordingAndTranscribe()
+  const handleVoiceStop = useCallback((onTranscript?: (text: string) => void) => {
+    void stopRecordingAndTranscribe(onTranscript)
   }, [stopRecordingAndTranscribe])
   const handleFolderPickerOpen = useCallback(() => {
     automation.setFolderPickerOpen(true)
@@ -5474,8 +5474,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       else openScreenSharePanel()
     },
     'voice.toggleRecording': () => {
-      if (voiceRecording) handleVoiceStop()
-      else void handleVoiceInput()
+      if (voiceRecording) {
+        const composer = currentView === 'chat' ? promptInputRef.current : null
+        handleVoiceStop(composer?.insertVoiceTranscript)
+      } else void handleVoiceInput()
     },
   })
   const primaryChatPanelCollapsed = chatCollapsed || primaryChatPanelHidden

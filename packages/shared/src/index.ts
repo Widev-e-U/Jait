@@ -3,6 +3,7 @@ export * from "./chat-node.js";
 export * from "./device-name.js";
 export * from "./messenger.js";
 export * from "./agent-control.js";
+export * from "./agent-autonomy.js";
 
 export * from "./types/index.js";
 export * from "./schemas/index.js";

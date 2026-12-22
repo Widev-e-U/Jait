@@ -90,7 +90,7 @@ interface ThreadsPageProps {
   onSetProjectVisible: (visible: boolean) => void
   onSteerManagerQueueItem: (itemId: string) => void
   onSteerManagerMessage: (chipFiles?: ReferencedFile[], attachments?: ChatAttachment[], segments?: UserMessageSegment[]) => void
-  onStopRecording: () => void
+  onStopRecording: (onTranscript: (text: string) => void) => void
   onVoiceCancel: () => void
   onStopThread: (threadId: string) => void
   onSubmit: () => void

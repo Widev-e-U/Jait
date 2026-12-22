@@ -106,6 +106,7 @@ pub struct ThreadRoutes {
     paired_mcp: Option<crate::providers::paired_mcp::Grants>,
 }
 
+mod responsibilities;
 impl ThreadRoutes {
     pub(crate) fn with_paired_mcp(
         mut self,
@@ -189,6 +190,8 @@ impl ThreadRoutes {
     pub fn router(self) -> Router {
         Router::new()
             .route("/api/persona-agents", get(list_persona_agents))
+            .route("/api/persona-agents/{id}/subscriptions", get(responsibilities::subscriptions).post(responsibilities::subscriptions))
+            .route("/hooks/responsibilities/{id}", post(responsibilities::hook))
             .route(
                 "/api/persona-agents/{id}",
                 put(save_persona_agent).delete(delete_persona_agent),

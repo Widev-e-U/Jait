@@ -1,6 +1,6 @@
-import { useEffect, useState, type ComponentProps } from 'react'
+import { useEffect, useRef, useState, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
-import { PromptInput } from '@/components/chat/prompt-input'
+import { PromptInput, type PromptInputHandle } from '@/components/chat/prompt-input'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useVoiceRecording } from '@/hooks/useVoiceRecording'
 import { userMessageTextFromSegments } from '@/lib/user-message-segments'
@@ -21,6 +21,12 @@ function Harness() {
   return <TooltipProvider><main className="flex min-h-screen items-end bg-background p-3 text-foreground"><PromptInput value="" onChange={() => {}} onSubmit={() => {}} onVoiceStop={() => {}} voiceRecording voiceLevels={levels} variant={new URLSearchParams(location.search).has('messenger') ? 'messenger' : 'assistant'} /></main></TooltipProvider>
 }
 function DictationHarness() {
+  const composer = useRef<PromptInputHandle>(null)
+  useEffect(() => {
+    if (new URLSearchParams(location.search).has('reference')) {
+      composer.current?.insertChip({ path: 'notes/meeting.md', name: 'meeting.md' })
+    }
+  }, [])
   const [value, setValue] = useState('')
   const [running, setRunning] = useState(() => new URLSearchParams(location.search).has('running'))
   const [sent, setSent] = useState<string[]>([])
@@ -47,11 +53,12 @@ function DictationHarness() {
         {error && <p role="alert">{error}</p>}
         <PromptInput
           value={value}
+          ref={composer}
           onChange={setValue}
           onSubmit={send}
           onQueue={send}
           onVoiceInput={() => { setError(''); void voice.handleVoiceInput() }}
-          onVoiceStop={() => { void voice.stopRecordingAndTranscribe() }}
+          onVoiceStop={voice.stopRecordingAndTranscribe}
           onVoiceSend={voice.stopRecordingAndTranscribe}
           onVoiceCancel={voice.cancelTranscription}
           isLoading={running}

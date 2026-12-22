@@ -4,7 +4,8 @@
  * Jait Gateway CLI — the single entry point for `npm install -g @jait/gateway`.
  *
  * Usage:
- *   jait                     Open terminal chat in an interactive shell
+ *   jait                     Set up Jait or open the configured Gateway or Node
+ *   jait setup               Choose how to use this computer
  *   jait node [gateway-url]  Connect this computer as a headless node
  *   jait chat                Chat in the terminal
  *   jait start               Start the gateway in the background
@@ -34,6 +35,7 @@ import { execFileSync, execSync, spawn } from "node:child_process";
 import { createConnection } from "node:net";
 import { createInterface } from "node:readline";
 import { prepareUpdate, activateUpdate, activateSystemdUpdate } from "./safe-update.mjs";
+import { InputCancelled } from "./terminal-auth.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(
@@ -74,11 +76,12 @@ function printBanner() {
 
 function printHelp() {
   printBanner();
-  console.log(`Usage: jait                         Open terminal chat in an interactive shell
+  console.log(`Usage: jait                         Set up Jait or launch your configured role
        jait [options]
        jait <command> [options]
 
 Commands:
+  setup              Choose Gateway or Node in an interactive terminal
   node [gateway-url] Connect this computer as a headless node
   chat               Chat in the terminal
   start              Start the supervised daemon (Linux systemd)
@@ -788,7 +791,7 @@ WantedBy=default.target
 `;
 }
 
-function daemonInstall(flags) {
+function daemonInstall(flags, { showNextStep = true } = {}) {
   ensureLinux();
   const unitDir = systemdUnitDir();
   const unitPath = systemdUnitPath();
@@ -814,8 +817,7 @@ function daemonInstall(flags) {
   run(`systemctl --user daemon-reload`, { silent: true });
   run(`systemctl --user enable ${SERVICE_NAME}`, { silent: true });
   console.log(`  Service ${SERVICE_NAME} installed and enabled`);
-  console.log("");
-  console.log("  Run 'jait daemon start' to start the gateway.");
+  if (showNextStep) console.log("\n  Run 'jait daemon start' to start the gateway.");
 }
 
 function daemonUninstall() {
@@ -860,7 +862,7 @@ function startManagedGateway(cliFlags) {
   }
 
   if (!existsSync(systemdUnitPath())) {
-    daemonInstall(cliFlags);
+    daemonInstall(cliFlags, { showNextStep: false });
   } else if (Object.keys(cliFlags).length > 0) {
     throw new Error("The daemon is already installed. Configure its flags with 'jait daemon install --port/--host/--env ...', then run 'jait daemon restart'.");
   }
@@ -944,17 +946,57 @@ function parseSubcommandFlags(startIdx) {
   }
 }
 
+function localChatGateway() {
+  const unitPath = systemdUnitPath();
+  const execStart = existsSync(unitPath) ? readFileSync(unitPath, "utf8").match(/^ExecStart=(.+)$/mu)?.[1] : undefined;
+  const unitPort = execStart?.match(/\s--port\s+(\S+)/u)?.[1];
+  const unitEnv = execStart?.match(/\s--env\s+(\S+)/u)?.[1];
+  const envPort = readEnvEntries(unitEnv ?? ENV_PATH)?.find(([key]) => key === "PORT")?.[1];
+  const port = unitPort ?? (execStart ? envPort : process.env.PORT ?? envPort) ?? "8000";
+  if (!/^\d{1,5}$/u.test(port) || Number(port) < 1 || Number(port) > 65535) {
+    throw new Error("Configure a gateway port between 1 and 65535.");
+  }
+  return new URL(`http://127.0.0.1:${port}`);
+}
+
+async function openTerminalChat(chatArgs, context) {
+  const { createChatCommand } = await import("../dist/terminal-chat.js");
+  await createChatCommand(context).name("jait chat").parseAsync(chatArgs, { from: "user" });
+}
+
 // Cross-platform top-level commands
 // Existing services can invoke the launcher with no flags and without a terminal.
-const interactiveDefault = args.length === 0 && process.stdin.isTTY === true && process.stdout.isTTY === true;
-if (interactiveDefault || args[0] === "chat") {
+const interactive = process.stdin.isTTY === true && process.stdout.isTTY === true;
+const interactiveDefault = args.length === 0 && interactive;
+if (interactiveDefault || args[0] === "chat" || args[0] === "setup") {
   try {
-    const { createChatCommand } = await import("../dist/terminal-chat.js");
-    await createChatCommand().name("jait chat").parseAsync(args.slice(1), { from: "user" });
+    const setup = args[0] === "setup";
+    const help = args.includes("--help") || args.includes("-h");
+    if (setup && help) {
+      console.log("Usage: jait setup\nChoose Gateway or Node in an interactive terminal.");
+    } else if (setup && (args.length > 1 || !interactive)) {
+      throw new Error("Run 'jait setup' without options in an interactive terminal.");
+    } else if (setup || (interactive && !help && !process.env.JAIT_ACCESS_TOKEN)) {
+      const { runInteractiveTerminal } = await import("./terminal-setup.mjs");
+      await runInteractiveTerminal({
+        command: args[0],
+        args: args.slice(1),
+        statePath: join(JAIT_DIR, "terminal.json"),
+        localGateway: localChatGateway,
+        startGateway: (port) => startManagedGateway(existsSync(systemdUnitPath()) ? {} : { port, host: "127.0.0.1" }),
+        openChat: openTerminalChat,
+      });
+    } else {
+      await openTerminalChat(args.slice(1));
+    }
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Unknown error";
-    console.error(`jait: ${message}`);
-    process.exitCode = 1;
+    if (error instanceof InputCancelled) {
+      process.exitCode = 130;
+    } else {
+      const message = error instanceof Error ? error.message : "Unknown error";
+      console.error(`jait: ${message}`);
+      process.exitCode = 1;
+    }
   }
   // Wait for buffered replies and status output before leaving the gateway launcher.
   await Promise.all([process.stdout, process.stderr].map((stream) => new Promise((resolve) => stream.write("", resolve))));
@@ -967,6 +1009,7 @@ if (args[0] === "node") {
     await connectNode(args.slice(1));
     process.exit(0);
   } catch (error) {
+    if (error instanceof InputCancelled) process.exit(130);
     const message = error instanceof Error ? error.message : String(error);
     console.error(`Node connection failed: ${message}`);
     process.exit(1);
@@ -1001,6 +1044,7 @@ if (args[0] === "start") {
     parseSubcommandFlags(1);
     try {
       startManagedGateway(flags);
+      console.log("  Run 'jait' to set up or open terminal chat.");
     } catch (error) {
       console.error(`Start failed: ${error instanceof Error ? error.message : String(error)}`);
       process.exit(1);
@@ -1127,8 +1171,9 @@ for (let i = 0; i < args.length; i++) {
 
 // ── .env loading ────────────────────────────────────────────────────
 
-function loadEnv(filePath) {
-  if (!existsSync(filePath)) return false;
+function readEnvEntries(filePath) {
+  if (!existsSync(filePath)) return undefined;
+  const entries = [];
   const lines = readFileSync(filePath, "utf8").split("\n");
   for (const line of lines) {
     const trimmed = line.trim();
@@ -1144,6 +1189,15 @@ function loadEnv(filePath) {
     ) {
       value = value.slice(1, -1);
     }
+    entries.push([key, value]);
+  }
+  return entries;
+}
+
+function loadEnv(filePath) {
+  const entries = readEnvEntries(filePath);
+  if (!entries) return false;
+  for (const [key, value] of entries) {
     // Don't overwrite existing env vars
     if (process.env[key] === undefined) {
       process.env[key] = value;

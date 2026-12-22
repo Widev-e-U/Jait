@@ -414,6 +414,10 @@ fn review_delivery(db: &Connection, owner: &str, id: &str) -> Result<()> {
         &thread,
         team_handoff_authority::for_thread(db, owner, &thread)?,
     );
+    // A provider without an enforceable tool scope cannot receive a restricted relay.
+    if manager.provider_id != "jait" && grant.allowed_tools.is_some() {
+        return Ok(());
+    }
     let target_session_id = completed_manager_thread(db, owner, &room_state, &manager, &grant)?;
     let sender = TeamSender {
         kind: "agent".into(),
@@ -569,7 +573,9 @@ mod tests {
             .unwrap();
         assert_eq!(kind, "goal-follow-up");
         assert_eq!(recipient, "lead");
-        assert!(content.contains("#1 Build it"), "{content}");
+        // The current criterion supersedes the older stored milestone title.
+        assert!(content.contains("#1 Ship the change"), "{content}");
+        assert!(!content.contains("Build it"));
         queue_goal_follow_up(&db, "owner", "room").unwrap();
         let count: i64 = db
             .query_row(

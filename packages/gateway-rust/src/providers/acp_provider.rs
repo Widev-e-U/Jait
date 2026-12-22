@@ -677,7 +677,7 @@ fn acp_jait_mcp_call(
     });
     let (server, name) = direct.or(wrapper)?;
     let args = if wrapper.is_some() {
-        let raw = ["arguments", "args", "input"]
+        let raw = ["arguments", "Arguments", "args", "input"]
             .into_iter()
             .find_map(|field| input?.get(field).filter(|value| !value.is_null()));
         match raw {
@@ -5170,6 +5170,58 @@ while IFS= read -r line; do :; done"#;
         .expect("recognized");
         assert_eq!(call.tool, "agent.spawn");
         assert_eq!(call.args.get("a"), Some(&json!(1)));
+    }
+
+    #[test]
+    fn antigravity_pascal_case_mcp_wrapper_unwraps_tool_and_arguments() {
+        let terminal_call = get_acp_jait_mcp_call(&json!({
+            "title": "MCP Tool jait_terminal",
+            "kind": "execute",
+            "rawInput": {
+                "ServerName": "jait_core",
+                "ToolName": "jait_terminal",
+                "Arguments": { "command": "git status -sb", "terminalId": "term-1" }
+            },
+        }))
+        .expect("recognized jait_core terminal call");
+        assert_eq!(terminal_call.tool, "jait.terminal");
+        assert_eq!(
+            terminal_call.args.get("command").and_then(Value::as_str),
+            Some("git status -sb")
+        );
+        assert_eq!(
+            terminal_call.args.get("terminalId").and_then(Value::as_str),
+            Some("term-1")
+        );
+
+        let memory_call = get_acp_jait_mcp_call(&json!({
+            "title": "MCP Tool memory_save",
+            "kind": "execute",
+            "rawInput": {
+                "ServerName": "jait",
+                "ToolName": "memory_save",
+                "Arguments": "{\"scope\":\"project\",\"content\":\"remember this\"}"
+            },
+        }))
+        .expect("recognized jait deferred call with JSON-string Arguments");
+        assert_eq!(memory_call.tool, "memory.save");
+        assert_eq!(
+            memory_call.args.get("scope").and_then(Value::as_str),
+            Some("project")
+        );
+
+        assert_eq!(
+            get_acp_jait_mcp_call(&json!({
+                "title": "MCP Tool list_issues",
+                "kind": "execute",
+                "rawInput": {
+                    "ServerName": "github",
+                    "ToolName": "list_issues",
+                    "Arguments": { "repo": "jait" }
+                },
+            })),
+            None
+        );
     }
 
     #[test]

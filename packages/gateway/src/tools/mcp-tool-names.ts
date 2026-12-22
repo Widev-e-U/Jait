@@ -2,6 +2,7 @@ import { JAIT_CORE_MCP_SERVER_NAME, type JaitMcpToolReference } from "@jait/shar
 import { CODE_MODE } from "./code-mode.js";
 import type { ToolDefinition } from "./contracts.js";
 import { MCP_EXPOSED_CORE_TOOL_NAMES, isUtcpToolVisibleToUser, type ToolRegistry } from "./registry.js";
+import { isToolDisabled } from "./tool-names.js";
 
 export type McpToolSet = "all" | "core" | "deferred";
 
@@ -26,18 +27,41 @@ export function listToolsForMcp(
   return tools;
 }
 
+function findDirectMcpTool(registry: ToolRegistry, name: string, userId?: string): ToolDefinition | undefined {
+  const exact = registry.get(name);
+  const dotted = registry.get(name.replace(/_/g, "."));
+  // An explicit registered name containing dots keeps any underscores it contains.
+  const tool = name.includes(".") ? exact ?? dotted : dotted ?? exact;
+  return tool && isUtcpToolVisibleToUser(tool, userId) ? tool : undefined;
+}
+
+/** Only advertise names that dispatch back to the same registered tool. */
+export function listAdvertisedMcpTools(
+  registry: ToolRegistry,
+  toolSet: McpToolSet,
+  disabledTools?: ReadonlySet<string>,
+  userId?: string,
+): ToolDefinition[] {
+  // Resolve names before filtering disabled tools. Disabling one tool must not
+  // make a previously advertised name point to a different tool.
+  const tools = listToolsForMcp(registry, toolSet, undefined, userId);
+  const nameCounts = new Map<string, number>();
+  for (const tool of tools) {
+    const name = encodeMcpToolName(tool.name);
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
+  return tools.filter((tool) => {
+    const name = encodeMcpToolName(tool.name);
+    if (!name || isToolDisabled(tool.name, disabledTools)) return false;
+    const direct = findDirectMcpTool(registry, name, userId);
+    return direct ? direct === tool : nameCounts.get(name) === 1;
+  });
+}
+
 /**
- * Resolve the tool a client means by the name it was shown in `tools/list`.
- *
- * Advertising replaces `.` with `_`, which is lossy: `mcp.add_server` and
- * `mcp.add.server` both become `mcp_add_server`. Turning every `_` back into
- * `.` can therefore never reach a tool whose real name contains an underscore,
- * such as every bridged `mcp.<server>.<tool>` or `project.assign_repository`.
- *
- * The exact and fully dotted lookups keep their historical precedence. Only
- * when both miss are the names this endpoint advertises compared by their
- * provider-safe form. A name two tools share is refused rather than guessed,
- * because the guess could run a different, possibly high-risk, tool.
+ * Preserve direct and legacy lookups. For names containing literal underscores
+ * that neither lookup resolves, reverse the provider spelling using the catalog.
+ * Collisions without a direct match require the exact registered name.
  */
 export function resolveMcpTool(
   toolRegistry: ToolRegistry,
@@ -45,12 +69,13 @@ export function resolveMcpTool(
   toolSet: McpToolSet,
   userId?: string,
 ): { tool?: ToolDefinition; ambiguousWith?: string[] } {
-  const direct = toolRegistry.get(rawName.replace(/_/g, ".")) ?? toolRegistry.get(rawName);
-  if (direct && isUtcpToolVisibleToUser(direct, userId)) return { tool: direct };
-  const advertised = listToolsForMcp(toolRegistry, toolSet, undefined, userId)
+  if (!rawName) return {};
+  const direct = findDirectMcpTool(toolRegistry, rawName, userId);
+  if (direct) return { tool: direct };
+  const matches = listToolsForMcp(toolRegistry, toolSet, undefined, userId)
     .filter((candidate) => encodeMcpToolName(candidate.name) === rawName);
-  if (advertised.length === 1) return { tool: advertised[0] };
-  return advertised.length > 1 ? { ambiguousWith: advertised.map((candidate) => candidate.name) } : {};
+  if (matches.length === 1) return { tool: matches[0] };
+  return matches.length > 1 ? { ambiguousWith: matches.map((candidate) => candidate.name) } : {};
 }
 
 /** Presentation lookup. Execution still applies the route's scope and consent checks. */

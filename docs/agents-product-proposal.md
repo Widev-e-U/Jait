@@ -2,6 +2,8 @@
 
 Make the main chat the place to hand off a responsibility and get a result back. Give the user a personal agent they can return to and specialists they can trust to do specific work quietly. A useful first experience is one request, one result worth keeping, and an easy way to make that work repeatable.
 
+The [technical proposal for event-driven teams](agent-autonomy.md) brings triggers and peer collaboration forward. It starts with meeting preparation in both gateways and keeps Release Watch as an optional Git workflow.
+
 ## What Dot and Grok Bot do
 
 - **ChatGPT Dot** is a persistent personal assistant. It starts with ChatGPT memory, learns from feedback, and can keep working between messages on its own cloud computer with apps the user connects. Users hand it goals conversationally, review work in Activity, and can set standing rules and pause it. Scheduled runs and reminders are explicit. OpenAI also documents a separate proactive research mode that uses read-only access to connected apps to look for ways to help. [Introducing dots](https://openai.com/index/introducing-dots/) · [Getting started with your dot](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot)
