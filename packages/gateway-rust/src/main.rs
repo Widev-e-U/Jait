@@ -255,7 +255,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         println!("{report}");
         return Ok(());
     }
-    if command.as_deref().is_some_and(|arg| arg == "__jait-activate-update") {
+    if command
+        .as_deref()
+        .is_some_and(|arg| arg == "__jait-activate-update")
+    {
         // Detached update controller launched by the web/remote updater via a
         // transient systemd unit (see routes/update.rs). Give the HTTP
         // response time to reach the client before stopping the gateway.
@@ -272,17 +275,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             .and_then(|value| value.to_string_lossy().parse().ok())
             .ok_or("__jait-activate-update requires a valid port")?;
         tokio::time::sleep(Duration::from_secs(1)).await;
-        let plan: jait_gateway::update::safe_update::UpdatePlan = serde_json::from_slice(
-            &std::fs::read(std::path::Path::new(&plan_path))?,
-        )?;
+        let plan: jait_gateway::update::safe_update::UpdatePlan =
+            serde_json::from_slice(&std::fs::read(std::path::Path::new(&plan_path))?)?;
         let systemctl = std::env::var("JAIT_UPDATE_SYSTEMCTL_BIN")
             .ok()
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| "systemctl".to_owned());
-        jait_gateway::update::safe_update::activate_update_systemd(
-            &plan, &unit, port, &systemctl,
-        )?;
+        jait_gateway::update::safe_update::activate_update_systemd(&plan, &unit, port, &systemctl)?;
         println!(
             "Updated Jait to {}. Previous version retained in {}",
             plan.new_version,
@@ -350,10 +350,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .port
                 .as_deref()
                 .filter(|port| !port.is_empty());
-            let env_flag = request
-                .env_file
-                .as_ref()
-                .and_then(|path| path.to_str());
+            let env_flag = request.env_file.as_ref().and_then(|path| path.to_str());
             match jait_gateway::cli_doctor::run_native_doctor(&host_env, env_flag, port).await {
                 Ok(result) => {
                     print!("{}", result.render());

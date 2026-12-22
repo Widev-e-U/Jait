@@ -252,7 +252,11 @@ fn compare(calls: Vec<Value>) -> Vec<Value> {
         );
     }
     let actual: Vec<Value> = calls.iter().map(native).collect();
-    assert_eq!(numbers(json!(actual)), numbers(json!(expected)), "calls={calls:?}");
+    assert_eq!(
+        numbers(json!(actual)),
+        numbers(json!(expected)),
+        "calls={calls:?}"
+    );
     actual
 }
 #[test]
