@@ -4,6 +4,14 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.2.15](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.15) — 2026-12-22
+
+- Check activity panel width against both container and viewport — 19d085287
+- Add meeting chat, configurable meeting providers and reliable screenshot handling — 8227b5949
+- Unify session naming and fix thread tool routing — d53486db5
+- fix(tools): keep discovery aligned with session tool settings — a632beebe
+- fix: improve thread tool routing and conversation activity — b68de3a98
+
 ## [v0.2.14](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.14) — 2026-12-21
 
 - fix(chat): retain loop progress updates and resolve finished waits — d39671d5a
