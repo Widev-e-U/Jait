@@ -43,11 +43,7 @@ import type { Skill, SkillRegistry } from "../skills/index.js";
 import { formatSkillsForPrompt } from "../skills/index.js";
 import { matchSkills } from "../services/thread-router.js";
 import { buildThreadHistoryReplayPrompt } from "../services/thread-history.js";
-import {
-  generateTitleViaApi,
-  generateTitleViaTurn,
-  normalizeGeneratedThreadTitle,
-} from "../services/thread-title.js";
+import { nameThreadSession } from "../services/session-title.js";
 import type { WsEventType, ThreadInfo, ThreadRegistrySnapshot } from "@jait/shared/types";
 import { interventionRunResumeRegistry } from "../services/intervention-run-resume.js";
 
@@ -740,7 +736,6 @@ export function registerThreadRoutes(
     threadId: string,
     providerSessionId: string,
     providerId: ProviderId,
-    options?: { suppressTitleTurnEvents?: () => number; decrementSuppressedTurn?: () => void },
   ): (event: ProviderEvent) => void {
     let pendingAssistantContent = "";
     let checkpointId: string | null = null;
@@ -801,16 +796,6 @@ export function registerThreadRoutes(
         const adapter = remoteProviders.get(threadId) ?? providerRegistry.get(providerId);
         void adapter?.respondToApproval(providerSessionId, event.requestId, false)
           .catch(error => app.log.warn({ error, threadId }, "Could not decline saved agent provider approval"));
-        return;
-      }
-
-      if ((options?.suppressTitleTurnEvents?.() ?? 0) > 0) {
-        // Swallow every title-turn event (tokens, messages, tool calls):
-        // none of it belongs in the thread, and tool events must not count
-        // against the coding turn's execution guard.
-        if (event.type === "turn.completed") {
-          options?.decrementSuppressedTurn?.();
-        }
         return;
       }
 
@@ -1692,18 +1677,7 @@ export function registerThreadRoutes(
         threadUnsubs.delete(id);
       }
 
-      // Counter to suppress turn.completed / turn.started events during
-      // the title-generation turn.  The title turn fires these before the
-      // real coding turn starts; without this guard the thread would flip
-      // to "completed" prematurely.
-      let suppressTitleTurnEvents = 0;
-
-      // Subscribe to provider events and log them
-      const unsubscribe = provider.onEvent(buildThreadEventHandler(id, session.id, thread.providerId as ProviderId, {
-        suppressTitleTurnEvents: () => suppressTitleTurnEvents,
-        decrementSuppressedTurn: () => { suppressTitleTurnEvents--; },
-      }));
-
+      const unsubscribe = provider.onEvent(buildThreadEventHandler(id, session.id, thread.providerId as ProviderId));
       threadUnsubs.set(id, unsubscribe);
       registerThreadResume(id, async (message) => {
         const activeThread = threadService.getById(id);
@@ -1856,78 +1830,16 @@ export function registerThreadRoutes(
         broadcastThreadEvent(id, "activity", { activity: userActivity });
       }
 
-      // ── Return response immediately — run title + coding turn in background ──
-      // The session is alive and marked running. The frontend gets a fast
-      // response; title generation and the coding turn happen asynchronously
-      // with progress pushed via WS events.
+      if (!recovering && titleTask.trim()) {
+        const warn = (message: string, error: unknown) => app.log.warn({ threadId: id, error }, message);
+        nameThreadSession({ config, userService: deps.userService, threadService }, thread, {
+          userId: authUser.id, prompt: titleTask, providerId, model: thread.model ?? undefined,
+          selectedProvider: provider, workingDirectory, warn,
+        }, updated => broadcastThreadEvent(id, "updated", { thread: updated }), { prefix: titlePrefix });
+      }
+
       void (async () => {
         try {
-          // ── Title generation ──────────────────────────────
-          if (!recovering && titleTask.trim()) {
-            suppressTitleTurnEvents = 1;
-            const titleActivity = threadService.addActivity(id, "activity", "Generating title…", {
-              action: "title_generation_start",
-              provider: providerId,
-            });
-            broadcastThreadEvent(id, "activity", { activity: titleActivity });
-            let generatedTitle = "";
-            let titleError: string | undefined;
-            try {
-              const raw = await generateTitleViaTurn(provider, session.id, titleTask);
-              generatedTitle = normalizeGeneratedThreadTitle(raw, "");
-            } catch (titleErr) {
-              // The title turn never emitted turn.completed — reset the
-              // counter so the real coding turn's completion isn't swallowed.
-              suppressTitleTurnEvents = 0;
-              // A wandering title turn (tool use / timeout) may still be
-              // running on this live session — cancel it so the coding turn
-              // below does not collide with it.
-              try { await provider.interruptTurn(session.id); } catch { /* best-effort */ }
-              titleError = titleErr instanceof Error ? titleErr.message : String(titleErr);
-            }
-            if (!generatedTitle) {
-              // Provider turns can fail or wander into tools; fall back to a
-              // direct API title so the placeholder still gets replaced.
-              try {
-                const currentThread = threadService.getById(id);
-                const settings = currentThread?.userId ? deps.userService?.getSettings(currentThread.userId) : undefined;
-                generatedTitle = await generateTitleViaApi({
-                  task: titleTask,
-                  config,
-                  apiKeys: settings?.apiKeys,
-                  model: currentThread?.model ?? undefined,
-                  jaitBackend: providerId === "jait" ? settings?.jaitBackend : undefined,
-                });
-              } catch (apiErr) {
-                titleError ??= apiErr instanceof Error ? apiErr.message : String(apiErr);
-              }
-            }
-            if (generatedTitle) {
-              const titleUpdated = threadService.update(id, {
-                title: `${titlePrefix}${generatedTitle}`.trim(),
-              });
-              if (titleUpdated) broadcastThreadEvent(id, "updated", { thread: titleUpdated });
-              const doneActivity = threadService.addActivity(id, "activity", `Title: ${generatedTitle}`, {
-                action: "title_generation_done",
-                title: generatedTitle,
-              });
-              broadcastThreadEvent(id, "activity", { activity: doneActivity });
-            } else {
-              // Title generation failed — leave the placeholder title.
-              const failActivity = threadService.addActivity(id, "error", `Title generation failed: ${titleError ?? "no usable title"}`, {
-                action: "title_generation_failed",
-                provider: providerId,
-                error: titleError,
-              });
-              broadcastThreadEvent(id, "activity", { activity: failActivity });
-              app.log.warn(
-                { threadId: id, provider: providerId, error: titleError },
-                "Thread title generation failed",
-              );
-            }
-          }
-
-          // ── Send the actual coding turn ────────────────────────
           if (message) {
             const activeThread = threadService.getById(id);
             if (!activeThread || activeThread.providerSessionId !== session.id || activeThread.status !== "running") {

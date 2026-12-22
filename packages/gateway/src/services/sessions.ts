@@ -445,9 +445,10 @@ export class SessionService {
   }
 
   /** Rename an active chat only if its name still matches the automatic title placeholder. */
-  renameActiveIfNamed(id: string, userId: string, currentName: string, name: string) {
+  renameActiveIfNamed(id: string, userId: string, currentName: string | null, name: string) {
     return this.db.update(sessions).set({ name }).where(and(
-      eq(sessions.id, id), eq(sessions.userId, userId), eq(sessions.status, "active"), eq(sessions.name, currentName),
+      eq(sessions.id, id), eq(sessions.userId, userId), eq(sessions.status, "active"),
+      currentName === null ? isNull(sessions.name) : eq(sessions.name, currentName),
     )).returning().get();
   }
 

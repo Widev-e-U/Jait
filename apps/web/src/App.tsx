@@ -4828,7 +4828,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
           }
         }
         const newThread = await agentsApi.createThread({
-          title: `[${repo.name}] Generating title…`,
+          title: `[${repo.name}] New Thread`,
           providerId: item.providerId,
           ...(item.model ? { model: item.model } : {}),
           kind: 'delivery',

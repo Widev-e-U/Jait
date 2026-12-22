@@ -49,7 +49,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -452,6 +452,37 @@ describe("thread.control tool", () => {
     }
   });
 
+  it.each([true, false])("keeps work running after a failed title turn (renamed: %s)", async renamed => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { userService, sessionState, context } = createSelectedProviderContext(db, "codex");
+      const providerRegistry = new ProviderRegistry();
+      const provider = new MockThreadProvider("codex");
+      providerRegistry.register(provider);
+      const threadService = new ThreadService(db);
+      const tool = createThreadControlTool({ threadService, providerRegistry, userService, sessionState });
+      const result = await tool.execute({
+        action: "create", providerId: "codex", model: "gpt-5-codex", kind: "delivery",
+        start: true, prompt: "Check the release", detach: true,
+      }, { ...context, requestedBy: "scheduler" });
+      const { thread } = result.data as { thread: { id: string } };
+      expect(provider.sendTurn).toHaveBeenCalledWith("mock-session-1", "Check the release", undefined);
+      if (renamed) threadService.update(thread.id, { title: "My name" });
+      provider.emit({ type: "tool.start", sessionId: "mock-title", tool: "search", args: {} });
+      await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining("prompt-derived"), thread.id, expect.any(Error)));
+      expect(provider.stopSession).toHaveBeenCalledExactlyOnceWith("mock-title");
+      expect(threadService.getById(thread.id)).toMatchObject({
+        title: renamed ? "My name" : "Check the release", status: "running", providerSessionId: "mock-session-1",
+      });
+      expect(threadService.getActivities(thread.id).map(a => a.kind)).toEqual(["message"]);
+    } finally {
+      warn.mockRestore();
+      sqlite.close();
+    }
+  });
+
   it("generates scheduler-created delivery thread titles from the prompt when no title is provided", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
@@ -467,8 +498,9 @@ describe("thread.control tool", () => {
       });
       providerRegistry.register(provider);
 
+      const threadService = new ThreadService(db);
       const tool = createThreadControlTool({
-        threadService: new ThreadService(db),
+        threadService,
         providerRegistry,
         userService,
         sessionState,
@@ -488,9 +520,9 @@ describe("thread.control tool", () => {
 
       expect(result.ok).toBe(true);
       expect(provider.sendTurn).toHaveBeenCalledTimes(2);
-      expect(provider.sendTurn).toHaveBeenLastCalledWith("mock-session-1", "run scheduled quality task", undefined);
-      const data = result.data as { thread: { title: string } };
-      expect(data.thread.title).toBe("Nightly Quality Sweep");
+      expect(provider.sendTurn).toHaveBeenCalledWith("mock-session-1", "run scheduled quality task", undefined);
+      const data = result.data as { thread: { id: string } };
+      await vi.waitFor(() => expect(threadService.getById(data.thread.id)?.title).toBe("Nightly Quality Sweep"));
     } finally {
       sqlite.close();
     }
@@ -511,8 +543,9 @@ describe("thread.control tool", () => {
       });
       providerRegistry.register(provider);
 
+      const threadService = new ThreadService(db);
       const tool = createThreadControlTool({
-        threadService: new ThreadService(db),
+        threadService,
         providerRegistry,
         userService,
         sessionState,
@@ -532,8 +565,8 @@ describe("thread.control tool", () => {
       );
 
       expect(result.ok).toBe(true);
-      const data = result.data as { thread: { title: string } };
-      expect(data.thread.title).toBe("Focused Regression Coverage");
+      const data = result.data as { thread: { id: string } };
+      await vi.waitFor(() => expect(threadService.getById(data.thread.id)?.title).toBe("Focused Regression Coverage"));
     } finally {
       sqlite.close();
     }

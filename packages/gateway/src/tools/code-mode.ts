@@ -12,7 +12,7 @@ export const codeModeTool: ToolDefinition = {
   source: "builtin",
   risk: "high",
   description:
-    "Prefer Code Mode for multi-step work or filtering large results. Supply an async JavaScript body. Discover this server's tools with return await search({query:'files'}). Use exact returned names with await tools[name](args) or await call(name,args). Results have ok, message, data. Await each call. Up to 16 operations, no host APIs. Return a concise JSON value to the model. Each tool retains normal approvals. Use direct tools for images and user interaction.",
+    "Prefer Code Mode for multi-step work or filtering large results. Supply an async JavaScript body. Discover available tools with return await search({query:'files'}). Use exact returned names with await tools[name](args) or await call(name,args). Results have ok, message, data. Await each call. Up to 16 operations, no host APIs. Return a concise JSON value to the model. Each tool retains normal approvals. Use direct tools for images and user interaction.",
   parameters: {
     type: "object",
     properties: { code: { type: "string", description: "JavaScript function body with await and return" } },
@@ -27,6 +27,7 @@ export const codeModeTool: ToolDefinition = {
 interface CodeModeOptions {
   registry: ToolRegistry;
   candidates: ToolDefinition[];
+  encodeName?: (name: string) => string;
   signal?: AbortSignal;
   invoke: (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
 }
@@ -77,15 +78,21 @@ export async function runCodeMode(input: unknown, options: CodeModeOptions): Pro
           .map(({ name, description, parameters }) => ({ name, description, parameters }));
       } else {
         if (kind !== "call") throw Error("Invalid Code Mode operation");
-        const tool = candidates.find((t) => t.name === name);
-        if (!tool || registry.get(name) !== tool) throw Error(`Unavailable tool: ${name}`);
+        let tool = candidates.find(t => t.name === name);
+        const encode = options.encodeName;
+        if (!tool && encode && !registry.get(name) && name.includes("_")) {
+          // Reject collisions even when one of the tools is hidden or disabled.
+          const matches = registry.list().filter(t => encode(t.name) === name);
+          if (matches.length === 1 && candidates.includes(matches[0]!)) tool = matches[0];
+        }
+        if (!tool || registry.get(tool.name) !== tool) throw Error(`Unavailable tool: ${name}`);
         if (!args || typeof args !== "object" || Array.isArray(args))
           throw Error("Expected tool arguments object");
         const validation = validateToolInput(tool.parameters, args);
         if (!validation.valid) throw Error(validation.errors.join("; "));
-        actions.push(name);
-        const result = await invoke(name, args);
-        if (!result.ok) actions[actions.length - 1] = `${name} failed`;
+        actions.push(tool.name);
+        const result = await invoke(tool.name, args);
+        if (!result.ok) actions[actions.length - 1] = `${tool.name} failed`;
         signal?.throwIfAborted();
         reply = {
           ok: result.ok,

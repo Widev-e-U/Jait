@@ -20,7 +20,7 @@ export function listToolsForMcp(
     return tools.filter((tool) => MCP_EXPOSED_CORE_TOOL_NAMES.has(tool.name));
   }
   if (toolSet === "deferred") {
-    // Each server exposes its own sandbox, restricted to that server’s tools.
+    // Both catalogs advertise the session’s Code Mode entry point.
     return tools.filter((tool) => tool.name === CODE_MODE || !MCP_EXPOSED_CORE_TOOL_NAMES.has(tool.name));
   }
   return tools;

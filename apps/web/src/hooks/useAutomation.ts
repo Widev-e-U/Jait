@@ -1045,7 +1045,7 @@ export function useAutomation(enabled = true, authToken?: string | null) {
             }
 
             const thread = await agentsApi.createThread({
-              title: `[${repo.name}] Generating title…`,
+              title: `[${repo.name}] New Thread`,
               providerId,
               ...(model ? { model } : {}),
               ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),

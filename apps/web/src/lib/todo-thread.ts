@@ -1,7 +1,7 @@
 import type { AutomationRepo, CreateThreadRequest, JaitTodo, ProviderId, StartThreadOptions } from '@/lib/agents-api'
 
 export function buildTodoThreadTitle(repoName: string): string {
-  return `[${repoName}] Generating title\u2026`
+  return `[${repoName}] New Thread`
 }
 
 export function buildTodoThreadRequest({

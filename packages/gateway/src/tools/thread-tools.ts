@@ -4,14 +4,14 @@ import { sleep } from "../lib/small-utils.js";
 import { existsSync } from "node:fs";
 import type { WsEventType } from "@jait/shared";
 import type { AppConfig } from "../config.js";
-import type { CliProviderAdapter, ProviderId, ProviderEvent } from "../providers/contracts.js";
+import type { ProviderId, ProviderEvent } from "../providers/contracts.js";
 import { extractTodoResultItems } from "../providers/todo-result.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import { GitService, cleanupWorktreeRemoteAware, type GitStackedAction, type GitStepResult } from "../services/git.js";
 import type { SessionStateService } from "../services/session-state.js";
 import { normalizeReasoningEffort, resolveThreadSelectionDefaults, sessionTurnSelectionDiffers, type SessionTurnSelection } from "../services/thread-defaults.js";
 import { buildThreadHistoryReplayPrompt } from "../services/thread-history.js";
-import { generateTitleViaApi, generateTitleViaTurn, normalizeGeneratedThreadTitle } from "../services/thread-title.js";
+import { nameThreadSession } from "../services/session-title.js";
 import type { ThreadRow, ThreadService } from "../services/threads.js";
 import type { UserService } from "../services/users.js";
 import type { WsControlPlane } from "../ws.js";
@@ -527,52 +527,6 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
     };
   };
 
-  const generateAndApplyThreadTitle = async (
-    context: ToolContext,
-    thread: ThreadRow,
-    provider: CliProviderAdapter,
-    providerId: ProviderId,
-    providerSessionId: string,
-    task: string,
-  ): Promise<void> => {
-    const titleTask = task.trim();
-    if (!titleTask) return;
-
-    try {
-      let generatedTitle = "";
-      const providerType = provider.providerType ?? providerId;
-      if (providerType !== "jait") {
-        try {
-          const raw = await generateTitleViaTurn(provider, providerSessionId, titleTask);
-          generatedTitle = normalizeGeneratedThreadTitle(raw, "");
-        } catch {
-          // A failed title turn (timeout, tool wandering) must still fall
-          // through to the API title below rather than aborting generation.
-          // Cancel any still-running wandering turn on this live session so
-          // the real turn below does not collide with it.
-          try { await provider.interruptTurn(providerSessionId); } catch { /* best-effort */ }
-          generatedTitle = "";
-        }
-      }
-      if (!generatedTitle && deps.config) {
-        const settings = context.userId ? deps.userService?.getSettings(context.userId) : undefined;
-        generatedTitle = await generateTitleViaApi({
-          task: titleTask,
-          config: deps.config,
-          apiKeys: settings?.apiKeys,
-          model: thread.model ?? undefined,
-          jaitBackend: providerId === "jait" ? settings?.jaitBackend : undefined,
-        });
-      }
-
-      if (!generatedTitle) return;
-      const updated = deps.threadService.update(thread.id, { title: generatedTitle });
-      if (updated) broadcastThreadEvent(thread.id, "updated", { thread: updated });
-    } catch {
-      // Scheduled title generation is best-effort; the actual job must still run.
-    }
-  };
-
   const startThread = async (
     context: ToolContext,
     thread: ThreadRow,
@@ -658,9 +612,13 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
         return { ok: false, message: "Autonomous agents are halted. Resume agents to continue." };
       }
 
-      if (options.generateTitleFromPrompt) {
-        await generateAndApplyThreadTitle(context, effectiveThread, provider, effectiveProviderId, session.id, rawMessage);
-      }
+      nameThreadSession(deps, effectiveThread, {
+        userId: effectiveThread.userId ?? context.userId ?? "", prompt: rawMessage,
+        providerId: effectiveProviderId, selectedProvider: provider, model: threadModel,
+        workingDirectory: effectiveThread.workingDirectory ?? process.cwd(),
+        warn: (message, error) => console.warn(message, effectiveThread.id, error),
+      }, updated => broadcastThreadEvent(effectiveThread.id, "updated", { thread: updated }),
+      { replaceDefault: options.generateTitleFromPrompt });
 
       let timeout: ReturnType<typeof setTimeout> | undefined;
       let unsubscribed = false;
@@ -827,7 +785,6 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
         }
       }
 
-      // Title generation may have awaited a model turn while a halt arrived.
       if (deps.threadService.agentControl.isHalted(effectiveThread.userId ?? context.userId ?? "")) {
         cleanup();
         await provider.stopSession(session.id);
@@ -1073,7 +1030,7 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
               userId,
               personaAgentId: input.personaAgentId,
               sessionId: input.sessionId,
-              title: input.title?.trim() || normalizeGeneratedThreadTitle(prompt, "New Thread"),
+              title: input.title?.trim() || "New Thread",
               providerId: selectedProviderId,
               model: selectedModel || undefined,
               reasoningEffort: selectedDefaults.reasoningEffort,

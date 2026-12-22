@@ -64,7 +64,8 @@ const sampleThreadTitles = [
 const sampleThreads = sampleThreadTitles.map((title, index) => ({
   ...selectedThread,
   id: `list-thread-${index}`,
-  title,
+  title: index === 0 && location.search.includes('naming') ? '[jait] Generating title…' : title,
+  status: index === 0 && location.search.includes('naming') ? 'running' : selectedThread.status,
   branch: null,
 }))
 const threadListLimit = 18

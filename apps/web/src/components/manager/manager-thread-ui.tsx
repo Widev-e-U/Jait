@@ -41,17 +41,10 @@ import type { AgentThread } from '@/lib/agents-api'
 import { SidePanel, SidePanelRow, sidePanelRowClassName } from '@/components/ui/side-panel'
 import { TooltipHint } from '@/components/ui/tooltip'
 
-const TITLE_PLACEHOLDER_SUFFIX = 'Generating title…'
-export function isTitlePending(title: string): boolean {
-  return title.replace(/^\[.*?\]\s*/, '').trim() === TITLE_PLACEHOLDER_SUFFIX
-}
-
-export function TitleSkeleton({ className = '' }: { className?: string }) {
-  return (
-    <span className={`inline-block rounded bg-muted animate-pulse ${className}`}>
-      <span className="invisible">Generating title</span>
-    </span>
-  )
+export function threadDisplayName(title: string): string {
+  const name = title.replace(/^\[.*?\]\s*/, '').trim()
+  // Older gateways persisted this progress label as the name.
+  return !name || name === 'Generating title…' ? 'New Thread' : name
 }
 
 export function ManagerStatusDot({ status, kind }: { status: string; kind?: AgentThread['kind'] }) {
@@ -404,8 +397,7 @@ export function ManagerThreadListItem({
     }
   }, [confirm, onDelete])
 
-  const pendingTitle = isTitlePending(thread.title)
-  const title = pendingTitle ? 'Generating title' : thread.title.replace(/^\[.*?\]\s*/, '')
+  const title = threadDisplayName(thread.title)
 
   return (
     <div className={sidePanelRowClassName(false, 'w-full')}>
@@ -418,9 +410,7 @@ export function ManagerThreadListItem({
         <span className="flex w-full min-w-0 items-center gap-1.5">
           <ManagerStatusDot status={thread.status} kind={thread.kind} />
           <span title={title} className="min-w-0 flex-1 truncate text-compact-label">
-            {pendingTitle ? (
-              <TitleSkeleton className="h-3.5 w-28" />
-            ) : title}
+            {title}
           </span>
           <ThreadDuration createdAt={thread.createdAt} completedAt={thread.completedAt} status={thread.status} />
         </span>
@@ -583,9 +573,7 @@ export function ManagerActiveThreadsMenu({
                   <div className="flex min-w-0 items-center gap-1.5">
                     <ManagerStatusDot status={thread.status} kind={thread.kind} />
                     <span className="truncate text-sm font-medium">
-                      {isTitlePending(thread.title)
-                        ? 'Generating title...'
-                        : thread.title.replace(/^\[.*?\]\s*/, '')}
+                      {threadDisplayName(thread.title)}
                     </span>
                   </div>
                   <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground">

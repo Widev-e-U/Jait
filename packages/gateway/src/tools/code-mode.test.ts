@@ -50,6 +50,16 @@ describe("Code Mode", () => {
       ["mcp.demo.list_rows", { page: 2 }],
     ]);
   });
+  it("rejects an ambiguous MCP alias even if one candidate is disabled", async () => {
+    const registry = catalog();
+    const candidates = registry.list();
+    registry.register({ ...registry.get("mcp.demo.list_rows")!, name: "mcp.demo.list.rows" });
+    const result = await runCodeMode({ code: "return await call('mcp_demo_list_rows')" }, {
+      registry, candidates, invoke, encodeName: name => name.replace(/\./g, "_"),
+    });
+    expect(result.ok).toBe(false);
+    expect(invoke).not.toHaveBeenCalled();
+  });
   it("isolates globals and denies host APIs, recursion and invalid inputs", async () => {
     expect(
       (await run("globalThis.extra=1; return [typeof process, typeof fetch, typeof require, typeof Bun]")).data,

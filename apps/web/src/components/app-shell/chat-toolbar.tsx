@@ -15,9 +15,8 @@ import {
 import { ThreadActions } from '@/components/automation/ThreadActions'
 import {
   ManagerStatusDot,
-  TitleSkeleton,
   ThreadKindBadge,
-  isTitlePending,
+  threadDisplayName,
 } from '@/components/manager/manager-thread-ui'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -285,13 +284,9 @@ export function ChatToolbar({
                 <ManagerStatusDot status={automation.selectedThread.status} />
                 {isMobile ? (
                   <div className="min-w-0 flex-1">
-                    {isTitlePending(automation.selectedThread.title) ? (
-                      <TitleSkeleton className="text-xs h-3.5 w-28" />
-                    ) : (
-                      <span className="block truncate text-2xs leading-tight text-muted-foreground sm:text-xs">
-                        {automation.selectedThread.title.replace(/^\[.*?\]\s*/, '')}
-                      </span>
-                    )}
+                    <span className="block truncate text-2xs leading-tight text-muted-foreground sm:text-xs">
+                      {threadDisplayName(automation.selectedThread.title)}
+                    </span>
                     <div className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden text-2xs leading-tight text-muted-foreground">
                       {automation.selectedRepo && (
                         <span className="min-w-0 truncate">
@@ -308,13 +303,9 @@ export function ChatToolbar({
                   </div>
                 ) : (
                   <div className="min-w-0 flex items-center gap-2">
-                    {isTitlePending(automation.selectedThread.title) ? (
-                      <TitleSkeleton className="text-xs h-3.5 w-28" />
-                    ) : (
-                      <span className="max-w-[200px] truncate text-2xs text-muted-foreground sm:text-xs">
-                        {automation.selectedThread.title.replace(/^\[.*?\]\s*/, '')}
-                      </span>
-                    )}
+                    <span className="max-w-[200px] truncate text-2xs text-muted-foreground sm:text-xs">
+                      {threadDisplayName(automation.selectedThread.title)}
+                    </span>
                     <ThreadKindBadge kind={automation.selectedThread.kind} />
                     {automation.selectedRepo && (
                       <span className="max-w-[160px] truncate text-2xs text-muted-foreground">

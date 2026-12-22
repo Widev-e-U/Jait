@@ -5,6 +5,8 @@
 - Start with the tool definition and [ToolRegistry](../../packages/gateway/src/tools/registry.ts). The [gateway entry point](../../packages/gateway/src/index.ts) registers built-in tools. Check the [MCP route](../../packages/gateway/src/routes/mcp-server.ts) for provider-facing discovery and invocation, or [MCP server tools](../../packages/gateway/src/tools/mcp-server-tools.ts) for registering tools from an external server.
 - If you change a name, schema, or visibility rule, check discovery and invocation for the affected providers. Use the [tool testing guide](../tool-testing.md) and [MCP route tests](../../packages/gateway/src/routes/mcp-server.test.ts).
 
+For an explicitly identified chat or thread belonging to the resolved user, both MCP catalogs expose `tools.execute` with the same filtered session tools. Direct calls still use the advertised server. Each scripted call goes through the gateway executor with the session's permissions. Inferred and unbound connections retain their catalog limits.
+
 ## Consent
 
 - Follow [ConsentAwareExecutor](../../packages/gateway/src/security/consent-executor.ts), [ConsentManager](../../packages/gateway/src/security/consent-manager.ts), and the [consent routes](../../packages/gateway/src/routes/consent.ts) when changing execution policy or interactive approvals.

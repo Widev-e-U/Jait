@@ -391,7 +391,7 @@ describe("remote provider e2e flow", () => {
 
     // Verify provider operations were proxied: start-session was called
     const startCalls = mockWs.providerOpCalls.filter((c) => c.op === "start-session");
-    expect(startCalls.length).toBe(1);
+    expect(startCalls.length).toBe(2);
     expect(startCalls[0]!.params.workingDirectory).toBe(REMOTE_CWD);
     expect(startCalls[0]!.params.providerId).toBe("codex");
     expect(startCalls[0]!.params.mcpServers).toEqual([
@@ -407,33 +407,22 @@ describe("remote provider e2e flow", () => {
       }),
     ]);
 
-    // The /start handler fires title generation + coding turn in background.
-    // Wait a tick for the async background task to call send-turn.
-    await new Promise((r) => setTimeout(r, 100));
-
-    // Verify send-turn was called (title gen is the first turn for codex)
-    const sendCalls = mockWs.providerOpCalls.filter((c) => c.op === "send-turn");
-    expect(sendCalls.length).toBeGreaterThanOrEqual(1);
-
-    // Step 3: Simulate title generation turn events from the remote child
-    mockWs.fireRemoteEvents(sessionId, [
+    const naming = startCalls[1]!.params;
+    expect(naming).toMatchObject({ mode: "supervised", mcpServers: [], workingDirectory: REMOTE_CWD });
+    expect(naming.sessionId).not.toBe(sessionId);
+    // Work has already started even though the title provider hasn't replied.
+    await vi.waitFor(() => expect(mockWs.providerOpCalls.filter(c => c.op === "send-turn")
+      .map(c => c.params.sessionId)).toEqual(expect.arrayContaining([sessionId, naming.sessionId])));
+    mockWs.fireRemoteEvents(naming.sessionId as string, [
       { method: "item/agentMessage/delta", params: { delta: "Add Error " } },
       { method: "item/agentMessage/delta", params: { delta: "Handling" } },
       { method: "turn/completed" },
     ]);
 
-    // Allow time for title gen to complete and coding turn to fire
-    await new Promise((r) => setTimeout(r, 200));
-
-    // The title turn's turn.completed should have been suppressed (not marking thread completed).
-    // The coding turn send-turn should have been called.
-    const allSendCalls = mockWs.providerOpCalls.filter((c) => c.op === "send-turn");
-    expect(allSendCalls.length).toBe(2); // title gen turn + coding turn
-
-    // Verify title was updated (normalized from "Add Error Handling")
-    const threadAfterTitle = threadService.getById(thread.id);
-    expect(threadAfterTitle?.title).toContain("[MyApp]");
-    expect(threadAfterTitle?.title).toContain("Error Handling");
+    await vi.waitFor(() => expect(threadService.getById(thread.id)).toMatchObject({
+      title: "[MyApp] Add Error Handling", status: "running",
+    }));
+    expect(threadService.getActivities(thread.id).some(a => a.summary.includes("Generating title"))).toBe(false);
 
     // Step 4: Simulate coding turn events from the remote child
     mockWs.fireRemoteEvents(sessionId, [
@@ -513,13 +502,6 @@ describe("remote provider e2e flow", () => {
     const started = startRes.json() as { providerSessionId: string };
     await new Promise((r) => setTimeout(r, 100));
 
-    // Simulate the title gen turn completing, then the coding turn completing
-    mockWs.fireRemoteEvents(started.providerSessionId, [
-      { method: "turn/completed" },
-    ]);
-    await new Promise((r) => setTimeout(r, 200));
-
-    // Now coding turn has started, simulate coding + session exit
     mockWs.fireRemoteEvents(started.providerSessionId, [
       { method: "turn/completed" },
     ]);

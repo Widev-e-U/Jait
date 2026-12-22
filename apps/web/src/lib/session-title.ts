@@ -1,6 +1,6 @@
 export function shouldAutoTitleSession(name: string | null | undefined) {
   const normalized = name?.trim() ?? ''
-  return !normalized || normalized === 'New Chat' || normalized.startsWith('Session ')
+  return !normalized || normalized === 'New Chat' || /^Session \d+$/.test(normalized)
 }
 
 export function deriveSessionTitle(raw: string) {

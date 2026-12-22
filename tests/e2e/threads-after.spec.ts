@@ -128,3 +128,12 @@ test('loads earlier thread turns while keeping the reader anchored', async ({ pa
   await expect(page.getByText('Recent turn 0', { exact: true })).toHaveCount(0)
   expect(requests).toEqual([`${firstThread}:latest`, `${firstThread}:latest`, `${firstThread}:before-recent`, `${secondThread}:latest`])
 })
+
+test('a running thread has a normal name while naming is in progress', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 760 })
+  await page.goto('/src/e2e-fixtures/threads-after.html?list&naming')
+  const threads = page.getByRole('region', { name: 'Threads' })
+  await expect(threads.getByText('New Thread', { exact: true })).toBeVisible()
+  await expect(threads).not.toContainText('Generating title')
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/thread-session-name.png') })
+})

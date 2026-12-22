@@ -23,8 +23,7 @@ import type { WsControlPlane } from "../ws.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { WsEventType } from "@jait/shared/types";
 import type { UserService } from "../services/users.js";
-import { normalizeGeneratedThreadTitle } from "../services/thread-title.js";
-import { generateSessionTitle } from "../services/session-title.js";
+import { nameSession } from "../services/session-title.js";
 import { projectSupportsProvider } from "../services/session-provider-availability.js";
 
 function readSessionChatProvider(metadata: string | null): string | null {
@@ -304,53 +303,23 @@ export function registerSessionRoutes(
     if (!session) {
       return reply.status(404).send({ error: "NOT_FOUND", details: "Session not found" });
     }
-    const currentName = session.name?.trim() ?? "";
-    if (currentName && currentName !== "New Chat" && !currentName.startsWith("Session ")) {
-      return { session, generated: false };
-    }
-
     const providerId = typeof body["provider"] === "string" ? body["provider"].trim() : undefined;
     const model = typeof body["model"] === "string" ? body["model"] : undefined;
-    let generated = true;
-    let title: string;
-    try {
-      title = await generateSessionTitle({ config, userService, providerRegistry, projectService, ws }, {
-        userId: authUser.id,
-        prompt,
-        providerId,
-        model,
-        routingSession: session,
-        warn: (message, error) => request.log.warn({
-          err: error instanceof Error ? error.message : String(error), sessionId: id, providerId, model,
-        }, message),
-      });
-    } catch (err) {
-      generated = false;
-      title = normalizeGeneratedThreadTitle(prompt, "New Chat");
-      // Never swallow this silently: a failing LLM title call means every new
-      // chat degrades to a truncated first-message name. Log it so the cause
-      // is visible in gateway logs.
-      request.log.warn(
-        {
-          err: err instanceof Error ? err.message : String(err),
-          sessionId: id,
-          providerId,
-          model,
-        },
-        "Session title generation failed — falling back to prompt-derived title",
-      );
-    }
-
-    const latest = sessionService.getById(id, authUser.id);
-    const latestName = latest?.name?.trim() ?? "";
-    if (!latest || (latestName && latestName !== "New Chat" && !latestName.startsWith("Session "))) {
-      return { session: latest ?? session, generated: false };
-    }
-
-    sessionService.update(id, { name: title }, authUser.id);
-    const updated = sessionService.getById(id, authUser.id);
-    broadcastChatEvent(authUser.id, "updated", { projectId: session.projectId ?? null, session: updated });
-    return { session: updated, generated };
+    const generated = await nameSession({ config, userService, providerRegistry, projectService, ws }, {
+      userId: authUser.id, prompt, providerId, model, routingSession: session,
+      warn: (message, error) => request.log.warn({
+        err: error instanceof Error ? error.message : String(error), sessionId: id, providerId, model,
+      }, message),
+    }, {
+      kind: "chat",
+      name: session.name,
+      renameIfUnchanged(name) {
+        const updated = sessionService.renameActiveIfNamed(id, authUser.id, session.name, name);
+        if (updated) broadcastChatEvent(authUser.id, "updated", { projectId: updated.projectId ?? null, session: updated });
+        return !!updated;
+      },
+    });
+    return { session: sessionService.getById(id, authUser.id) ?? session, generated };
   });
 
   // Soft-delete session

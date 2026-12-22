@@ -15,7 +15,7 @@ bun run test:tools -t 'agent.spawn'
 
 ## Code Mode
 
-Jait models can call `tools.execute` to chain tool calls and filter results before returning them to the model. MCP clients see `tools_execute` on each server. A script can only use tools from that server. OpenCode uses its native sandbox. Direct calls remain available for interactive work and images.
+Jait models can call `tools.execute` to chain tool calls and filter results before returning them to the model. MCP clients see `tools_execute` on each server. For a chat or thread with an explicit session ID and matching owner, either connection can run the session’s permitted tools. Unbound and inferred sessions keep the server-specific tool list. OpenCode uses its native sandbox. Direct calls remain available for interactive work and images.
 
 The gateway runs an async JavaScript body in a fresh QuickJS worker. For example, on a server with `file.list` you can inspect its schema and return selected fields in a single call.
 

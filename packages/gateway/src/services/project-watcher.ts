@@ -156,6 +156,10 @@ export class ProjectWatcher extends EventEmitter {
   private buffer: FileChangeEvent[] = [];
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private _root: string | null = null;
+  private resolvedRoot: string | null = null;
+  private desiredRoot: string | null = null;
+  private generation = 0;
+  private queue: Promise<void> = Promise.resolve();
   private options: Required<ProjectWatcherOptions>;
 
   constructor(opts?: ProjectWatcherOptions) {
@@ -178,51 +182,121 @@ export class ProjectWatcher extends EventEmitter {
 
   /**
    * Start watching a project root directory.
-   * Stops any previous watcher first.
+   *
+   * Serializes transitions against concurrent `watch()`/`stop()` calls and
+   * keeps the active native subscription when the resolved root is unchanged
+   * (avoiding unnecessary `@parcel/watcher` teardown/recreate churn).
    */
-  async watch(projectRoot: string): Promise<void> {
-    await this.stop();
-    // Ignore globs are relative to the watched root. If .jait is an ancestor,
-    // its artifacts and sandbox caches would otherwise receive native watches.
-    // Callers that deliberately watch a small generated scratch tree opt in.
-    if (!this.options.allowGeneratedRoot && /[\\/]\.jait(?:[\\/]|$)/.test(resolve(projectRoot))) {
-      this._root = null;
-      return;
-    }
-    this._root = projectRoot;
+  watch(projectRoot: string): Promise<void> {
+    const resolvedRoot = resolve(projectRoot);
+    const isGeneratedRoot = !this.options.allowGeneratedRoot
+      && /[\\/]\.jait(?:[\\/]|$)/.test(resolvedRoot);
+    const opGen = ++this.generation;
+    this.desiredRoot = isGeneratedRoot ? null : resolvedRoot;
 
-    // Dynamic import so the native module is only loaded when actually needed
-    const parcel = await import("@parcel/watcher");
-    try {
-      this.subscription = await parcel.subscribe(
-        projectRoot,
-        (err, events) => {
-          if (err) {
-            this.emit("error", err);
-            return;
-          }
-          this.handleRawEvents(events);
-        },
-        { ignore: this.options.ignore },
-      );
-    } catch (err) {
-      // The kernel reports a full watch table as ENOSPC / "No space left on
-      // device", which reads like a full disk. Say what it actually means.
-      const code = (err as NodeJS.ErrnoException | undefined)?.code;
-      const message = err instanceof Error ? err.message : String(err);
-      if (code === "ENOSPC" || /no space left on device/i.test(message)) {
-        throw new Error(
-          `Cannot watch ${projectRoot}: the OS ran out of file-watch descriptors. `
-            + "Ignore or delete generated directories (see DEFAULT_IGNORE), or raise "
-            + `fs.inotify.max_user_watches. Original error: ${message}`,
-        );
+    return this.enqueue(async () => {
+      if (opGen !== this.generation) {
+        return;
       }
-      throw err;
-    }
+
+      // Ignore globs are relative to the watched root. If .jait is an ancestor,
+      // its artifacts and sandbox caches would otherwise receive native watches.
+      // Callers that deliberately watch a small generated scratch tree opt in.
+      if (isGeneratedRoot) {
+        await this.stopNow();
+        return;
+      }
+
+      // Already watching the exact same directory — keep the native backend alive.
+      if (this.subscription !== null && this.resolvedRoot === resolvedRoot) {
+        this._root = projectRoot;
+        return;
+      }
+
+      await this.stopNow();
+      if (opGen !== this.generation) {
+        return;
+      }
+
+      this._root = projectRoot;
+      this.resolvedRoot = resolvedRoot;
+
+      // Dynamic import so the native module is only loaded when actually needed
+      const parcel = await import("@parcel/watcher");
+      if (opGen !== this.generation && this.desiredRoot !== resolvedRoot) {
+        this._root = null;
+        this.resolvedRoot = null;
+        return;
+      }
+
+      let sub: AsyncSubscription | null = null;
+      try {
+        sub = await parcel.subscribe(
+          projectRoot,
+          (err, events) => {
+            if (!sub || this.subscription !== sub) {
+              return;
+            }
+            if (err) {
+              this.emit("error", err);
+              return;
+            }
+            this.handleRawEvents(events);
+          },
+          { ignore: this.options.ignore },
+        );
+      } catch (err) {
+        this._root = null;
+        this.resolvedRoot = null;
+        // The kernel reports a full watch table as ENOSPC / "No space left on
+        // device", which reads like a full disk. Say what it actually means.
+        const code = (err as NodeJS.ErrnoException | undefined)?.code;
+        const message = err instanceof Error ? err.message : String(err);
+        if (code === "ENOSPC" || /no space left on device/i.test(message)) {
+          throw new Error(
+            `Cannot watch ${projectRoot}: the OS ran out of file-watch descriptors. `
+              + "Ignore or delete generated directories (see DEFAULT_IGNORE), or raise "
+              + `fs.inotify.max_user_watches. Original error: ${message}`,
+          );
+        }
+        throw err;
+      }
+
+      // If a newer stop() or watch(otherRoot) arrived while subscribe() was in
+      // flight, release the orphaned subscription before the next queued op runs.
+      if (this.desiredRoot !== resolvedRoot) {
+        this._root = null;
+        this.resolvedRoot = null;
+        await sub.unsubscribe();
+        return;
+      }
+
+      this.subscription = sub;
+    });
   }
 
   /** Stop watching and flush any pending events. */
-  async stop(): Promise<void> {
+  stop(): Promise<void> {
+    const opGen = ++this.generation;
+    this.desiredRoot = null;
+
+    return this.enqueue(async () => {
+      if (opGen !== this.generation) {
+        return;
+      }
+      await this.stopNow();
+    });
+  }
+
+  // ── Internal ─────────────────────────────────────────────────────
+
+  private enqueue(op: () => Promise<void>): Promise<void> {
+    const next = this.queue.then(op);
+    this.queue = next.catch(() => {});
+    return next;
+  }
+
+  private async stopNow(): Promise<void> {
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
@@ -231,14 +305,14 @@ export class ProjectWatcher extends EventEmitter {
     if (this.buffer.length > 0) {
       this.flush();
     }
-    if (this.subscription) {
-      await this.subscription.unsubscribe();
-      this.subscription = null;
-    }
+    const sub = this.subscription;
+    this.subscription = null;
     this._root = null;
+    this.resolvedRoot = null;
+    if (sub) {
+      await sub.unsubscribe();
+    }
   }
-
-  // ── Internal ─────────────────────────────────────────────────────
 
   private handleRawEvents(events: ParcelEvent[]) {
     if (!this._root) return;

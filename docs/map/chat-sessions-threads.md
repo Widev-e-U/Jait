@@ -8,6 +8,7 @@ the differences are bindings and tooling on top of it.
 - **Session** - the base unit and the default thing that runs. A durable chat
   record ([SessionService](../../packages/gateway/src/services/sessions.ts),
   [shared session types](../../packages/shared/src/types/session.ts)) that owns
+  [session naming](../../packages/gateway/src/services/session-title.ts),
   streaming, reconnect/replay, turn persistence, and restart recovery
   ([ExecutionSessions](../../packages/gateway/src/services/execution-sessions.ts),
   [useChat](../../apps/web/src/hooks/useChat.ts)) for every kind below.

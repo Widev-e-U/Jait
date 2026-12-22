@@ -34,8 +34,8 @@ const todo: JaitTodo = {
 }
 
 describe('todo thread helpers', () => {
-  it('uses the repo scoped generated-title placeholder', () => {
-    expect(buildTodoThreadTitle('Jait')).toBe('[Jait] Generating title\u2026')
+  it('uses the repository name until the session is named', () => {
+    expect(buildTodoThreadTitle('Jait')).toBe('[Jait] New Thread')
   })
 
   it('builds a delivery thread request for the selected repo', () => {
@@ -46,7 +46,7 @@ describe('todo thread helpers', () => {
       workingDirectory: '/worktrees/jait-todo',
       branch: 'jait/abc12345',
     })).toEqual({
-      title: '[Jait] Generating title\u2026',
+      title: '[Jait] New Thread',
       providerId: 'codex',
       model: 'gpt-5.4',
       kind: 'delivery',

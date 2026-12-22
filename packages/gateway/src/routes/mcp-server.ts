@@ -73,6 +73,7 @@ interface McpToolContextOverrides {
   sessionId?: string;
   /** Legacy unbound MCP clients may infer a chat; interactive browsers must not. */
   sessionIdInferred?: boolean;
+  ownsExplicitSession?: boolean;
   chatAttachmentAccess?: boolean;
   settingsAccess?: boolean;
   settingsFullAccess?: boolean;
@@ -313,6 +314,7 @@ async function resolveMcpIdentityContext(
   );
   const storedMode = thread ? undefined : resolveChatSelection({ sessionId, sessionState }).runtimeMode;
   return {
+    ownsExplicitSession: owned && !resolved.sessionIdInferred,
     settingsAccess: owned && (!!user || signed),
     settingsFullAccess: signed && runtimeMode === "full-access" && storedMode !== "supervised",
     ...resolved,
@@ -778,6 +780,9 @@ export async function handleMcpRequest(
   toolExecutor?: McpToolExecutor,
 ): Promise<McpResponse> {
   recordMcpSessionActivity(contextOverrides.sessionId, request.method);
+  // The split catalogs are a provider presentation detail. A session's
+  // scripted calls use the same filtered catalog that tools.search exposes.
+  const codeToolSet = contextOverrides.ownsExplicitSession ? "all" : toolSet;
   switch (request.method) {
     case "initialize":
       return {
@@ -808,7 +813,7 @@ export async function handleMcpRequest(
               return {
                 name: encodeMcpToolName(tool.name),
                 ...(tool.displayName ? { title: tool.displayName } : {}),
-                description: tool.name === CODE_MODE && toolSet !== "all"
+                description: tool.name === CODE_MODE && codeToolSet !== "all"
                   ? `Runs tools from the ${toolSet === "core" ? JAIT_CORE_MCP_SERVER_NAME : JAIT_DEFERRED_MCP_SERVER_NAME} server only. ${tool.description}`
                   : tool.description,
                 inputSchema: hasProperties
@@ -912,7 +917,8 @@ export async function handleMcpRequest(
           ? await runCodeMode(args, {
               registry: toolRegistry,
               signal: contextOverrides.signal,
-              candidates: listToolsForMcp(toolRegistry, toolSet, contextOverrides.disabledTools, contextOverrides.userId),
+              encodeName: encodeMcpToolName,
+              candidates: listToolsForMcp(toolRegistry, codeToolSet, contextOverrides.disabledTools, contextOverrides.userId),
               async invoke(name, input) {
                 if (!toolExecutor) throw Error("Code Mode requires the gateway tool executor");
                 if (needsExplicitSession(name, input)) throw Error("Browser tools require an explicit sessionId");

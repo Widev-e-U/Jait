@@ -11,7 +11,7 @@ import { reconcileTaskSchedules } from "./persona-task-schedules.js";
 import { AgentControlService } from "./agent-control.js";
 import { isManagedWorktreePath } from "./git.js";
 import { PERSONA_SELF_CHECK_SCOPE, sessionTeamHandoffAuthority, teamProfileToolScope } from "./team-handoff-authority.js";
-import { and, eq, desc, getTableColumns, gt, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
+import { and, eq, desc, getTableColumns, gt, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import type { ExecutionCheckpoint } from "./execution-guard.js";
 import type { JaitDB } from "../db/connection.js";
 import { agentThreads, agentThreadActivities, personaAgents, sessionState, threadRecovery, teamDeliveries } from "../db/schema.js";
@@ -387,6 +387,13 @@ export class ThreadService {
 
   clearRecovery(id: string): void {
     this.db.delete(threadRecovery).where(eq(threadRecovery.threadId, id)).run();
+  }
+
+  renameIfNamed(thread: ThreadRow, title: string): ThreadRow | undefined {
+    return hydrateThreadRow(this.db.update(agentThreads).set({ title, updatedAt: new Date().toISOString() })
+      .where(and(eq(agentThreads.id, thread.id), eq(agentThreads.title, thread.title),
+        thread.userId === null ? isNull(agentThreads.userId) : eq(agentThreads.userId, thread.userId)))
+      .returning().get());
   }
 
   update(id: string, params: UpdateThreadParams): ThreadRow | undefined {

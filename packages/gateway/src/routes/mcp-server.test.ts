@@ -1453,10 +1453,14 @@ describe("mcp-server", () => {
         executor.mockClear();
         expect((await call(deferred, "mcp_fixture_lookup_samples")).isError).toBe(false);
         expect((await call(deferred, "tools_execute", { code: `return await call('${available}')` })).isError).toBe(false);
-        expect((await call(core, "tools_execute", { code: `return await call('${available}')` })).isError).toBe(true);
+        for (const name of [available, "mcp_fixture_lookup_samples"]) {
+          expect((await call(core, "tools_execute", { code: `return await call('${name}')` })).isError).toBe(false);
+        }
         expect((await call(deferred, "mcp_fixture_lookup_archived_samples")).isError).toBe(true);
-        expect((await call(deferred, "tools_execute", { code: `return await call('${disabled}')` })).isError).toBe(true);
-        expect(executor).toHaveBeenCalledTimes(2);
+        for (const server of [core, deferred]) {
+          expect((await call(server, "tools_execute", { code: `return await call('${disabled}')` })).isError).toBe(true);
+        }
+        expect(executor).toHaveBeenCalledTimes(4);
         for (const [name, input, context] of executor.mock.calls) {
           expect(name).toBe(available);
           expect(input).toEqual({});

@@ -49,5 +49,170 @@ describe("ProjectWatcher", () => {
     const watcher = new ProjectWatcher();
 
     await expect(watcher.watch("/project")).rejects.toThrow("ENOENT: project gone");
+    expect(watcher.watching).toBe(false);
+    expect(watcher.root).toBeNull();
+  });
+
+  it("reuses the active subscription when re-watching the same resolved root", async () => {
+    const unsubscribe = vi.fn().mockResolvedValue(undefined);
+    subscribe.mockResolvedValue({ unsubscribe });
+    const watcher = new ProjectWatcher();
+
+    await watcher.watch("/project");
+    await watcher.watch("/project/");
+
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    expect(unsubscribe).not.toHaveBeenCalled();
+    expect(watcher.watching).toBe(true);
+  });
+
+  it("serializes concurrent watch calls and unsubscribes superseded subscriptions", async () => {
+    const events: string[] = [];
+    let markFirstStarted!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      markFirstStarted = resolve;
+    });
+    let resolveFirst!: (sub: { unsubscribe: () => Promise<void> }) => void;
+
+    subscribe
+      .mockImplementationOnce((root: string) => {
+        events.push(`subscribe:${root}`);
+        markFirstStarted();
+        return new Promise((resolve) => {
+          resolveFirst = resolve;
+        });
+      })
+      .mockImplementationOnce(async (root: string) => {
+        events.push(`subscribe:${root}`);
+        return {
+          unsubscribe: async () => {
+            events.push(`unsubscribe:${root}`);
+          },
+        };
+      });
+
+    const watcher = new ProjectWatcher();
+    const first = watcher.watch("/project-a");
+    await firstStarted;
+
+    const skipped = watcher.watch("/project-middle");
+    const last = watcher.watch("/project-b");
+
+    resolveFirst({
+      unsubscribe: async () => {
+        events.push("unsubscribe:/project-a");
+      },
+    });
+
+    await Promise.all([first, skipped, last]);
+
+    expect(events).toEqual([
+      "subscribe:/project-a",
+      "unsubscribe:/project-a",
+      "subscribe:/project-b",
+    ]);
+    expect(watcher.watching).toBe(true);
+    expect(watcher.root).toBe("/project-b");
+  });
+
+  it("reuses an in-flight subscription when another watch() targets the same root", async () => {
+    const unsubscribe = vi.fn().mockResolvedValue(undefined);
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let resolveSubscribe!: (sub: { unsubscribe: typeof unsubscribe }) => void;
+
+    subscribe.mockImplementationOnce(() => {
+      markStarted();
+      return new Promise((resolve) => {
+        resolveSubscribe = resolve;
+      });
+    });
+
+    const watcher = new ProjectWatcher();
+    const first = watcher.watch("/project");
+    await started;
+
+    const second = watcher.watch("/project/");
+    resolveSubscribe({ unsubscribe });
+    await Promise.all([first, second]);
+
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    expect(unsubscribe).not.toHaveBeenCalled();
+    expect(watcher.watching).toBe(true);
+  });
+
+  it("unsubscribes cleanly when stop() arrives while subscribe() is in flight", async () => {
+    const unsubscribe = vi.fn().mockResolvedValue(undefined);
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let resolveSubscribe!: (sub: { unsubscribe: typeof unsubscribe }) => void;
+
+    subscribe.mockImplementationOnce(() => {
+      markStarted();
+      return new Promise((resolve) => {
+        resolveSubscribe = resolve;
+      });
+    });
+
+    const watcher = new ProjectWatcher();
+    const starting = watcher.watch("/project");
+    await started;
+
+    const stopping = watcher.stop();
+    resolveSubscribe({ unsubscribe });
+    await Promise.all([starting, stopping]);
+
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(watcher.watching).toBe(false);
+    expect(watcher.root).toBeNull();
+  });
+
+  it("skips stop teardown when immediately superseded by watch() on the same root", async () => {
+    const unsubscribe = vi.fn().mockResolvedValue(undefined);
+    subscribe.mockResolvedValue({ unsubscribe });
+    const watcher = new ProjectWatcher();
+
+    await watcher.watch("/project");
+    subscribe.mockClear();
+
+    const stopping = watcher.stop();
+    const rewatching = watcher.watch("/project");
+    await Promise.all([stopping, rewatching]);
+
+    expect(unsubscribe).not.toHaveBeenCalled();
+    expect(subscribe).not.toHaveBeenCalled();
+    expect(watcher.watching).toBe(true);
+  });
+
+  it("recovers the queue after a failed watch()", async () => {
+    let markFailedStarted!: () => void;
+    const failedStarted = new Promise<void>((resolve) => {
+      markFailedStarted = resolve;
+    });
+    let rejectFirst!: (err: Error) => void;
+
+    subscribe
+      .mockImplementationOnce(() => {
+        markFailedStarted();
+        return new Promise((_resolve, reject) => {
+          rejectFirst = reject;
+        });
+      })
+      .mockResolvedValueOnce({ unsubscribe: vi.fn().mockResolvedValue(undefined) });
+    const watcher = new ProjectWatcher();
+
+    const first = watcher.watch("/broken");
+    await failedStarted;
+    const second = watcher.watch("/healthy");
+    rejectFirst(new Error("transient failure"));
+
+    await expect(first).rejects.toThrow("transient failure");
+    await expect(second).resolves.toBeUndefined();
+    expect(watcher.watching).toBe(true);
+    expect(watcher.root).toBe("/healthy");
   });
 });

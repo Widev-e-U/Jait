@@ -21,6 +21,7 @@ describe('shouldAutoTitleSession', () => {
   })
 
   it('keeps real user-provided titles', () => {
+    expect(shouldAutoTitleSession('Session naming fixes')).toBe(false)
     expect(shouldAutoTitleSession('Fix the login bug')).toBe(false)
     expect(shouldAutoTitleSession('  My Title  ')).toBe(false)
   })
