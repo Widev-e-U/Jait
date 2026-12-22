@@ -49,7 +49,7 @@ describe('AgentActivityChip — trigger wiring', () => {
     expect(html).toContain('role="region"')
     // Narrow screens must not overflow, and the panel must stay clickable where
     // the trigger's expanded hit area overlaps it.
-    expect(html).toContain('relative mt-1 w-64 max-w-[calc(100vw-2rem)] rounded-md border bg-popover p-2 text-xs shadow-md')
+    expect(html).toContain('relative mt-1 w-64 max-w-[min(100%,calc(100vw-2rem))] rounded-md border bg-popover p-2 text-xs shadow-md')
   })
 
   it('keeps the truthfully-unknown states wired but non-alarming', () => {
@@ -132,7 +132,7 @@ describe('AgentActivityChip — expanded panel', () => {
     expect(html).toContain(`aria-labelledby="agent-activity-trigger-${agent.id}"`)
     expect(html).toContain('does not report a detailed agent status')
     // The panel must stay inside a narrow viewport.
-    expect(html).toContain('max-w-[calc(100vw-2rem)]')
+    expect(html).toContain('max-w-[min(100%,calc(100vw-2rem))]')
   })
 
   it('offers a retry only when the status read failed', () => {
