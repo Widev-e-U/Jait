@@ -85,7 +85,69 @@ pub(super) fn outgoing(name: &str, input: &Value, external: bool) -> bool {
     }
 }
 
-fn outgoing_command(command: &str) -> bool {
+fn read_only_github_graphql(mut args: &str) -> bool {
+    // Keep this limited to literal arguments, as in the TypeScript gateway.
+    static FLAG: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"^[ \t]+(?:(--paginate|--slurp|--silent|--include|-i)|(-[fFqX]|--(?:raw-field|field|jq|method))(?:[ \t]+|=)([a-zA-Z0-9_.,=:/+-]*)(?:'([^'\\]*)'|"([^"!$`\\]*)")?)"#,
+        ).unwrap()
+    });
+    static KEY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[a-zA-Z_][a-zA-Z0-9_]*$").unwrap());
+    static PLACEHOLDER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\{(?:owner|repo|branch)\}").unwrap());
+    static QUERY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^[ \t\r\n,]*(?:#[^\r\n]*[\r\n][ \t\r\n,]*)*(?:query\b|\{)").unwrap()
+    });
+    static NON_QUERY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\b(?:mutation|subscription)\b").unwrap());
+
+    if args.chars().any(|c| {
+        matches!(c, '‘' | '’' | '“' | '”') || c.is_control() && !matches!(c, '\t' | '\r' | '\n')
+    }) {
+        return false;
+    }
+    let mut query = None;
+    while !args.is_empty() {
+        let Some(flag) = FLAG.captures(args) else {
+            return false;
+        };
+        args = &args[flag.get(0).unwrap().end()..];
+        if flag.get(1).is_some() {
+            continue;
+        }
+        let option = &flag[2];
+        let quoted = flag.get(4).or_else(|| flag.get(5));
+        let mut value = flag[3].to_owned();
+        if let Some(quoted) = quoted {
+            value.push_str(quoted.as_str());
+        }
+        match option {
+            "-q" | "--jq" => continue,
+            "-X" | "--method" if value == "POST" => continue,
+            "-X" | "--method" => return false,
+            _ => {}
+        }
+        let Some((key, field)) = value.split_once('=') else {
+            return false;
+        };
+        let typed = matches!(option, "-F" | "--field");
+        if !KEY.is_match(key) || key == "operationName" || (typed && field.starts_with('@')) {
+            return false;
+        }
+        if key == "query" {
+            if query.is_some() || (typed && PLACEHOLDER.is_match(field)) {
+                return false;
+            }
+            query = Some(field.to_owned());
+        }
+    }
+    query.is_some_and(|query| QUERY.is_match(&query) && !NON_QUERY.is_match(&query))
+}
+
+fn outgoing_command(mut command: &str) -> bool {
+    static GITHUB_GRAPHQL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^gh[ \t]+api[ \t]+graphql\b").unwrap());
     static PUBLISH: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
         r"(?i)\bgit\b[^;&|\n]*\s(?:push|send-email)\b|\b(?:npm|pnpm|yarn|cargo)\s+publish\b|\b(?:scp|sftp|rsync|sendmail)\b|\bgh\s+(?:pr|issue|release|repo)\s+(?:create|edit|comment|close|merge|delete|upload|review|reopen)\b"
@@ -100,6 +162,17 @@ fn outgoing_command(command: &str) -> bool {
     });
     static READ_METHOD: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^(?:[= ]+)?(?:GET|HEAD)\b").unwrap());
+    let trimmed = command.trim();
+    if let Some(graphql) = GITHUB_GRAPHQL.find(trimmed) {
+        let args = &trimmed[graphql.end()..];
+        if args.starts_with([' ', '\t']) && args.trim() != "--help" {
+            if !read_only_github_graphql(args) {
+                return true;
+            }
+            // Still check for other recognized publishing commands in the text.
+            command = args;
+        }
+    }
     PUBLISH.is_match(command)
         || command.split([';', '&', '|', '\n']).any(|segment| {
             let Some(tool) = HTTP.find(segment) else {
@@ -284,6 +357,36 @@ mod tests {
             assert!(
                 !outgoing("jait.terminal", &json!({"command":command}), false),
                 "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_literal_github_graphql_queries_skip_individual_consent() {
+        let query = "gh api graphql -f query='query($owner:String!,$number:Int!) {organization(login:$owner){projectV2(number:$number){items(first:100){nodes{id}}}}}' -f owner=example -F number=1";
+        for read in [
+            query.to_owned(),
+            format!("{query} --jq 'def items: .data | .organization.projectV2.items;\nitems'"),
+            "gh api graphql --method=POST --raw-field='query={ viewer { login } }'".to_owned(),
+        ] {
+            assert!(
+                !outgoing("jait.terminal", &json!({"command":read}), false),
+                "{read}"
+            );
+        }
+        for review in [
+            "gh api graphql -f query='mutation { placeholder }'".to_owned(),
+            "gh api graphql -f query='query { viewer { login } } mutation { placeholder }'"
+                .to_owned(),
+            format!("{query} -f query='mutation {{ placeholder }}'"),
+            format!("{query} --input request.json"),
+            "gh api graphql -F query=@request.graphql".to_owned(),
+            "gh api graphql -f \"query=$BOARD_QUERY\"".to_owned(),
+            format!("{query} && git push origin main"),
+        ] {
+            assert!(
+                outgoing("jait.terminal", &json!({"command":review}), false),
+                "{review}"
             );
         }
     }

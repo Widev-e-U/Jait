@@ -489,12 +489,20 @@ it("rejects cancelled actions and mail without an explicit recipient before appr
 
 describe("agent outgoing actions", () => {
   const worker = { ...context, threadId: "worker", runtimeMode: "full-access", userId: "owner" };
+  const projectQuery = "gh api graphql -f query='query($owner:String!,$number:Int!) {organization(login:$owner){projectV2(number:$number){items(first:100){nodes{id}}}}}' -f owner=example -F number=1";
   it.each([
     ["web", { method: "POST", url: "https://example.test/submit" }],
     ["web.fetch", { method: "delete" }],
     ["messenger.send", { roomId: "room", text: "Hi" }],
     ["channel.send", { channelId: "telegram", conversationId: "chat", text: "Hi" }],
     ["jait.terminal", { command: "git push origin main" }],
+    ["jait.terminal", { command: "gh api graphql -f query='mutation { placeholder }'" }],
+    ["jait.terminal", { command: "gh api graphql -f query='query { viewer { login } } mutation { placeholder }'" }],
+    ["jait.terminal", { command: `${projectQuery} -f query='mutation { placeholder }'` }],
+    ["jait.terminal", { command: `${projectQuery} --input request.json` }],
+    ["jait.terminal", { command: "gh api graphql -F query=@request.graphql" }],
+    ["jait.terminal", { command: 'gh api graphql -f "query=$BOARD_QUERY"' }],
+    ["jait.terminal", { command: `${projectQuery} && git push origin main` }],
     ["execute", { command: "curl -X POST https://example.test" }],
     ["browser.eval", { expression: "submit()" }],
   ] as const)("requires individual approval for %s even with agent and session shortcuts", async (name, args) => {
@@ -529,7 +537,11 @@ describe("agent outgoing actions", () => {
   });
 
   it.each([["web.fetch", { method: "GET" }], ["web", { query: "docs" }], ["team.chat", { action: "send" }],
-    ["email_read", {}], ["jait.terminal", { command: "git status" }]] as const)("lets agents use %s without prompting", async (name, input) => {
+    ["email_read", {}], ["jait.terminal", { command: "git status" }],
+    ["jait.terminal", { command: projectQuery }],
+    ["jait.terminal", { command: `${projectQuery} --jq 'def items: .data | .organization.projectV2.items;\nitems'` }],
+    ["jait.terminal", { command: "gh api graphql --method=POST --raw-field='query={ viewer { login } }'" }],
+  ] as const)("lets agents use %s without prompting", async (name, input) => {
     const execute = vi.fn(async () => ({ ok: true, message: "ok" }));
     const { executor, consentManager } = createExecutor([createMockTool(name, execute)]);
     expect((await executor.execute(name, input, worker)).ok).toBe(true);
