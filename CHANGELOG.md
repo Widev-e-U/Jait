@@ -4,6 +4,13 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.2.16](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.16) — 2026-12-22
+
+- feat: add agent responsibilities and update workspace tools — e911d5582
+- fix(gateway): allow literal GitHub GraphQL reads without approval — 09f8dec96
+
+First-run setup on Linux lets you choose Gateway for local terminal chat or Node to connect this machine to an existing gateway. Sign in with an account or a Jait access token. Run `jait setup` to change your choice.
+
 ## [v0.2.15](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.15) — 2026-12-22
 
 - Check activity panel width against both container and viewport — 19d085287
