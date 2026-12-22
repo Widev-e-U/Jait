@@ -292,6 +292,31 @@ async fn plan_tools_worktree_combines_disjoint_files_before_gates_and_preserves_
 }
 
 #[tokio::test]
+async fn plan_tools_worktree_refuses_an_unfinished_merge_without_changing_the_checkout() {
+    let f = Fixture::new();
+    let task = f.workspace("interrupted").await;
+    let repo = task.open().unwrap();
+    let merge_head = repo.path().join("MERGE_HEAD");
+    let pending = format!("{}\n", task.task_head);
+    fs::write(task.path.join("src/file"), "worker edit").unwrap();
+    fs::write(&merge_head, &pending).unwrap();
+    assert_eq!(repo.state(), RepositoryState::Merge);
+
+    let snapshot = task.snapshot(f.claims.clone(), vec![]).await;
+    assert!(matches!(snapshot, Err(CHANGED)));
+    assert_eq!(fs::read_to_string(&merge_head).unwrap(), pending);
+    assert_eq!(local_branch(&repo, &task.branch).unwrap(), task.task_head);
+    assert_eq!(
+        fs::read_to_string(task.path.join("src/file")).unwrap(),
+        "worker edit"
+    );
+    assert_eq!(
+        fs::read_to_string(f.repo.join("src/file")).unwrap(),
+        "original"
+    );
+}
+
+#[tokio::test]
 async fn plan_tools_worktree_conflict_leaves_both_outputs_and_refs_intact() {
     let f = Fixture::new();
     let first = f.workspace("one").await;

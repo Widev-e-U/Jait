@@ -122,3 +122,37 @@ fn save(
 pub(crate) fn receipt(id: &str) -> Value {
     json!({"id": id, "sessionId": "", "replaceId": id, "read": true})
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expired_receipts_are_reusable_and_only_the_latest_256_deliveries_are_kept() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        let now = chrono::Utc::now().timestamp_millis();
+        let day_ms = 24 * 60 * 60 * 1_000_i64;
+        let mut stored: Vec<Value> = (0..256)
+            .map(|index| json!({"id": format!("receipt-{index}"), "createdAt": now - 6 * day_ms}))
+            .collect();
+        stored.push(json!({"id": "expired", "createdAt": now - 8 * day_ms}));
+        save(&SessionStateService::new(&db), "notifications:owner", stored).unwrap();
+
+        let notice = json!({"id": "receipt-0", "title": "Reminder"});
+        assert!(!publish(&db, "owner", "receipt-0", &notice).unwrap());
+        assert!(visible(&db, "other").unwrap().is_empty());
+        assert!(publish(&db, "other", "receipt-0", &notice).unwrap());
+        assert_eq!(visible(&db, "owner").unwrap().len(), 256);
+
+        let notice = json!({"id": "expired", "title": "New reminder"});
+        assert!(publish(&db, "owner", "expired", &notice).unwrap());
+        let retained = visible(&db, "owner").unwrap();
+        assert_eq!(retained.len(), 256);
+        assert_eq!(retained[0]["id"], "expired");
+        assert_eq!(retained[0]["notification"], notice);
+        assert_eq!(retained[1]["id"], "receipt-0");
+        assert_eq!(retained[255]["id"], "receipt-254");
+        assert_eq!(visible(&db, "other").unwrap().len(), 1);
+    }
+}

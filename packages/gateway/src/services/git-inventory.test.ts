@@ -18,6 +18,22 @@ describe('parseGitInventory', () => {
     ])
   })
 
+  it('uses the two status columns and the reference whitespace and hash rules', () => {
+    const local = [
+      '  legacy-branch\uFEFFabc1234 subject',
+      '   padded abc1234',
+      '  uppercase ABC1234',
+    ].join('\n')
+    const remote = '  origin/HEAD -> origin/legacy-branch\n  origin/legacy-branch def5678 subject'
+    expect(parseGitInventory(local, remote, 'worktree \0HEAD abc1234\0\0', '/repo')).toEqual({
+      branches: [
+        { name: 'legacy-branch', remote: false, head: 'abc1234' },
+        { name: 'origin/legacy-branch', remote: true, head: 'def5678' },
+      ],
+      worktrees: [],
+    })
+  })
+
   it('preserves worktree paths and detects detached, locked, missing and bare entries', () => {
     const output = [
       ['worktree /repo', `HEAD ${head}`, 'branch refs/heads/main'],

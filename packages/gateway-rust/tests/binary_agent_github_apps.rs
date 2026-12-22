@@ -371,14 +371,15 @@ async fn agent_github_app_routes_and_intake_work_through_the_binary() {
         "action": "opened",
         "installation": {"id": 67890},
         "repository": {"full_name": "octocat/hello-world"},
-        "sender": {"login": "octocat"}
+        "sender": {"login": "octocat"},
+        "issue": {"body": "private issue body from the fixture"}
     }))
     .unwrap();
     let bad_sig = client
         .post(url("/api/github/apps/webhook"))
         .header("content-type", "application/json")
         .header("x-github-event", "issues")
-        .header("x-github-delivery", "delivery-binary-1")
+        .header("x-github-delivery", "delivery-binary-invalid")
         .header("x-hub-signature-256", "sha256=deadbeef")
         .body(webhook_payload.clone())
         .send()
@@ -387,17 +388,19 @@ async fn agent_github_app_routes_and_intake_work_through_the_binary() {
     assert_eq!(bad_sig.status(), 401);
 
     let good_sig = sign_webhook("whsec-binary-test-1", &webhook_payload);
-    let ok_webhook = client
-        .post(url("/api/github/apps/webhook"))
-        .header("content-type", "application/json")
-        .header("x-github-event", "issues")
-        .header("x-github-delivery", "delivery-binary-1")
-        .header("x-hub-signature-256", good_sig)
-        .body(webhook_payload)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(ok_webhook.status(), 200);
+    for _ in 0..2 {
+        let ok_webhook = client
+            .post(url("/api/github/apps/webhook"))
+            .header("content-type", "application/json")
+            .header("x-github-event", "issues")
+            .header("x-github-delivery", "delivery-binary-1")
+            .header("x-hub-signature-256", good_sig.as_str())
+            .body(webhook_payload.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ok_webhook.status(), 200);
+    }
 
     let get_intake = client
         .get(url(&format!("/api/agents/{agent_id}/github-app/intake")))
@@ -407,7 +410,22 @@ async fn agent_github_app_routes_and_intake_work_through_the_binary() {
         .unwrap();
     assert_eq!(get_intake.status(), 200);
     let intake_json: Value = get_intake.json().await.unwrap();
-    assert_eq!(intake_json["decisions"][0]["result"], "would_accept");
+    let decisions = intake_json["decisions"].as_array().unwrap();
+    assert_eq!(decisions.len(), 1, "{intake_json}");
+    assert_eq!(decisions[0]["deliveryId"], "delivery-binary-1");
+    assert_eq!(decisions[0]["result"], "would_accept");
+    assert!(
+        !decisions[0]
+            .to_string()
+            .contains("private issue body from the fixture")
+    );
+    let other_intake = client
+        .get(url(&format!("/api/agents/{agent_id}/github-app/intake")))
+        .bearer_auth(&other)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(other_intake.status(), 404);
 
     // 12. POST /api/agents/:agent/github-app/manual
     let manual = client

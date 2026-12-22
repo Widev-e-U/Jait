@@ -77,6 +77,10 @@ async fn account_settings_bind_approval_to_saved_fields_and_validate_closed_sche
     assert_eq!(before["configuredCredentials"], json!(["OPENAI_API_KEY"]));
     assert_eq!(before["config"]["OPENAI_BASE_URL"], "http://127.0.0.1:9/v1");
     assert_eq!(before["selectedModel"], "fixture-model");
+    assert_eq!(before["defaultChatRuntimeMode"], "supervised");
+    assert_eq!(before["defaultAgentSandbox"], false);
+    assert_eq!(before["jaitBackend"], "openai");
+    assert_eq!(before["disabledTools"], json!([]));
     for invalid in [
         json!({}),
         json!({"theme":null}),
@@ -111,7 +115,8 @@ async fn account_settings_bind_approval_to_saved_fields_and_validate_closed_sche
         .approve(
             UPDATE,
             json!({"theme":"light","selectedModel":null,"chatStreamingAction":"queue",
-        "navigationOrder":["chat","settings","chat"],"config":{"OLLAMA_MODEL":"  fixture  "}}),
+        "jaitBackend":"ollama","navigationOrder":["chat","settings","chat"],
+        "config":{"OLLAMA_MODEL":"  fixture  "}}),
         )
         .await;
     assert_eq!(updated["href"], "/settings");
@@ -121,6 +126,7 @@ async fn account_settings_bind_approval_to_saved_fields_and_validate_closed_sche
     assert!(current["selectedModel"].is_null());
     assert_eq!(current["navigationOrder"], json!(["chat", "settings"]));
     assert_eq!(current["chatStreamingAction"], "queue");
+    assert_eq!(current["jaitBackend"], "ollama");
     assert_eq!(current["config"]["OLLAMA_MODEL"], "fixture");
     h.approve(UPDATE, json!({"config":{"OLLAMA_MODEL":null}}))
         .await;

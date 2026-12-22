@@ -287,8 +287,10 @@ impl LoopGateRunner {
                         .data
                         .as_ref()
                         .and_then(|data| data["output"].as_str())
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| result.message.clone());
+                        .map(crate::text::js_trim)
+                        .filter(|output| !output.is_empty())
+                        .unwrap_or_else(|| crate::text::js_trim(&result.message))
+                        .to_owned();
                     if result
                         .data
                         .as_ref()
@@ -547,7 +549,8 @@ mod tests {
                 workspace.to_str().unwrap(),
                 json!([
                     {"id":"visible-1","source":"agent","command":"printf visible-out; printf x > marker.txt","criterion":0},
-                    {"id":"hidden-1","source":"user","command":"printf hidden-secret; exit 3","hidden":true}
+                    {"id":"hidden-1","source":"user","command":"printf hidden-secret; exit 3","hidden":true},
+                    {"id":"silent-1","source":"agent","command":"printf ' '"}
                 ])
                 .to_string(),
                 &session
@@ -612,6 +615,8 @@ mod tests {
         assert!(!run.results[1].passed);
         assert_eq!(run.results[1].exit_code, Some(3));
         assert!(run.results[1].detail.contains("hidden-secret"));
+        assert!(run.results[2].passed);
+        assert_eq!(run.results[2].detail, "Command completed (exit code 0)");
         assert!(run.guard_passed, "{:?}", run.guard_reason);
 
         std::fs::write(workspace.join("tests/original.txt"), "changed\n").unwrap();

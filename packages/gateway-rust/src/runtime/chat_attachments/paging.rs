@@ -4,25 +4,47 @@ use base64::Engine as _;
 const INVALID: &str = "Invalid attachment page or search bounds.";
 const PAST_END: &str = "Offset is past the end of the attachment.";
 
-pub(super) fn read(input: &Value, file: &Attachment) -> Value {
-    let (Some(offset), Some(limit)) = (
-        integer(input.get("offset"), Some(0)),
-        integer(input.get("limit"), Some(2000)).filter(|n| (2..=2000).contains(n)),
-    ) else {
-        return fail(INVALID);
-    };
-    let binary = match input.get("encoding").filter(|v| !v.is_null()) {
-        Some(value) if value == "base64" => true,
-        Some(value) if value != "text" => return fail(INVALID),
-        _ => false,
-    };
-    let query = match input.get("query") {
-        None => None,
-        Some(Value::String(q)) if !binary && (1..=256).contains(&q.encode_utf16().count()) => {
-            Some(q.as_str())
-        }
-        _ => return fail(INVALID),
-    };
+pub(super) struct ReadRequest {
+    offset: usize,
+    limit: usize,
+    binary: bool,
+    query: Option<String>,
+}
+
+impl ReadRequest {
+    pub(super) fn parse(input: &Value) -> Result<Self, &'static str> {
+        let offset = integer(input.get("offset"), Some(0)).ok_or(INVALID)?;
+        let limit = integer(input.get("limit"), Some(2000))
+            .filter(|n| (2..=2000).contains(n))
+            .ok_or(INVALID)?;
+        let binary = match input.get("encoding").filter(|v| !v.is_null()) {
+            Some(value) if value == "base64" => true,
+            Some(value) if value != "text" => return Err(INVALID),
+            _ => false,
+        };
+        let query = match input.get("query") {
+            None => None,
+            Some(Value::String(q)) if !binary && (1..=256).contains(&q.encode_utf16().count()) => {
+                Some(q.clone())
+            }
+            _ => return Err(INVALID),
+        };
+        Ok(Self {
+            offset,
+            limit,
+            binary,
+            query,
+        })
+    }
+}
+
+pub(super) fn read(request: ReadRequest, file: &Attachment) -> Value {
+    let ReadRequest {
+        offset,
+        limit,
+        binary,
+        query,
+    } = request;
     let Some(bytes) = file.decode() else {
         return fail(UNAVAILABLE);
     };
@@ -50,7 +72,7 @@ pub(super) fn read(input: &Value, file: &Attachment) -> Value {
     }
     let mut start = offset;
     let mut count = limit;
-    if let Some(q) = query {
+    if let Some(q) = query.as_deref() {
         // Find the first scalar boundary at or after the UTF-16 offset. A
         // literal UTF-8 query cannot start halfway through a surrogate pair.
         let mut units = 0;
@@ -89,6 +111,14 @@ pub(super) fn read(input: &Value, file: &Attachment) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read(input: &Value, file: &Attachment) -> Value {
+        match ReadRequest::parse(input) {
+            Ok(request) => super::read(request, file),
+            Err(message) => fail(message),
+        }
+    }
+
     fn file(bytes: &[u8]) -> Attachment {
         Attachment {
             name: "notes.txt".into(),
@@ -104,8 +134,8 @@ mod tests {
             json!({"content":"A","offset":0,"size":8,"nextOffset":1})
         );
         assert_eq!(
-            read(&json!({"limit":2,"offset":1}), &text)["data"]["content"],
-            "🍏"
+            read(&json!({"limit":2,"offset":1}), &text)["data"],
+            json!({"content":"🍏","offset":1,"size":8,"nextOffset":3})
         );
         assert_eq!(
             read(&json!({"limit":2,"offset":2,"query":"🍏Z."}), &text)["data"],

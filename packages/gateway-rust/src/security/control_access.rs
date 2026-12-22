@@ -116,7 +116,7 @@ pub(crate) fn owns_workflow_consent_session(
     Ok(workflow_consent_owner(db, session)?.is_some_and(|owner| owner.user_id == user))
 }
 
-pub(crate) struct WorkflowConsentOwner {
+pub(crate) struct VirtualConsentOwner {
     pub(crate) user_id: String,
     pub(crate) origin_session_id: Option<String>,
 }
@@ -126,7 +126,7 @@ pub(crate) struct WorkflowConsentOwner {
 pub(crate) fn workflow_consent_owner(
     db: &rusqlite::Connection,
     session: &str,
-) -> rusqlite::Result<Option<WorkflowConsentOwner>> {
+) -> rusqlite::Result<Option<VirtualConsentOwner>> {
     use rusqlite::OptionalExtension;
 
     let Some(run) = session
@@ -143,7 +143,57 @@ pub(crate) fn workflow_consent_owner(
          AND NOT EXISTS (SELECT 1 FROM sessions WHERE id = ?2 AND user_id IS NOT r.user_id)
          AND NOT EXISTS (SELECT 1 FROM agent_threads WHERE id = ?2 AND user_id IS NOT r.user_id)",
         rusqlite::params![run, session],
-        |row| Ok(WorkflowConsentOwner { user_id: row.get(0)?, origin_session_id: row.get(1)? }),
+        |row| Ok(VirtualConsentOwner { user_id: row.get(0)?, origin_session_id: row.get(1)? }),
+    )
+    .optional()
+}
+
+pub(crate) const REPOSITORY_GENERATION_CONSENT_PREFIX: &str = "repository-generation:";
+
+pub(crate) fn is_virtual_consent_session(session: &str) -> bool {
+    session.starts_with("workflow:") || session.starts_with(REPOSITORY_GENERATION_CONSENT_PREFIX)
+}
+
+/// Resolve synthetic identities only for consent delivery, never for chat access.
+pub(crate) fn virtual_consent_owner(
+    db: &rusqlite::Connection,
+    session: &str,
+) -> rusqlite::Result<Option<VirtualConsentOwner>> {
+    if session.starts_with(REPOSITORY_GENERATION_CONSENT_PREFIX) {
+        return Ok(
+            repository_generation_consent_owner(db, session)?.map(|user_id| VirtualConsentOwner {
+                user_id,
+                origin_session_id: None,
+            }),
+        );
+    }
+    workflow_consent_owner(db, session)
+}
+
+pub(crate) fn repository_generation_consent_owner(
+    db: &rusqlite::Connection,
+    session: &str,
+) -> rusqlite::Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+
+    let Some((owner, binding)) = session
+        .strip_prefix(REPOSITORY_GENERATION_CONSENT_PREFIX)
+        .and_then(|binding| binding.split_once(':'))
+    else {
+        return Ok(None);
+    };
+    let Some((repository, attempt)) = binding.rsplit_once(':') else {
+        return Ok(None);
+    };
+    if owner.is_empty() || repository.is_empty() || uuid::Uuid::parse_str(attempt).is_err() {
+        return Ok(None);
+    }
+    db.query_row(
+        "SELECT user_id FROM automation_repositories WHERE id = ?1 AND user_id = ?2
+         AND NOT EXISTS (SELECT 1 FROM sessions WHERE id = ?3)
+         AND NOT EXISTS (SELECT 1 FROM agent_threads WHERE id = ?3)",
+        rusqlite::params![repository, owner, session],
+        |row| row.get(0),
     )
     .optional()
 }
@@ -191,6 +241,9 @@ pub(crate) fn owns_sqlite_consent_session(
         } else {
             Ok(false)
         };
+    }
+    if session.starts_with(REPOSITORY_GENERATION_CONSENT_PREFIX) {
+        return Ok(repository_generation_consent_owner(db, session)?.as_deref() == Some(user));
     }
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND user_id=?2)

@@ -174,29 +174,28 @@ mod tests {
 
     #[test]
     fn plan_matches_reference_argv_order() {
-        let plan = MessengerRuntimeBundlePlan::with_program(
-            Path::new("/repo/packages/gateway"),
-            OsString::from("bun"),
-        )
-        .expect("plan");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("gateway package");
+        let entry = root.join("src/services/messenger-matrix-runtime.ts");
+        let outfile = root.join("dist/services/messenger-matrix-runtime.js");
+        let program = OsString::from("bun");
+        let plan = MessengerRuntimeBundlePlan::with_program(&root, program).expect("plan");
+        let command = plan.command();
+        assert_eq!(command.get_program(), OsStr::new("bun"));
+        assert_eq!(command.get_current_dir(), Some(root.as_path()));
         assert_eq!(
-            plan.display_args(),
+            command.get_args().collect::<Vec<_>>(),
             vec![
-                "build",
-                "/repo/packages/gateway/src/services/messenger-matrix-runtime.ts",
-                "--target=node",
-                "--format=esm",
-                "--external",
-                "@matrix-org/matrix-sdk-crypto-nodejs",
-                "--outfile",
-                "/repo/packages/gateway/dist/services/messenger-matrix-runtime.js",
+                OsStr::new("build"),
+                entry.as_os_str(),
+                OsStr::new("--target=node"),
+                OsStr::new("--format=esm"),
+                OsStr::new("--external"),
+                OsStr::new("@matrix-org/matrix-sdk-crypto-nodejs"),
+                OsStr::new("--outfile"),
+                outfile.as_os_str(),
             ]
         );
-        assert_eq!(plan.cwd(), Path::new("/repo/packages/gateway"));
-        assert_eq!(
-            plan.outfile(),
-            Path::new("/repo/packages/gateway/dist/services/messenger-matrix-runtime.js")
-        );
+        assert_eq!(plan.outfile(), outfile);
     }
 
     #[test]
@@ -222,8 +221,23 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn signal_exit_maps_to_one() {
-        assert_eq!(SIGNAL_EXIT_CODE, 1);
+        use std::os::unix::process::ExitStatusExt;
+
+        let exited = ExitStatus::from_raw(3 << 8);
+        assert_eq!(exit_code(exited), 3);
+        let signalled = ExitStatus::from_raw(libc::SIGTERM);
+        assert_eq!(exit_code(signalled), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_exit_status_preserves_the_full_code() {
+        use std::os::windows::process::ExitStatusExt;
+
+        let status = ExitStatus::from_raw(301);
+        assert_eq!(exit_code(status), 301);
     }
 }

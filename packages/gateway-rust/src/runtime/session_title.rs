@@ -58,11 +58,9 @@ impl SessionTitles {
                 }) else {
                     return Ok(None);
                 };
-                let node_ok = match execution_node.as_deref() {
-                    Some(node) => session.execution_node_id().as_deref() == Some(node),
-                    None => session.allows_local_execution(db, &owner)?,
-                };
-                if !node_ok || crate::routes::sessions::user_named(&session) {
+                if crate::routes::sessions::user_named(&session)
+                    || (!remote && !session.allows_local_execution(db, &owner)?)
+                {
                     return Ok(None);
                 }
                 let users = UserService::new(db);
@@ -87,6 +85,8 @@ impl SessionTitles {
                             .filter(|p| {
                                 p.user_id.as_deref() == Some(&owner)
                                     && p.status.as_deref() == Some("active")
+                                    && (!remote
+                                        || p.node_id.as_deref() == execution_node.as_deref())
                             })
                     else {
                         return Ok(None);
@@ -100,7 +100,10 @@ impl SessionTitles {
                         return Ok(None);
                     };
                     PathBuf::from(path)
-                } else if remote {
+                } else if let Some(node) = execution_node.as_deref() {
+                    if session.execution_node_id().as_deref() != Some(node) {
+                        return Ok(None);
+                    }
                     PathBuf::from(".")
                 } else {
                     root
@@ -135,10 +138,17 @@ impl SessionTitles {
         let route = self
             .routing(owner, &request.session, provider, remote_node.as_deref())
             .await?;
-        tokio::time::timeout_at(deadline, adapter.check_availability())
-            .await
-            .ok()?
-            .ok()?;
+        let local = if remote_node.is_none() {
+            tokio::time::timeout_at(deadline, adapter.check_availability())
+                .await
+                .ok()?
+                .ok()?;
+            supervised_launch(registry, owner, provider)
+        } else {
+            // Named paired accounts carry metadata on the gateway. The device
+            // and account checks below determine whether they can run a title.
+            None
+        };
         let authority: Authority = {
             let titles = self.clone();
             let registry = registry.clone();
@@ -164,11 +174,14 @@ impl SessionTitles {
                         == Some(&route)
                         && registry
                             .get_for_user(adapter.id(), &owner)
-                            .is_some_and(|p| Arc::ptr_eq(&adapter, &p))
+                            .is_some_and(|p| {
+                                Arc::ptr_eq(&adapter, &p)
+                                    && (remote_node.is_none() || p.info()["available"] != false)
+                            })
                 })
             })
         };
-        let Some(source) = supervised_launch(registry, owner, provider) else {
+        let Some(source) = local else {
             let paired_hub = self.hub.lock().ok().and_then(|slot| slot.clone());
             if let Some(node) = remote_node.as_deref()
                 && let Some(hub) = paired_hub.as_ref()
@@ -177,7 +190,9 @@ impl SessionTitles {
                 && account.get("userId").and_then(serde_json::Value::as_str) == Some(owner)
                 && account.get("nodeId").and_then(serde_json::Value::as_str) == Some(node)
                 && let Some(provider_type) = crate::providers::paired_mcp::provider_type(provider)
-                && account.get("providerType").and_then(serde_json::Value::as_str)
+                && account
+                    .get("providerType")
+                    .and_then(serde_json::Value::as_str)
                     == Some(provider_type)
                 && hub.has_paired_provider(node, provider_type)
             {
@@ -188,7 +203,8 @@ impl SessionTitles {
                     node.to_owned(),
                     provider.to_owned(),
                     account,
-                );
+                )
+                .with_turn_authority(authority.clone());
                 let remote = crate::providers::remote_cli::RemoteCliProvider::new(
                     Arc::new(transport),
                     node.to_owned(),
@@ -213,18 +229,30 @@ impl SessionTitles {
                 let title = normalize_generated_thread_title(&response, "");
                 return (!title.0.is_empty()).then(|| String::from_utf16_lossy(&title.0));
             }
+            if remote_node.is_some() {
+                tokio::time::timeout_at(deadline, adapter.check_availability())
+                    .await
+                    .ok()?
+                    .ok()?;
+            }
+            if !authority().await {
+                return None;
+            }
             let turn = adapter.title_turn(
                 request.prompt.clone(),
                 route.cwd.to_string_lossy().into_owned(),
                 request.model.clone().filter(|m| !m.is_empty()),
             )?;
-            let response = turn.await.ok()?;
+            let response = tokio::time::timeout_at(deadline, turn).await.ok()?.ok()?;
             if !authority().await {
                 return None;
             }
             let title = normalize_generated_thread_title(&response, "");
             return (!title.0.is_empty()).then(|| String::from_utf16_lossy(&title.0));
         };
+        if !Arc::ptr_eq(&adapter, &source.adapter) || !authority().await {
+            return None;
+        }
         let launch = source.launch;
         let agent = AcpModel {
             config: launch.config,

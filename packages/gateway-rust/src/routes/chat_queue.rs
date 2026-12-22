@@ -2,7 +2,7 @@
 //! `queued_messages` state, and the next turn start picks it up. The consumed-id record keeps a
 //! stale client snapshot from bringing back an entry that already ran. The reference is the
 //! queue code in `packages/gateway/src/routes/chat.ts` (`parseQueuedChatMessages`, consumed ids).
-use super::chat::TurnSelection;
+use super::chat::{SessionEventSink, TurnSelection};
 use crate::{
     services::json_state::{CONSUMED_QUEUE_IDS_KEY, SessionStateService},
     text::js_trim,
@@ -57,6 +57,13 @@ pub(crate) fn id_of(entry: &Value) -> Option<&str> {
         .filter(|id| !id.is_empty())
 }
 
+pub(crate) fn steer_id_of(entry: &Value) -> Option<&str> {
+    entry["steerQueuedMessageId"]
+        .as_str()
+        .map(js_trim)
+        .filter(|id| !id.is_empty())
+}
+
 /// Rejoining a send also requires the same originals, in the same order.
 pub(crate) fn same_send(
     entry: &Value,
@@ -95,7 +102,12 @@ pub(crate) fn same_text(entry: &Value, content: &str) -> bool {
 pub(crate) fn without_consumed(queue: Vec<Value>, consumed: &[String]) -> Vec<Value> {
     queue
         .into_iter()
-        .filter(|entry| id_of(entry).is_none_or(|id| !consumed.iter().any(|known| known == id)))
+        .filter(|entry| {
+            [id_of(entry), steer_id_of(entry)]
+                .into_iter()
+                .flatten()
+                .all(|id| !consumed.iter().any(|known| known == id))
+        })
         .collect()
 }
 
@@ -227,6 +239,50 @@ pub(crate) fn write(
     SessionStateService::new(tx)
         .set(session, &entries)
         .map(|_| ())
+}
+
+/// Record receipt ids and any matching queue ids alongside the accepted turn event.
+pub(crate) fn consume_steer(
+    tx: &rusqlite::Transaction<'_>,
+    session: &str,
+    steer_id: &str,
+) -> rusqlite::Result<Option<Vec<Value>>> {
+    let (queue, mut consumed) = read(tx, session)?;
+    let prefixed_id = format!("steer-{steer_id}");
+    let initial_len = queue.len();
+    let mut kept = Vec::new();
+    for entry in queue {
+        let id = id_of(&entry);
+        if steer_id_of(&entry) == Some(steer_id)
+            || id == Some(steer_id)
+            || id == Some(prefixed_id.as_str())
+        {
+            if let Some(id) = id {
+                remember(&mut consumed, id);
+            }
+        } else {
+            kept.push(entry);
+        }
+    }
+    // Keep the receipt id even when the client's snapshot has yet to arrive.
+    remember(&mut consumed, steer_id);
+    remember(&mut consumed, &prefixed_id);
+    write(tx, session, &kept, &consumed)?;
+    Ok((kept.len() != initial_len).then_some(kept))
+}
+
+pub(crate) fn publish(sink: &SessionEventSink, owner: &str, session: &str, queue: &[Value]) {
+    let value = if queue.is_empty() {
+        Value::Null
+    } else {
+        Value::Array(queue.to_vec())
+    };
+    sink(
+        owner,
+        session,
+        "ui.state-sync",
+        json!({"key": QUEUE_KEY, "value": value}),
+    );
 }
 
 #[cfg(test)]

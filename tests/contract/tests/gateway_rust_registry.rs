@@ -143,6 +143,10 @@ async fn compare(mut call: Value) {
                 .unregister(s["id"].as_str().unwrap())
                 .await
                 .map(|v| json!(v)),
+            "shutdown" => {
+                registry.dispose_all().await;
+                Ok(Value::Null)
+            }
             "check" => Ok(json!(registry.check_all_with_log(log.clone()).await)),
             "begin" => {
                 let count = registry.list().len();
@@ -203,6 +207,17 @@ async fn unregister_removes_before_disposal_failure_and_optional_disposal_is_sup
   {"action":"unregister","id":"plain"},{"action":"unregister","id":"missing"},
   {"action":"check"}
  ]})).await;
+}
+#[tokio::test]
+async fn shutdown_disposes_registered_providers_even_when_one_fails() {
+    compare(json!({"steps":[
+        {"action":"register","def":{"id":"bad","alias":"bad","disposeError":"dispose failed"}},
+        {"action":"register","def":{"id":"plain","alias":"plain","noDispose":true}},
+        {"action":"register","def":{"id":"other","alias":"other"}},
+        {"action":"shutdown"},
+        {"action":"list"}
+    ]}))
+    .await;
 }
 #[tokio::test]
 async fn availability_settles_all_checks_and_logs_failures_in_registration_order() {

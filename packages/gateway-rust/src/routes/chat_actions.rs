@@ -6,6 +6,7 @@ use super::{
     start_turn, steer_owned, valid_session,
 };
 use crate::{
+    execution::process_runner::ProcessCancellation,
     security::consent_executor::{ActionReviewer, ReviewedAction, ToolDelegate, ToolResult},
     services::thread_defaults::{
         ThreadSelectionDefaults, normalize_reasoning_effort, resolve_chat_selection,
@@ -37,6 +38,8 @@ pub(crate) fn personal_session(
 
 pub(crate) const CONTROL: &str = "chat.control";
 pub(crate) const CREATE: &str = "project.chat.create";
+const CREATE_SUBMISSION_UNKNOWN: &str =
+    "Created the chat, but submission status is unknown. Open the chat before retrying.";
 pub(crate) fn definitions() -> [Value; 2] {
     [
         json!({
@@ -114,6 +117,14 @@ fn field<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 fn validate(name: &str, input: &Value, ctx: &ToolExecutionContext) -> Result<Action, ToolResult> {
+    let cancelled = if name == CREATE {
+        "Chat creation was cancelled before it started."
+    } else {
+        "Chat control was cancelled before it started."
+    };
+    if name == CREATE && ctx.cancellation.is_cancelled() {
+        return Err(refused(cancelled));
+    }
     let Some(fields) = input.as_object() else {
         return Err(refused("Expected chat arguments."));
     };
@@ -181,7 +192,7 @@ fn validate(name: &str, input: &Value, ctx: &ToolExecutionContext) -> Result<Act
         return Err(refused("The message exceeds the chat input limit."));
     }
     if ctx.cancellation.is_cancelled() {
-        return Err(refused("Chat control was cancelled before it started."));
+        return Err(refused(cancelled));
     }
     Ok(action)
 }
@@ -300,11 +311,12 @@ impl ChatRoutes {
         if ctx.cancellation.is_cancelled() {
             let mut data = target.data;
             data["accepted"] = json!(false);
-            return Err(answer(
-                false,
-                "Chat control was cancelled before submission.",
-                data,
-            ));
+            let message = if plan.action == Action::Create {
+                "Created the chat, but message submission was cancelled before it started."
+            } else {
+                "Chat control was cancelled before submission."
+            };
+            return Err(answer(false, message, data));
         }
         let id = &target.session.id;
         let owner = &target.user.id;
@@ -385,10 +397,13 @@ impl ChatRoutes {
         let (committed, receipt) = tokio::sync::watch::channel(false);
         let submission = Submission::new(&target.session, &plan, committed);
         let id = target.session.id;
-        let mut body = parse_chat_request(json!({"sessionId":id,"content":plan.message,
+        let Ok(mut body) = parse_chat_request(json!({"sessionId":id,"content":plan.message,
             "provider":plan.choice.provider_id,"model":plan.choice.model,
             "reasoningEffort":plan.choice.reasoning_effort,"runtimeMode":plan.choice.runtime_mode}))
-        .map_err(|_| refused("Invalid chat settings."))?;
+        else {
+            data["accepted"] = json!(false);
+            return Err(answer(false, "Invalid chat settings.", data));
+        };
         // The HTTP parser allows the operator default for an ordinary web send.
         // This tool must retain the exact approved provider, even for "jait".
         body.selection.provider.clone_from(&plan.choice.provider_id);
@@ -400,7 +415,7 @@ impl ChatRoutes {
         });
         let owner = &target.user.id;
         let admission = async {
-            match self.try_admit(owner, &id, false) {
+            match self.try_admit(owner, &id, None) {
                 Ok(lease) => {
                     start_turn(self, target.user.clone(), body, lease, Admission::Direct).await
                 }
@@ -411,11 +426,16 @@ impl ChatRoutes {
             }
         };
         let response = tokio::select! {biased;
-            ()=ctx.cancellation.wait_cancelled()=>{
-                data["accepted"]=Value::Null;
-                return Err(answer(false,"Submission was cancelled. Check the target chat before retrying.",data))
+            () = ctx.cancellation.wait_cancelled() => {
+                data["accepted"] = Value::Null;
+                let message = if plan.action == Action::Create {
+                    CREATE_SUBMISSION_UNKNOWN
+                } else {
+                    "Submission was cancelled. Check the target chat before retrying."
+                };
+                return Err(answer(false, message, data));
             }
-            result=admission=>result
+            result = admission => result
         };
         let status = response.status();
         if !matches!(status, StatusCode::OK | StatusCode::ACCEPTED) {
@@ -427,19 +447,18 @@ impl ChatRoutes {
             ));
         }
         let queued = status == StatusCode::ACCEPTED;
-        if !accepted(response, receipt, ctx).await {
+        if !accepted(response, receipt, &ctx.cancellation).await {
             data["accepted"] = Value::Null;
-            return Err(answer(
-                false,
-                "Submission status is unknown. Check the target chat before retrying.",
-                data,
-            ));
+            let message = if plan.action == Action::Create {
+                CREATE_SUBMISSION_UNKNOWN
+            } else {
+                "Submission status is unknown. Check the target chat before retrying."
+            };
+            return Err(answer(false, message, data));
         }
         data["accepted"] = json!(true);
         data["queued"] = json!(queued);
         let message = if plan.action == Action::Create {
-            data["destinationLinks"] =
-                json!([{"label":"Open new project chat","href":data["href"]}]);
             "Created a separate project chat and accepted its initial message."
         } else if queued {
             "Queued the message for the end of the current turn."
@@ -456,14 +475,63 @@ impl ChatRoutes {
 async fn accepted(
     response: Response,
     mut receipt: tokio::sync::watch::Receiver<bool>,
-    ctx: &ToolExecutionContext,
+    cancellation: &ProcessCancellation,
 ) -> bool {
     tokio::spawn(async move {
         let mut bytes = response.into_body().into_data_stream();
         while let Some(Ok(_)) = bytes.next().await {}
     });
     tokio::select! {biased;
-        ()=ctx.cancellation.wait_cancelled()=>false,
+        ()=cancellation.wait_cancelled()=>false,
         result=tokio::time::timeout(Duration::from_secs(10),receipt.wait_for(|done|*done))=>matches!(result,Ok(Ok(_))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::security::consent_executor::{ExecutionOrigin, RuntimeMode};
+    use axum::body::Body;
+
+    #[test]
+    fn cancelled_project_chat_reports_before_creation() {
+        let ctx = ToolExecutionContext {
+            user_id: "owner".into(),
+            session_id: "source".into(),
+            action_id: "create-chat".into(),
+            project_root: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+            origin: ExecutionOrigin::Agent,
+            runtime_mode: RuntimeMode::Supervised,
+            cancellation: ProcessCancellation::default(),
+            on_output: None,
+            on_nested_event: None,
+        };
+        ctx.cancellation.cancel();
+        let result = validate(CREATE, &Value::Null, &ctx).unwrap_err();
+        assert!(!result.ok);
+        assert_eq!(
+            result.message,
+            "Chat creation was cancelled before it started."
+        );
+        assert!(result.data.is_none());
+    }
+
+    #[tokio::test]
+    async fn controlled_chat_acceptance_requires_a_commit_and_honors_cancellation() {
+        let cancellation = ProcessCancellation::default();
+        let (_pending, receipt) = tokio::sync::watch::channel(false);
+        let result = accepted(Response::new(Body::empty()), receipt, &cancellation);
+        tokio::pin!(result);
+        assert!(futures_util::poll!(result.as_mut()).is_pending());
+        cancellation.cancel();
+        assert!(!result.await);
+
+        let cancellation = ProcessCancellation::default();
+        let (committed, receipt) = tokio::sync::watch::channel(false);
+        let result = accepted(Response::new(Body::empty()), receipt, &cancellation);
+        tokio::pin!(result);
+        assert!(futures_util::poll!(result.as_mut()).is_pending());
+        committed.send_replace(true);
+        assert!(result.await);
     }
 }

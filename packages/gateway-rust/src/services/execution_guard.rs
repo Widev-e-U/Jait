@@ -8,7 +8,9 @@ use std::{
     collections::HashMap,
     sync::{Arc, LazyLock, Mutex},
 };
-#[derive(Clone, Default, Serialize, Deserialize)]
+const MAX_CHECKPOINT_EVIDENCE: usize = 120;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecutionCheckpoint {
     pub calls: u64,
@@ -26,6 +28,24 @@ pub struct ExecutionCheckpoint {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<String>,
 }
+impl ExecutionCheckpoint {
+    pub(crate) fn continue_blocked(mut self) -> Option<Self> {
+        if self.evidence.len() > MAX_CHECKPOINT_EVIDENCE
+            || !self.stop_reason.as_deref().is_some_and(|reason| {
+                reason.starts_with(super::thread_recovery::BLOCKED_ERROR_PREFIX)
+            })
+        {
+            return None;
+        }
+        self.stop_reason = None;
+        self.window_calls = 0;
+        self.failures.clear();
+        self.failure_by_tool.clear();
+        self.infrastructure_failures = Some(0);
+        Some(self)
+    }
+}
+
 pub struct ExecutionGuard {
     state: ExecutionCheckpoint,
     seen: Vec<String>,
@@ -60,10 +80,14 @@ fn hash(value: &str) -> String {
 }
 impl Default for ExecutionGuard {
     fn default() -> Self {
-        Self::new(None, 120, 20)
+        Self::for_thread(None)
     }
 }
 impl ExecutionGuard {
+    pub(crate) fn for_thread(checkpoint: Option<ExecutionCheckpoint>) -> Self {
+        Self::new(checkpoint, 120, 20)
+    }
+
     /// Quotas and checkpoint counters are explicit nonnegative integer budgets.
     pub fn new(checkpoint: Option<ExecutionCheckpoint>, max_calls: u64, window_size: u64) -> Self {
         let state = checkpoint.unwrap_or_default();
@@ -224,7 +248,7 @@ impl ExecutionGuard {
         state.evidence = self
             .seen
             .iter()
-            .skip(self.seen.len().saturating_sub(120))
+            .skip(self.seen.len().saturating_sub(MAX_CHECKPOINT_EVIDENCE))
             .cloned()
             .collect();
         state

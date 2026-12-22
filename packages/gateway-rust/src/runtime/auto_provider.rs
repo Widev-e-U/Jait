@@ -109,9 +109,12 @@ fn visible_for_node(
                 && account.info()["available"] != false
                 && crate::providers::paired_mcp::provider_type(account.id()).is_some()
         }
-        None => account
-            .execution_node_id()
-            .is_none_or(|node| node == "gateway"),
+        None => {
+            (!native_only || account.id() == "jait")
+                && account
+                    .execution_node_id()
+                    .is_none_or(|node| node == "gateway")
+        }
     }
 }
 
@@ -271,12 +274,21 @@ impl CatalogState {
             _ => Vec::new(),
         }
     }
-    fn store(&mut self, models: Vec<Value>, now: Instant) {
-        let ttl = if models.is_empty() { CATALOG_EMPTY_RETRY } else { CATALOG_TTL };
+    fn finish_load(&mut self, result: Result<Vec<Value>, String>, now: Instant) {
+        self.pending = false;
+        let Ok(models) = result else {
+            // Retry soon while allowing the last successful catalog to age out normally.
+            self.refresh_at = now + CATALOG_EMPTY_RETRY;
+            return;
+        };
+        let ttl = if models.is_empty() {
+            CATALOG_EMPTY_RETRY
+        } else {
+            CATALOG_TTL
+        };
         self.refresh_at = now + ttl;
         self.updated_at = Some(now);
         self.models = models;
-        self.pending = false;
     }
 }
 
@@ -304,8 +316,11 @@ impl CatalogEntry {
         state.pending = true;
         true
     }
-    fn finish_load(&self, models: Vec<Value>) {
-        self.state.lock().unwrap().store(models, Instant::now());
+    fn finish_load(&self, result: Result<Vec<Value>, String>) {
+        self.state
+            .lock()
+            .unwrap()
+            .finish_load(result, Instant::now());
         self.notify.notify_waiters();
     }
 }
@@ -380,28 +395,24 @@ async fn load_local_models(
     runtime: &RegistryRuntime,
     account: &Arc<dyn ProviderAdapter>,
     owner: &str,
-    native_only: bool,
-) -> Vec<Value> {
+) -> Result<Vec<Value>, String> {
     let id = account.id();
     if id != "jait" {
-        if native_only {
-            return Vec::new();
-        }
         let info = account.info();
         if info["auth"]["authenticated"] == false || info["available"] == false {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         if account.check_availability().await.is_err() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         if let Some(status) = account.get_auth_status()
             && let Ok(status) = status.await
             && status.authenticated == Some(false)
         {
-            return Vec::new();
+            return Ok(Vec::new());
         }
     }
-    runtime.list_models(id, owner, false).await.unwrap_or_default()
+    runtime.list_models(id, owner, false).await
 }
 
 async fn start_catalogs(
@@ -439,10 +450,8 @@ async fn start_catalogs(
         }
         if let Some(paired_ref) = paired {
             let id = entry.adapter.id().to_owned();
-            match paired_models(paired_ref, owner, &id).await {
-                Some(models) => entry.finish_load(models),
-                None => entry.finish_load(Vec::new()),
-            }
+            let models = paired_models(paired_ref, owner, &id).await;
+            entry.finish_load(Ok(models.unwrap_or_default()));
         } else {
             loads.push(entry.clone());
         }
@@ -451,8 +460,8 @@ async fn start_catalogs(
         let runtime = runtime.clone();
         let owner = owner.to_owned();
         tokio::spawn(async move {
-            let models = load_local_models(&runtime, &entry.adapter, &owner, native_only).await;
-            entry.finish_load(models);
+            let result = load_local_models(&runtime, &entry.adapter, &owner).await;
+            entry.finish_load(result);
         });
     }
     entries.extend(probes);
@@ -1373,9 +1382,29 @@ mod tests {
         let base = Instant::now();
         let mut state = CatalogState::fresh();
         assert!(state.read_at(base).is_empty());
-        state.store(vec![json!({"id": "m"})], base);
+        state.finish_load(Ok(vec![json!({"id": "m"})]), base);
         assert_eq!(state.read_at(base + Duration::from_secs(299)).len(), 1);
         assert!(state.read_at(base + Duration::from_secs(300)).is_empty());
+    }
+
+    #[test]
+    fn catalog_refresh_error_preserves_models_until_the_original_expiry() {
+        let started_at = Instant::now();
+        let refresh_at = started_at + CATALOG_TTL;
+        let models = vec![json!({"id": "warm"})];
+        let mut state = CatalogState::fresh();
+        state.finish_load(Ok(models.clone()), started_at);
+
+        state.pending = true;
+        state.finish_load(Err("catalog unavailable".into()), refresh_at);
+        assert!(!state.pending);
+        assert_eq!(state.refresh_at, refresh_at + CATALOG_EMPTY_RETRY);
+        assert_eq!(state.read_at(refresh_at), models);
+        assert!(state.read_at(started_at + CATALOG_MAX_AGE).is_empty());
+
+        let retry_at = state.refresh_at;
+        state.finish_load(Ok(Vec::new()), retry_at);
+        assert!(state.read_at(retry_at).is_empty());
     }
 
     #[test]
@@ -1437,13 +1466,27 @@ mod tests {
             node: Some("gateway".into()),
             available: true,
         });
+        let local_cli: Arc<dyn ProviderAdapter> = Arc::new(VisibilityStub {
+            id: "fixture-cli".into(),
+            owner: Some("alice".into()),
+            node: Some("gateway".into()),
+            available: true,
+        });
         let auto_meta: Arc<dyn ProviderAdapter> = Arc::new(VisibilityStub {
             id: "auto".into(),
             owner: None,
             node: None,
             available: true,
         });
-        for adapter in [&paired_codex, &wrong_node, &wrong_owner, &unavailable, &local_gateway, &auto_meta] {
+        for adapter in [
+            &paired_codex,
+            &wrong_node,
+            &wrong_owner,
+            &unavailable,
+            &local_gateway,
+            &local_cli,
+            &auto_meta,
+        ] {
             registry.register(adapter.clone());
         }
 
@@ -1456,5 +1499,18 @@ mod tests {
         assert!(!visible_for_node(&registry, "alice", false, Some("node-win"), &local_gateway));
         assert!(visible_for_node(&registry, "alice", false, None, &local_gateway));
         assert!(!visible_for_node(&registry, "alice", false, None, &auto_meta));
+        assert!(visible_for_node(
+            &registry,
+            "alice",
+            true,
+            None,
+            &local_gateway
+        ));
+        assert!(visible_for_node(
+            &registry, "alice", false, None, &local_cli
+        ));
+        assert!(!visible_for_node(
+            &registry, "alice", true, None, &local_cli
+        ));
     }
 }

@@ -119,8 +119,8 @@ async fn node_command_pairs_runs_scoped_pty_and_reconnects_without_bootstrap_tok
     );
     let mut device = ready(
         command(&primary)
-            .arg(&primary.base)
-            .args(["--name", "Paired fixture"])
+            .arg(format!("\u{feff}{}\u{00a0}", primary.base))
+            .args(["--name", "\u{feff}Paired fixture\u{00a0}"])
             .env("JAIT_PRIMARY_TOKEN", &token),
     )
     .await;

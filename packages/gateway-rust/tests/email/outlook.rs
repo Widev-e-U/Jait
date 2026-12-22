@@ -390,6 +390,11 @@ async fn mail_tools_outlook_files_bind_the_project_and_only_publish_new_files() 
     let save = "email_attachment_save";
     let p = f.project.join("report.dat");
     fs::write(&p, ATTACHMENT).unwrap();
+    fs::create_dir(f.project.join("directory")).unwrap();
+    fs::File::create(f.project.join("oversized.dat"))
+        .unwrap()
+        .set_len(25 * 1024 * 1024 + 1)
+        .unwrap();
     symlink(&p, f.project.join("link")).unwrap();
     symlink(&f.gw.directory, f.project.join("elsewhere")).unwrap();
     fs::hard_link(&p, f.project.join("second")).unwrap();
@@ -401,6 +406,8 @@ async fn mail_tools_outlook_files_bind_the_project_and_only_publish_new_files() 
         "second",
         ".env.local",
         "unavailable",
+        "directory",
+        "oversized.dat",
     ] {
         let r = f.run(add, json!({"id":"draft","path":path})).await;
         assert_eq!(r["ok"], false, "{path} {r}");

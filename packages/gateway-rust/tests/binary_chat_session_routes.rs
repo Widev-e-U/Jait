@@ -175,16 +175,48 @@ async fn new_session(client: &reqwest::Client, base: &str, token: &str) -> Strin
 }
 
 #[tokio::test]
-async fn chat_stream_explains_provider_credential_errors_without_forwarding_provider_text() {
+async fn chat_stream_preserves_provider_http_status_and_redacts_credentials() {
+    use axum::http::{
+        StatusCode,
+        header::{CONTENT_TYPE, RETRY_AFTER},
+    };
+    use axum::response::IntoResponse;
+
     const PROVIDER_TEXT: &str = "private provider diagnostic";
+    const PROVIDER_KEY: &str = "fixture-provider-key";
     let model = axum::Router::new().route(
-        "/{status}/v1/chat/completions",
+        "/{case}/v1/chat/completions",
         axum::routing::post(
-            |axum::extract::Path(status): axum::extract::Path<u16>| async move {
-                (
-                    axum::http::StatusCode::from_u16(status).unwrap(),
-                    axum::Json(json!({"error":{"message":PROVIDER_TEXT}})),
-                )
+            |axum::extract::Path(case): axum::extract::Path<String>| async move {
+                if case == "free-usage-stream" {
+                    let frame = json!({
+                        "error":{
+                            "type":"FreeUsageLimitError",
+                            "message":format!("{PROVIDER_TEXT}: {PROVIDER_KEY}")
+                        }
+                    });
+                    return (
+                        [(CONTENT_TYPE, "text/event-stream")],
+                        format!("data: {frame}\n\n"),
+                    )
+                        .into_response();
+                }
+                let (status, error) = match case.as_str() {
+                    "free-usage" => (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        json!({"type":"FreeUsageLimitError","message":PROVIDER_TEXT}),
+                    ),
+                    "throttle" => (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        json!({"message":format!("Try again in 2s ({PROVIDER_KEY})")}),
+                    ),
+                    _ => (
+                        StatusCode::from_u16(case.parse().unwrap()).unwrap(),
+                        json!({"message":PROVIDER_TEXT}),
+                    ),
+                };
+                (status, [(RETRY_AFTER, "0")], axum::Json(json!({"error":error})))
+                    .into_response()
             },
         ),
     );
@@ -195,16 +227,33 @@ async fn chat_stream_explains_provider_credential_errors_without_forwarding_prov
     let client = client();
     let (owner, _) = owner_and_intruder(&client, &gateway.base).await;
 
-    for (status, message) in [
+    for (case, status, message, retries) in [
         (
-            401,
+            "401",
+            Some(401),
             "Your API key is invalid or expired. Please check your settings.",
+            0,
         ),
         (
-            403,
+            "403",
+            Some(403),
             "Access denied by the model provider. Please check your API key permissions.",
+            0,
         ),
-        (500, "Chat turn could not complete"),
+        ("500", Some(500), "Chat turn could not complete", 0),
+        (
+            "free-usage",
+            Some(429),
+            "The provider's free usage limit has been reached.",
+            0,
+        ),
+        (
+            "free-usage-stream",
+            None,
+            "The provider's free usage limit has been reached.",
+            0,
+        ),
+        ("throttle", Some(429), "Chat turn could not complete", 5),
     ] {
         let (settings_status, _) = call(
             &client,
@@ -214,8 +263,8 @@ async fn chat_stream_explains_provider_credential_errors_without_forwarding_prov
             "/api/auth/settings",
             json!({
                 "api_keys":{
-                    "OPENAI_BASE_URL":format!("http://{model_address}/{status}/v1"),
-                    "OPENAI_API_KEY":"test-key",
+                    "OPENAI_BASE_URL":format!("http://{model_address}/{case}/v1"),
+                    "OPENAI_API_KEY":PROVIDER_KEY,
                 },
                 "selected_model":"fixture-model",
             }),
@@ -232,16 +281,27 @@ async fn chat_stream_explains_provider_credential_errors_without_forwarding_prov
             .unwrap();
         assert_eq!(response.status(), 200);
         let stream = response.text().await.unwrap();
-        assert!(!stream.contains(PROVIDER_TEXT));
-        let error = stream
+        assert!(!stream.contains(PROVIDER_TEXT), "{case}");
+        assert!(!stream.contains(PROVIDER_KEY), "{case}");
+        let mut events = stream
             .lines()
             .filter_map(|line| line.strip_prefix("data: "))
             .map(|payload| serde_json::from_str::<Value>(payload).unwrap())
-            .find(|event| event["type"] == "error");
-        assert_eq!(
-            error,
-            Some(json!({"type":"error","message":message,"status":status}))
-        );
+            .filter(|event| matches!(event["type"].as_str(), Some("provider_retry" | "error")));
+        for attempt in 1..=retries {
+            let notice = events.next().unwrap();
+            assert_eq!(notice["type"], "provider_retry");
+            assert_eq!(notice["attempt"], attempt);
+            assert_eq!(notice["maxAttempts"], 5);
+            assert_eq!(notice["reason"], "rate_limit");
+            assert_eq!(notice["delayMs"], 0);
+        }
+        let mut expected = json!({"type":"error","message":message});
+        if let Some(status) = status {
+            expected["status"] = json!(status);
+        }
+        assert_eq!(events.next(), Some(expected), "{case}");
+        assert_eq!(events.next(), None, "{case}");
     }
     model_task.abort();
 }

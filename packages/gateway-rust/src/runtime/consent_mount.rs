@@ -14,8 +14,9 @@ use crate::{
     security::{
         consent_manager::{ConsentManager, DecisionVia, finalize_decision_batch},
         control_access::{
-            SqliteConsentOwnership, claim_owned_consent_batch, claim_owned_consent_with_scope,
-            owns_workflow_consent_session,
+            REPOSITORY_GENERATION_CONSENT_PREFIX, SqliteConsentOwnership,
+            claim_owned_consent_batch, claim_owned_consent_with_scope,
+            owns_workflow_consent_session, repository_generation_consent_owner,
         },
     },
     services::sessions::SessionService,
@@ -45,6 +46,11 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
             .block_on(async move {
                 worker
                     .run(move |db| {
+                        if session.starts_with(REPOSITORY_GENERATION_CONSENT_PREFIX) {
+                            return Ok(repository_generation_consent_owner(db, &session)?
+                                .as_deref()
+                                == Some(user.as_str()));
+                        }
                         Ok(SessionService::new(db)
                             .get(&session, Some(&user))?
                             .is_some())

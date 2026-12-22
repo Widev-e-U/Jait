@@ -79,6 +79,31 @@ function inspectPreview(expectedUrl, requestedSelector, operation) {
       active: el === document.activeElement,
     };
   };
+  if (operation?.kind === 'fastClickSnapshot') {
+    if (typeof operation.target !== 'string') return null;
+    const normalizeMatch = (value) => value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const intent = ` ${normalizeMatch(operation.target)} `;
+    const clickRoles = new Set(['button', 'link', 'checkbox', 'radio', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'switch', 'tab']);
+    const elements = [];
+    for (const el of document.querySelectorAll('a,button,input,[role],[onclick],[tabindex]')) {
+      if (!(el instanceof HTMLElement) || el.matches(':disabled,[aria-disabled="true"]')) continue;
+      const { tagName, role, name, text: inner, selectors } = describe(el);
+      if (!clickRoles.has(role.toLowerCase()) && tagName !== 'button' && tagName !== 'a') continue;
+      const label = name || inner;
+      if (label.length >= 200) continue;
+      const match = normalizeMatch(label);
+      if (!match || !intent.includes(` ${match} `) || !visible(el)) continue;
+      elements.push({ tagName, role, name, text: inner, selectors });
+      // A 32nd visible match lets the gateway reject overflow and ambiguity.
+      if (elements.length === 32) break;
+    }
+    return { page: {
+      interactionApplied: true,
+      url: location.href,
+      documentTimeOrigin: performance.timeOrigin,
+      elements,
+    }, target: null };
+  }
   // Keep the identity check and the effect in the same isolated-world call.
   // The page can replace a control from a focus handler, so check it again.
   let clickReview;

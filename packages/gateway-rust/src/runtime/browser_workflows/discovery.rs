@@ -12,7 +12,7 @@ use crate::{
         jait_models::JaitBackend,
         users::UserService,
     },
-    text::{js_trim, utf16_truncate},
+    text::{js_trim, js_unsigned_integer, utf16_truncate},
 };
 use serde_json::{Value, json};
 use std::{
@@ -191,7 +191,8 @@ fn step(action: &Value, elements: &[&Value]) -> Option<Value> {
     if !definition::shape(action, &["index", "label", "value"]) {
         return None;
     }
-    let element = elements.get(usize::try_from(action["index"].as_u64()?).ok()?)?;
+    let index = usize::try_from(js_unsigned_integer(&action["index"])?).ok()?;
+    let element = elements.get(index)?;
     // TS `workflowStepFromStagehand` substitutes "Discovered action" when
     // the description slices to empty (`browser-intelligence.ts:40`); the
     // shared step schema requires label length ≥ 1, so an empty model
@@ -447,9 +448,19 @@ mod tests {
                 .to_string()
                 .contains("private")
         );
-        let out=observe(&controls,&json!({"actions":[{"index":0,"label":"Go"},{"index":0,"label":"Try","selector":"#secret"},{"index":1,"label":"Bad"}]})).unwrap();
+        let out = observe(
+            &controls,
+            &json!({"actions": [
+                {"index": 0.0, "label": "Go"},
+                {"index": 0, "label": "Try", "selector": "#secret"},
+                {"index": 1, "label": "Out of range"},
+                {"index": 0.5, "label": "Fractional"},
+                {"index": -1, "label": "Negative"},
+            ]}),
+        )
+        .unwrap();
         assert_eq!(out["actions"][0]["step"]["selector"], "#go");
-        for i in [1, 2] {
+        for i in 1..5 {
             assert_eq!(out["actions"][i]["supported"], false);
         }
         assert_eq!(

@@ -3208,6 +3208,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let restarted_url = format!("{}/api/messenger", restarted.base);
     let awaiting = wait_for_sync_status(&restarted_url, "reconnecting").await;
     assert_eq!(awaiting["snapshot"]["session"]["userId"], "@alice:local");
+    assert_eq!(awaiting["snapshot"]["assistantAccess"], true);
     assert!(awaiting["snapshot"]["error"].is_null());
     let cached = client
         .get(format!("{restarted_url}?roomId=%21encrypted%3Alocal"))
@@ -3342,7 +3343,10 @@ async fn messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_th
         .await
         .unwrap();
     assert_eq!(bs_get["bridges"][0]["platform"], "teams");
-    assert_eq!(bs_get["bridges"][0]["state"], "connected");
+    let teams = &bs_get["bridges"][0];
+    assert_eq!(teams["state"], "connected");
+    assert_eq!(teams["accounts"][0]["signInEmail"], "alice@example.com");
+    chrono::DateTime::parse_from_rfc3339(teams["checkedAt"].as_str().unwrap()).unwrap();
 
     let bs_post: Value = client
         .post(format!("{}/api/messenger/bridge-status", gateway.base))
@@ -3446,8 +3450,14 @@ async fn messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_th
     for invalid_body in [
         json!({}),
         json!({ "startedAt": "not-a-timestamp" }),
+        json!({ "startedAt": "2026-03-01T10:20:30+01:00" }),
+        json!({ "startedAt": "2026-02-29T10:20:30Z" }),
+        json!({ "startedAt": "2026-03-01T10:20:60Z" }),
         json!({ "startedAt": started_at, "unexpected": true }),
+        json!({ "startedAt": started_at, "referenceId": null }),
         json!({ "startedAt": started_at, "referenceId": "not-a-uuid" }),
+        json!({ "startedAt": started_at, "referenceId": "00000000000040008000000000000099" }),
+        json!({ "startedAt": started_at, "referenceId": "00000000-0000-4000-0000-000000000099" }),
     ] {
         let resp = client
             .post(&passkey_url)
@@ -3457,20 +3467,24 @@ async fn messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_th
             .await
             .unwrap();
         assert_eq!(resp.status(), 400, "invalid payload: {invalid_body}");
+        assert_eq!(resp.headers()[reqwest::header::CACHE_CONTROL], "no-store");
+        let error: Value = resp.json().await.unwrap();
+        assert_eq!(error, json!({"error": "Invalid Teams sign-in."}));
     }
     // Inactive / mismatched timestamp or other user without an active flow returns closed.
-    let closed_other: Value = client
+    let closed_other = client
         .post(&passkey_url)
         .bearer_auth(&other)
         .json(&json!({ "startedAt": started_at }))
         .send()
         .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
         .unwrap();
+    assert_eq!(closed_other.status(), 200);
+    assert_eq!(
+        closed_other.headers()[reqwest::header::CACHE_CONTROL],
+        "no-store"
+    );
+    let closed_other: Value = closed_other.json().await.unwrap();
     assert_eq!(closed_other["status"], "closed");
     let closed_stale: Value = client
         .post(&passkey_url)
@@ -3486,22 +3500,25 @@ async fn messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_th
         .unwrap();
     assert_eq!(closed_stale["status"], "closed");
     // Unknown referenceId returns missing; owner's valid passkey reference or omitted referenceId reaches unavailable.
-    let missing_ref: Value = client
-        .post(&passkey_url)
-        .bearer_auth(&owner)
-        .json(&json!({
-            "startedAt": started_at,
-            "referenceId": "00000000-0000-4000-8000-000000000099",
-        }))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(missing_ref["status"], "missing");
+    for reference_id in [
+        "00000000-0000-4000-8000-000000000099",
+        "00000000-0000-0000-0000-000000000000",
+        "ffffffff-ffff-ffff-ffff-ffffffffffff",
+    ] {
+        let missing: Value = client
+            .post(&passkey_url)
+            .bearer_auth(&owner)
+            .json(&json!({ "startedAt": started_at, "referenceId": reference_id }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(missing["status"], "missing");
+    }
     let saved_secret: Value = client
         .post(format!("{}/api/secrets", gateway.base))
         .bearer_auth(&owner)

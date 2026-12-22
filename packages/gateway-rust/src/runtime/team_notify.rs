@@ -1,6 +1,6 @@
-//! An owner notification is a persisted profile-chat message. Both the chat
-//! briefing and the inbox receipt commit before any WebSocket or push event.
-use super::super::{chrono_now, profile_chat_in_transaction, profile_for_session};
+//! Private profile-chat briefings and explicit saved-agent notifications.
+//! Persistence precedes publication of the transcript and any inbox receipt.
+use super::super::{chrono_now, profile_chat_in_transaction, with_service};
 use super::{TeamTools, failed};
 use crate::{
     routes::{chat::ChatRoutes, threads},
@@ -9,6 +9,7 @@ use crate::{
         agent_control::AgentControlService,
         notification_delivery,
         sessions::{SessionRecord, SessionService},
+        team_chat::THREAD_NOTIFICATION_RULE,
         team_handoff_authority,
     },
     text::js_trim,
@@ -25,12 +26,17 @@ const INVALID: &str =
     "Provide a message up to 800 characters and an optional title up to 100 characters.";
 
 pub(crate) fn definition() -> Value {
+    let description = format!(
+        "{THREAD_NOTIFICATION_RULE} This interrupts the user on their devices and posts in your direct chat. \
+         Assume they know nothing about your current work. If they cannot tell what happened and why it matters without opening the thread, rewrite before sending. \
+         Reply normally in direct chat. Use user.ask when you need an answer."
+    );
     json!({"name":"user.notify","tier":"core","category":"gateway","source":"builtin","risk":"low","defaultConsentLevel":"none",
-    "description":"Send a brief update from your saved agent thread to the owner. This posts in the agent's private chat and can appear on the user's lock screen. Explain what changed and any action needed. Reply normally in direct chat. Use user.ask for a question.",
+    "description":description,
     "parameters":{"type":"object","required":["message"],"additionalProperties":false,"properties":{
-        "title":{"type":"string","maxLength":100,"description":"Fallback title when the agent has no display name."},
-        "message":{"type":"string","minLength":1,"maxLength":800,"description":"A short update suitable for a lock screen."},
-        "completion":{"type":"boolean","description":"Send one final update for this run, even on retry."}
+        "title":{"type":"string","maxLength":100,"description":"Optional fallback title when the agent has no display name."},
+        "message":{"type":"string","minLength":1,"maxLength":800,"description":"Use 1–3 short sentences in everyday language, safe for a lock screen. Name the task, explain what changed for the user and say what they need to do, if anything. Leave jargon, IDs, file paths and test logs in the linked thread. Example: 'Your backup stopped because the disk is full. Free up space so the next backup can run.'"},
+        "completion":{"type":"boolean","description":"Mark this as the final result of a running agent thread. Retries within the same run reuse the same message in the agent's direct chat."}
     }}})
 }
 
@@ -38,7 +44,7 @@ pub(crate) fn definition() -> Value {
 struct Delivery {
     result: Value,
     notification: Option<Value>,
-    reply: Option<(SessionRecord, Value)>,
+    reply: Option<ProfileChatReply>,
 }
 
 fn error(message: &str) -> Delivery {
@@ -104,7 +110,11 @@ fn deliver(db: &Connection, input: &Value, ctx: &ToolExecutionContext) -> Result
     ));
     let mut id = format!("user-notification:{key}");
     let [(thread, Some(agent_id), status)] = threads.as_slice() else {
-        if threads.is_empty() && profile_for_session(&tx, owner, &source.id).is_some() {
+        if threads.is_empty()
+            && with_service(&tx, |service| {
+                service.is_direct_profile_chat(owner, &source.id)
+            })?
+        {
             return Ok(Delivery {
                 result: success(
                     "The agent's direct chat is this conversation. Reply here to update the user.",
@@ -181,7 +191,9 @@ fn deliver(db: &Connection, input: &Value, ctx: &ToolExecutionContext) -> Result
         }
         (session, content)
     } else {
-        let Some(session) = profile_chat_in_transaction(&tx, owner, agent_id, None)? else {
+        let Some(stored) =
+            store_private_profile_reply(&tx, &source, &agent, thread, &message_id, body)?
+        else {
             return Ok(error(UNAVAILABLE));
         };
         if session.id == source.id
@@ -246,21 +258,98 @@ fn deliver(db: &Connection, input: &Value, ctx: &ToolExecutionContext) -> Result
     })
 }
 
+pub(crate) struct ProfileChatReply {
+    session: SessionRecord,
+    event: Value,
+}
+
+/// Store a briefing from an authorized thread inside the caller's transaction.
+/// The destination must be the current saved agent's private direct chat.
+pub(crate) fn store_private_profile_reply(
+    tx: &Connection,
+    source: &SessionRecord,
+    agent: &Value,
+    thread: &str,
+    message_id: &str,
+    body: &str,
+) -> Result<Option<ProfileChatReply>> {
+    let (Some(owner), Some(agent_id)) = (source.user_id.as_deref(), agent["id"].as_str()) else {
+        return Ok(None);
+    };
+    if owner.is_empty() || agent["userId"].as_str() != Some(owner) {
+        return Ok(None);
+    }
+    if tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE id=?1)",
+        [message_id],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Ok(None);
+    }
+    let Some(session) = profile_chat_in_transaction(tx, owner, agent_id, None)? else {
+        return Ok(None);
+    };
+    if session.id == source.id
+        || session.shared_with_project
+        || !session
+            .metadata
+            .as_deref()
+            .and_then(|m| serde_json::from_str::<Value>(m).ok())
+            .is_some_and(|m| m["chatPersonaAgentId"] == agent_id && m.get("teamWork").is_none())
+        || tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_threads WHERE session_id=?1)",
+            [&session.id],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Ok(None);
+    }
+    let mut persona = json!({"sourceThreadId":thread});
+    for key in ["id", "name", "avatar", "role", "providerId", "model"] {
+        if let Some(value) = agent.get(key) {
+            persona[key] = value.clone();
+        }
+    }
+    tx.execute(
+        "INSERT INTO messages(id,session_id,role,content,persona,created_at) VALUES(?1,?2,'assistant',?3,?4,?5)",
+        params![message_id, session.id, body, persona.to_string(), chrono_now()],
+    )?;
+    crate::runtime::chat_projection::register_briefing(tx, &session.id, message_id)?;
+    let sessions = SessionService::new(tx);
+    sessions.touch(&session.id)?;
+    let Some(session) = sessions.get(&session.id, Some(owner))? else {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    };
+    Ok(Some(ProfileChatReply {
+        session,
+        event: json!({"type":"invited_reply","id":message_id,"content":body,"persona":persona}),
+    }))
+}
+
+impl ProfileChatReply {
+    pub(crate) fn publish(self, chat: &ChatRoutes) {
+        let Some(owner) = self.session.user_id.as_deref() else {
+            return;
+        };
+        chat.events
+            .publish_invited_reply(&self.session.id, owner, self.event.to_string());
+        if let Some(send) = &chat.session_events {
+            send(
+                owner,
+                &self.session.id,
+                "chat.updated",
+                json!({"session":self.session,"projectId":self.session.project_id,"transcriptUpdated":true}),
+            );
+        }
+    }
+}
+
 impl Delivery {
     fn publish(self, chat: &ChatRoutes, owner: &str) -> Value {
-        if let Some((session, reply)) = self.reply {
-            chat.events
-                .publish_invited_reply(&session.id, owner, reply.to_string());
-            if let Some(send) = &chat.session_events {
-                send(
-                    owner,
-                    &session.id,
-                    "chat.updated",
-                    json!({"session":session,"projectId":session.project_id,"transcriptUpdated":true}),
-                );
-            }
+        if let Some(reply) = self.reply {
+            reply.publish(chat);
         }
-        if let (Some(notification), Some(send)) = (self.notification, &chat.thread_completion) {
+        if let (Some(notification), Some(send)) = (self.notification, &chat.user_notification) {
             send(owner, notification);
         }
         self.result
@@ -312,7 +401,10 @@ mod tests {
         .unwrap();
         let id = "thread-complete:t:start";
         assert_eq!(first.result["data"]["id"], id, "{}", first.result);
-        let (session, reply) = first.reply.unwrap();
+        let ProfileChatReply {
+            session,
+            event: reply,
+        } = first.reply.unwrap();
         assert_ne!(session.id, ctx.session_id);
         assert_eq!(reply["persona"]["sourceThreadId"], "t");
         assert_eq!(reply["content"], "The draft is ready.");
@@ -340,6 +432,135 @@ mod tests {
         let here = deliver(&db, &json!({"message":"Here"}), &ctx).unwrap();
         assert_eq!(here.result["ok"], true);
         assert!(here.reply.is_none() && here.notification.is_none());
+    }
+
+    #[test]
+    fn only_a_direct_profile_chat_gets_the_current_conversation_link() {
+        let (db, mut ctx) = fixture();
+        solo(&db);
+        let work = json!({"teamWork": {
+            "roomId": "room",
+            "agentId": "solo",
+            "deliveryId": "legacy-delivery",
+            "messageId": "original-message"
+        }});
+        db.execute(
+            "UPDATE sessions SET metadata=?1 WHERE id=?2",
+            params![work.to_string(), &ctx.session_id],
+        )
+        .unwrap();
+        assert!(
+            with_service(&db, |service| {
+                service
+                    .profile_for_session("owner", &ctx.session_id)
+                    .is_some()
+            })
+            .unwrap()
+        );
+        let input = json!({"message": "The report is ready."});
+        let unlinked = deliver(&db, &input, &ctx).unwrap();
+        assert_eq!(unlinked.result, error(REQUIRED).result);
+        assert!(unlinked.reply.is_none() && unlinked.notification.is_none());
+
+        let direct = profile_chat_in_transaction(&db, "owner", "solo", None)
+            .unwrap()
+            .unwrap();
+        ctx.session_id = direct.id;
+        let current = deliver(&db, &input, &ctx).unwrap();
+        assert_eq!(current.result["ok"], true);
+        assert_eq!(
+            current.result["data"]["destinationLinks"][0]["href"],
+            link(&ctx.session_id)
+        );
+        assert!(current.reply.is_none() && current.notification.is_none());
+        assert!(
+            notification_delivery::visible(&db, "owner")
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn retry_queues_the_receipt_for_a_previously_saved_reply() {
+        let (db, ctx) = worker();
+        let session = profile_chat_in_transaction(&db, "owner", "solo", None)
+            .unwrap()
+            .unwrap();
+        let id = "thread-complete:t:start";
+        let message = format!("thread-briefing:{id}");
+        db.execute(
+            "INSERT INTO messages(id,session_id,role,content,persona,created_at)
+             VALUES(?1,?2,'assistant','Saved reply',?3,'now')",
+            params![
+                message,
+                session.id,
+                json!({"id":"solo","sourceThreadId":"t"}).to_string()
+            ],
+        )
+        .unwrap();
+
+        let input = json!({"message":"Retry body","completion":true});
+        let first = deliver(&db, &input, &ctx).unwrap();
+        assert_eq!(first.result["data"]["id"], id);
+        assert!(first.reply.is_none());
+        assert_eq!(first.notification.unwrap()["body"], "Saved reply");
+        let next = deliver(&db, &input, &ctx).unwrap();
+        assert_eq!(next.result["data"], first.result["data"]);
+        assert!(next.reply.is_none() && next.notification.is_none());
+        assert_eq!(
+            notification_delivery::visible(&db, "owner").unwrap().len(),
+            1
+        );
+        assert!(
+            notification_delivery::visible(&db, "other")
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn user_notification_respects_inherited_handoff_tool_scope() {
+        let (db, ctx) = worker();
+        db.execute_batch(
+            "INSERT INTO team_room_messages (id, room_id, client_key, data)
+             VALUES ('first-handoff','room','first','{}'), ('second-handoff','room','second','{}');
+             INSERT INTO team_room_deliveries (id, room_id, message_id, agent_id, session_id, status)
+             VALUES ('first-handoff','room','first-handoff','solo','t','completed'),
+                    ('second-handoff','room','second-handoff','solo','t','running');",
+        )
+        .unwrap();
+        let earlier = team_handoff_authority::ThreadHandoff::relay(
+            false,
+            Some(vec!["file.read".to_owned()]),
+            &ctx.session_id,
+            None,
+        );
+        earlier
+            .store(&db, "owner", "room", "first-handoff")
+            .unwrap();
+        let later = team_handoff_authority::ThreadHandoff::relay(
+            false,
+            Some(vec!["user.notify".to_owned()]),
+            &ctx.session_id,
+            None,
+        );
+        later.store(&db, "owner", "room", "second-handoff").unwrap();
+
+        let result = deliver(&db, &json!({"message":"Local fixture"}), &ctx).unwrap();
+        assert_eq!(result.result["ok"], false);
+        assert_eq!(result.result["message"], UNAVAILABLE);
+        assert!(result.reply.is_none() && result.notification.is_none());
+        assert!(
+            notification_delivery::visible(&db, "owner")
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM sessions", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
     }
 
     #[test]

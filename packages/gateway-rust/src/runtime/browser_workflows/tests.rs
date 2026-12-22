@@ -97,6 +97,20 @@ fn restart_interrupts_only_inflight_steps_and_preserves_template_and_cursor() {
     assert!(scope.start(&db, &finished).unwrap());
     finished.status = "cancelled".into();
     assert!(scope.persist(&db, &finished).unwrap());
+
+    let mut edited_definition = def.clone();
+    edited_definition["steps"][1]["label"] = json!("Review the new revision");
+    let edited = scope
+        .save(
+            &db,
+            Some(&workflow.id),
+            Some(workflow.revision),
+            &edited_definition,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(edited.revision, workflow.revision + 1);
+
     recover(&mut db, "restart").unwrap();
     recover(&mut db, "again").unwrap();
     assert!(!scope.persist(&db, &run).unwrap());
@@ -108,7 +122,20 @@ fn restart_interrupts_only_inflight_steps_and_preserves_template_and_cursor() {
     assert_eq!(restored.steps[1]["status"], "interrupted");
     assert_eq!(restored.steps[2]["status"], "pending");
     assert_eq!(restored.steps[1]["label"], "Review {{title}}");
-    assert!(!json!(restored).to_string().contains("do not persist"));
+    let restored = json!(restored);
+    assert_eq!(restored["revision"], workflow.revision);
+    assert!(!restored.to_string().contains("do not persist"));
+    let stored_definition: String = db
+        .query_row(
+            "SELECT definition FROM browser_workflow_runs WHERE id=?1",
+            [&run.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&stored_definition).unwrap(),
+        workflow.definition
+    );
     assert_eq!(
         scope.runs(&db, Some(&finished.id)).unwrap()[0].status,
         "cancelled"

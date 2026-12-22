@@ -44,7 +44,7 @@ async fn calendar_pages_preserve_event_identity_search_and_utc_dates() {
         "2028-01-01",
         "2028-01-10",
         2,
-        Some("  BOARDROOM  "),
+        Some("\u{feff}BOARDROOM \u{feff}"),
     )
     .await
     .unwrap();
@@ -94,41 +94,91 @@ async fn calendar_pages_do_not_forward_credentials_to_a_different_collection() {
 }
 
 #[tokio::test]
-async fn refresh_reuses_only_the_previous_refresh_token() {
-    let http: Transport = Arc::new(move |req| {
-        Box::pin(async move {
-            assert_eq!(req.method, "POST");
-            assert_eq!(
-                req.url,
-                "https://login.microsoftonline.com/common/oauth2/v2.0/token"
-            );
-            assert!(
-                req.body
-                    .unwrap()
-                    .contains("grant_type=refresh_token&refresh_token=prior")
-            );
-            Ok(Response {
-                status: 200,
-                data: Ok(json!({"access_token":"new","expires_in":120})),
-            })
-        })
-    });
+async fn authorization_requires_a_refresh_token_and_reports_provider_rejection() {
     let app = CalendarOAuthCredentials {
         client_id: "client".into(),
         client_secret: "fixture".into(),
     };
     let clock: Clock = Arc::new(|| 1000);
-    let next = microsoft_tokens(
-        &http,
-        &clock,
-        &app,
-        MicrosoftTokenGrant::RefreshToken {
-            refresh_token: "prior",
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(next["refreshToken"], "prior");
-    assert_eq!(next["accessToken"], "new");
-    assert_eq!(next["expiresAt"].as_f64(), Some(121000.0));
+    for (status, error) in [
+        (200, "Microsoft did not grant ongoing calendar access."),
+        (401, "Microsoft calendar authorization failed. Sign in again in Messenger."),
+    ] {
+        let http: Transport = Arc::new(move |request| {
+            Box::pin(async move {
+                assert_eq!(request.url, format!("{AUTHORITY}/token"));
+                assert!(request.body.unwrap().contains("grant_type=authorization_code"));
+                Ok(Response {
+                    status,
+                    data: Ok(json!({"access_token":"fixture-access","expires_in":120})),
+                })
+            })
+        });
+        let result = microsoft_tokens(
+            &http,
+            &clock,
+            &app,
+            MicrosoftTokenGrant::AuthorizationCode {
+                code: "fixture-code",
+                redirect_uri: "https://example.test/return",
+                code_verifier: "fixture-verifier",
+            },
+        )
+        .await;
+        assert_eq!(result.unwrap_err(), error);
+    }
+}
+
+#[tokio::test]
+async fn refresh_reuses_only_the_previous_refresh_token() {
+    let app = CalendarOAuthCredentials {
+        client_id: "client".into(),
+        client_secret: "fixture".into(),
+    };
+    let clock: Clock = Arc::new(|| 1000);
+    for (response, expires_at) in [
+        (
+            json!({"access_token":"new","expires_in":120}),
+            Some(121_000.0),
+        ),
+        (
+            json!({"access_token":"new","expires_in":" 120 "}),
+            Some(121_000.0),
+        ),
+        (json!({"access_token":"new"}), None),
+        (json!({"access_token":"new","expires_in":"unknown"}), None),
+    ] {
+        let http: Transport = Arc::new(move |req| {
+            let response = response.clone();
+            Box::pin(async move {
+                assert_eq!(req.method, "POST");
+                assert_eq!(
+                    req.url,
+                    "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+                );
+                assert!(
+                    req.body
+                        .unwrap()
+                        .contains("grant_type=refresh_token&refresh_token=prior")
+                );
+                Ok(Response {
+                    status: 200,
+                    data: Ok(response),
+                })
+            })
+        });
+        let next = microsoft_tokens(
+            &http,
+            &clock,
+            &app,
+            MicrosoftTokenGrant::RefreshToken {
+                refresh_token: "prior",
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(next["refreshToken"], "prior");
+        assert_eq!(next["accessToken"], "new");
+        assert_eq!(next.get("expiresAt"), Some(&json!(expires_at)));
+    }
 }

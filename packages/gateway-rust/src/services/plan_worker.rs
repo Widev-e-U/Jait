@@ -18,6 +18,7 @@ use crate::{
         },
         consent_manager::ConsentManager,
     },
+    text::js_trim,
 };
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use serde::{Deserialize, Serialize};
@@ -41,6 +42,7 @@ struct ActiveAttempt {
     provider_key: String,
     owner: String,
     run: String,
+    task_id: String,
     stopped: ProcessCancellation,
 }
 
@@ -161,21 +163,26 @@ impl PlanWorker {
     }
 
     async fn claim(&self) -> Result<(Option<TextAttempt>, bool), DatabaseError> {
-        let active = self
+        let (active_providers, in_flight): (Vec<_>, Vec<_>) = self
             .active
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .values()
-            .map(|a| (a.owner.clone(), a.provider_key.clone()))
-            .collect();
+            .map(|attempt| {
+                (
+                    (attempt.owner.clone(), attempt.provider_key.clone()),
+                    (attempt.run.clone(), attempt.task_id.clone()),
+                )
+            })
+            .unzip();
         let worker = self.clone();
         self.database
             .run(move |db| {
                 if !worker.accepting() {
                     return Ok((None, false));
                 }
-                let mut budget = super::plan_runs::quota::DispatchBudget::new(active);
-                let attempt = PlanRunStore(db).claim_text_attempt(&mut budget)?;
+                let mut budget = super::plan_runs::quota::DispatchBudget::new(active_providers);
+                let attempt = PlanRunStore(db).claim_text_attempt(&mut budget, &in_flight)?;
                 if let Some(attempt) = &attempt {
                     (worker.events)(&attempt.owner, &attempt.run, attempt.plan_id.as_deref());
                 }
@@ -196,6 +203,7 @@ impl PlanWorker {
                 provider_key: attempt.provider_key.clone(),
                 owner: attempt.owner.clone(),
                 run: attempt.run.clone(),
+                task_id: attempt.task.id.clone(),
                 stopped: cancelled.clone(),
             },
         );
@@ -697,11 +705,11 @@ impl PlanWorker {
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct ReportArtifact {
     path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    kind: Value,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -716,26 +724,106 @@ struct ModelReport {
     artifacts: Vec<ReportArtifact>,
     #[serde(default)]
     follow_ups: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_report_error",
+        skip_serializing_if = "Option::is_none"
+    )]
     error: Option<String>,
 }
 
+fn deserialize_report_error<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Some)
+}
+
+static REPORT_CREDENTIALS: LazyLock<[(regex::Regex, &str); 3]> = LazyLock::new(|| {
+    [
+        (
+            regex::Regex::new(
+                r"(?s:-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----)",
+            )
+            .expect("static private key pattern"),
+            "[redacted private key]",
+        ),
+        (
+            regex::Regex::new(concat!(
+                r"(?-u:\b)(?:github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}",
+                r"|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16})(?-u:\b)",
+            ))
+            .expect("static credential pattern"),
+            "[redacted token]",
+        ),
+        (
+            regex::Regex::new(r"(?i:(?-u:\b)Bearer\s+[A-Za-z0-9._~+/=-]{12,})")
+                .expect("static bearer token pattern"),
+            "Bearer [redacted]",
+        ),
+    ]
+});
+
+static REPORT_SECRET_ASSIGNMENT: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"(?i:(?-u:\b)(password|passwd|secret|token|api[_-]?key)(\s*[:=]\s*)\S+)")
+        .expect("static secret assignment pattern")
+});
+
+fn redact_report_text(value: &str, key: &str) -> String {
+    let mut redacted = js_trim(value).to_owned();
+    if !key.is_empty() {
+        redacted = redacted.replace(key, "[redacted]");
+    }
+    redact_report_secrets(redacted)
+}
+
+/// Mask credential shapes in saved evidence before taking excerpts.
+pub(crate) fn redact_report_secrets(mut redacted: String) -> String {
+    for (pattern, replacement) in REPORT_CREDENTIALS.iter() {
+        if let std::borrow::Cow::Owned(next) = pattern.replace_all(&redacted, *replacement) {
+            redacted = next;
+        }
+    }
+    redact_text(&REPORT_SECRET_ASSIGNMENT.replace_all(&redacted, "${1}${2}[redacted]"))
+}
+
 fn clean(value: &str, maximum: usize, key: &str) -> String {
-    let value = if key.is_empty() {
-        value.to_owned()
-    } else {
-        value.replace(key, "[redacted]")
-    };
-    static SECRETS: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(concat!(
-            r"(?s:-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----)",
-            r"|\b(?:github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b",
-            r"|(?i:\b(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+)",
-        ))
-        .expect("static report redaction rules")
-    });
-    let redacted = SECRETS.replace_all(value.trim(), "[redacted]");
-    redact_text(&redacted).chars().take(maximum).collect()
+    redact_report_text(value, key)
+        .chars()
+        .take(maximum)
+        .collect()
+}
+
+fn bound_report_text(value: &str, maximum: usize, ellipsis: bool, key: &str) -> String {
+    let mut text = redact_report_text(value, key);
+    if text.encode_utf16().count() > maximum {
+        let budget = maximum - usize::from(ellipsis);
+        let mut units = 0;
+        let mut cut = text.len();
+        for (index, ch) in text.char_indices() {
+            units += ch.len_utf16();
+            if units > budget {
+                cut = index;
+                break;
+            }
+        }
+        text.truncate(cut);
+        if ellipsis {
+            text.push('…');
+        }
+    }
+    text
+}
+
+fn report_path(raw: &str, key: &str) -> Option<String> {
+    super::plan_runs::workflow_path(raw).filter(|path| {
+        path != "."
+            && (key.is_empty() || !path.contains(key))
+            && !REPORT_CREDENTIALS
+                .iter()
+                .any(|(pattern, _)| pattern.is_match(path))
+            && redact_text(path) == *path
+    })
 }
 
 fn report(attempt: &TextAttempt, text: &str, key: &str) -> TextOutcome {
@@ -773,12 +861,9 @@ fn report(attempt: &TextAttempt, text: &str, key: &str) -> TextOutcome {
     if !writable && !report.changed_files.is_empty() {
         return rejected();
     }
-    let normalized = |path: &str| {
-        super::plan_runs::workflow_path(path).filter(|s| s != "." && clean(s, 240, key) == *s)
-    };
     let mut changes = Vec::new();
     for file in report.changed_files {
-        let Some(path) = normalized(&file) else {
+        let Some(path) = report_path(&file, key) else {
             return rejected();
         };
         if !attempt.task.claims.permits_write(&path) {
@@ -790,27 +875,30 @@ fn report(attempt: &TextAttempt, text: &str, key: &str) -> TextOutcome {
     }
     report.changed_files = changes;
     for artifact in &mut report.artifacts {
-        let Some(path) = normalized(&artifact.path) else {
+        let Some(path) = report_path(&artifact.path, key) else {
             return rejected();
         };
         artifact.path = path;
         artifact.kind = artifact
             .kind
-            .take()
-            .map(|kind| clean(&kind, 64, key))
-            .filter(|kind| !kind.is_empty());
+            .as_str()
+            .map(|kind| bound_report_text(kind, 64, false, key))
+            .filter(|kind| !kind.is_empty())
+            .map_or(Value::Null, Value::String);
     }
-    report.summary = clean(&report.summary, 4000, key);
+    report.summary = bound_report_text(&report.summary, 4000, true, key);
     if report.summary.is_empty() {
         return rejected();
     }
     report.follow_ups = report
         .follow_ups
         .iter()
-        .map(|value| clean(value, 500, key))
+        .map(|value| bound_report_text(value, 500, true, key))
         .filter(|value| !value.is_empty())
         .collect();
-    report.error = report.error.map(|error| clean(&error, 2000, key));
+    report.error = report
+        .error
+        .map(|error| bound_report_text(&error, 2000, true, key));
     match (report.status.as_str(), report.error.as_ref()) {
         ("completed", None) => TextOutcome::Passed {
             report: json!(report),
@@ -823,6 +911,134 @@ fn report(attempt: &TextAttempt, text: &str, key: &str) -> TextOutcome {
             verification: None,
         },
         _ => rejected(),
+    }
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    pub(super) fn attempt() -> TextAttempt {
+        TextAttempt {
+            completed_dependencies: Vec::new(),
+            previous_attempt: None,
+            provider_key: "fixture".into(),
+            run: "run".into(),
+            plan_id: None,
+            owner: "owner".into(),
+            id: "current".into(),
+            task: serde_json::from_value(json!({"id":"task","title":"Check report"})).unwrap(),
+            number: 1,
+            repo_id: None,
+            repo_path: None,
+            workspace: None,
+        }
+    }
+
+    #[test]
+    fn bounds_and_redacts_a_valid_agent_report() {
+        let token = format!("ghp_{}", "a".repeat(36));
+        let input = json!({
+            "taskId": "task",
+            "attemptId": "current",
+            "status": "completed",
+            "summary": format!("Pushed with {token} and password=fixture-value {}", "🦀".repeat(4000)),
+            "artifacts": [{"path":"./out/token=example.txt","kind":format!("{} {token}", "x".repeat(40))}],
+            "followUps": [" ", format!("Bearer {}", "a".repeat(24))],
+        });
+        let TextOutcome::Passed {
+            report,
+            verification,
+        } = report(&attempt(), &input.to_string(), "fixture-provider-key")
+        else {
+            panic!("expected a valid report");
+        };
+        let summary = report["summary"].as_str().unwrap();
+        assert!(summary.starts_with("Pushed with [redacted token] and password=[redacted] "));
+        assert!(summary.ends_with('…'));
+        assert!(summary.encode_utf16().count() <= 4000);
+        assert_eq!(
+            report["artifacts"],
+            json!([{
+                "path":"out/token=example.txt",
+                "kind":format!("{} [redacted token]", "x".repeat(40)),
+            }])
+        );
+        assert_eq!(report["followUps"], json!(["Bearer [redacted]"]));
+        assert!(verification.is_empty());
+    }
+
+    #[test]
+    fn report_projects_optional_artifact_fields_and_bounds_utf16_text() {
+        let summary_prefix = format!("{}🦀", "x".repeat(3997));
+        let artifact_kind = format!("{}🦀", "x".repeat(62));
+        let input = json!({
+            "taskId":"task", "attemptId":"current", "status":"completed",
+            "summary":format!("{summary_prefix}xx"),
+            "artifacts":[
+                {"path":"out/first.txt", "kind":false, "comment":"ignored"},
+                {"path":"out/second.txt", "kind":null},
+                {"path":"out/third.txt", "kind":format!("{artifact_kind}xx")},
+            ],
+        });
+        let TextOutcome::Passed { report, .. } = report(&attempt(), &input.to_string(), "") else {
+            panic!("expected a valid report");
+        };
+        assert_eq!(report["summary"], format!("{summary_prefix}…"));
+        assert_eq!(
+            report["artifacts"],
+            json!([
+                {"path":"out/first.txt"},
+                {"path":"out/second.txt"},
+                {"path":"out/third.txt", "kind":artifact_kind},
+            ])
+        );
+    }
+
+    #[test]
+    fn rejects_credentials_and_outside_paths_in_an_agent_report() {
+        let credential_path = format!("out/github_pat_{}.txt", "a".repeat(30));
+        for path in [
+            credential_path.as_str(),
+            "out/fixture-provider-key.txt",
+            "../outside.txt",
+        ] {
+            let input = json!({
+                "taskId":"task", "attemptId":"current", "status":"completed", "summary":"Done",
+                "artifacts":[{"path":path}],
+            });
+            let TextOutcome::Failed {
+                error,
+                report: rejected,
+                ..
+            } = report(&attempt(), &input.to_string(), "fixture-provider-key")
+            else {
+                panic!("expected a rejected path");
+            };
+            assert!(rejected.is_none());
+            assert!(!error.contains(path));
+        }
+    }
+
+    #[test]
+    fn refuses_agent_reports_for_another_attempt_or_with_control_fields() {
+        let input =
+            json!({"taskId":"task","attemptId":"current","status":"completed","summary":"Done"});
+        for (field, value) in [
+            ("taskId", json!("other")),
+            ("attemptId", json!("old")),
+            ("verified", json!(true)),
+            ("status", json!("passed")),
+            ("error", json!("failed")),
+            ("error", Value::Null),
+        ] {
+            let mut invalid = input.clone();
+            invalid[field] = value;
+            assert!(matches!(
+                report(&attempt(), &invalid.to_string(), ""),
+                TextOutcome::Failed { report: None, .. }
+            ));
+        }
     }
 }
 

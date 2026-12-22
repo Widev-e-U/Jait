@@ -1046,25 +1046,29 @@ async fn voice_endpoints_require_authentication_through_binary() {
 
 #[tokio::test]
 async fn wake_review_honors_account_settings_and_rate_limit_through_binary() {
-    use axum::{Json, Router, routing::post};
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
+    use axum::{Json, Router, http::StatusCode, routing::post};
+    use std::sync::{Arc, Mutex};
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let reviews = Arc::new(AtomicUsize::new(0));
+    let reviews = Arc::new(Mutex::new(Vec::new()));
     let stub_reviews = reviews.clone();
     let stub = Router::new().route(
         "/chat/completions",
-        post(move || {
+        post(move |Json(request): Json<Value>| {
             let stub_reviews = stub_reviews.clone();
             async move {
-                stub_reviews.fetch_add(1, Ordering::SeqCst);
+                let unavailable = request["model"] == "unavailable";
+                stub_reviews.lock().unwrap().push(request);
+                if unavailable {
+                    return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({})));
+                }
                 let answer =
                     json!({"address": {"type": "choice", "choice": "yes", "confidence": 0.85}});
-                Json(json!({"choices": [{"message": {"content": answer.to_string()}}]}))
+                (
+                    StatusCode::OK,
+                    Json(json!({"choices": [{"message": {"content": answer.to_string()}}]})),
+                )
             }
         }),
     );
@@ -1074,18 +1078,24 @@ async fn wake_review_honors_account_settings_and_rate_limit_through_binary() {
         .timeout(Duration::from_secs(10))
         .build()
         .unwrap();
-    let registered = client
-        .post(format!("{}/api/auth/register", gateway.base))
-        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json::<Value>()
-        .await
-        .unwrap();
-    let token = registered["access_token"].as_str().unwrap();
+    let register = |body: Value| {
+        let pending = client
+            .post(format!("{}/api/auth/register", gateway.base))
+            .json(&body)
+            .send();
+        async move {
+            let registered = pending
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
+            registered["access_token"].as_str().unwrap().to_owned()
+        }
+    };
+    let token = register(json!({"username":"owner", "password":"owner-pass-123"})).await;
     let wake_url = format!("{}/api/voice/wake-candidate", gateway.base);
     for (media_type, body, status, code) in [
         (
@@ -1109,7 +1119,7 @@ async fn wake_review_honors_account_settings_and_rate_limit_through_binary() {
     ] {
         let response = client
             .post(&wake_url)
-            .bearer_auth(token)
+            .bearer_auth(&token)
             .header(reqwest::header::CONTENT_TYPE, media_type)
             .body(body)
             .send()
@@ -1118,21 +1128,25 @@ async fn wake_review_honors_account_settings_and_rate_limit_through_binary() {
         assert_eq!(response.status(), status);
         assert_eq!(response.json::<Value>().await.unwrap()["code"], code);
     }
-    let settings = |disabled_tools: Value| {
-        client.patch(format!("{}/api/auth/settings", gateway.base))
+    let settings = |token: &str, model: &str, disabled_tools: Value| {
+        client
+            .patch(format!("{}/api/auth/settings", gateway.base))
             .bearer_auth(token)
-            .json(&json!({"api_keys":{"SYSTEM_ONE_BASE_URL":format!("http://{address}")}, "disabled_tools":disabled_tools}))
+            .json(&json!({
+                "api_keys": {
+                    "SYSTEM_ONE_BASE_URL": format!("http://{address}"),
+                    "SYSTEM_ONE_MODEL": model,
+                },
+                "disabled_tools": disabled_tools,
+            }))
             .send()
     };
-    let wake = |transcript: &str| {
-        client
+    let reviewed = |token: &str, transcript: &str| {
+        let pending = client
             .post(&wake_url)
             .bearer_auth(token)
-            .json(&json!({"transcript":transcript}))
-            .send()
-    };
-    let reviewed = |transcript: &str| {
-        let pending = wake(transcript);
+            .json(&json!({"transcript": transcript}))
+            .send();
         async move {
             pending
                 .await
@@ -1146,21 +1160,75 @@ async fn wake_review_honors_account_settings_and_rate_limit_through_binary() {
     };
 
     assert_eq!(
-        settings(json!(["decision.evaluate"]))
+        settings(&token, "reviewer", json!(["decision.evaluate"]))
             .await
             .unwrap()
             .status(),
         200
     );
-    assert_eq!(reviewed("Hey Jay").await, json!({"activate":false}));
-    assert_eq!(reviews.load(Ordering::SeqCst), 0);
+    assert_eq!(reviewed(&token, "Hey Jay").await, json!({"activate":false}));
+    assert!(reviews.lock().unwrap().is_empty());
 
-    assert_eq!(settings(json!([])).await.unwrap().status(), 200);
-    assert_eq!(reviewed("Hey Jay").await, json!({"activate":true}));
     assert_eq!(
-        reviewed("Hey Jay, are you there?").await,
+        settings(&token, "reviewer", json!([])).await.unwrap().status(),
+        200
+    );
+    let boundary = format!("Hey Jay {}", "🦀".repeat(496));
+    assert_eq!(boundary.encode_utf16().count(), 1000);
+    assert_eq!(
+        reviewed(&token, &format!("{boundary}.")).await,
         json!({"activate":false})
     );
-    assert_eq!(reviews.load(Ordering::SeqCst), 1);
+    assert!(reviews.lock().unwrap().is_empty());
+    assert_eq!(
+        reviewed(&token, &format!(" \u{feff}{boundary}\t")).await,
+        json!({"activate":true})
+    );
+    assert_eq!(
+        reviewed(&token, "Hey Jay, are you there?").await,
+        json!({"activate":false})
+    );
+    assert_eq!(reviews.lock().unwrap().len(), 1);
+
+    // A separate account exercises the provider failure without waiting for the cooldown.
+    let invitation = client
+        .post(format!("{}/api/auth/invitations", gateway.base))
+        .bearer_auth(&token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let other = register(json!({
+        "username": "other",
+        "password": "other-pass-123",
+        "invitation": invitation["invitation"],
+    }))
+    .await;
+    assert_eq!(
+        settings(&other, "unavailable", json!([])).await.unwrap().status(),
+        200
+    );
+    let failed_transcript = "Hey Jay, can you help?";
+    assert_eq!(
+        reviewed(&other, failed_transcript).await,
+        json!({"activate":false})
+    );
+
+    let reviews = reviews.lock().unwrap();
+    assert_eq!(reviews.len(), 2);
+    for (request, (model, transcript)) in reviews.iter().zip([
+        ("reviewer", boundary.as_str()),
+        ("unavailable", failed_transcript),
+    ]) {
+        assert_eq!(request["model"], model);
+        let state = json!({"transcript": transcript}).to_string();
+        let content = request["messages"][1]["content"].as_str().unwrap();
+        assert!(content.starts_with(&state));
+    }
     server.abort();
 }

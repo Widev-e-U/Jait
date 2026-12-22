@@ -582,37 +582,44 @@ impl Surface for RemoteTerminalSurface {
                 .ws
                 .proxy_terminal_op(&self.node_id, "start", Value::Object(args), START_TIMEOUT)
                 .await;
-            match result {
-                Ok(result) => {
-                    let mut state = self.state.lock().expect("terminal state");
-                    if state.status != SurfaceState::Starting || state.exited {
-                        return Err("Remote terminal closed during startup".to_owned());
-                    }
-                    state.pid = result
-                        .get("pid")
-                        .and_then(Value::as_u64)
-                        .and_then(|pid| u32::try_from(pid).ok());
-                    if let Some(shell) = result.get("shell").and_then(Value::as_str)
-                        && !shell.is_empty()
-                    {
-                        state.shell = Some(shell.to_string());
-                    }
-                    state.status = SurfaceState::Running;
-                    let listener = state.state_listener.clone();
-                    drop(state);
-                    if result["inputReady"] == true {
-                        self.mark_shell_integration_ready();
-                    }
-                    if let Some(listener) = listener {
-                        listener(SurfaceState::Running);
-                    }
-                    Ok(())
+            let (status, listener) = {
+                let mut state = self.state.lock().expect("terminal state");
+                // The node can report exit before it answers the start request.
+                if state.status != SurfaceState::Starting || state.exited {
+                    return Err(result
+                        .err()
+                        .unwrap_or_else(|| "Remote terminal closed during startup".to_owned()));
                 }
-                Err(error) => {
-                    self.set_status(SurfaceState::Error);
-                    Err(error)
-                }
+                let status = match &result {
+                    Ok(reply) => {
+                        state.pid = reply
+                            .get("pid")
+                            .and_then(Value::as_u64)
+                            .and_then(|pid| u32::try_from(pid).ok());
+                        if let Some(shell) = reply.get("shell").and_then(Value::as_str)
+                            && !shell.is_empty()
+                        {
+                            state.shell = Some(shell.to_string());
+                        }
+                        SurfaceState::Running
+                    }
+                    Err(_) => {
+                        state.ready_waiters.clear();
+                        SurfaceState::Error
+                    }
+                };
+                state.status = status;
+                (status, state.state_listener.clone())
+            };
+            match &result {
+                Ok(reply) if reply["inputReady"] == true => self.mark_shell_integration_ready(),
+                Err(_) => self.changed.notify_one(),
+                _ => {}
             }
+            if let Some(listener) = listener {
+                listener(status);
+            }
+            result.map(|_| ())
         })
     }
 
@@ -683,6 +690,7 @@ mod tests {
     struct FakePlane {
         calls: Mutex<Vec<(String, String, Value)>>,
         start_result: Mutex<Result<Value, String>>,
+        start_reply_gate: Mutex<Option<oneshot::Receiver<()>>>,
         stop_result: Mutex<Result<Value, String>>,
     }
 
@@ -691,6 +699,7 @@ mod tests {
             Self {
                 calls: Mutex::new(Vec::new()),
                 start_result: Mutex::new(Ok(serde_json::json!({}))),
+                start_reply_gate: Mutex::new(None),
                 stop_result: Mutex::new(Ok(serde_json::json!({}))),
             }
         }
@@ -711,7 +720,13 @@ mod tests {
                     args.clone(),
                 ));
                 match op {
-                    "start" => self.start_result.lock().unwrap().clone(),
+                    "start" => {
+                        let gate = self.start_reply_gate.lock().unwrap().take();
+                        if let Some(gate) = gate {
+                            gate.await.expect("release start reply");
+                        }
+                        self.start_result.lock().unwrap().clone()
+                    }
                     "stop" => self.stop_result.lock().unwrap().clone(),
                     "input" => Ok(serde_json::json!({})),
                     other => Err(format!("unexpected op {other}")),
@@ -859,6 +874,36 @@ mod tests {
         let error = terminal.start(start_input()).await.unwrap_err();
         assert_eq!(error, "node offline");
         assert_eq!(terminal.state(), SurfaceState::Error);
+    }
+
+    #[tokio::test]
+    async fn failed_start_reply_preserves_an_already_exited_terminal() {
+        let plane = Arc::new(FakePlane::default());
+        let (reply, gate) = oneshot::channel();
+        *plane.start_reply_gate.lock().unwrap() = Some(gate);
+        *plane.start_result.lock().unwrap() = Err("node offline".into());
+        let terminal = surface(plane);
+        let statuses = Arc::new(Mutex::new(Vec::new()));
+        let observed = statuses.clone();
+        terminal.set_state_listener(Arc::new(move |status| {
+            observed.lock().unwrap().push(status);
+        }));
+
+        let mut start = terminal.start(start_input());
+        tokio::select! {
+            biased;
+            _ = &mut start => panic!("start completed before the node replied"),
+            _ = std::future::ready(()) => {}
+        }
+        terminal.ingest_exit(Some(1), None);
+        reply.send(()).unwrap();
+        assert_eq!(start.await.unwrap_err(), "node offline");
+        assert_eq!(terminal.state(), SurfaceState::Stopped);
+        assert_eq!(terminal.pid(), None);
+        assert_eq!(
+            *statuses.lock().unwrap(),
+            vec![SurfaceState::Starting, SurfaceState::Stopped]
+        );
     }
 
     #[tokio::test]

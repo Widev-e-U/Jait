@@ -945,6 +945,12 @@ async fn generate_title_uses_the_owners_provider_through_the_binary() {
         }
     };
 
+    let (status, body) = generate(first.clone(), "\u{feff} \t\n", owner.clone()).await;
+    assert_eq!(status, 400);
+    assert_eq!(body["error"], "VALIDATION_ERROR");
+    assert_eq!(body["details"], "prompt is required");
+    assert!(seen.lock().unwrap().is_empty());
+
     // The provider answers with a titled line; the route keeps the normalized title.
     let (status, body) = generate(
         first.clone(),

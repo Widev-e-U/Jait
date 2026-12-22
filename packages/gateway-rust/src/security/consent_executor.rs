@@ -650,15 +650,21 @@ impl ConsentAwareExecutor {
             if let Some(reason) = self.tool_policy_denial("browser.navigate") {
                 return Ok(ToolResult::message(false, reason));
             }
-            if matches!(
-                permission.permission.consent_level,
-                ConsentLevel::None | ConsentLevel::Once
-            ) {
-                permission.permission.consent_level = ConsentLevel::Always;
-            }
             if permission.permission.risk == Risk::Low {
                 permission.permission.risk = Risk::Medium;
             }
+        }
+        // Stopping a thread or interrupting its turn requires consent beyond thread reads.
+        let separate_effect = open_url
+            || (name == "thread.control"
+                && matches!(input["action"].as_str(), Some("stop" | "interrupt")));
+        if separate_effect
+            && matches!(
+                permission.permission.consent_level,
+                ConsentLevel::None | ConsentLevel::Once
+            )
+        {
+            permission.permission.consent_level = ConsentLevel::Always;
         }
         let trust_level = tokio::select! {
             biased;
@@ -834,12 +840,12 @@ impl ConsentAwareExecutor {
             || task
             || discovery
             || task_image;
-        let needs_consent = requires || irreversible.is_some() || individual || open_url;
+        let needs_consent = requires || irreversible.is_some() || individual || separate_effect;
         // Account approvals apply to interactive tools where the account owner authorized the call.
         // Jobs, workflows, channels, supervised handoffs, irreversible/elevated commands, and
         // action-approval tools keep their existing authority.
         let approval_user_id = (!individual
-            && !open_url
+            && !separate_effect
             && irreversible.is_none()
             && supports_permanent_tool_approval(name)
             && !self.supervised_team_handoff

@@ -13,6 +13,7 @@ use remote_ops::{PendingRemoteOp, RemoteOpKind};
 
 use crate::{
     runtime::node_ws::GATEWAY_NODE_ID,
+    security::control_access::is_virtual_consent_session,
     services::{
         node_credentials,
         node_permissions::{NodeCapability, is_allowed_device_name, normalize_device_name},
@@ -2273,20 +2274,20 @@ impl WsHub {
     }
 
     /// Virtual sessions are admitted only for consent delivery. The scope checks
-    /// the workflow owner again when the frame leaves the outbound queue.
+    /// the owner again when the frame leaves the outbound queue.
     pub(crate) async fn broadcast_consent_to_owners(
         &self,
         session_id: &str,
         kind: &str,
         mut payload: Value,
     ) -> usize {
-        if !session_id.starts_with("workflow:") {
+        if !is_virtual_consent_session(session_id) {
             return self.broadcast_to_session_owners(session_id, kind, payload);
         }
         let Some(authority) = &self.config.session_authority else {
             return 0;
         };
-        let Some(owner) = authority.workflow_consent_owner(session_id).await else {
+        let Some(owner) = authority.virtual_consent_owner(session_id).await else {
             return 0;
         };
         if kind == "consent.required"
@@ -2376,7 +2377,7 @@ impl WsHub {
                 })
             });
         }
-        if session_id.starts_with("workflow:") {
+        if is_virtual_consent_session(session_id) {
             let Some(user_id) = user_id else {
                 return 0;
             };
@@ -2822,7 +2823,7 @@ impl WsHub {
         } = scope
         {
             return session_ids.iter().all(|session| {
-                if session.starts_with("workflow:") {
+                if is_virtual_consent_session(session) {
                     return self.config.session_authority.is_some();
                 }
                 self.config.authorizer.as_ref().map_or_else(
@@ -3002,8 +3003,11 @@ impl WsHub {
                     ..
                 } => {
                     for session_id in session_ids {
-                        let permitted = if session_id.starts_with("workflow:") {
-                            authority.workflow_consent_owned(user_id, session_id).await
+                        let permitted = if is_virtual_consent_session(session_id) {
+                            authority
+                                .virtual_consent_owner(session_id)
+                                .await
+                                .is_some_and(|owner| owner.user_id == *user_id)
                         } else {
                             authority.session_owned(user_id, session_id).await
                         };
@@ -4776,10 +4780,10 @@ async fn handle_message(
                         {
                             result
                         } else {
-                            let result = if identity.session_id.starts_with("workflow:") {
+                            let result = if is_virtual_consent_session(&identity.session_id) {
                                 let owner = match &hub.config.session_authority {
                                     Some(authority) => {
-                                        authority.workflow_consent_owner(&identity.session_id).await
+                                        authority.virtual_consent_owner(&identity.session_id).await
                                     }
                                     None => None,
                                 };
@@ -5703,6 +5707,17 @@ mod tests {
             .expect("second queued steer");
         assert_eq!(second.message, "second");
         assert_eq!(hub.pending_paired_steer_count("thread"), 0);
+
+        hub.queue_paired_steer(pending_paired_steer("discard"));
+        let mut replacement = pending_paired_steer("keep");
+        replacement.provider_session = "replacement-session".into();
+        hub.queue_paired_steer(replacement);
+        hub.clear_paired_session_steers("owner", "paired", "thread", "provider-session");
+        assert_eq!(hub.pending_paired_steer_count("thread"), 1);
+        let kept = hub
+            .take_paired_steer("owner", "paired", "thread", "replacement-session")
+            .expect("replacement steer survives late cleanup");
+        assert_eq!(kept.message, "keep");
 
         hub.queue_paired_steer(pending_paired_steer("discard"));
         hub.clear_paired_steers("thread");

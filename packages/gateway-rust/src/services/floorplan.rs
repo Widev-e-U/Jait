@@ -1034,8 +1034,15 @@ mod tests {
         let graph = json!({
             "project": {"name": "Fixture map"},
             "nodes": [{"id": "gateway", "label": "Gateway", "kind": "subsystem"}],
-            "files": [],
-            "links": []
+            "files": [
+                {"p": "src/router.ts", "name": "Router", "n": "gateway", "loc": 12},
+                {"p": "src/settings.ts", "name": "Settings", "n": "gateway", "loc": 20},
+            ],
+            "routes": [
+                {"m": "GET", "p": "/settings", "name": "Read settings", "f": "src/settings.ts", "h": "read"},
+                {"m": "POST", "p": "/settings", "name": "Update settings", "f": "src/settings.ts", "h": "update"},
+            ],
+            "links": [{"a": "f:src/router.ts", "b": "f:src/settings.ts", "k": "import", "w": 1}]
         });
         std::fs::write(&paths.graph_file, graph.to_string()).unwrap();
         std::fs::write(
@@ -1043,13 +1050,48 @@ mod tests {
             "// A generated viewer asset.\n",
         )
         .unwrap();
-        let output = service.query(&paths.root, "overview", &[]).await;
+        let overview = service.query(&paths.root, "overview", &[]).await;
+        let matches = service
+            .query(
+                &paths.root,
+                "find",
+                &["settings", "--kind", "endpoint", "--limit", "1"].map(String::from),
+            )
+            .await;
+        let endpoint = service
+            .query(&paths.root, "show", &["get /settings".into()])
+            .await;
+        let chain = service
+            .query(
+                &paths.root,
+                "path",
+                &["src/router.ts".into(), "src/settings.ts".into()],
+            )
+            .await;
         std::fs::remove_dir_all(&paths.root).unwrap();
-        let view: Value =
-            serde_json::from_str(&output).unwrap_or_else(|_| panic!("Invalid overview: {output}"));
+        let parse = |command: &str, output: &str| -> Value {
+            serde_json::from_str(output).unwrap_or_else(|_| panic!("Invalid {command}: {output}"))
+        };
+        let view = parse("overview", &overview);
         assert_eq!(view["project"], "Fixture map");
         assert_eq!(view["systems"][0]["id"], "n:gateway");
-        assert_eq!(view["counts"], json!({"files": 0, "endpoints": 0}));
+        assert_eq!(view["counts"], json!({"files": 2, "endpoints": 2}));
+
+        let found = parse("find", &matches);
+        assert_eq!(found.as_array().unwrap().len(), 1);
+        assert_eq!(found[0]["id"], "r:0");
+        assert_eq!(found[0]["type"], "endpoint");
+        let shown = parse("show", &endpoint);
+        assert_eq!(shown["id"], "r:0");
+        assert_eq!(shown["handler"], "read");
+        assert_eq!(shown["file"]["id"], "f:src/settings.ts");
+
+        let chain = parse("path", &chain);
+        assert_eq!(chain["found"], true);
+        assert_eq!(chain["hops"].as_array().unwrap().len(), 1);
+        assert_eq!(chain["hops"][0]["from"]["id"], "f:src/router.ts");
+        assert_eq!(chain["hops"][0]["to"]["id"], "f:src/settings.ts");
+        assert_eq!(chain["hops"][0]["via"], "import");
     }
 
     #[tokio::test]

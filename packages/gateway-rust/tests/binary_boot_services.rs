@@ -37,6 +37,52 @@ fn scratch_dir(prefix: &str) -> PathBuf {
     dir.canonicalize().unwrap()
 }
 
+#[tokio::test]
+async fn binary_startup_requires_an_absolute_rust_database_path() {
+    let directory = scratch_dir("boot-database-path");
+    let legacy_database = directory.join("legacy.sqlite");
+    let legacy_state = directory.join("legacy-state");
+    let relative_database = "relative/gateway.sqlite";
+    for (explicit, expected) in [
+        (None, "JAIT_RUST_DB"),
+        (
+            Some(relative_database),
+            "JAIT_RUST_DB must be an absolute path",
+        ),
+    ] {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_jait-gateway"));
+        command
+            .current_dir(&directory)
+            .env_clear()
+            .env("JAIT_RUST_APPLICATION", "1")
+            .env("JAIT_RUST_PORT", "0")
+            .env("JAIT_RUST_PROJECT_ROOT", &directory)
+            .env("JWT_SECRET", "boot-database-path-fixture-secret")
+            .env("JAIT_DB_PATH", &legacy_database)
+            .env("JAIT_STATE_DIR", &legacy_state)
+            .kill_on_drop(true);
+        if let Some(path) = explicit {
+            command.env("JAIT_RUST_DB", path);
+        }
+        let output = tokio::time::timeout(Duration::from_secs(10), command.output())
+            .await
+            .expect("invalid database configuration did not stop gateway startup")
+            .expect("spawn jait-gateway");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        let diagnostic = stderr
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|diagnostic| diagnostic["event"] == "gateway.error")
+            .unwrap_or_else(|| panic!("missing startup error: {stderr}"));
+        assert_eq!(diagnostic["error"], expected);
+        assert!(!std::fs::exists(&legacy_database).unwrap());
+        assert!(!std::fs::exists(legacy_state.join("data/jait.db")).unwrap());
+        assert!(!std::fs::exists(directory.join(relative_database)).unwrap());
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
 struct Gateway {
     child: Child,
     base: String,

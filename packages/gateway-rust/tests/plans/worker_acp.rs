@@ -17,13 +17,17 @@ assert new["params"]["mcpServers"]==[]
 assert pathlib.Path(new["params"]["cwd"]).resolve()==pathlib.Path.cwd()
 assert "worktrees/workflows" in os.getcwd()
 send(id=new["id"],result={"sessionId":"fixture"})
-configure=receive("session/set_config_option")
-assert configure["params"]["value"]=="operator-selected"
-send(id=configure["id"],result={"configOptions":[]})
-prompt=receive("session/prompt")
+prompt=json.loads(input())
+model_override=prompt.get("method")=="session/set_config_option"
+if model_override:
+    assert prompt["params"]["value"]=="operator-selected"
+    send(id=prompt["id"],result={"configOptions":[]})
+    prompt=receive("session/prompt")
+assert prompt.get("method")=="session/prompt"
 text=prompt["params"]["prompt"][0]["text"]
 task=json.loads(text.splitlines()[-1])
-if task["title"]=="Profile":
+assert model_override==(task["title"]!="Legacy profile")
+if task["title"] in ("Profile","Legacy profile"):
     assert "fixture-persona" in text
 send(id="cb",method="session/request_permission",params={"sessionId":"fixture","toolCall":{"toolCallId":"writer","title":"Write result","kind":"edit","rawInput":{"path":"src/result.txt","metadata":{"password":"private-fixture-value"}}},"options":[{"optionId":"always","kind":"allow_always"},{"optionId":"once","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]})
 reply=json.loads(input())
@@ -97,6 +101,22 @@ async fn plan_tools_supervised_acp_writes_only_after_owner_consent_and_revokes_c
     };
     profile("worker", &owner, false).await;
     profile("foreign", &other, false).await;
+    profile("legacy-worker", &owner, false).await;
+    {
+        // Older rows can predate the optional model and approval fields.
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        db.busy_timeout(Duration::from_secs(3)).unwrap();
+        let updated = db
+            .execute(
+                "UPDATE persona_agents
+                 SET data = json_remove(data, '$.model', '$.requiresApproval')
+                 WHERE id = 'legacy-worker'
+                   AND user_id = (SELECT id FROM users WHERE username = 'owner')",
+                [],
+            )
+            .unwrap();
+        assert_eq!(updated, 1);
+    }
     let root = gateway.directory.join("repo");
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(root.join("src/file"), "base").unwrap();
@@ -160,6 +180,16 @@ async fn plan_tools_supervised_acp_writes_only_after_owner_consent_and_revokes_c
             "Profile",
             json!({"kind":"agent","agentId":"worker"}),
             "passed",
+        ),
+        (
+            "Legacy profile",
+            json!({"kind":"agent","agentId":"legacy-worker"}),
+            "passed",
+        ),
+        (
+            "cancel",
+            json!({"kind":"acp","providerId":"fixture-agent","model":"operator-selected"}),
+            "cancelled",
         ),
         (
             "pause",
@@ -274,7 +304,7 @@ async fn plan_tools_supervised_acp_writes_only_after_owner_consent_and_revokes_c
         );
         let worktree = std::path::Path::new(task["worktreeRef"].as_str().unwrap());
         assert!(!worktree.join("src/result.txt").exists());
-        if title == "Profile" {
+        if matches!(title, "Profile" | "Legacy profile") {
             assert_eq!(task["workerLabel"], "agent:Test operator");
         }
         let consent = format!("consent/{}", req["id"].as_str().unwrap());
@@ -297,12 +327,33 @@ async fn plan_tools_supervised_acp_writes_only_after_owner_consent_and_revokes_c
                 .0,
             403 | 404
         ));
-        if title == "pause" {
-            profile("worker", &owner, true).await;
+        if title == "cancel" {
+            let response = write(&format!("{path}/cancel"), json!({})).await;
+            assert_eq!(response["run"]["status"], "cancelled");
+            tokio::time::timeout(Duration::from_secs(8), async {
+                loop {
+                    let pending = get("consent/pending").await;
+                    if !pending["requests"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|prompt| prompt["id"] == req["id"])
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(32)).await;
+                }
+            })
+            .await
+            .expect("cancelled attempt's approval was removed");
+        } else {
+            if title == "pause" {
+                profile("worker", &owner, true).await;
+            }
+            let (decision, _) =
+                request(M::POST, &format!("{consent}/approve"), &owner, json!({})).await;
+            assert!(decision == 200 || title == "pause" && decision == 404);
         }
-        let (decision, _) =
-            request(M::POST, &format!("{consent}/approve"), &owner, json!({})).await;
-        assert!(decision == 200 || title == "pause" && decision == 404);
         let final_run = tokio::time::timeout(Duration::from_secs(18), async {
             loop {
                 let info = get(&path).await;

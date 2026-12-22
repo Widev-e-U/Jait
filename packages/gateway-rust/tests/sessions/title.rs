@@ -117,6 +117,28 @@ async fn generate_title_uses_selected_supervised_acp_without_tools_and_keeps_api
         assert_eq!(repeat["generated"], false);
         assert_eq!(repeat["session"]["name"], expected);
     }
+    client
+        .patch(url("auth/settings"))
+        .bearer_auth(owner)
+        .json(&json!({"disabled_tools":["acp.title-fixture"]}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let session = post("sessions", json!({})).await;
+    let endpoint = format!(
+        "sessions/{}/generate-title",
+        session["id"].as_str().unwrap()
+    );
+    let disabled = post(
+        &endpoint,
+        json!({"provider":"title-fixture","model":"test-selection","prompt":"Draft a disabled provider title"}),
+    )
+    .await;
+    assert_eq!(disabled["generated"], true, "{disabled}");
+    assert_eq!(disabled["session"]["name"], "API fallback title");
+
     let log = std::fs::read_to_string(gateway.directory.join("title-log")).unwrap();
     assert_eq!(
         log.lines().collect::<Vec<_>>(),

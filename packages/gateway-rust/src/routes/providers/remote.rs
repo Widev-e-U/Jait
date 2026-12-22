@@ -1,10 +1,129 @@
 //! Resolve provider accounts on the owner's authenticated devices. Device ids
 //! supplied by HTTP clients never decide where a credential or request goes.
 use super::{ProviderRoutes, Response, account_node, fail, ok_json, redact_text, redact_value};
-use crate::{providers::remote_cli::normalize_codex_models, ws::FilesystemRequestError};
+use crate::{
+    providers::remote_cli::normalize_codex_models,
+    services::provider_updates::{UpdateStatus, supports_provider_update},
+    ws::FilesystemRequestError,
+};
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::time::Instant;
+
+const UPDATE_STATUS_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+const UPDATE_STATUS_RETRY: Duration = Duration::from_secs(60);
+
+// A CLI version is shared by the owner's accounts of this type on this device.
+type UpdateKey = (String, String, String);
+type UpdateEntries = Arc<Mutex<HashMap<UpdateKey, Arc<CachedUpdate>>>>;
+
+#[derive(Clone, Default)]
+pub(crate) struct RemoteUpdates(Option<UpdateEntries>);
+
+struct CachedUpdate {
+    status: Option<UpdateStatus>,
+    // None means a refresh is already pending.
+    next_check: Option<Instant>,
+}
+
+impl RemoteUpdates {
+    pub(crate) fn new(enabled: bool) -> Self {
+        Self(enabled.then(UpdateEntries::default))
+    }
+
+    fn get_or_reserve(&self, key: &UpdateKey) -> Option<(Arc<CachedUpdate>, bool)> {
+        let mut entries = self.0.as_ref()?.lock().unwrap();
+        if let Some(entry) = entries.get(key)
+            && entry
+                .next_check
+                .is_none_or(|next_check| Instant::now() < next_check)
+        {
+            return Some((entry.clone(), false));
+        }
+        let pending = Arc::new(CachedUpdate {
+            status: entries.get(key).and_then(|entry| entry.status.clone()),
+            next_check: None,
+        });
+        entries.insert(key.clone(), pending.clone());
+        Some((pending, true))
+    }
+
+    fn finish_refresh(
+        &self,
+        key: &UpdateKey,
+        pending: &Arc<CachedUpdate>,
+        status: Option<UpdateStatus>,
+    ) {
+        let Some(entries) = &self.0 else { return };
+        let mut entries = entries.lock().unwrap();
+        if let Some(entry) = entries.get_mut(key)
+            && Arc::ptr_eq(entry, pending)
+        {
+            let interval = if status.is_some() {
+                UPDATE_STATUS_TTL
+            } else {
+                UPDATE_STATUS_RETRY
+            };
+            *entry = Arc::new(CachedUpdate {
+                status: status.or_else(|| pending.status.clone()),
+                next_check: Some(Instant::now() + interval),
+            });
+        }
+    }
+
+    pub(super) fn record_explicit(&self, owner: &str, account: &Value, result: &Value) {
+        let (Some(entries), Some(key), Ok(status)) = (
+            &self.0,
+            update_key(owner, account),
+            serde_json::from_value::<UpdateStatus>(result.clone()),
+        ) else {
+            return;
+        };
+        // Replacing the pending entry fences off replies to the older refresh.
+        entries.lock().unwrap().insert(
+            key,
+            Arc::new(CachedUpdate {
+                status: Some(status),
+                next_check: Some(Instant::now() + UPDATE_STATUS_TTL),
+            }),
+        );
+    }
+}
+
+fn update_key(owner: &str, account: &Value) -> Option<UpdateKey> {
+    let provider_type = account["providerType"]
+        .as_str()
+        .filter(|kind| supports_provider_update(kind))?;
+    Some((
+        owner.to_owned(),
+        account["nodeId"].as_str()?.to_owned(),
+        provider_type.to_owned(),
+    ))
+}
+
+fn cached_update(state: &ProviderRoutes, user: &str, account: &Value) -> Option<UpdateStatus> {
+    let key = update_key(user, account)?;
+    let (entry, refresh) = state.remote_updates.get_or_reserve(&key)?;
+    if refresh {
+        let pending = entry.clone();
+        let state = state.clone();
+        let user = user.to_owned();
+        let account = account.clone();
+        tokio::spawn(async move {
+            let status = request(&state, &user, &account, "update-status", None)
+                .await
+                .ok()
+                .and_then(|value| serde_json::from_value::<UpdateStatus>(value).ok());
+            state.remote_updates.finish_refresh(&key, &pending, status);
+        });
+    }
+    entry.status.clone()
+}
 
 pub(super) fn owner_account(state: &ProviderRoutes, user: &str, account: &Value) -> bool {
     let Some(id) = account["id"]
@@ -25,6 +144,12 @@ pub(super) fn owner_account(state: &ProviderRoutes, user: &str, account: &Value)
                 && entry["nodeId"] == account["nodeId"]
                 && entry["providerType"] == account["providerType"]
         })
+}
+
+fn same_account_binding(current: &Value, expected: &Value) -> bool {
+    ["id", "userId", "nodeId", "providerType", "createdAt"]
+        .iter()
+        .all(|key| current[*key] == expected[*key])
 }
 
 fn installed(node: &Value, account: &Value) -> bool {
@@ -72,11 +197,9 @@ pub(crate) async fn request_account(
         let pending = directory.get_account(expected["id"].as_str().unwrap_or_default(), &owner);
         let expected = expected.clone();
         Box::pin(async move {
-            pending.await.is_some_and(|current| {
-                ["id", "userId", "nodeId", "providerType", "createdAt"]
-                    .iter()
-                    .all(|key| current[*key] == expected[*key])
-            })
+            pending
+                .await
+                .is_some_and(|current| same_account_binding(&current, &expected))
         })
     });
     let reply = hub
@@ -87,11 +210,11 @@ pub(crate) async fn request_account(
             params,
             check.clone(),
         )
-        .await?;
-    if !check().await {
+        .await;
+    if matches!(&reply, Ok(_) | Err(FilesystemRequestError::Remote(_))) && !check().await {
         return Err(FilesystemRequestError::Unavailable);
     }
-    Ok(reply)
+    reply
 }
 
 /// Keep the remote device's raw CLI output, errors, and unexpected properties
@@ -206,7 +329,7 @@ async fn status(
     if let Some(icon) = definition.and_then(|entry| entry["icon"].as_str()) {
         status["icon"] = json!(icon);
     }
-    redact_value(&status)
+    status
 }
 
 fn provider(node: &Value, status: &Value) -> Value {
@@ -239,47 +362,100 @@ fn provider(node: &Value, status: &Value) -> Value {
     if let Some(icon) = status.get("icon") {
         row["icon"] = icon.clone();
     }
+    if let Some(update) = status.get("update") {
+        row["update"] = update.clone();
+    }
     row
 }
 
-pub(super) async fn list(
-    state: &ProviderRoutes,
-    user: &str,
-    accounts: &[Value],
-    providers: &mut Vec<Value>,
-) -> Vec<Value> {
+#[derive(Default)]
+pub(super) struct ProbedProviders {
+    nodes: Vec<Value>,
+    accounts: Vec<Value>,
+    statuses_by_node: Vec<Vec<(usize, Value)>>,
+}
+
+pub(super) async fn probe(state: &ProviderRoutes, user: &str) -> ProbedProviders {
     let nodes = state
         .nodes
         .filesystem_nodes(user.to_owned())
         .await
         .unwrap_or_default();
-    let definitions = state
-        .directory
-        .as_ref()
-        .map(|directory| directory.refresh_types())
-        .unwrap_or_default();
+    if nodes.is_empty() {
+        return ProbedProviders::default();
+    }
+    let (accounts, definitions) = match state.directory.as_ref() {
+        Some(directory) => (
+            directory.list_accounts(user).await.unwrap_or_default(),
+            directory.refresh_types(),
+        ),
+        None => (Vec::new(), Vec::new()),
+    };
+    let mut requests = Vec::new();
+    for (node_index, node) in nodes.iter().enumerate() {
+        let definitions = &definitions;
+        for (account_index, account) in accounts.iter().enumerate().filter(|(_, account)| {
+            account["nodeId"] == node["id"] && owner_account(state, user, account)
+        }) {
+            let request_index = requests.len();
+            requests.push(async move {
+                let entry = status(state, user, node, account, definitions).await;
+                (request_index, node_index, account_index, entry)
+            });
+        }
+    }
+    // Share the probe limit across devices and restore listing order after the replies.
+    let mut probed: Vec<_> = stream::iter(requests).buffer_unordered(8).collect().await;
+    probed.sort_unstable_by_key(|(request_index, _, _, _)| *request_index);
+    let mut statuses_by_node = vec![Vec::new(); nodes.len()];
+    for (_, node_index, account_index, entry) in probed {
+        statuses_by_node[node_index].push((account_index, entry));
+    }
+    ProbedProviders {
+        nodes,
+        accounts,
+        statuses_by_node,
+    }
+}
+
+pub(super) fn append_listing(
+    state: &ProviderRoutes,
+    user: &str,
+    probed: ProbedProviders,
+    accounts: &[Value],
+    providers: &mut Vec<Value>,
+) -> Vec<Value> {
+    let listed: HashMap<_, _> = accounts
+        .iter()
+        .filter_map(|account| account["id"].as_str().map(|id| (id, account)))
+        .collect();
     let mut groups = Vec::new();
-    for node in nodes {
-        let pending = accounts
-            .iter()
-            .filter(|account| {
-                account["nodeId"] == node["id"] && owner_account(state, user, account)
-            })
-            .map(|account| status(state, user, &node, account, &definitions))
-            .collect::<Vec<_>>();
-        let statuses: Vec<_> = stream::iter(pending).buffered(8).collect().await;
+    for (node, statuses) in probed.nodes.into_iter().zip(probed.statuses_by_node) {
         let mut available = vec![json!("jait")];
-        for entry in &statuses {
-            let row = provider(&node, entry);
+        let mut visible_statuses = Vec::new();
+        for (account_index, mut entry) in statuses {
+            // A status can settle before another gateway or paired probe finishes.
+            let Some(account) = entry["id"]
+                .as_str()
+                .and_then(|id| listed.get(id))
+                .filter(|latest| same_account_binding(latest, &probed.accounts[account_index]))
+            else {
+                continue;
+            };
+            if let Some(update) = cached_update(state, user, account) {
+                entry["update"] = json!(update);
+            }
+            let row = provider(&node, &entry);
             if row["available"] == true {
                 available.push(row["id"].clone());
             }
             providers.push(redact_value(&row));
+            visible_statuses.push(entry);
         }
         groups.push(redact_value(
             &json!({"nodeId":node["id"],"nodeName":node["name"],"platform":node["platform"],
             "availableProviderTypes":node["providers"].as_array().cloned().unwrap_or_default(),
-            "providers":available,"providerStatuses":statuses}),
+            "providers":available,"providerStatuses":visible_statuses}),
         ));
     }
     groups
@@ -323,5 +499,38 @@ pub(super) async fn models(state: &ProviderRoutes, user: &str, account: &Value) 
         Err(FilesystemRequestError::Permission) => fail(403, "Agent permission is required"),
         Err(FilesystemRequestError::Remote(error)) => fail(500, redact_text(&error)),
         Err(_) => fail(503, "Remote provider is unavailable"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn late_refresh_keeps_the_explicit_update() {
+        let updates = RemoteUpdates::new(true);
+        let account = json!({"nodeId":"paired", "providerType":"codex"});
+        let key = update_key("owner", &account).unwrap();
+        let (pending, refresh) = updates.get_or_reserve(&key).unwrap();
+        assert!(refresh && pending.status.is_none());
+        assert!(!updates.get_or_reserve(&key).unwrap().1);
+
+        let old = UpdateStatus {
+            current_version: "1.2.0".into(),
+            latest_version: "1.3.0".into(),
+            update_available: true,
+            checked_at: "2026-12-21T12:00:00Z".into(),
+        };
+        let updated = UpdateStatus {
+            current_version: "1.3.0".into(),
+            update_available: false,
+            checked_at: "2026-12-21T12:01:00Z".into(),
+            ..old.clone()
+        };
+        updates.record_explicit("owner", &account, &json!(&updated));
+        updates.finish_refresh(&key, &pending, Some(old));
+        let (entry, refresh) = updates.get_or_reserve(&key).unwrap();
+        assert!(!refresh);
+        assert_eq!(entry.status, Some(updated));
     }
 }

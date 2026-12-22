@@ -221,9 +221,19 @@ pub(super) async fn execute(
     input: Value,
     ctx: &ToolExecutionContext,
 ) -> Value {
+    if ctx.cancellation.is_cancelled() {
+        return fail("Cancelled.");
+    }
     let list_only = name == LIST;
     let save = name == SAVE;
-    let key = input.clone();
+    let read_request = if list_only || save {
+        None
+    } else {
+        match paging::ReadRequest::parse(&input) {
+            Ok(request) => Some(request),
+            Err(message) => return fail(message),
+        }
+    };
     let scope = ctx.clone();
     let found = db
         .run(move |db| {
@@ -232,13 +242,13 @@ pub(super) async fn execute(
                 return Ok(None);
             };
             let result = if list_only {
-                Some(Lookup::Reply(list(&tx, &session.id, &key)?))
+                Some(Lookup::Reply(list(&tx, &session.id, &input)?))
             } else if save && !can_save(&tx, &scope, &session)? {
                 Some(Lookup::Reply(fail(
                     "An active gateway project directory is required to save this attachment.",
                 )))
             } else {
-                find(&tx, &session.id, &key)?.map(Lookup::File)
+                find(&tx, &session.id, &input)?.map(Lookup::File)
             };
             tx.commit()?;
             Ok(result)
@@ -252,8 +262,8 @@ pub(super) async fn execute(
         Ok(Some(Lookup::File(file))) => file,
         _ => return fail(UNAVAILABLE),
     };
-    if !save {
-        let reply = tokio::task::spawn_blocking(move || paging::read(&input, &file)).await;
+    if let Some(request) = read_request {
+        let reply = tokio::task::spawn_blocking(move || paging::read(request, &file)).await;
         return if ctx.cancellation.is_cancelled() {
             fail("Cancelled.")
         } else {

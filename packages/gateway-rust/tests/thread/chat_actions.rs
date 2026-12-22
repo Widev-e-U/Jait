@@ -180,6 +180,10 @@ async fn project_chat_create_pins_settings_and_reports_real_acceptance() {
     // An account model exists but cannot stand in for a chat selection.
     h.denied(CREATE, args.clone()).await;
     h.choose(h.source(), "fixture-model").await;
+    let mut invalid_settings = args.clone();
+    invalid_settings["providerId"] = json!("p".repeat(129));
+    let invalid = h.denied(CREATE, invalid_settings).await;
+    assert_eq!(invalid["message"], "The chosen chat settings are invalid.");
     let (prompt, call) = h.reviewed(CREATE, args.clone()).await;
     assert_eq!(prompt["preview"]["projectId"], h.source["projectId"]);
     assert_eq!(prompt["preview"]["selection"]["model"], "fixture-model");
@@ -241,6 +245,39 @@ async fn project_chat_create_pins_settings_and_reports_real_acceptance() {
     h.await_runtime(data["session"]["id"].as_str().unwrap(), "completed")
         .await;
     assert!(received.try_recv().is_ok());
+    server.abort();
+}
+
+#[tokio::test]
+async fn project_chat_create_returns_the_new_chat_when_submission_is_rejected() {
+    let (base, mut received, server) = recorded_model().await;
+    let h = Chats::start(&base).await;
+    let provider = "missing-fixture-provider";
+    let input = json!({
+        "projectId": h.source["projectId"],
+        "message": "Keep the created chat",
+        "providerId": provider,
+    });
+    let (review, call) = h.reviewed(CREATE, input).await;
+    let result = h.finish(review, call, true).await;
+    assert_eq!(result["ok"], false, "{result}");
+    assert!(
+        result["message"].as_str().unwrap().contains("HTTP 400"),
+        "{result}"
+    );
+    let data = &result["data"];
+    let id = data["session"]["id"].as_str().unwrap();
+    assert_ne!(id, h.source());
+    assert_eq!(data["session"]["projectId"], h.source["projectId"]);
+    assert_eq!(data["accepted"], false);
+    assert_eq!(data["href"], format!("/chat?sessionId={id}"));
+    assert_eq!(data["pageLinks"][0]["href"], data["href"]);
+    assert_eq!(data["destinationLinks"][0]["href"], data["href"]);
+    assert_eq!(
+        h.get(&format!("sessions/{id}/state")).await["chat.provider"],
+        provider
+    );
+    assert!(received.try_recv().is_err());
     server.abort();
 }
 

@@ -24,33 +24,48 @@ struct Gateway {
     directory: PathBuf,
     db_path: PathBuf,
     base: String,
+    update_registry: Option<String>,
 }
 
 impl Gateway {
     fn start() -> Self {
+        Self::start_with_update_registry(None)
+    }
+
+    fn start_with_update_registry(update_registry: Option<String>) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/disposable")
             .join(format!("binary-ws-remote-ops-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
         let db_path = directory.join("gateway.sqlite");
-        let (child, base) = Self::spawn(&directory, &db_path);
+        let (child, base) = Self::spawn(&directory, &db_path, update_registry.as_deref());
         Self {
             child,
             directory,
             db_path,
             base,
+            update_registry,
         }
     }
 
     fn restart(&mut self) {
         self.child.kill().unwrap();
         self.child.wait().unwrap();
-        (self.child, self.base) = Self::spawn(&self.directory, &self.db_path);
+        (self.child, self.base) = Self::spawn(
+            &self.directory,
+            &self.db_path,
+            self.update_registry.as_deref(),
+        );
     }
 
-    fn spawn(directory: &std::path::Path, db_path: &std::path::Path) -> (Child, String) {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+    fn spawn(
+        directory: &std::path::Path,
+        db_path: &std::path::Path,
+        update_registry: Option<&str>,
+    ) -> (Child, String) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_jait-gateway"));
+        command
             .env_clear()
             .env("HOME", directory)
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -61,9 +76,16 @@ impl Gateway {
             .env("JAIT_RUST_DB", db_path)
             .env("JWT_SECRET", "binary-ws-remote-ops-secret")
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::inherit());
+        if let Some(registry) = update_registry {
+            // Enable the update path without reaching public registries or installed CLIs.
+            command
+                .env("JAIT_RUST_PROVIDER_REGISTRY_TEST_ORIGIN", registry)
+                .env("PATH", directory);
+        } else {
+            command.env("JAIT_DISABLE_PROVIDER_UPDATE_CHECKS", "1");
+        }
+        let mut child = command.spawn().unwrap();
         let stdout = child.stdout.take().unwrap();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -260,6 +282,17 @@ async fn connect_registered_node(base: &str, node_cred: &str) -> WsStream {
 }
 
 async fn connect_node_with_providers(base: &str, node_cred: &str, providers: &[&str]) -> WsStream {
+    connect_named_node_with_providers(base, node_cred, "remote-node-1", "Remote Node 1", providers)
+        .await
+}
+
+async fn connect_named_node_with_providers(
+    base: &str,
+    node_cred: &str,
+    node_id: &str,
+    node_name: &str,
+    providers: &[&str],
+) -> WsStream {
     let mut paired_ws = ws_connect(base, Some(node_cred)).await;
     assert_eq!(
         ws_recv_json(&mut paired_ws).await["payload"]["authenticated"],
@@ -270,8 +303,8 @@ async fn connect_node_with_providers(base: &str, node_cred: &str, providers: &[&
         json!({
             "type": "node.hello",
             "payload": {
-                "id": "remote-node-1",
-                "name": "Remote Node 1",
+                "id": node_id,
+                "name": node_name,
                 "platform": "linux",
                 "role": "remote",
                 "capabilities": { "surfaces": ["terminal", "filesystem"], "providers": providers }
@@ -284,8 +317,8 @@ async fn connect_node_with_providers(base: &str, node_cred: &str, providers: &[&
         json!({
             "type": "fs.register-node",
             "payload": {
-                "id": "remote-node-1",
-                "name": "Remote Node 1",
+                "id": node_id,
+                "name": node_name,
                 "platform": "linux",
                 "providers": providers,
                 "confirmRegistration": true
@@ -298,6 +331,15 @@ async fn connect_node_with_providers(base: &str, node_cred: &str, providers: &[&
 }
 
 async fn issue_node_credential(base: &str, owner_token: &str) -> String {
+    issue_named_node_credential(base, owner_token, "remote-node-1", "Remote Node 1").await
+}
+
+async fn issue_named_node_credential(
+    base: &str,
+    owner_token: &str,
+    node_id: &str,
+    node_name: &str,
+) -> String {
     let mut issuer = ws_connect(base, Some(owner_token)).await;
     assert_eq!(
         ws_recv_json(&mut issuer).await["payload"]["authenticated"],
@@ -308,8 +350,8 @@ async fn issue_node_credential(base: &str, owner_token: &str) -> String {
         json!({
             "type": "node.hello",
             "payload": {
-                "id": "remote-node-1",
-                "name": "Remote Node 1",
+                "id": node_id,
+                "name": node_name,
                 "platform": "linux",
                 "role": "remote",
                 "pairCredential": true
@@ -490,8 +532,7 @@ async fn ws_paired_provider_account_and_model_ops_do_not_require_agent_grant() {
         .timeout(Duration::from_secs(15))
         .build()
         .unwrap();
-    let (owner_token, owner_id, _foreign_token) =
-        register_owner_and_foreign(&http, &gw.base).await;
+    let (owner_token, owner_id, _foreign_token) = register_owner_and_foreign(&http, &gw.base).await;
     let node_cred = issue_node_credential(&gw.base, &owner_token).await;
     let mut paired_ws = connect_node_with_providers(&gw.base, &node_cred, &["codex"]).await;
 
@@ -567,6 +608,315 @@ async fn ws_paired_provider_account_and_model_ops_do_not_require_agent_grant() {
         .await
         .unwrap();
     assert_eq!(body, json!({"models":[{"id":"m","name":"Model"}]}));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn paired_provider_listing_keeps_explicit_update_when_status_reply_is_late() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let registry = tokio::spawn(async move {
+        let app = axum::Router::new().fallback(|| async { axum::http::StatusCode::NOT_FOUND });
+        axum::serve(listener, app).await.unwrap();
+    });
+    let gw = Gateway::start_with_update_registry(Some(origin));
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let (token, owner_id, _) = register_owner_and_foreign(&http, &gw.base).await;
+    let credential = issue_node_credential(&gw.base, &token).await;
+    let mut device = connect_node_with_providers(&gw.base, &credential, &["codex"]).await;
+    rusqlite::Connection::open(&gw.db_path)
+        .unwrap()
+        .execute(
+            "INSERT INTO provider_accounts (id, user_id, provider_type, node_id, label, created_at, updated_at)
+             VALUES ('remote-codex', ?1, 'codex', 'remote-node-1', 'Remote Codex', '2026-01-01', '2026-01-01')",
+            [&owner_id],
+        )
+        .unwrap();
+
+    let mut owner = ws_connect(&gw.base, Some(&token)).await;
+    assert_eq!(
+        ws_recv_json(&mut owner).await["payload"]["authenticated"],
+        true
+    );
+    ws_send(
+        &mut owner,
+        json!({"type":"nodes.update-permissions","payload":{
+            "nodeId":"remote-node-1", "grants":{"agent":true}
+        }}),
+    )
+    .await;
+    ws_wait_type(&mut owner, "nodes.permissions").await;
+
+    let list = || {
+        tokio::spawn(
+            http.get(format!("{}/api/providers", gw.base))
+                .bearer_auth(&token)
+                .send(),
+        )
+    };
+    let initial = list();
+    remote_account_reply(&mut device, "auth-status", json!({"authenticated":true})).await;
+    let refresh = ws_wait_type(&mut device, "provider.op-request").await;
+    assert_eq!(refresh["payload"]["op"], "update-status");
+    assert_eq!(refresh["payload"]["providerId"], "remote-codex");
+    assert_eq!(refresh["payload"]["providerType"], "codex");
+    let initial = initial
+        .await
+        .unwrap()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let remote_row = initial["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "remote-codex")
+        .unwrap();
+    assert!(remote_row.get("update").is_none());
+
+    let while_pending = list();
+    remote_account_reply(&mut device, "auth-status", json!({"authenticated":true})).await;
+    while_pending
+        .await
+        .unwrap()
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let update = tokio::spawn(
+        http.post(format!("{}/api/providers/remote-codex/update", gw.base))
+            .bearer_auth(&token)
+            .send(),
+    );
+    let newer = json!({
+        "currentVersion":"1.3.0", "latestVersion":"1.3.0", "updateAvailable":false, "checkedAt":"2026-12-21T12:01:00Z"
+    });
+    let mut result = newer.clone();
+    result["ok"] = json!(true);
+    result["message"] = json!("codex updated to 1.3.0");
+    remote_account_reply(&mut device, "update", result.clone()).await;
+    let update = update
+        .await
+        .unwrap()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(update, result);
+
+    ws_send(&mut device, json!({"type":"provider.op-response","payload":{
+        "requestId":refresh["payload"]["requestId"],
+        "result":{"currentVersion":"1.2.0","latestVersion":"1.3.0","updateAvailable":true,"checkedAt":"2026-12-21T12:00:00Z"}
+    }})).await;
+    let later = list();
+    remote_account_reply(&mut device, "auth-status", json!({"authenticated":true})).await;
+    let later = later
+        .await
+        .unwrap()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let flat = later["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "remote-codex")
+        .unwrap();
+    let grouped = later["remoteProviders"][0]["providerStatuses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "remote-codex")
+        .unwrap();
+    assert_eq!(flat["update"], newer);
+    assert_eq!(grouped["update"], newer);
+    registry.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn provider_listing_probes_paired_devices_concurrently_and_preserves_order() {
+    let gw = Gateway::start();
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let (owner_token, owner_id, _) = register_owner_and_foreign(&http, &gw.base).await;
+    let first_cred = issue_node_credential(&gw.base, &owner_token).await;
+    let mut first = connect_node_with_providers(&gw.base, &first_cred, &["codex"]).await;
+    let second_cred =
+        issue_named_node_credential(&gw.base, &owner_token, "remote-node-2", "Remote Node 2").await;
+    let mut second = connect_named_node_with_providers(
+        &gw.base,
+        &second_cred,
+        "remote-node-2",
+        "Remote Node 2",
+        &["codex"],
+    )
+    .await;
+
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        for (id, node) in [
+            ("account-1", "remote-node-1"),
+            ("account-2", "remote-node-2"),
+        ] {
+            conn.execute(
+                "INSERT INTO provider_accounts (id, user_id, provider_type, node_id, label, created_at, updated_at)
+                 VALUES (?1, ?2, 'codex', ?3, ?1, '2026-01-01', '2026-01-01')",
+                [id, owner_id.as_str(), node],
+            )
+            .unwrap();
+        }
+    }
+
+    let listing = tokio::spawn(
+        http.get(format!("{}/api/providers", gw.base))
+            .bearer_auth(&owner_token)
+            .send(),
+    );
+    // Both requests must reach their device before either device sends a reply.
+    let (first_probe, second_probe) = tokio::join!(
+        ws_wait_type(&mut first, "provider.op-request"),
+        ws_wait_type(&mut second, "provider.op-request"),
+    );
+    for (probe, account) in [(&first_probe, "account-1"), (&second_probe, "account-2")] {
+        assert_eq!(probe["payload"]["op"], "auth-status");
+        assert_eq!(probe["payload"]["providerId"], account);
+    }
+    for (device, probe, authenticated) in [
+        (&mut second, &second_probe, false),
+        (&mut first, &first_probe, true),
+    ] {
+        ws_send(
+            device,
+            json!({"type":"provider.op-response","payload":{
+                "requestId":probe["payload"]["requestId"],"result":{"authenticated":authenticated}
+            }}),
+        )
+        .await;
+    }
+
+    let body = listing
+        .await
+        .unwrap()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let groups = body["remoteProviders"].as_array().unwrap();
+    assert_eq!(groups.len(), 2, "{body}");
+    for (group, (node, account, authenticated)) in groups.iter().zip([
+        ("remote-node-1", "account-1", true),
+        ("remote-node-2", "account-2", false),
+    ]) {
+        assert_eq!(group["nodeId"], node);
+        let statuses = group["providerStatuses"].as_array().unwrap();
+        assert_eq!(statuses.len(), 1, "{body}");
+        assert_eq!(statuses[0]["id"], account);
+        assert_eq!(statuses[0]["authenticated"], authenticated);
+    }
+    let paired_ids: Vec<_> = body["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["nodeId"] == "remote-node-1" || row["nodeId"] == "remote-node-2")
+        .map(|row| row["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(paired_ids, ["account-1", "account-2"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn provider_listing_omits_a_paired_account_deleted_during_status_checks() {
+    let gw = Gateway::start();
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let (owner_token, owner_id, _) = register_owner_and_foreign(&http, &gw.base).await;
+    let node_cred = issue_node_credential(&gw.base, &owner_token).await;
+    let mut paired_ws = connect_node_with_providers(&gw.base, &node_cred, &["codex"]).await;
+
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        for id in ["remote-removed", "remote-kept"] {
+            conn.execute(
+                "INSERT INTO provider_accounts (id, user_id, provider_type, node_id, label, created_at, updated_at)
+                 VALUES (?1, ?2, 'codex', 'remote-node-1', ?1, '2026-01-01', '2026-01-01')",
+                [id, owner_id.as_str()],
+            )
+            .unwrap();
+        }
+    }
+
+    let listing = tokio::spawn(
+        http.get(format!("{}/api/providers", gw.base))
+            .bearer_auth(&owner_token)
+            .send(),
+    );
+    let mut probes = std::collections::HashMap::new();
+    for _ in 0..2 {
+        let frame = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+        let payload = &frame["payload"];
+        assert_eq!(payload["op"], "auth-status");
+        let id = payload["providerId"].as_str().unwrap().to_owned();
+        probes.insert(id, payload["requestId"].clone());
+    }
+    assert!(probes.contains_key("remote-removed"));
+    assert!(probes.contains_key("remote-kept"));
+
+    http.delete(format!("{}/api/provider-accounts/remote-removed", gw.base))
+        .bearer_auth(&owner_token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    for id in ["remote-removed", "remote-kept"] {
+        ws_send(
+            &mut paired_ws,
+            json!({"type":"provider.op-response","payload":{
+                "requestId":probes[id],"result":{"authenticated":true,"detail":"Ready"}
+            }}),
+        )
+        .await;
+    }
+
+    let body = listing
+        .await
+        .unwrap()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    for field in ["accounts", "providers"] {
+        let rows = body[field].as_array().unwrap();
+        assert!(rows.iter().any(|row| row["id"] == "remote-kept"), "{body}");
+        assert!(
+            rows.iter().all(|row| row["id"] != "remote-removed"),
+            "{body}"
+        );
+    }
+    let group = &body["remoteProviders"][0];
+    assert_eq!(group["nodeId"], "remote-node-1");
+    assert_eq!(group["providers"], json!(["jait", "remote-kept"]));
+    let statuses = group["providerStatuses"].as_array().unwrap();
+    assert_eq!(statuses.len(), 1, "{body}");
+    assert_eq!(statuses[0]["id"], "remote-kept");
+    assert_eq!(statuses[0]["authenticated"], true);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1258,7 +1608,11 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
             .send()
             .await
             .unwrap();
-        assert_eq!(model_patch.status().as_u16(), 200, "{thread_id} model PATCH");
+        assert_eq!(
+            model_patch.status().as_u16(),
+            200,
+            "{thread_id} model PATCH"
+        );
 
         let foreign_patch = http
             .patch(format!("{}/api/threads/{thread_id}", gw.base))
@@ -1267,7 +1621,11 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
             .send()
             .await
             .unwrap();
-        assert_eq!(foreign_patch.status().as_u16(), 404, "{thread_id} foreign PATCH");
+        assert_eq!(
+            foreign_patch.status().as_u16(),
+            404,
+            "{thread_id} foreign PATCH"
+        );
 
         let unavailable_patch = http
             .patch(format!("{}/api/threads/{thread_id}", gw.base))
@@ -1289,7 +1647,11 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
             .send()
             .await
             .unwrap();
-        assert_eq!(provider_patch.status().as_u16(), 200, "{thread_id} provider PATCH");
+        assert_eq!(
+            provider_patch.status().as_u16(),
+            200,
+            "{thread_id} provider PATCH"
+        );
 
         let selected: (String, Option<String>, String) = rusqlite::Connection::open(&gw.db_path)
             .unwrap()
@@ -1476,10 +1838,16 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         assert_eq!(steered["payload"]["op"], "send-turn");
         assert_eq!(steered["payload"]["sessionId"], remote_session);
         assert_eq!(steered["payload"]["providerThreadId"], remote_session);
-        assert_eq!(steered["payload"]["message"], json!("Steer the active paired turn"));
+        assert_eq!(
+            steered["payload"]["message"],
+            json!("Steer the active paired turn")
+        );
         let queued_activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
         assert_eq!(queued_activity["payload"]["threadId"], thread_id);
-        assert_eq!(queued_activity["payload"]["activity"]["payload"]["role"], "user");
+        assert_eq!(
+            queued_activity["payload"]["activity"]["payload"]["role"],
+            "user"
+        );
         assert_eq!(
             queued_activity["payload"]["activity"]["payload"]["fullContent"],
             "Steer the active paired turn"
@@ -2389,12 +2757,21 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
     );
     {
         let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
-        conn.execute("DELETE FROM team_room_deliveries WHERE id = 'track3-handoff-delivery'", [])
-            .unwrap();
-        conn.execute("DELETE FROM team_room_messages WHERE id = 'track3-handoff-message'", [])
-            .unwrap();
-        conn.execute("DELETE FROM team_rooms WHERE id = 'track3-handoff-room'", [])
-            .unwrap();
+        conn.execute(
+            "DELETE FROM team_room_deliveries WHERE id = 'track3-handoff-delivery'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "DELETE FROM team_room_messages WHERE id = 'track3-handoff-message'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "DELETE FROM team_rooms WHERE id = 'track3-handoff-room'",
+            [],
+        )
+        .unwrap();
     }
 
     // A real process restart moves each running provider handle into thread recovery.
@@ -2507,6 +2884,167 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         assert_eq!(recovery_session(thread_id).as_deref(), replacement);
     }
     assert_eq!(binding(), ("interrupted".into(), None));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn named_paired_account_titles_project_chats_and_stops_after_an_owner_rename() {
+    let gw = Gateway::start();
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let (token, _, _) = register_owner_and_foreign(&http, &gw.base).await;
+    let credential = issue_node_credential(&gw.base, &token).await;
+    let mut device = connect_node_with_providers(&gw.base, &credential, &["codex"]).await;
+    let mut browser = ws_connect(&gw.base, Some(&token)).await;
+    assert_eq!(
+        ws_recv_json(&mut browser).await["payload"]["authenticated"],
+        true
+    );
+    ws_send(
+        &mut browser,
+        json!({
+            "type":"nodes.update-permissions",
+            "payload":{"nodeId":"remote-node-1","grants":{"agent":true,"filesystem":true}}
+        }),
+    )
+    .await;
+    ws_wait_type(&mut browser, "nodes.permissions").await;
+    let account = http
+        .post(format!("{}/api/provider-accounts", gw.base))
+        .bearer_auth(&token)
+        .json(&json!({"providerType":"codex","label":"Paired Codex","nodeId":"remote-node-1"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let provider = account["account"]["id"].as_str().unwrap();
+    assert!(provider.starts_with("codex-"));
+
+    let prompt = "Draft a release checklist";
+    for rename_during_start in [false, true] {
+        let chat = http
+            .post(format!("{}/api/sessions", gw.base))
+            .bearer_auth(&token)
+            .json(&json!({"name":"New Chat","projectPath":"/remote/work","nodeId":"remote-node-1"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert!(chat["projectId"].as_str().is_some(), "{chat}");
+        let chat_id = chat["id"].as_str().unwrap();
+        let chat_url = format!("{}/api/sessions/{chat_id}", gw.base);
+        let generation = tokio::spawn(
+            http.post(format!("{chat_url}/generate-title"))
+                .bearer_auth(&token)
+                .json(&json!({"prompt":prompt,"provider":provider,"model":"gpt-5"}))
+                .send(),
+        );
+
+        let start = ws_wait_type(&mut device, "provider.op-request").await;
+        let payload = &start["payload"];
+        let temporary_id = payload["sessionId"].as_str().unwrap();
+        assert_ne!(temporary_id, chat_id);
+        assert_eq!(payload["op"], "start-session");
+        assert_eq!(payload["providerId"], provider);
+        assert_eq!(payload["providerType"], "codex");
+        assert_eq!(payload["workingDirectory"], "/remote/work");
+        assert_eq!(payload["mode"], "supervised");
+        assert_eq!(payload["model"], "gpt-5");
+        assert_eq!(payload["mcpServers"], json!([]));
+
+        if rename_during_start {
+            http.patch(&chat_url)
+                .bearer_auth(&token)
+                .json(&json!({"name":"Owner's title"}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+        }
+        ws_send(
+            &mut device,
+            json!({"type":"provider.op-response","payload":{
+                "requestId":payload["requestId"],"result":{"ok":true}
+            }}),
+        )
+        .await;
+
+        if !rename_during_start {
+            let turn = ws_wait_type(&mut device, "provider.op-request").await;
+            assert_eq!(turn["payload"]["op"], "send-turn");
+            assert_eq!(turn["payload"]["sessionId"], temporary_id);
+            let message = turn["payload"]["message"].as_str().unwrap();
+            assert!(message.ends_with(prompt));
+            ws_send(
+                &mut device,
+                json!({"type":"provider.op-response","payload":{
+                    "requestId":turn["payload"]["requestId"],"result":{"ok":true}
+                }}),
+            )
+            .await;
+            for event in [
+                json!({"type":"token","content":"Release checklist"}),
+                json!({"type":"turn.completed"}),
+            ] {
+                ws_send(
+                    &mut device,
+                    json!({"type":"provider.event","payload":{
+                        "sessionId":temporary_id,"event":event
+                    }}),
+                )
+                .await;
+            }
+        }
+
+        let stop = ws_wait_type(&mut device, "provider.op-request").await;
+        assert_eq!(stop["payload"]["op"], "stop-session");
+        assert_eq!(stop["payload"]["sessionId"], temporary_id);
+        ws_send(
+            &mut device,
+            json!({"type":"provider.op-response","payload":{
+                "requestId":stop["payload"]["requestId"],"result":{"ok":true}
+            }}),
+        )
+        .await;
+        let result = generation
+            .await
+            .unwrap()
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let expected = if rename_during_start {
+            "Owner's title"
+        } else {
+            "Release checklist"
+        };
+        assert_eq!(result["generated"], !rename_during_start, "{result}");
+        assert_eq!(result["session"]["name"], expected);
+        let stored = http
+            .get(&chat_url)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(stored["name"], expected);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

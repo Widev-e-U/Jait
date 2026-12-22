@@ -122,7 +122,15 @@ impl PlanWorker {
                 _=cancel.wait_cancelled()=>WORKER_STOPPED,
                 _=tokio::time::sleep_until(deadline)=>WORKER_TIMED_OUT,
                 value=&mut turn=>break value.map_err(|_|WORKER_FAILED)?,
-                _=recheck.tick()=>{if authority().await{continue;}WORKER_STOPPED}
+                admitted = async {
+                    recheck.tick().await;
+                    authority().await
+                } => {
+                    if admitted {
+                        continue;
+                    }
+                    WORKER_STOPPED
+                }
             };
             // Do not release the task worktree until the session owner has
             // drained pending callbacks and stopped the agent process.

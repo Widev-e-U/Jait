@@ -8,7 +8,7 @@ use jait_gateway::packaging::bundle_messenger_runtime::bundle_messenger_runtime;
 use std::{
     env, fs,
     path::{Path, PathBuf},
-    process::ExitCode,
+    process,
 };
 
 fn gateway_package_root(configured: Option<std::ffi::OsString>) -> Result<PathBuf, &'static str> {
@@ -34,19 +34,19 @@ fn gateway_package_root(configured: Option<std::ffi::OsString>) -> Result<PathBu
     Ok(root)
 }
 
-fn main() -> ExitCode {
+fn main() {
     let root = match gateway_package_root(env::var_os("JAIT_GATEWAY_PACKAGE_ROOT")) {
         Ok(root) => root,
         Err(error) => {
             eprintln!("{error}");
-            return ExitCode::FAILURE;
+            process::exit(1);
         }
     };
     match bundle_messenger_runtime(&root) {
-        Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
+        Ok(code) => process::exit(code),
         Err(error) => {
             eprintln!("{error}");
-            ExitCode::FAILURE
+            process::exit(1);
         }
     }
 }

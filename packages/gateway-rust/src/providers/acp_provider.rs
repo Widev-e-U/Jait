@@ -3001,6 +3001,20 @@ impl AcpTransport {
     }
 }
 
+fn acp_prompt_error_message(error: TransportError) -> String {
+    if let TransportError::Rpc(rpc) = &error
+        && (is_free_usage_limit_message(&rpc.message)
+            || rpc
+                .data
+                .as_ref()
+                .and_then(|data| data["message"].as_str())
+                .is_some_and(is_free_usage_limit_message))
+    {
+        return FREE_USAGE_LIMIT.into();
+    }
+    error.to_string()
+}
+
 /// A single prompt owned together with its transport, callbacks and cleanup.
 /// The caller must authenticate the session pair before constructing this owner.
 /// A fresh owner is required for each turn: ACP updates have no turn identifier.
@@ -3046,7 +3060,14 @@ pub struct AcpOwnedEvent {
 pub enum AcpOwnerEvent {
     Update(AcpEvent),
     Approval(crate::providers::contracts::ProviderEvent),
-    Steering(Value),
+    Steering(AcpSteeringReceipt),
+}
+
+#[derive(Debug)]
+pub struct AcpSteeringReceipt {
+    pub receipt: Value,
+    // Keep promotion excluded while the receipt is queued for persistence.
+    pub(crate) ticket: Arc<crate::providers::steering_dispatcher::SteeringTicket>,
 }
 
 /// A message queued for this HTTP turn, including its client-facing receipt.
@@ -3217,6 +3238,9 @@ impl AcpSteeringDelivery<'_> {
                 continue;
             }
             self.check_live()?;
+            if !message.ticket.start_delivery() {
+                continue;
+            }
             *started = true;
             if mode == AcpSteeringMode::ConcurrentPrompt {
                 let writer = self.writer.clone();
@@ -3243,6 +3267,7 @@ impl AcpSteeringDelivery<'_> {
                         break (prompt_finished.await.unwrap_or(false), Some(message));
                     }
                     Some(_) => {
+                        message.ticket.defer_delivery();
                         break (prompt_finished.await.unwrap_or(false), Some(message));
                     }
                     None => {
@@ -3256,6 +3281,7 @@ impl AcpSteeringDelivery<'_> {
                 continue;
             }
             if !mode.deliver(self.writer, self.session, &message).await {
+                message.ticket.defer_delivery();
                 break (prompt_finished.await.unwrap_or(false), Some(message));
             }
             self.acknowledge(&message.receipt)?;
@@ -3314,6 +3340,7 @@ impl AcpSteeringDelivery<'_> {
                 }
                 text.push(format!("[STEERING] {}", message.text));
                 images.extend(message.images);
+                receipts.push((message.receipt, message.ticket));
             }
             if text.is_empty() {
                 if input.is_closed() {
@@ -3337,6 +3364,9 @@ impl AcpSteeringDelivery<'_> {
             if result["stopReason"] == "cancelled" {
                 input.close();
                 break;
+            }
+            for (receipt, ticket) in receipts {
+                self.acknowledge(receipt, ticket)?;
             }
         }
         Ok(effective_mode)
@@ -3441,7 +3471,7 @@ impl AcpSessionOwner {
                             return writer
                                 .prompt(&acp_session_id, prompt.clone())
                                 .await
-                                .map_err(|error| error.to_string());
+                                .map_err(acp_prompt_error_message);
                         };
                         let delivery = AcpSteeringDelivery {
                             writer,
@@ -3456,7 +3486,7 @@ impl AcpSessionOwner {
                             let result = writer
                                 .prompt(&acp_session_id, prompt.clone())
                                 .await
-                                .map_err(|error| error.to_string())?;
+                                .map_err(acp_prompt_error_message)?;
                             if let Some(error) = read_acp_session_failure(&result["_meta"]) {
                                 return Err(error);
                             }

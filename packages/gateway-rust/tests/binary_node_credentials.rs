@@ -228,7 +228,7 @@ async fn authenticated_node_hello_bootstraps_a_revocable_credential() {
         &mut issuer,
         json!({"type":"fs.register-node", "payload":{
             "id":"bootstrap-node", "name":"Bootstrap Node", "platform":"linux",
-            "providers":["node-only-provider"], "confirmRegistration":true
+            "providers":["node-only-provider", "codex"], "confirmRegistration":true
         }}),
     )
     .await;
@@ -244,6 +244,108 @@ async fn authenticated_node_hello_bootstraps_a_revocable_credential() {
         usage_profile(foreign_token, "foreign").await["nodeName"],
         "bootstrap-node"
     );
+
+    let create_project = async |token: &str, node_id: &str| {
+        let project = client
+            .post(format!("{}/api/projects", gateway.base))
+            .bearer_auth(token)
+            .json(&json!({"title":"Chat move destination", "nodeId":node_id}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(project["nodeId"], node_id);
+        project["id"].as_str().unwrap().to_owned()
+    };
+    let move_chat =
+        async |token: &str, project_id: &str, provider: &str, expected_provider: &str| {
+            let session = client
+                .post(format!("{}/api/sessions", gateway.base))
+                .bearer_auth(token)
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
+            let session_id = session["id"].as_str().unwrap();
+            let url = format!("{}/api/sessions/{session_id}", gateway.base);
+            let models = json!({(provider):"device-model", "jait":"saved-jait-model"});
+            client
+                .patch(format!("{url}/state"))
+                .bearer_auth(token)
+                .json(&json!({"chat.provider":provider, "chat.cliModels":models}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            let moved = client
+                .post(format!("{url}/move"))
+                .bearer_auth(token)
+                .json(&json!({"projectId":project_id}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
+            assert_eq!(moved["moved"], true);
+            assert_eq!(moved["toProjectId"], project_id);
+            let state = client
+                .get(format!("{url}/state"))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
+            assert_eq!(state["chat.provider"], expected_provider);
+            assert_eq!(state["chat.cliModels"], models);
+        };
+    let owner_project = create_project(owner_token, "bootstrap-node").await;
+    let other_project = create_project(foreign_token, "bootstrap-node").await;
+    // Both projects point at the same live device. Its advertised provider is
+    // only available for moves by the owner of the device credential.
+    move_chat(
+        owner_token,
+        &owner_project,
+        "node-only-provider",
+        "node-only-provider",
+    )
+    .await;
+    move_chat(foreign_token, &other_project, "node-only-provider", "jait").await;
+
+    let account = client
+        .post(format!("{}/api/provider-accounts", gateway.base))
+        .bearer_auth(owner_token)
+        .json(&json!({"providerType":"codex", "label":"Paired Codex", "nodeId":"bootstrap-node"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let provider = account["account"]["id"].as_str().unwrap();
+    assert_ne!(provider, "codex");
+    move_chat(owner_token, &owner_project, provider, provider).await;
+    move_chat(foreign_token, &other_project, provider, "jait").await;
+    let gateway_project = create_project(owner_token, "gateway").await;
+    move_chat(owner_token, &gateway_project, provider, "jait").await;
 
     let save_profile = |token, id| {
         client
@@ -293,6 +395,8 @@ async fn authenticated_node_hello_bootstraps_a_revocable_credential() {
     for socket in [&mut issuer, &mut paired] {
         assert_eq!(node_ws_read_frame(socket).await.close_code(), Some(4001));
     }
+    move_chat(owner_token, &owner_project, "node-only-provider", "jait").await;
+    move_chat(owner_token, &owner_project, provider, "jait").await;
     assert_eq!(
         usage_profile(owner_token, "owner").await["nodeName"],
         "bootstrap-node"
@@ -777,9 +881,9 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
     )
     .await;
     let legacy_outputs = [
-        "  legacy-branch abc1234 branch --list subject\n",
-        "  origin/legacy-branch def5678 branch --remotes subject\n",
-        "worktree C:\\project\0HEAD abc1234\0branch refs/heads/legacy-branch\0\0",
+        "  legacy-branch\u{feff}abc1234 branch --list subject\n   padded abc1234\n  uppercase ABC1234\n",
+        "  origin/HEAD -> origin/legacy-branch\n  origin/legacy-branch def5678 branch --remotes subject\n",
+        "worktree \0HEAD abc1234\0\0worktree C:\\project\0HEAD abc1234\0branch refs/heads/legacy-branch\0\0",
         "C:\\project\n",
     ];
     let legacy_args = [

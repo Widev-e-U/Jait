@@ -76,10 +76,10 @@ pub type ThreadEventSink = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
 pub type ThreadLifecycleSink = Arc<dyn Fn(&str, &str, Value) + Send + Sync>;
 
-/// Cancels the native turn that an owner runs on a chat session. The receiver resolves once that
-/// turn has released the session; `None` means no such turn was active.
+/// Cancels the exact owner, chat session and thread turn. The receiver resolves when that turn
+/// releases the session. `None` means the binding has no active turn.
 pub type TurnCancel =
-    Arc<dyn Fn(&str, &str) -> Option<tokio::sync::watch::Receiver<bool>> + Send + Sync>;
+    Arc<dyn Fn(&str, &str, &str) -> Option<tokio::sync::watch::Receiver<bool>> + Send + Sync>;
 
 /// Admits one mounted thread turn through the chat routes. Arguments are
 /// owner, thread id, action kind (`start`/`send`/`resume`/`steer`) and the
@@ -756,13 +756,29 @@ pub(crate) fn list_owned_threads(
     user_id: &str,
     limit: u32,
 ) -> rusqlite::Result<Vec<Value>> {
-    if user_id.is_empty() || limit == 0 || limit > 100 {
+    if limit == 0 || limit > 100 {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    select_owned_threads(conn, user_id, None, Some(limit))
+}
+
+pub(crate) fn select_owned_threads(
+    conn: &Connection,
+    user_id: &str,
+    session_id: Option<&str>,
+    limit: Option<u32>,
+) -> rusqlite::Result<Vec<Value>> {
+    if user_id.is_empty() {
         return Err(rusqlite::Error::InvalidQuery);
     }
     let mut statement = conn.prepare(&format!(
-        "SELECT {THREAD_COLUMNS} FROM agent_threads WHERE user_id = ?1 ORDER BY updated_at DESC LIMIT ?2"
+        "SELECT {THREAD_COLUMNS} FROM agent_threads WHERE user_id = ?1
+         AND (?2 IS NULL OR session_id = ?2) ORDER BY updated_at DESC LIMIT ?3"
     ))?;
-    let rows = statement.query_map(params![user_id, limit], thread_json)?;
+    let rows = statement.query_map(
+        params![user_id, session_id, limit.map_or(-1, i64::from)],
+        thread_json,
+    )?;
     rows.collect()
 }
 
@@ -777,14 +793,34 @@ pub(crate) fn select_owned_thread(
     id: &str,
     user_id: &str,
 ) -> rusqlite::Result<Option<Value>> {
-    let thread = select_thread(conn, id)?;
-    Ok(thread.filter(|value| {
-        value
-            .get("userId")
-            .and_then(Value::as_str)
-            .map(|owner| owner == user_id)
-            .unwrap_or(false)
-    }))
+    let sql = format!("SELECT {THREAD_COLUMNS} FROM agent_threads WHERE id = ?1 AND user_id = ?2");
+    conn.query_row(&sql, params![id, user_id], thread_json)
+        .optional()
+}
+
+pub(crate) fn select_owned_thread_activities(
+    conn: &Connection,
+    id: &str,
+    user_id: &str,
+    limit: Option<i64>,
+    include_null_payload: bool,
+) -> rusqlite::Result<Option<Vec<Value>>> {
+    // Keep ownership and the activity rows on one SQLite read snapshot.
+    let tx = conn.unchecked_transaction()?;
+    if select_owned_thread(&tx, id, user_id)?.is_none() {
+        return Ok(None);
+    }
+    let mut statement = tx.prepare(&format!(
+        "SELECT {ACTIVITY_COLUMNS} FROM agent_thread_activities WHERE thread_id = ?1
+         ORDER BY created_at DESC, rowid DESC LIMIT ?2"
+    ))?;
+    let rows = statement.query_map(params![id, limit.unwrap_or(-1)], |row| {
+        read_activity_json(row, include_null_payload)
+    })?;
+    let activities = rows.collect::<rusqlite::Result<_>>()?;
+    drop(statement);
+    tx.commit()?;
+    Ok(Some(activities))
 }
 
 pub(crate) fn select_owned_threads(
@@ -1085,24 +1121,6 @@ pub(crate) fn run_started_at(
 }
 
 /// Check the pre-update row so retries and stopped runs cannot publish a completion.
-pub(crate) fn can_notify_thread_finish(
-    conn: &Connection,
-    id: &str,
-    owner: &str,
-    status: &str,
-) -> rusqlite::Result<bool> {
-    if owner.is_empty() || !matches!(status, "completed" | "blocked" | "error") {
-        return Ok(false);
-    }
-    conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM agent_threads t
-         WHERE t.id = ?1 AND t.user_id = ?2 AND t.status = 'running'
-           AND NOT EXISTS (SELECT 1 FROM team_room_deliveries d WHERE d.session_id = t.id))",
-        params![id, owner],
-        |row| row.get(0),
-    )
-}
-
 pub(crate) fn set_notification_agent(notification: &mut Value, agent: &Value) {
     if let Some(id) = agent["id"].as_str() {
         let id = id
@@ -1136,60 +1154,6 @@ pub(crate) fn set_notification_agent(notification: &mut Value, agent: &Value) {
             notification[key] = json!(label);
         }
     }
-}
-
-pub(crate) fn record_thread_finish(
-    conn: &Connection,
-    id: &str,
-    owner: &str,
-    thread: &Value,
-    status: &str,
-) -> rusqlite::Result<Option<Value>> {
-    let reason = match status {
-        "completed" => "Thread finished",
-        "blocked" => "Thread blocked",
-        _ => "Thread failed",
-    };
-    let started_at = if status == "completed" {
-        run_started_at(conn, id)?
-    } else {
-        None
-    };
-    let run = started_at
-        .as_deref()
-        .or_else(|| thread["updatedAt"].as_str())
-        .unwrap_or_default();
-    let notification_id = format!("thread-complete:{id}:{run}");
-    let body = String::from_utf16_lossy(
-        &thread["title"]
-            .as_str()
-            .unwrap_or_default()
-            .encode_utf16()
-            .take(200)
-            .collect::<Vec<_>>(),
-    );
-    let thread_link = crate::services::primary_link::encode_uri_component(id);
-    let mut notification = json!({
-        "id": notification_id, "synchronized": true, "kind": "completion", "includeToast": true,
-        "link": format!("/threads?threadId={thread_link}"),
-        "title": reason, "body": body,
-        "level": if status == "completed" { "success" } else { "warning" },
-    });
-    if let Some(persona) = thread["personaAgentId"].as_str()
-        && let Some(agent) = select_persona_agent(conn, persona, owner)?
-    {
-        set_notification_agent(&mut notification, &agent);
-        if let Some(label) = notification["agentName"].as_str() {
-            notification["title"] = json!(format!("{label} · {reason}"));
-        }
-    }
-    Ok(crate::services::notification_delivery::publish(
-        conn,
-        owner,
-        &notification_id,
-        &notification,
-    )?
-    .then_some(notification))
 }
 
 #[derive(serde::Serialize)]
@@ -2025,7 +1989,7 @@ async fn halt_paired_thread(
             {
                 return Ok(None);
             }
-            crate::services::thread_recovery::mark_interrupted(&tx, &target.id, &now_iso())?;
+            crate::services::thread_recovery::mark_interrupted(&tx, &target.id, &lookup, &now_iso())?;
             let payload = thread_status_event(&tx, &target.id, "interrupted", None)?;
             tx.commit()?;
             Ok(Some(payload))
@@ -2036,6 +2000,23 @@ async fn halt_paired_thread(
         lifecycle(owner, "thread.status", payload);
     }
     Ok(())
+}
+
+fn paired_handle_is_unique(
+    db: &Connection,
+    owner: &str,
+    thread_id: &str,
+    node: &str,
+    session: &str,
+) -> rusqlite::Result<bool> {
+    Ok(!db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_threads AS other
+         LEFT JOIN thread_recovery AS recovery ON recovery.thread_id = other.id
+         WHERE other.user_id = ?1 AND other.execution_node_id = ?2 AND other.id <> ?4
+           AND (other.provider_session_id = ?3 OR recovery.stale_provider_session_id = ?3))",
+        params![owner, node, session, thread_id],
+        |row| row.get::<_, bool>(0),
+    )?)
 }
 
 fn stop_binding_is_current(
@@ -2708,97 +2689,63 @@ async fn stop_thread(
         Ok(user) => user,
         Err(response) => return *response,
     };
-    let owner = user.id;
-    let lookup = id.clone();
-    let owner_lookup = owner.clone();
-    let (thread, recovery) = match run(&state, move |conn| {
-        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Deferred)?;
-        let Some(thread) = select_owned_thread(&tx, &lookup, &owner_lookup)? else {
-            return Ok(None);
-        };
-        Ok(Some((thread, get_recovery(&tx, &lookup)?)))
-    })
-    .await
-    {
-        Ok(Some(snapshot)) => snapshot,
-        Ok(None) => return error_response(404, "Thread not found"),
-        Err(response) => return *response,
-    };
-    let chat_session = thread["sessionId"].as_str().map(str::to_owned);
-    let provider_session = thread["providerSessionId"]
-        .as_str()
-        .filter(|id| !id.is_empty());
-    let stale_session = recovery
-        .as_ref()
-        .and_then(|entry| entry.stale_provider_session_id.as_deref())
-        .filter(|id| !id.is_empty());
-    let node = thread["executionNodeId"]
-        .as_str()
-        .filter(|node| *node != "gateway" && !node.is_empty());
-    let hub = state
-        .ws_hub
-        .as_ref()
-        .and_then(|slot| slot.lock().ok()?.clone());
-    let target = match (provider_session, stale_session, hub, node) {
-        (Some(session), _, Some(hub), Some(node)) => Some((session, hub, node)),
-        (Some(_), _, _, _) => {
-            return json_response(
-                409,
-                json!({"error":"STOP_FAILED","details":"Provider session control is unavailable in this gateway"}),
-            );
-        }
-        (None, Some(session), Some(hub), Some(node)) if hub.has_connected_paired_node(node) => {
-            Some((session, hub, node))
-        }
-        _ => None,
-    };
-    let revoke = target
-        .as_ref()
-        .map(|(session, _, node)| ((*node).to_owned(), (*session).to_owned()));
-    if let Some((session, hub, node)) = target {
-        let dispatch_check: crate::ws::ProviderDispatchCheck = Arc::new({
-            let (auth, owner, id) = (state.auth.clone(), owner.clone(), id.clone());
-            let (thread, recovery) = (thread.clone(), recovery.clone());
-            let (node, session) = (node.to_owned(), session.to_owned());
-            move || {
-                let (auth, owner, id) = (auth.clone(), owner.clone(), id.clone());
-                let (thread, recovery) = (thread.clone(), recovery.clone());
-                let (node, session) = (node.clone(), session.clone());
-                Box::pin(async move {
-                    auth.with_database(move |db| {
-                        let tx = Transaction::new_unchecked(db, TransactionBehavior::Deferred)?;
-                        if !stop_binding_is_current(&tx, &owner, &id, &thread, recovery.as_ref())? {
-                            return Ok(false);
-                        }
-                        Ok(!tx.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM agent_threads AS other
-                             LEFT JOIN thread_recovery AS recovery ON recovery.thread_id = other.id
-                             WHERE other.user_id = ?1 AND other.execution_node_id = ?2 AND other.id <> ?4
-                               AND (other.provider_session_id = ?3 OR recovery.stale_provider_session_id = ?3))",
-                            params![owner, node, session, id],
-                            |row| row.get::<_, bool>(0),
-                        )?)
-                    }).await.unwrap_or(false)
-                })
-            }
-        });
-        let result = hub
-            .request_bound_provider_stop(&owner, node, session, dispatch_check)
-            .await;
-        let failure = provider_stop_failure(result, node, session, provider_session.is_some());
-        if let Some(details) = failure {
-            return json_response(502, json!({"error":"STOP_FAILED","details":details}));
-        }
-        hub.clear_paired_steers(&id);
+    match state.stop_owned_thread(&id, &user.id, None).await {
+        Ok(_) => json_response(200, json!({"ok":true})),
+        Err(error) => error.response(),
     }
-    // Fence the commit against session and recovery changes while the node was answering.
-    // The local turn observes interrupted status before its cancellation is signalled.
-    let lookup = id.clone();
-    let owner_lookup = owner.clone();
-    let payload = match run(&state, move |conn| {
-        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-        if !stop_binding_is_current(&tx, &owner_lookup, &lookup, &thread, recovery.as_ref())? {
-            return Ok(None);
+}
+
+pub(crate) enum StopThreadError {
+    NotFound,
+    Unavailable,
+    Provider(String),
+    Rebound,
+    DrainTimeout,
+    Cancelled,
+    Internal,
+}
+
+impl StopThreadError {
+    pub(crate) fn message(&self) -> &str {
+        match self {
+            Self::NotFound => "Thread not found",
+            Self::Unavailable => "Provider session control is unavailable in this gateway",
+            Self::Provider(details) => details,
+            Self::Rebound => "Thread session changed while stopping",
+            Self::DrainTimeout => "Running turn did not stop",
+            Self::Cancelled => "Thread stop was cancelled",
+            Self::Internal => "Internal Server Error",
+        }
+    }
+
+    fn response(&self) -> Response {
+        let status = match self {
+            Self::NotFound => return error_response(404, self.message()),
+            Self::Internal => return error_response(500, self.message()),
+            Self::Unavailable | Self::Rebound | Self::Cancelled => 409,
+            Self::Provider(_) => 502,
+            Self::DrainTimeout => 500,
+        };
+        json_response(
+            status,
+            json!({"error":"STOP_FAILED","details":self.message()}),
+        )
+    }
+}
+
+impl ThreadRoutes {
+    pub(crate) async fn stop_owned_thread(
+        &self,
+        id: &str,
+        owner: &str,
+        caller: Option<&ToolExecutionContext>,
+    ) -> Result<Value, StopThreadError> {
+        let cancellation = caller.map(|ctx| ctx.cancellation.clone());
+        if cancellation
+            .as_ref()
+            .is_some_and(ProcessCancellation::is_cancelled)
+        {
+            return Err(StopThreadError::Cancelled);
         }
         crate::services::thread_recovery::mark_interrupted(&tx, &lookup, &now_iso())?;
         // A stopped team thread cannot publish a late answer. Its normal finish
@@ -2844,15 +2791,141 @@ async fn stop_thread(
                 }
             }
         })
-        .await;
-        if drained.is_err() {
-            return json_response(
-                500,
-                json!({"error":"STOP_FAILED","details":"Running turn did not stop"}),
-            );
+        .await
+        .map_err(|_| StopThreadError::Internal)?
+        .ok_or(StopThreadError::NotFound)?;
+        let chat_session = thread["sessionId"].as_str().map(str::to_owned);
+        let provider_session = thread["providerSessionId"]
+            .as_str()
+            .filter(|id| !id.is_empty());
+        let stale_session = recovery
+            .as_ref()
+            .and_then(|entry| entry.stale_provider_session_id.as_deref())
+            .filter(|id| !id.is_empty());
+        let node = thread["executionNodeId"]
+            .as_str()
+            .filter(|node| *node != "gateway" && !node.is_empty());
+        let hub = self
+            .ws_hub
+            .as_ref()
+            .and_then(|slot| slot.lock().ok()?.clone());
+        let target = match (provider_session, stale_session, hub, node) {
+            (Some(session), _, Some(hub), Some(node)) => Some((session, hub, node)),
+            (Some(_), _, _, _) => return Err(StopThreadError::Unavailable),
+            (None, Some(session), Some(hub), Some(node)) if hub.has_connected_paired_node(node) => {
+                Some((session, hub, node))
+            }
+            _ => None,
+        };
+        let stopped = if let Some((session, hub, node)) = target {
+            let dispatch_check: crate::ws::ProviderDispatchCheck = Arc::new({
+                let (auth, owner, id) = (self.auth.clone(), owner.to_owned(), id.to_owned());
+                let (thread, recovery) = (thread.clone(), recovery.clone());
+                let (node, session) = (node.to_owned(), session.to_owned());
+                let cancellation = cancellation.clone();
+                move || {
+                    let (auth, owner, id) = (auth.clone(), owner.clone(), id.clone());
+                    let (thread, recovery) = (thread.clone(), recovery.clone());
+                    let (node, session) = (node.clone(), session.clone());
+                    let cancellation = cancellation.clone();
+                    Box::pin(async move {
+                        let allowed = auth.with_database(move |db| {
+                            let tx = Transaction::new_unchecked(db, TransactionBehavior::Deferred)?;
+                            if !stop_binding_is_current(&tx, &owner, &id, &thread, recovery.as_ref())? {
+                                return Ok(false);
+                            }
+                            Ok(paired_handle_is_unique(&tx, &owner, &id, &node, &session)?)
+                        }).await.unwrap_or(false);
+                        allowed
+                            && !cancellation
+                                .as_ref()
+                                .is_some_and(ProcessCancellation::is_cancelled)
+                    })
+                }
+            });
+            let result = hub
+                .request_bound_provider_stop(owner, node, session, dispatch_check)
+                .await;
+            if let Some(details) =
+                provider_stop_failure(result, node, session, provider_session.is_some())
+            {
+                return Err(StopThreadError::Provider(details));
+            }
+            Some((hub, node.to_owned(), session.to_owned()))
+        } else {
+            None
+        };
+        // Recheck the binding after the node replies. Once a provider acknowledges its stop, record
+        // that effect even if the tool caller has since been cancelled.
+        let lookup = id.to_owned();
+        let owner_lookup = owner.to_owned();
+        let local = stopped.is_none();
+        let payload = run(self, move |conn| {
+            let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+            if local
+                && cancellation
+                    .as_ref()
+                    .is_some_and(ProcessCancellation::is_cancelled)
+            {
+                return Ok(Err(StopThreadError::Cancelled));
+            }
+            if !stop_binding_is_current(&tx, &owner_lookup, &lookup, &thread, recovery.as_ref())? {
+                return Ok(Err(StopThreadError::Rebound));
+            }
+            crate::services::thread_recovery::mark_interrupted(
+                &tx,
+                &lookup,
+                &owner_lookup,
+                &now_iso(),
+            )?;
+            // The interrupted status fences off a late team answer before we release its claim.
+            tx.execute(
+                "UPDATE team_room_deliveries SET status='cancelled', error='Thread stopped.'
+                 WHERE session_id=?1 AND status='running' AND room_id IN
+                   (SELECT id FROM team_rooms WHERE user_id=?2)",
+                params![lookup, owner_lookup],
+            )?;
+            let payload = thread_status_event(&tx, &lookup, "interrupted", None)?;
+            tx.commit()?;
+            Ok(Ok(payload))
+        })
+        .await
+        .map_err(|_| StopThreadError::Internal)??;
+        if let Some((hub, node, session)) = stopped {
+            hub.clear_paired_session_steers(owner, &node, id, &session);
+            if let Some(grants) = &self.paired_mcp {
+                grants.revoke_session(owner, &node, &session);
+            }
         }
+        let updated_thread = payload["thread"].clone();
+        if let Some(lifecycle) = &self.lifecycle {
+            lifecycle(owner, "thread.status", payload);
+        } else if let Some(events) = &self.events {
+            events("thread.status", payload);
+        }
+        if let (Some(cancel), Some(session)) = (&self.cancel_turn, chat_session.as_deref())
+            && let Some(mut done) = cancel(owner, session, id)
+            && !caller.is_some_and(|ctx| {
+                matches!(ctx.origin, ExecutionOrigin::Agent | ExecutionOrigin::Mcp)
+                    && ctx.session_id == session
+            })
+        {
+            // A tool invoked from the stopped turn already signalled cancellation above. Waiting
+            // for that turn to finish would make its tool wait on itself.
+            let drained = tokio::time::timeout(std::time::Duration::from_secs(8), async {
+                while !*done.borrow_and_update() {
+                    if done.changed().await.is_err() {
+                        break;
+                    }
+                }
+            })
+            .await;
+            if drained.is_err() {
+                return Err(StopThreadError::DrainTimeout);
+            }
+        }
+        Ok(updated_thread)
     }
-    json_response(200, json!({"ok":true}))
 }
 
 async fn interrupt_thread(
@@ -3517,27 +3590,7 @@ async fn thread_activities(
     let user_id = user.id.clone();
 
     let result = run(&state, move |conn| {
-        if select_owned_thread(conn, &id, &user_id)?.is_none() {
-            return Ok(None);
-        }
-        let mut sql = format!(
-            "SELECT {} FROM agent_thread_activities WHERE thread_id = ?1",
-            ACTIVITY_COLUMNS
-        );
-        sql.push_str(" ORDER BY created_at DESC, rowid DESC");
-        if limit.is_some() {
-            sql.push_str(" LIMIT ?2");
-        }
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = match limit {
-            Some(limit) => stmt.query_map(params![id, limit], activity_json)?,
-            None => stmt.query_map(params![id], activity_json)?,
-        };
-        let mut activities = Vec::new();
-        for row in rows {
-            activities.push(row?);
-        }
-        Ok(Some(activities))
+        select_owned_thread_activities(conn, &id, &user_id, limit, true)
     })
     .await;
 

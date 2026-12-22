@@ -17,6 +17,7 @@ use crate::{
         ConsentAwareExecutor, ExecuteOptions, ToolExecutionContext, ToolResult,
     },
     security::project_tool_batch,
+    services::execution_guard::{ExecutionCheckpoint, ExecutionGuard},
     tools::tool_schema_depth,
 };
 use futures_util::future::BoxFuture;
@@ -350,6 +351,10 @@ pub enum TurnError {
     TimedOut,
     RoundLimit,
     ToolCallLimit,
+    ExecutionGuardStopped {
+        reason: String,
+        checkpoint: Box<ExecutionCheckpoint>,
+    },
     HistoryLimit,
     InvalidHistory,
     InvalidToolCalls,
@@ -383,6 +388,7 @@ pub(super) struct TurnInputs<'a> {
     pub initial_deadline: Option<Instant>,
     pub skill_card: Option<SkillCard>,
     pub steering: Option<mpsc::Receiver<NativeSteeringMessage>>,
+    pub execution_guard: Option<ExecutionGuard>,
     pub todos: &'a [Value],
 }
 
@@ -441,6 +447,7 @@ struct CodeModeInvoke<'a, 'turn> {
     turn: &'a TurnCoordinator<'turn>,
     nested_budget: &'a mut usize,
     total_calls: &'a mut usize,
+    execution_guard: Option<&'a mut ExecutionGuard>,
     schedule: bool,
     ledger: &'a mut work_ledger::WorkLedger,
     execution_context: &'a ToolExecutionContext,
@@ -454,6 +461,7 @@ impl crate::tools::code_mode::Invoke for CodeModeInvoke<'_, '_> {
         let turn = self.turn;
         let nested_budget = &mut *self.nested_budget;
         let total_calls = &mut *self.total_calls;
+        let mut execution_guard = self.execution_guard.as_deref_mut();
         let schedule = self.schedule;
         let ledger = &mut *self.ledger;
         let execution_context = self.execution_context;
@@ -473,6 +481,12 @@ impl crate::tools::code_mode::Invoke for CodeModeInvoke<'_, '_> {
             if schedule && let Some(skipped) = ledger.redundant(&name, &args) {
                 return Ok(skipped);
             }
+            if let Some(reason) = execution_guard
+                .as_deref_mut()
+                .and_then(ExecutionGuard::before_call)
+            {
+                return Err(reason);
+            }
             let mut child = execution_context.clone();
             child.action_id = uuid::Uuid::new_v4().to_string();
             let id = child.action_id.clone();
@@ -489,6 +503,9 @@ impl crate::tools::code_mode::Invoke for CodeModeInvoke<'_, '_> {
                 .unwrap_or_else(|_| ToolResult::message(false, "Tool execution failed"));
             if schedule {
                 ledger.record(&name, &args, &result, round);
+            }
+            if let Some(guard) = execution_guard {
+                guard.record(&name, result.ok, &result.message, result.data.as_ref());
             }
             sink(json!({
                 "type":"tool_result", "call_id":id, "tool":name,
@@ -622,6 +639,7 @@ impl TurnCoordinator<'_> {
             initial_deadline,
             mut skill_card,
             mut steering,
+            mut execution_guard,
             todos,
         } = inputs;
         let tools = self.config.tools()?;
@@ -1089,9 +1107,10 @@ impl TurnCoordinator<'_> {
                         )) => TurnError::ProviderHttp { status, message },
                         Ok(Err(StreamFailure::RetryableHttp {
                             status, message, ..
-                        })) => TurnError::Provider(format!(
-                            "HTTP {status}: {message}\nStopped retrying after {attempt} attempts."
-                        )),
+                        })) => TurnError::ProviderHttp {
+                            status,
+                            message: format!("{message}\nStopped retrying after {attempt} attempts."),
+                        },
                         Ok(Err(StreamFailure::RetryableStream(_))) => {
                             TurnError::ProviderStreamRetryExhausted
                         }
@@ -1326,8 +1345,25 @@ impl TurnCoordinator<'_> {
                         cleanup_deadline = Some(Instant::now() + Duration::from_secs(5));
                         stop = Some(TurnError::Cancelled);
                     }
-                    ToolResult::message(false, "Cancelled before execution")
-                } else if let (Some(tool), Some(input)) = (tool, input.as_ref()) {
+                    let message = if matches!(stop, Some(TurnError::ExecutionGuardStopped { .. })) {
+                        "Tool was not executed because the execution guard stopped this turn"
+                    } else {
+                        "Cancelled before execution"
+                    };
+                    ToolResult::message(false, message)
+                } else if let Some((reason, checkpoint)) = execution_guard
+                    .as_mut()
+                    .filter(|_| guard_call)
+                    .and_then(|guard| {
+                        let reason = guard.before_call()?;
+                        Some((reason, Box::new(guard.snapshot())))
+                    })
+                {
+                    cleanup_deadline = Some(Instant::now() + Duration::from_secs(5));
+                    let result = ToolResult::message(false, reason.clone());
+                    stop = Some(TurnError::ExecutionGuardStopped { reason, checkpoint });
+                    result
+                } else if let Some((tool, input)) = requested {
                     total_calls += steps;
                     let start = json!({"type":"tool_start","call_id":call.id,"tool":tool.name,"args":input});
                     if let Err(error) =
@@ -1353,10 +1389,7 @@ impl TurnCoordinator<'_> {
                             false,
                             "Tool was not executed because session authority could not be verified",
                         )
-                    } else if let Some(skipped) = schedule
-                        .then(|| ledger.redundant(&tool.name, input))
-                        .flatten()
-                    {
+                    } else if let Some(skipped) = skipped {
                         skipped
                     } else {
                         let spawn_handle = spawn_handles.remove(&call_index);
@@ -1397,6 +1430,7 @@ impl TurnCoordinator<'_> {
                                 turn: self,
                                 nested_budget: &mut nested_budget,
                                 total_calls: &mut total_calls,
+                                execution_guard: execution_guard.as_mut(),
                                 schedule,
                                 ledger: &mut ledger,
                                 execution_context: &execution_context,
@@ -1517,6 +1551,11 @@ impl TurnCoordinator<'_> {
                         cleanup_deadline = Some(Instant::now() + Duration::from_secs(5));
                         stop = Some(error);
                     }
+                }
+                // Publish the triggering result before suppressing later calls.
+                if stop.is_none() && let Some(error) = guard_stop {
+                    cleanup_deadline = Some(Instant::now() + Duration::from_secs(5));
+                    stop = Some(error);
                 }
             }
             if let Some(error) = stop {
@@ -2823,6 +2862,86 @@ mod tests {
         assert_eq!(seen[0]["type"], "tool_start");
         assert_eq!(seen[1]["type"], "tool_result");
     }
+    #[tokio::test]
+    async fn thread_guard_preserves_the_triggering_result_and_prevents_later_effects() {
+        let provider = Provider::new(vec![
+            reply(vec![call("a", "file_read", "{}")]),
+            reply(vec![
+                call("b", "file_read", "{}"),
+                call("c", "file_read", "{}"),
+                call("unstarted", "file_read", "{}"),
+            ]),
+        ]);
+        let failure = "The requested document is unavailable";
+        let tools = Tools::new(ToolResult::message(false, failure));
+        let store = Store::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let capture: EventSink = {
+            let seen = seen.clone();
+            Arc::new(move |event| {
+                seen.lock().unwrap().push(event);
+                Box::pin(async { Ok(()) })
+            })
+        };
+        let error = TurnCoordinator {
+            config: config(),
+            provider: &provider,
+            tools: &tools,
+            persistence: &store,
+        }
+        .run_with_skill_card(
+            TurnHistory::new(Vec::new()),
+            TurnEvent::User {
+                content: "Read".into(),
+            },
+            &context(),
+            capture,
+            TurnInputs {
+                execution_guard: Some(ExecutionGuard::default()),
+                ..TurnInputs::default()
+            },
+        )
+        .await
+        .unwrap_err();
+        let TurnError::ExecutionGuardStopped { reason, checkpoint } = error else {
+            panic!("expected a guard stop, got {error:?}");
+        };
+        assert!(reason.starts_with(crate::services::thread_recovery::BLOCKED_ERROR_PREFIX));
+        assert_eq!(checkpoint.stop_reason.as_deref(), Some(reason.as_str()));
+        assert_eq!(checkpoint.calls, 3);
+        assert_eq!(checkpoint.window_calls, 3);
+        assert_eq!(checkpoint.failures.values().sum::<u64>(), 3);
+        assert_eq!(tools.calls.lock().unwrap().len(), 3);
+        assert_eq!(provider.requests.lock().unwrap().len(), 2);
+        let stored = store.events.lock().unwrap();
+        let results = stored
+            .iter()
+            .filter_map(|event| match event {
+                TurnEvent::Tool {
+                    tool_call_id, result, ..
+                } => Some((tool_call_id.as_str(), result)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(results.len(), 4);
+        for (index, id) in ["a", "b", "c"].into_iter().enumerate() {
+            assert_eq!(results[index].0, id);
+            assert!(!results[index].1.ok);
+            assert_eq!(results[index].1.message, failure);
+        }
+        assert_eq!(results[3].0, "unstarted");
+        assert!(!results[3].1.ok);
+        assert!(results[3].1.message.contains("execution guard"));
+        assert!(
+            validate_history(&stored.iter().map(TurnEvent::to_message).collect::<Vec<_>>()).is_ok()
+        );
+        let seen = seen.lock().unwrap();
+        assert!(seen.iter().any(|event| {
+            event["type"] == "tool_result" && event["call_id"] == "c" && event["message"] == failure
+        }));
+        assert!(seen.iter().all(|event| event["call_id"] != "unstarted"));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn stalled_tool_event_consumer_is_bounded_and_all_calls_get_records() {
         let provider = Provider::new(vec![reply(vec![

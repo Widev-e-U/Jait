@@ -41,6 +41,10 @@ struct Gateway {
 
 impl Gateway {
     async fn spawn(prefix: &str) -> Self {
+        Self::spawn_with_env(prefix, &[]).await
+    }
+
+    async fn spawn_with_env(prefix: &str, env: &[(&str, &str)]) -> Self {
         let directory = scratch_dir(prefix);
         let state_dir = directory.join(".jait");
         std::fs::create_dir_all(&state_dir).unwrap();
@@ -56,6 +60,7 @@ impl Gateway {
             .env("JWT_SECRET", "coverage-90-secret-0123456789abcdef")
             .env("JAIT_RUST_DB", &db_path)
             .env("JAIT_RUST_PROJECT_ROOT", &directory)
+            .envs(env.iter().copied())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
             .spawn()
@@ -513,6 +518,177 @@ async fn plans_and_todos_generate_routes_work_through_the_binary() {
     );
     assert_eq!(todos[0]["priority"], "high");
     assert!(calls.load(Ordering::SeqCst) >= 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gateway_acp_generates_plans_and_prompts_the_repository_owner_for_supervised_actions() {
+    const AGENT: &str = r#"
+import json, os, sys
+
+def send(**message):
+    print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
+
+mode = model = prompt_id = None
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request.get("method")
+    params = request.get("params", {})
+    if method == "initialize":
+        send(id=request["id"], result={"protocolVersion": 1, "agentCapabilities": {}})
+    elif method == "session/new":
+        assert params["cwd"] == os.getcwd() and os.path.basename(os.getcwd()) == "repository"
+        send(id=request["id"], result={"sessionId": "generation", "modes": {}, "configOptions": [
+            {"type": "select", "id": "model", "category": "model", "name": "Model",
+             "currentValue": "default", "options": [{"value": "fixture-model", "name": "Fixture model"}]}
+        ]})
+    elif method == "session/set_config_option":
+        assert params["configId"] == "model"
+        model = params["value"]
+        send(id=request["id"], result={})
+    elif method == "session/set_mode":
+        mode = params["modeId"]
+        send(id=request["id"], result={})
+    elif method == "session/prompt":
+        assert model == "fixture-model"
+        prompt = "".join(block.get("text", "") for block in params["prompt"])
+        plan = "engineering manager" in prompt
+        if plan:
+            assert "generate plan tasks" in prompt and mode == "full-access"
+            generated = [{"title": "Generated through ACP", "description": "Check the plan"}]
+        else:
+            assert "reviewing a project" in prompt and "find missing todos" in prompt and mode == "supervised"
+            generated = [{"message": "Generated after consent", "priority": "high"}]
+        prompt_id = request["id"]
+        send(id="permission", method="session/request_permission", params={
+            "sessionId": "generation", "toolCall": {"toolCallId": "read", "title": "Read project notes", "kind": "read"},
+            "options": [{"optionId": "allow", "kind": "allow_once"}, {"optionId": "deny", "kind": "reject_once"}]
+        })
+    elif request.get("id") == "permission":
+        assert request["result"]["outcome"]["optionId"] == "allow"
+        output = json.dumps(generated)
+        for chunk in [output[:len(output)//2], output[len(output)//2:]]:
+            send(method="session/update", params={"sessionId": "generation", "update": {
+                "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": chunk}
+            }})
+        send(id=prompt_id, result={"stopReason": "end_turn"})
+    elif method and "id" in request:
+        send(id=request["id"], result={})
+"#;
+    let providers = json!([{
+        "id": "generation-fixture", "command": "/usr/bin/python3", "args": ["-u", "-c", AGENT],
+        "modes": ["full-access", "supervised"], "auth": false
+    }])
+    .to_string();
+    let gw = Gateway::spawn_with_env(
+        "cov90-acp-generation",
+        &[("JAIT_ACP_PROVIDERS", &providers)],
+    )
+    .await;
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let (owner, _, other) = register_pair(&http, &gw.base).await;
+    let cwd = gw.directory.join("repository");
+    std::fs::create_dir(&cwd).unwrap();
+    let post = |path: &str, body: Value| {
+        let req = http
+            .post(format!("{}/api/{path}", gw.base))
+            .bearer_auth(&owner)
+            .json(&body);
+        async move {
+            req.send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+    post(
+        "projects",
+        json!({"title":"Generation","rootPath":cwd,"nodeId":"gateway"}),
+    )
+    .await;
+    let repo = post(
+        "repos",
+        json!({"name":"Generation","localPath":cwd,"deviceId":"gateway"}),
+    )
+    .await;
+    let repo_id = repo["repo"]["id"].as_str().unwrap();
+    let plan = post(
+        &format!("repos/{repo_id}/plans"),
+        json!({"title":"Generation","tasks":[]}),
+    )
+    .await;
+    let plan_id = plan["plan"]["id"].as_str().unwrap();
+    let body =
+        |prompt| json!({"provider":"generation-fixture","model":"fixture-model","prompt":prompt});
+    let plan = post(
+        &format!("plans/{plan_id}/generate"),
+        body("generate plan tasks"),
+    )
+    .await;
+    assert_eq!(plan["plan"]["tasks"][0]["title"], "Generated through ACP");
+
+    let pending = |token: &str| {
+        let request = http
+            .get(format!("{}/api/consent/pending", gw.base))
+            .bearer_auth(token);
+        async move {
+            request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+    let generation = tokio::spawn(post(
+        &format!("repos/{repo_id}/todos/generate"),
+        body("find missing todos"),
+    ));
+    let request = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let response = pending(&owner).await;
+            if let Some(request) = response["requests"].as_array().unwrap().first() {
+                break request.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("supervised generation requests individual consent");
+    assert_eq!(request["individualApproval"], true);
+    assert!(
+        pending(&other).await["requests"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let path = format!("consent/{}/approve", request["id"].as_str().unwrap());
+    let denied = http
+        .post(format!("{}/api/{path}", gw.base))
+        .bearer_auth(&other)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), 404);
+    post(&path, json!({"scope":"once"})).await;
+    let todos = generation.await.unwrap();
+    assert_eq!(todos["todos"][0]["message"], "Generated after consent");
+    assert!(
+        pending(&owner).await["requests"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

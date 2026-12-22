@@ -13,13 +13,13 @@ const MAX_REGISTRY_RESPONSE: usize = 1024 * 1024;
 const REGISTRY: &str = "https://registry.npmjs.org";
 
 pub(super) fn background_checks_enabled() -> bool {
-    if std::env::var_os("JAIT_RUST_PROVIDER_REGISTRY_TEST_ORIGIN").is_some() {
-        return true;
-    }
     if std::env::var("JAIT_DISABLE_PROVIDER_UPDATE_CHECKS")
         .is_ok_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
     {
         return false;
+    }
+    if std::env::var_os("JAIT_RUST_PROVIDER_REGISTRY_TEST_ORIGIN").is_some() {
+        return true;
     }
     if std::env::var("NODE_ENV").is_ok_and(|value| value == "test")
         || std::env::var("VITEST").is_ok_and(|value| value == "true")

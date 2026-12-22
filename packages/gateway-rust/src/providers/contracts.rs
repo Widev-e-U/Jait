@@ -45,6 +45,14 @@ pub enum RuntimeMode {
     FullAccess,
     Supervised,
 }
+impl RuntimeMode {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::FullAccess => "full-access",
+            Self::Supervised => "supervised",
+        }
+    }
+}
 impl From<RuntimeMode> for crate::security::consent_executor::RuntimeMode {
     fn from(mode: RuntimeMode) -> Self {
         match mode {

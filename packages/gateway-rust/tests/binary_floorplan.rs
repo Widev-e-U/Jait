@@ -744,6 +744,767 @@ async fn floorplan_lookup_uses_the_authorized_session_root() {
     );
 }
 
+fn bundled_skill_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../gateway/skills/floorplan")
+        .canonicalize()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn bundled_floorplan_status_reports_stages_and_leaves_legacy_files_in_place() {
+    let gateway = Gateway::start();
+    let project = gateway.directory.join("status-project");
+    std::fs::create_dir(&project).unwrap();
+    let script = bundled_skill_dir().join("scripts/status.mjs");
+    let status = |state: &str, legacy: bool| {
+        let output = Command::new("node")
+            .current_dir(&project)
+            .arg(&script)
+            .arg("--json")
+            .env_remove("NODE_OPTIONS")
+            .env_remove("NODE_PATH")
+            .output()
+            .expect("run the bundled Floorplan status command");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let body: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(body["schema"], "floorplan/status-result@1");
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["state"], state, "{body}");
+        assert_eq!(body["legacy"], legacy, "{body}");
+        body
+    };
+    let output = project.join("floorplan");
+    status("none", false);
+    assert!(!output.exists());
+
+    std::fs::create_dir(&output).unwrap();
+    std::fs::write(output.join("architecture.json"), "{}").unwrap();
+    status("unbuilt", false);
+    std::fs::write(output.join("plan.json"), "{}").unwrap();
+    status("blueprint-started", false);
+    let mut graph = json!({
+        "meta": {
+            "generatedAt": "2026-01-02T03:04:05.000Z",
+            "counts": {"files": 1},
+            "blueprint": {"source": "fixture"}
+        },
+        "nodes": [{"id": "fixture"}]
+    });
+    std::fs::write(output.join("graph.json"), graph.to_string()).unwrap();
+    assert_eq!(status("blueprint", false)["files"], 1);
+
+    graph["meta"].as_object_mut().unwrap().remove("blueprint");
+    let graph_text = graph.to_string();
+    std::fs::write(output.join("graph.json"), &graph_text).unwrap();
+    std::fs::write(output.join("index.html"), "<!doctype html>").unwrap();
+    assert_eq!(status("map", false)["nodes"], 1);
+    let legacy = project.join("show-code");
+    std::fs::rename(&output, &legacy).unwrap();
+    let legacy_status = status("map", true);
+    assert_eq!(legacy_status["builtAt"], graph["meta"]["generatedAt"]);
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let token = login(&client, &gateway).await;
+    let native: Value = client
+        .get(format!(
+            "{}/api/floorplan?{}",
+            gateway.base,
+            encode(&project)
+        ))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(native["hasMap"], false, "{native}");
+    assert_eq!(native["mapDir"].as_str(), output.to_str());
+    assert!(!output.exists());
+    assert_eq!(
+        std::fs::read_to_string(legacy.join("graph.json")).unwrap(),
+        graph_text
+    );
+}
+
+#[test]
+fn bundled_floorplan_plan_writes_a_scan_and_preserves_it_on_validation_error() {
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/disposable")
+        .join(format!("floorplan-plan-{}", uuid::Uuid::new_v4()));
+    let output = project.join("floorplan");
+    std::fs::create_dir_all(&output).unwrap();
+    let plan_path = output.join("plan.json");
+    let scan_path = output.join(".cache/scan.json");
+    let script = bundled_skill_dir().join("scripts/plan.mjs");
+    let mut plan = json!({
+        "source": "Local fixture",
+        "files": [
+            {"path":"web/orders.tsx","screen":"/orders","calls":[" gEt /api/orders "]},
+            {"path":"api/orders.ts","services":["orders-feed"],"data":["orders-db"]}
+        ],
+        "endpoints": [
+            {"method":"get","path":"/api/orders","file":"api/orders.ts","access":"signed-in"}
+        ]
+    });
+    std::fs::write(&plan_path, plan.to_string()).unwrap();
+    std::fs::write(
+        output.join("architecture.json"),
+        r#"{"nodes":[{"id":"orders-feed"},{"id":"orders-db"}]}"#,
+    )
+    .unwrap();
+    let run_plan = || {
+        Command::new("node")
+            .current_dir(&project)
+            .arg(&script)
+            .env_remove("NODE_OPTIONS")
+            .env_remove("NODE_PATH")
+            .output()
+            .expect("run the bundled Floorplan plan command")
+    };
+    let valid = run_plan();
+    assert!(
+        valid.status.success(),
+        "{}",
+        String::from_utf8_lossy(&valid.stderr)
+    );
+    let saved = std::fs::read(&scan_path).unwrap();
+    let scan: Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(scan["blueprint"]["source"], "Local fixture");
+    assert_eq!(scan["files"][0]["path"], "web/orders.tsx");
+    assert_eq!(scan["files"][0]["screens"][0]["url"], "/orders");
+    assert_eq!(scan["routes"][0]["method"], "GET");
+    assert_eq!(scan["routes"][0]["access"], "signed-in");
+    assert_eq!(scan["blueprint"]["access"]["GET /api/orders"], "signed-in");
+    assert_eq!(
+        scan["http"],
+        json!([
+            {"from":"web/orders.tsx","to":"api/orders.ts","method":"GET","path":"/api/orders","call":"/api/orders","line":0,"routeLine":0}
+        ])
+    );
+    assert_eq!(
+        scan["nodeLinks"],
+        json!([
+            {"from":"api/orders.ts","to":"orders-feed","kind":"http"},
+            {"from":"api/orders.ts","to":"orders-db","kind":"data"}
+        ])
+    );
+
+    let mut duplicate_plan = plan.clone();
+    duplicate_plan["endpoints"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"method":"GET","path":"/api/orders","file":"api/orders.ts"}));
+    std::fs::write(&plan_path, duplicate_plan.to_string()).unwrap();
+    let duplicate = run_plan();
+    assert_eq!(duplicate.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&duplicate.stdout)
+            .contains(r#"endpoints[1] ("GET /api/orders") duplicates an earlier endpoint"#)
+    );
+    assert_eq!(std::fs::read(&scan_path).unwrap(), saved);
+
+    plan["files"][1]["services"][0] = json!("missing-service");
+    std::fs::write(&plan_path, plan.to_string()).unwrap();
+    let invalid = run_plan();
+    assert_eq!(invalid.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&invalid.stdout).contains(
+        r#"files "api/orders.ts".services "missing-service" is not a node id in architecture.json"#
+    ));
+    assert_eq!(std::fs::read(&scan_path).unwrap(), saved);
+    std::fs::remove_dir_all(&project).unwrap();
+}
+
+#[test]
+fn bundled_floorplan_recent_reports_cards_and_preserves_highlights() {
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/disposable")
+        .join(format!("floorplan-recent-{}", uuid::Uuid::new_v4()));
+    let map = project.join("floorplan");
+    let cache = map.join(".cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    let previous_build = "2026-04-04T00:00:00.000Z";
+    let current_build = "2026-04-05T00:00:00.000Z";
+    let graph = json!({
+        "project": {"name": "Orders"},
+        "meta": {"generatedAt": current_build, "repos": []},
+        "nodes": [{"id": "orders", "label": "Order desk"}],
+        "files": [
+            {"p": "web/orders.tsx", "name": "Orders screen", "n": "orders"},
+            {"p": "api/orders.ts", "name": "Order handler", "n": "orders"}
+        ],
+        "routes": [{"f": "api/orders.ts", "m": "GET", "p": "/api/orders"}]
+    });
+    let changes = json!({
+        "since": previous_build,
+        "at": current_build,
+        "files": {
+            "new": [],
+            "edited": ["web/orders.tsx"],
+            "moved": [{"from": "api/list-orders.ts", "to": "api/orders.ts"}],
+            "deleted": []
+        },
+        "routes": {"new": ["GET /api/orders"], "moved": [], "removed": []}
+    });
+    let highlights = json!({"updatedAt": previous_build, "tasks": [{"title": "Earlier work"}]});
+    let highlights_bytes = serde_json::to_vec_pretty(&highlights).unwrap();
+    let highlights_path = map.join("recent-work.json");
+    std::fs::write(map.join("graph.json"), graph.to_string()).unwrap();
+    std::fs::write(cache.join("changes.json"), changes.to_string()).unwrap();
+    std::fs::write(&highlights_path, &highlights_bytes).unwrap();
+
+    let output = Command::new("node")
+        .current_dir(&project)
+        .arg(bundled_skill_dir().join("scripts/recent.mjs"))
+        .args(["--unattended", "--json"])
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH")
+        .output()
+        .expect("run the bundled Floorplan recent command");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let body: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(body["schema"], "floorplan/recent-result@1");
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["project"], "Orders");
+    assert_eq!(body["mapBuiltAt"], current_build);
+    assert_eq!(body["since"], previous_build);
+    assert_eq!(
+        body["current"],
+        json!({"tasks": 1, "updatedAt": previous_build})
+    );
+    assert_eq!(body["nothingRecent"], false);
+    assert_eq!(body["repos"], json!([]));
+    let recent = &body["changedSinceMap"];
+    assert_eq!(
+        recent["files"]["edited"],
+        json!([{
+            "path": "web/orders.tsx",
+            "card": {"name": "Orders screen", "node": "orders", "nodeLabel": "Order desk", "endpoints": []}
+        }])
+    );
+    assert_eq!(
+        recent["files"]["moved"],
+        json!([{
+            "from": "api/list-orders.ts", "to": "api/orders.ts",
+            "card": {"name": "Order handler", "node": "orders", "nodeLabel": "Order desk", "endpoints": ["GET /api/orders"]}
+        }])
+    );
+    assert_eq!(recent["routes"], changes["routes"]);
+    assert_eq!(std::fs::read(&highlights_path).unwrap(), highlights_bytes);
+    std::fs::remove_dir_all(&project).unwrap();
+}
+
+#[test]
+fn bundled_floorplan_build_migrates_opted_in_claude_guidance() {
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/disposable")
+        .join(format!("floorplan-claude-{}", uuid::Uuid::new_v4()));
+    let map = project.join("floorplan");
+    let scan = map.join(".cache/scan.json");
+    std::fs::create_dir_all(scan.parent().unwrap()).unwrap();
+    std::fs::write(project.join("main.ts"), "export const answer = 42;\n").unwrap();
+    std::fs::write(
+        map.join("architecture.json"),
+        json!({
+            "project": {"name": "Fixture", "summary": "Fixture project.", "entrypoints": ["main.ts"]},
+            "nodes": [{"id": "app", "label": "App", "kind": "service", "summary": "Fixture application.", "paths": ["main.ts"]}],
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let skill = bundled_skill_dir();
+    let command = |program: &str| {
+        let mut command = Command::new(program);
+        command
+            .current_dir(&project)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", &project)
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        command
+    };
+    let git = command("git")
+        .args(["init", "--quiet", "--template="])
+        .output()
+        .unwrap();
+    assert!(
+        git.status.success(),
+        "{}",
+        String::from_utf8_lossy(&git.stderr)
+    );
+    let output = command("node")
+        .arg(skill.join("scripts/scan.mjs"))
+        .args(["--unattended", "--json", "--out"])
+        .arg(&scan)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let build = |args: &[&str]| {
+        let output = command("node")
+            .arg(skill.join("scripts/build.mjs"))
+            .args(["--agent=claude", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let body: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(body["schema"], "floorplan/build-result@1");
+        assert_eq!(body["ok"], true, "{body}");
+    };
+
+    const PERSONAL: &str = "Keep these private notes.\n";
+    const START: &str = "<!-- floorplan:start -->";
+    const END: &str = "<!-- floorplan:end -->";
+    let local = project.join("CLAUDE.local.md");
+    let legacy = project.join("CLAUDE.md");
+    std::fs::write(&local, PERSONAL).unwrap();
+    build(&[]);
+    assert_eq!(std::fs::read_to_string(&local).unwrap(), PERSONAL);
+    build(&["--unattended", "--claude-md"]);
+    assert_eq!(std::fs::read_to_string(&local).unwrap(), PERSONAL);
+    build(&["--claude-md"]);
+    let current = std::fs::read_to_string(&local).unwrap();
+    assert!(current.starts_with(PERSONAL));
+    assert!(current.contains("floorplan/query.mjs"));
+    assert!(
+        command("git")
+            .args(["check-ignore", "--quiet", "CLAUDE.local.md"])
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    std::fs::write(&local, format!("{PERSONAL}\n{START}\nOld path\n{END}\n")).unwrap();
+    std::fs::write(
+        &legacy,
+        format!("# Project notes\n\n{START}\nOld path\n{END}\n\nKeep this too.\n"),
+    )
+    .unwrap();
+    build(&[]);
+    assert_eq!(std::fs::read_to_string(&local).unwrap(), current);
+    assert_eq!(
+        std::fs::read_to_string(&legacy).unwrap(),
+        "# Project notes\n\nKeep this too.\n"
+    );
+    std::fs::remove_dir_all(&project).unwrap();
+}
+
+fn scan_bundled_fixtures(fixtures: &[(&str, &str)]) -> Value {
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/disposable")
+        .join(format!("floorplan-scan-{}", uuid::Uuid::new_v4()));
+    for &(name, source) in fixtures {
+        let file = project.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, source).unwrap();
+    }
+    let scan_path = project.join("floorplan/.cache/scan.json");
+    let output = Command::new("node")
+        .current_dir(&project)
+        .arg(bundled_skill_dir().join("scripts/scan.mjs"))
+        .args(["--unattended", "--json", "--out"])
+        .arg(&scan_path)
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH")
+        .output()
+        .expect("run the bundled Floorplan scanner");
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let scan: Value = serde_json::from_slice(&std::fs::read(&scan_path).unwrap()).unwrap();
+    std::fs::remove_dir_all(&project).unwrap();
+    scan
+}
+
+#[test]
+fn bundled_floorplan_scan_classifies_files_and_skips_generated_directories() {
+    let scan = scan_bundled_fixtures(&[
+        ("src/main.ts", "export const value = 42;"),
+        ("tsconfig.json", "{}"),
+        (
+            "assets/icon.svg",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        ),
+        ("data/records.json", "[]"),
+        ("bun.lock", "{}"),
+        ("src/client.min.js", "const a=1;"),
+        ("dist/main.js", "export const value = 42;"),
+    ]);
+    let files = scan["files"].as_array().unwrap();
+    for (path, category, language) in [
+        ("src/main.ts", "code", Some("typescript")),
+        ("tsconfig.json", "config", Some("json")),
+        ("assets/icon.svg", "asset", None),
+        ("data/records.json", "data", None),
+        ("bun.lock", "lock", None),
+        ("src/client.min.js", "generated", None),
+    ] {
+        let file = files
+            .iter()
+            .find(|file| file["path"] == path)
+            .unwrap_or_else(|| panic!("missing {path} in the scan"));
+        assert_eq!(file["category"], category, "{path}");
+        assert_eq!(file["lang"], json!(language), "{path}");
+    }
+    assert!(files.iter().all(|file| file["path"] != "dist/main.js"));
+    assert!(
+        scan["skipped"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| { entry["path"] == "dist" && entry["reason"] == "ignored directory" })
+    );
+}
+
+#[test]
+fn bundled_floorplan_scan_composes_router_mounts_and_links_client_calls() {
+    let orders = "src/orders.ts";
+    let client = "src/client.ts";
+    let scan = scan_bundled_fixtures(&[
+        (
+            "src/server.ts",
+            r#"
+            import { Hono } from 'hono';
+            import api from './api';
+            const app = new Hono();
+            app.route('/api', api);
+            export default app;
+        "#,
+        ),
+        (
+            "src/api.ts",
+            r#"
+            import { Hono } from 'hono';
+            import orders from './orders';
+            const api = new Hono();
+            api.route('/orders', orders);
+            export default api;
+        "#,
+        ),
+        (
+            orders,
+            r#"
+            import { Hono } from 'hono';
+            const orders = new Hono();
+            orders.get('/:id', (c) => c.json({id:c.req.param('id')}));
+            export default orders;
+        "#,
+        ),
+        (
+            client,
+            "export async function getOrder() { return fetch('/api/orders/42'); }",
+        ),
+    ]);
+    let path = "/api/orders/:id";
+    let routes = scan["routes"].as_array().unwrap();
+    assert_eq!(routes.len(), 1, "{routes:?}");
+    assert_eq!(routes[0]["file"], orders);
+    assert_eq!(routes[0]["method"], "GET");
+    assert_eq!(routes[0]["path"], path);
+    let requests = scan["http"].as_array().unwrap();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests[0]["from"], client);
+    assert_eq!(requests[0]["to"], orders);
+    assert_eq!(requests[0]["method"], "GET");
+    assert_eq!(requests[0]["path"], path);
+    assert_eq!(requests[0]["call"], "/api/orders/42");
+}
+
+#[test]
+fn bundled_floorplan_scan_maps_file_based_screens() {
+    let next = "app/(account)/orders/[id]/page.tsx";
+    let intercepted = "app/orders/@modal/(.)details/page.tsx";
+    let private = "app/_draft/page.tsx";
+    let svelte = "src/routes/orders/[id=integer]/+page.svelte";
+    let remix = "app/routes/orders.$id.tsx";
+    let page = "export default function OrderPage() { return null; }";
+    let scan = scan_bundled_fixtures(&[
+        (next, page),
+        (intercepted, page),
+        (private, page),
+        (svelte, "<h1>Order</h1>"),
+        (remix, page),
+    ]);
+    let files = scan["files"].as_array().unwrap();
+    let screens = |path: &str| {
+        &files
+            .iter()
+            .find(|file| file["path"] == path)
+            .unwrap_or_else(|| panic!("missing {path} in the scan"))["screens"]
+    };
+    for (path, framework) in [(next, "next-app"), (svelte, "sveltekit"), (remix, "remix")] {
+        assert_eq!(
+            screens(path),
+            &json!([{"fw":framework,"url":"/orders/:id"}])
+        );
+    }
+    assert!(screens(intercepted).is_null());
+    assert!(screens(private).is_null());
+}
+
+#[test]
+fn bundled_floorplan_scan_maps_supabase_function_entries() {
+    let standalone = "supabase/functions/list-items/index.ts";
+    let router = "supabase/functions/invoices/index.ts";
+    let shared = "supabase/functions/_shared/index.ts";
+    let scan = scan_bundled_fixtures(&[
+        (standalone, "Deno.serve(() => new Response('items'));"),
+        (
+            router,
+            "import { Hono } from 'npm:hono';\nconst app = new Hono();\napp.get('/invoices/list', (context) => context.text('invoices'));",
+        ),
+        (
+            shared,
+            "export const serve = () => Deno.serve(() => new Response('shared'));",
+        ),
+    ]);
+    let routes = scan["routes"].as_array().unwrap();
+    for (file, method, path) in [
+        (standalone, "ANY", "/functions/v1/list-items"),
+        (router, "GET", "/functions/v1/invoices/list"),
+    ] {
+        assert!(
+            routes.iter().any(|route| {
+                route["file"] == file && route["method"] == method && route["path"] == path
+            }),
+            "missing {method} {path} for {file} in {routes:?}"
+        );
+    }
+    assert!(
+        scan["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|file| file["path"] == shared)
+    );
+    assert!(!routes.iter().any(|route| route["file"] == shared));
+}
+
+#[test]
+fn bundled_floorplan_scan_maps_bun_route_tables_without_client_requests() {
+    let server = "src/server.ts";
+    let client = "src/client.ts";
+    let scan = scan_bundled_fixtures(&[
+        (server, r#"
+            Bun.serve({
+                routes: {
+                    "/items": {
+                        GET: () => new Response("items"),
+                        POST: () => new Response("created"),
+                    },
+                    "/health": new Response("ok"),
+                    "/fallback": false,
+                },
+            });
+        "#),
+        (client, r#"
+            export const request = {
+                method: "POST",
+                path: "/client-request",
+                fetch: () => fetch("/client-request"),
+            };
+        "#),
+    ]);
+    let routes = scan["routes"].as_array().unwrap();
+    for (method, path) in [("GET", "/items"), ("POST", "/items"), ("ANY", "/health")] {
+        assert!(
+            routes.iter().any(|route| {
+                route["file"] == server && route["method"] == method && route["path"] == path
+            }),
+            "missing {method} {path} for {server} in {routes:?}"
+        );
+    }
+    assert!(
+        scan["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|file| file["path"] == client)
+    );
+    assert!(!routes.iter().any(|route| route["file"] == client));
+    assert!(!routes.iter().any(|route| route["path"] == "/fallback"));
+}
+
+#[test]
+fn bundled_floorplan_scan_maps_serverless_http_events_to_handlers() {
+    let config = "serverless.yml";
+    let handlers = "src/items.ts";
+    let scheduled = "src/refresh.ts";
+    let scan = scan_bundled_fixtures(&[
+        (
+            config,
+            r#"service: items
+functions:
+  list:
+    handler: src/items.list
+    events:
+      - http:
+          method: get
+          path: items
+          authorizer: signedIn
+  create:
+    handler: src/items.create
+    events:
+      - httpApi: POST /items
+  refresh:
+    handler: src/refresh.run
+    events:
+      - schedule: rate(1 hour)
+"#,
+        ),
+        (
+            handlers,
+            "export function list() { return 'items'; }\nexport function create() { return 'created'; }",
+        ),
+        (scheduled, "export function run() { return 'refreshed'; }"),
+    ]);
+    let routes = scan["routes"].as_array().unwrap();
+    for (method, handler, auth) in [
+        ("GET", "list", json!("signedIn")),
+        ("POST", "create", Value::Null),
+    ] {
+        let route = routes
+            .iter()
+            .find(|route| route["method"] == method && route["path"] == "/items")
+            .unwrap_or_else(|| panic!("missing {method} /items in {routes:?}"));
+        assert_eq!(route["file"], handlers);
+        assert_eq!(route["handler"], handler);
+        assert_eq!(route["framework"], "serverless");
+        assert_eq!(route["config"], config);
+        assert_eq!(route["auth"], auth);
+    }
+    assert!(
+        scan["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|file| file["path"] == scheduled)
+    );
+    assert!(!routes.iter().any(|route| route["file"] == scheduled));
+}
+
+#[test]
+fn bundled_floorplan_scan_links_nuxt_auto_imports() {
+    let page = "app/pages/index.vue";
+    let component = "app/components/base/BaseButton.vue";
+    let composable = "app/composables/useItems.ts";
+    let server = "server/api/items.ts";
+    let scan = scan_bundled_fixtures(&[
+        ("nuxt.config.ts", "export default defineNuxtConfig({})"),
+        (
+            page,
+            "<script setup>const items = useItems()</script>\n<template><LazyBaseButton /></template>",
+        ),
+        (component, "<template><button /></template>"),
+        (composable, "export function useItems() { return []; }"),
+        (server, "export default defineEventHandler(() => useItems())"),
+    ]);
+    let edges = scan["edges"].as_array().unwrap();
+    for (target, name) in [(component, "BaseButton"), (composable, "useItems")] {
+        let edge = edges
+            .iter()
+            .find(|edge| edge["from"] == page && edge["to"] == target)
+            .unwrap_or_else(|| panic!("missing Nuxt auto-import from {page} to {target}"));
+        assert_eq!(edge["names"], json!([name]));
+    }
+    assert!(
+        scan["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|file| file["path"] == server)
+    );
+    assert!(
+        !edges
+            .iter()
+            .any(|edge| edge["from"] == server && edge["to"] == composable)
+    );
+}
+
+#[test]
+fn bundled_floorplan_scan_resolves_tsconfig_alias_fallbacks() {
+    let entry = "src/features/list.ts";
+    let model = "src/lib/item.ts";
+    let formatter = "src/features/format.ts";
+    let scan = scan_bundled_fixtures(&[
+        (
+            "tsconfig.json",
+            r#"{"compilerOptions":{"paths":{"@lib/*":["./missing/*","./src/lib/*"]}}}"#,
+        ),
+        (
+            entry,
+            "import { item } from '@lib/item';\nimport { format } from './format.js';\nexport const label = format(item);",
+        ),
+        (model, "export const item = 'widget';"),
+        (formatter, "export const format = (value: string) => value;"),
+    ]);
+    let edges = scan["edges"].as_array().unwrap();
+    for (target, name) in [(model, "item"), (formatter, "format")] {
+        let edge = edges
+            .iter()
+            .find(|edge| edge["from"] == entry && edge["to"] == target)
+            .unwrap_or_else(|| panic!("missing import from {entry} to {target}"));
+        assert_eq!(edge["names"], json!([name]));
+    }
+}
+
+#[test]
+fn bundled_floorplan_scan_keeps_original_names_for_aliased_bindings() {
+    let source = "src/item.ts";
+    let reader = "src/reader.ts";
+    let barrel = "src/index.ts";
+    let scan = scan_bundled_fixtures(&[
+        (
+            source,
+            "export type Item = string;\nexport function createItem(): Item { return 'widget'; }",
+        ),
+        (
+            reader,
+            "import { type Item as Listing, createItem as make } from './item';\nexport const item: Listing = make();",
+        ),
+        (barrel, "export { createItem as makeItem } from './item';"),
+    ]);
+    let edges = scan["edges"].as_array().unwrap();
+    for (from, names) in [
+        (reader, json!(["Item", "createItem"])),
+        (barrel, json!(["createItem"])),
+    ] {
+        let edge = edges
+            .iter()
+            .find(|edge| edge["from"] == from && edge["to"] == source)
+            .unwrap_or_else(|| panic!("missing import from {from} to {source}"));
+        assert_eq!(edge["names"], names);
+    }
+}
+
 #[tokio::test]
 async fn real_skill_scan_and_build_embed_every_ui_asset_in_the_viewer_page() {
     // Spawned-script boundary proof against the real reference skill: the
@@ -773,10 +1534,7 @@ async fn real_skill_scan_and_build_embed_every_ui_asset_in_the_viewer_page() {
         result
     }
 
-    let skill_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../gateway/skills/floorplan")
-        .canonicalize()
-        .unwrap();
+    let skill_dir = bundled_skill_dir();
     let gateway = Gateway::start_configured(|_, command| {
         command
             .env("JAIT_FLOORPLAN_SKILL_DIR", &skill_dir)
@@ -797,6 +1555,17 @@ async fn real_skill_scan_and_build_embed_every_ui_asset_in_the_viewer_page() {
     std::fs::write(
         project.join("src/lib.rs"),
         "pub fn greeting() -> &'static str { \"hi\" }\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(project.join("src/reports")).unwrap();
+    std::fs::write(
+        project.join("src/reports/index.ts"),
+        "export const report = 'monthly';\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("src/httpAPI.ts"),
+        "export const endpoint = '/metrics';\n",
     )
     .unwrap();
     std::fs::write(project.join("README.md"), "# Fixture project\n").unwrap();
@@ -854,6 +1623,111 @@ async fn real_skill_scan_and_build_embed_every_ui_asset_in_the_viewer_page() {
         .text()
         .await
         .unwrap();
+
+    let output = project.join("floorplan");
+    let graph: Value =
+        serde_json::from_slice(&std::fs::read(output.join("graph.json")).unwrap()).unwrap();
+    let files = graph["files"].as_array().unwrap();
+    for (path, label) in [
+        ("src/reports/index.ts", "Reports"),
+        ("src/httpAPI.ts", "HTTP API"),
+    ] {
+        let file = files
+            .iter()
+            .find(|file| file["p"] == path)
+            .unwrap_or_else(|| panic!("Floorplan graph is missing {path}"));
+        assert_eq!(file["name"], label);
+        assert_eq!(file["auto"], true);
+    }
+
+    assert_eq!(
+        std::fs::read(output.join("page-safety.mjs")).unwrap(),
+        std::fs::read(skill_dir.join("assets/page-safety.mjs")).unwrap()
+    );
+    let built_page = std::fs::read_to_string(output.join("index.html")).unwrap();
+    let policy = built_page
+        .lines()
+        .find(|line| line.contains("data-floorplan-policy=\"local\""))
+        .expect("the Node builder writes a local viewer policy");
+    assert!(policy.contains("script-src 'sha256-"));
+    assert!(policy.contains("connect-src 'self'"));
+
+    let run_query = |args: &[&str]| {
+        Command::new("node")
+            .current_dir(&project)
+            .arg(output.join("query.mjs"))
+            .args(args)
+            .env_remove("NODE_OPTIONS")
+            .env_remove("NODE_PATH")
+            .output()
+            .expect("run the generated Floorplan query command")
+    };
+    let found = run_query(&["find", "src", "--kind", "file", "--limit", "1"]);
+    assert!(
+        found.status.success(),
+        "{}",
+        String::from_utf8_lossy(&found.stderr)
+    );
+    let matches: Vec<Value> = serde_json::from_slice(&found.stdout).unwrap();
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0]["type"], "file");
+    assert!(matches[0]["path"].as_str().unwrap().starts_with("src/"));
+
+    let help = run_query(&[]);
+    assert_eq!(help.status.code(), Some(0));
+    assert!(help.stdout.starts_with(b"commands: overview | find"));
+    let unknown = run_query(&["unknown"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert_eq!(unknown.stdout, help.stdout);
+
+    let describe = || {
+        let result = Command::new("node")
+            .current_dir(&project)
+            .arg(skill_dir.join("scripts/describe.mjs"))
+            .arg("--json")
+            .env_remove("NODE_OPTIONS")
+            .env_remove("NODE_PATH")
+            .output()
+            .expect("run the bundled Floorplan describe command");
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()
+    };
+    let first = describe();
+    assert_eq!(first["schema"], "floorplan/describe-result@1");
+    assert_eq!(first["nothingToDo"], false);
+    let report_path = "src/reports/index.ts";
+    let (worksheet, descriptions, mut skeleton) = first["worksheets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|sheet| {
+            let descriptions = project.join(sheet["descriptions"].as_str().unwrap());
+            let skeleton: Value =
+                serde_json::from_slice(&std::fs::read(&descriptions).unwrap()).unwrap();
+            if skeleton["files"].get(report_path).is_none() {
+                return None;
+            }
+            let worksheet = project.join(sheet["worksheet"].as_str().unwrap());
+            Some((worksheet, descriptions, skeleton))
+        })
+        .expect("the report file has a worksheet and description skeleton");
+    assert_eq!(skeleton["files"][report_path]["description"], "");
+    let authored = json!({"name": "Report index", "description": "Exports the monthly report."});
+    skeleton["files"][report_path] = authored.clone();
+    std::fs::write(&descriptions, serde_json::to_vec(&skeleton).unwrap()).unwrap();
+    std::fs::write(&worksheet, "stale worksheet").unwrap();
+
+    let repeated = describe();
+    assert_eq!(repeated["worksheets"], first["worksheets"]);
+    let worksheet_text = std::fs::read_to_string(&worksheet).unwrap();
+    assert!(worksheet_text.contains(&format!("## {report_path}")));
+    assert!(!worksheet_text.contains("stale worksheet"));
+    let updated: Value = serde_json::from_slice(&std::fs::read(&descriptions).unwrap()).unwrap();
+    assert_eq!(updated["files"][report_path], authored);
 
     let ui_dir = skill_dir.join("assets/ui");
     let mut names: Vec<String> = std::fs::read_dir(&ui_dir)

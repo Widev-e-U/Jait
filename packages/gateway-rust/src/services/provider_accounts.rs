@@ -860,16 +860,35 @@ impl ProviderAccountService {
         .map_err(|_| "Account adapter cleanup timed out; row retained")?
         .map_err(|_| "Account adapter cleanup failed; row retained")?;
         let key = id.clone();
-        self.db
-            .run(move |db| {
-                db.execute(
+        let removed = self
+            .db
+            .run_mut(move |db| {
+                let transaction = db.transaction()?;
+                // Cancellation can arrive during adapter disposal or while this
+                // job is queued. Leave the row and tombstone available for retry.
+                if cancel.is_cancelled() {
+                    return Ok(None);
+                }
+                let removed = transaction.execute(
                     "DELETE FROM provider_accounts WHERE id=?1 AND user_id=?2",
                     params![key, user],
-                )?;
-                Ok(())
+                )? > 0;
+                if removed {
+                    transaction.execute(
+                        "UPDATE user_settings
+                         SET chat_provider='jait', updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                         WHERE user_id=?1 AND chat_provider=?2",
+                        params![user, key],
+                    )?;
+                }
+                transaction.commit()?;
+                Ok(Some(removed))
             })
             .await
             .map_err(|_| "Account row deletion failed; retry deletion")?;
+        let Some(removed) = removed else {
+            return Err("Account deletion cancelled; row retained".into());
+        };
         let quarantine = self
             .deleting
             .read()
@@ -890,7 +909,7 @@ impl ProviderAccountService {
             .write()
             .map_err(|_| "Account storage unavailable")?
             .remove(&id);
-        Ok(true)
+        Ok(removed)
     }
     pub async fn connect_opencode_go(
         &self,
@@ -2132,7 +2151,13 @@ mod private_storage {
         ) -> (ProviderAccountService, DatabaseWorker) {
             use std::num::NonZeroU16;
             let connection = rusqlite::Connection::open_in_memory().unwrap();
-            connection.execute_batch("CREATE TABLE provider_accounts(id TEXT PRIMARY KEY,user_id TEXT,provider_type TEXT,node_id TEXT,label TEXT,created_at TEXT,updated_at TEXT); INSERT INTO provider_accounts VALUES('account-1','owner','opencode','gateway','Work','now','now');").unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE provider_accounts(id TEXT PRIMARY KEY,user_id TEXT,provider_type TEXT,node_id TEXT,label TEXT,created_at TEXT,updated_at TEXT);
+                     CREATE TABLE user_settings(user_id TEXT PRIMARY KEY,chat_provider TEXT,updated_at TEXT);
+                     INSERT INTO provider_accounts VALUES('account-1','owner','opencode','gateway','Work','now','now');",
+                )
+                .unwrap();
             let db = DatabaseWorker::new(connection, NonZeroU16::new(4).unwrap()).unwrap();
             let service = ProviderAccountService::new(
                 db.clone(),
@@ -2400,6 +2425,250 @@ mod private_storage {
             assert!(!f.0.join("accounts/.deleting-account-1").exists());
             db.shutdown().await.unwrap();
         }
+        #[cfg(target_os = "linux")]
+        #[tokio::test]
+        async fn mounted_provider_account_delete_retries_after_cancelled_disposal() {
+            use crate::{
+                providers::{db_accounts::DbProviderDirectory, provider_auth::AuthCommandPool},
+                routes::{
+                    auth::AuthState,
+                    providers::{self, ProviderRoutes},
+                },
+                runtime::node_ws::ComposedNodes,
+                security::http_auth::{AuthUser, sign_auth_token},
+                services::{
+                    node_state_manager::NodePlatform,
+                    users::{UserService, UserSettingsPatch},
+                },
+            };
+            use axum::{
+                body::{Body, to_bytes},
+                http::{Method, Request, StatusCode, header},
+            };
+            use futures_util::future::BoxFuture;
+            use std::{num::NonZeroU16, time::Duration};
+            use tokio::{sync::Notify, time::timeout};
+            use tower::ServiceExt;
+
+            struct GatedDisposal {
+                id: String,
+                started: Arc<Notify>,
+                release: Arc<Notify>,
+            }
+            impl ProviderAdapter for GatedDisposal {
+                fn id(&self) -> &str {
+                    &self.id
+                }
+                fn owner_user_id(&self) -> Option<&str> {
+                    Some("owner")
+                }
+                fn info(&self) -> Value {
+                    json!({})
+                }
+                fn check_availability(&self) -> BoxFuture<'static, Result<(), String>> {
+                    Box::pin(async { Ok(()) })
+                }
+                fn dispose(&self) -> BoxFuture<'static, Result<(), String>> {
+                    let (started, release) = (self.started.clone(), self.release.clone());
+                    Box::pin(async move {
+                        started.notify_one();
+                        release.notified().await;
+                        Ok(())
+                    })
+                }
+            }
+
+            const SECRET: &str = "provider-delete-fixture-secret";
+            const WAIT: Duration = Duration::from_secs(5);
+            let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../.jait/artifacts/disposable");
+            std::fs::create_dir_all(&fixtures).unwrap();
+            let path = fixtures.join(format!("provider-delete-{}", uuid::Uuid::new_v4()));
+            create_private_dir(&path).unwrap();
+            let fixture = Fixture(path);
+            let db = rusqlite::Connection::open_in_memory().unwrap();
+            crate::db::migrate_database(&db).unwrap();
+            db.execute_batch(
+                "INSERT INTO users (id, username, password_hash, created_at, updated_at) VALUES
+                    ('owner', 'owner', 'fixture', 'old', 'old'),
+                    ('other', 'other', 'fixture', 'old', 'old');",
+            )
+            .unwrap();
+            let auth = AuthState::new(db, SECRET.into()).unwrap();
+            let registry = ProviderRegistry::default();
+            let commands = AuthCommandPool::new(
+                NonZeroU16::new(1).unwrap(),
+                Vec::new(),
+                fixture.0.clone(),
+            );
+            let directory =
+                DbProviderDirectory::new(&auth, registry.clone(), Vec::new(), commands, &fixture.0)
+                    .unwrap();
+            let service = directory.accounts();
+            let account = service
+                .create("owner".into(), "opencode".into(), "Work", None)
+                .await
+                .unwrap();
+            let provider_id = account.id.clone();
+            service
+                .db
+                .run(move |db| {
+                    db.execute(
+                        "INSERT INTO user_settings(user_id,chat_provider,theme,updated_at) VALUES
+                            ('owner',?1,'dark','old'), ('other',?1,'light','old')",
+                        [provider_id],
+                    )?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            let saved_settings = || {
+                service.db.run(|db| {
+                    let read = |user: &str| -> rusqlite::Result<(String, String, String)> {
+                        db.query_row(
+                            "SELECT chat_provider, theme, updated_at FROM user_settings WHERE user_id=?",
+                            [user],
+                            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                        )
+                    };
+                    Ok([read("owner")?, read("other")?])
+                })
+            };
+            let select_provider = |provider: String| {
+                service.db.run(move |db| {
+                    UserService::new(db).update_settings(
+                        "owner",
+                        UserSettingsPatch {
+                            chat_provider: Some(provider),
+                            ..Default::default()
+                        },
+                    )?;
+                    Ok(())
+                })
+            };
+            let original_settings = saved_settings().await.unwrap();
+            let router = providers::router(ProviderRoutes {
+                nodes: Arc::new(ComposedNodes::new(
+                    auth.worker(),
+                    tokio::runtime::Handle::current(),
+                    "fixture",
+                    NodePlatform::Linux,
+                )),
+                auth,
+                directory: Some(Arc::new(directory)),
+                providers: None,
+                usage: None,
+                settings: None,
+                probes: None,
+                ws_hub: Arc::default(),
+                updates: None,
+                update_checks_enabled: false,
+                remote_updates: Default::default(),
+                login_watches: Default::default(),
+            });
+            let delete = |id: &str, user: &str| {
+                let identity = AuthUser {
+                    id: user.into(),
+                    username: user.into(),
+                };
+                let token = sign_auth_token(&identity, SECRET).unwrap();
+                router.clone().oneshot(
+                    Request::builder()
+                        .method(Method::DELETE)
+                        .uri(format!("/api/provider-accounts/{id}"))
+                        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+            };
+
+            let gate_disposal = |id: &str| {
+                let started = Arc::new(Notify::new());
+                let release = Arc::new(Notify::new());
+                registry.register(Arc::new(GatedDisposal {
+                    id: id.into(),
+                    started: started.clone(),
+                    release: release.clone(),
+                }));
+                (started, release)
+            };
+
+            let home = service.private_home(&account.id).await.unwrap();
+            let foreign = timeout(WAIT, delete(&account.id, "other"))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+            assert_eq!(saved_settings().await.unwrap(), original_settings);
+            let blocked = timeout(WAIT, delete(&account.id, "owner"))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(blocked.status(), StatusCode::CONFLICT);
+            let body = to_bytes(blocked.into_body(), 4096).await.unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap()["error"],
+                "Account home is still leased; deletion remains pending"
+            );
+            assert_eq!(saved_settings().await.unwrap(), original_settings);
+            drop(home);
+
+            // The real local factory has quiesced. Pause the final registry disposal.
+            let (started, release) = gate_disposal(&account.id);
+            let caller = tokio::spawn(delete(&account.id, "owner"));
+            timeout(WAIT, started.notified()).await.unwrap();
+            caller.abort();
+            assert!(caller.await.unwrap_err().is_cancelled());
+            release.notify_one();
+            let settled = timeout(WAIT, service.lifecycle.lock()).await.unwrap();
+            drop(settled);
+
+            let tombstone = service.root.join(format!(".deleting-{}", account.id));
+            assert!(tombstone.is_dir());
+            assert!(
+                service
+                    .get(account.id.clone(), "owner".into())
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+            assert_eq!(saved_settings().await.unwrap(), original_settings);
+            let retried = timeout(WAIT, delete(&account.id, "owner"))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(retried.status(), StatusCode::OK);
+            assert!(!tombstone.exists());
+            assert!(
+                service
+                    .get(account.id.clone(), "owner".into())
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            let [(provider, theme, updated_at), other_settings] = saved_settings().await.unwrap();
+            assert_eq!(provider, "jait");
+            assert_eq!(theme, original_settings[0].1);
+            assert_ne!(updated_at, original_settings[0].2);
+            assert_eq!(other_settings, original_settings[1]);
+
+            let second = service
+                .create("owner".into(), "opencode".into(), "Second", None)
+                .await
+                .unwrap();
+            select_provider(second.id.clone()).await.unwrap();
+            let (started, release) = gate_disposal(&second.id);
+            let caller = tokio::spawn(delete(&second.id, "owner"));
+            timeout(WAIT, started.notified()).await.unwrap();
+            select_provider("codex".into()).await.unwrap();
+            let newer_settings = saved_settings().await.unwrap();
+            release.notify_one();
+            let deleted = timeout(WAIT, caller).await.unwrap().unwrap().unwrap();
+            assert_eq!(deleted.status(), StatusCode::OK);
+            assert_eq!(saved_settings().await.unwrap(), newer_settings);
+            service.db.shutdown().await.unwrap();
+        }
+
         #[cfg(target_os = "linux")]
         #[tokio::test]
         async fn provider_account_delete_dropped_caller_keeps_lifecycle_until_settled() {

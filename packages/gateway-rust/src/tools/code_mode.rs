@@ -1,6 +1,7 @@
 //! Provider-only Rune. The guest can exchange JSON with the caller but
 //! cannot obtain a registry handle or construct an execution context.
 use crate::security::consent_executor::ToolResult;
+use crate::text::js_trim;
 use crate::tools::{
     model_result,
     registry::{SearchOptions, ToolRegistry},
@@ -107,7 +108,7 @@ pub(crate) async fn run(
 ) -> ToolResult {
     let Some(code) = input["code"]
         .as_str()
-        .filter(|s| !s.trim().is_empty() && s.encode_utf16().count() <= 32768)
+        .filter(|s| !js_trim(s).is_empty() && s.encode_utf16().count() <= 32768)
     else {
         return ToolResult::message(false, "Supply 1–32768 characters of Rune.");
     };
@@ -258,6 +259,17 @@ mod tests {
         ]
     }
 
+    #[test]
+    fn code_mode_search_limits_follow_javascript_numbers() {
+        let catalog: Vec<Value> = (0..24)
+            .map(|index| json!({"name": format!("fixture.tool{index}")}))
+            .collect();
+        for (limit, expected) in [(1e30, 20), (-1e30, 1), (2.0, 2), (2.5, 5)] {
+            let hits = search(&catalog, "fixture", &json!(limit));
+            assert_eq!(hits.as_array().unwrap().len(), expected, "limit {limit}");
+        }
+    }
+
     #[tokio::test]
     async fn code_mode_sandbox_scopes_search_and_only_passes_json() {
         struct Invoker<'a>(&'a mut usize);
@@ -299,6 +311,10 @@ mod tests {
                 Box::pin(async { panic!("must never dispatch") })
             }
         }
+        let blank = run(&json!({"code":"\u{feff}\u{a0}"}), catalog(), Never).await;
+        assert!(!blank.ok);
+        assert_eq!(blank.message, "Supply 1–32768 characters of JavaScript.");
+
         for code in [
             r#"return call("tools.execute", #{});"#,
             r#"return call("user.ask", #{});"#,

@@ -62,6 +62,10 @@ pub(super) fn projected_user_id(session: &str, log: i64) -> String {
     format!("{}{log}:user", prefix(session))
 }
 
+pub(super) fn projected_assistant_id(session: &str, log: i64) -> String {
+    format!("{}{log}:assistant", prefix(session))
+}
+
 pub(crate) const CLIENT_IDS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS rust_chat_client_ids (client_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, log_id INTEGER NOT NULL)";
 /// The display segments a user turn was sent with, keyed by the turn's user log entry. They are the
 /// user message's `segments`, which the Node gateway stores the same way.
@@ -1051,7 +1055,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
         ) && value["persona"].is_object()
         {
             personas.insert(
-                format!("{}{log}:assistant", prefix(session)),
+                projected_assistant_id(session, log),
                 value["persona"].to_string(),
             );
         }
@@ -1121,7 +1125,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                     index
                 } else {
                     projected.push(Projected::new(
-                        format!("{}{turn}:assistant", prefix(session)),
+                        projected_assistant_id(session, turn),
                         "assistant",
                         next_stamp(now, &mut last_visible_stamp)?,
                     ));
@@ -1147,7 +1151,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                     index
                 } else {
                     projected.push(Projected::new(
-                        format!("{}{turn}:assistant", prefix(session)),
+                        projected_assistant_id(session, turn),
                         "assistant",
                         next_stamp(now, &mut last_visible_stamp)?,
                     ));
@@ -1240,7 +1244,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     for (index, start) in turns.iter().enumerate() {
         let turn = start.log_id;
         let next_user = turns.get(index + 1).map(|start| start.log_id);
-        let assistant_id = format!("{}{turn}:assistant", prefix(session));
+        let assistant_id = projected_assistant_id(session, turn);
         let assistant_index = projected.iter().position(|row| row.id == assistant_id);
         let last_model = start.last_model_log_id.ok_or("Missing model record for turn")?;
         let stream_end = next_user.unwrap_or(last_model);

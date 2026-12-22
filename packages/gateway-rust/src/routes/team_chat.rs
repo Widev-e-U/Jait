@@ -13,6 +13,7 @@
 //! the real TypeScript handler through the driver harness.
 
 use crate::services::team_chat::{CreateRoomInput, PostInput, TeamChatService, TeamSender};
+use crate::text::js_trim;
 use serde_json::{Value, json};
 
 /// Minimal authenticated principal (`requireAuth` in the TS code).
@@ -61,12 +62,6 @@ fn str_field<'v>(body: &'v Value, key: &str) -> Option<&'v str> {
     body.get(key).and_then(Value::as_str)
 }
 
-/// `z.string().trim().min(1).max(100)`
-fn valid_room_name(value: &str) -> bool {
-    let trimmed = value.trim();
-    !trimmed.is_empty() && trimmed.encode_utf16().count() <= 100
-}
-
 /// `z.array(z.string().min(1)).min(1).max(50)`
 fn valid_member_ids(value: Option<&Value>) -> Option<Vec<String>> {
     let items = value?.as_array()?;
@@ -90,7 +85,7 @@ fn parse_post_body(body: &Value) -> Result<PostInput, ()> {
         return Err(());
     };
     let content = str_field(body, "content").ok_or(())?;
-    let content = content.trim();
+    let content = js_trim(content);
     if content.is_empty() || content.encode_utf16().count() > 20_000 {
         return Err(());
     }
@@ -181,9 +176,9 @@ pub fn create_room(
     user: &AuthUser,
     body: &Value,
 ) -> RouteResponse {
-    let name_ok = str_field(body, "name")
-        .map(valid_room_name)
-        .unwrap_or(false);
+    let name = str_field(body, "name")
+        .map(js_trim)
+        .filter(|name| !name.is_empty() && name.encode_utf16().count() <= 100);
     let members = valid_member_ids(body.get("memberIds"));
     let source_session_id = match body.get("sourceSessionId") {
         None => Some(None),
@@ -193,10 +188,10 @@ pub fn create_room(
         Some(value) => value,
         None => return RouteResponse::error(400, "Invalid room request."),
     };
-    if name_ok && members.is_some() {
+    if let (Some(name), Some(member_ids)) = (name, members) {
         let input = CreateRoomInput {
-            name: str_field(body, "name").unwrap_or_default().to_string(),
-            member_ids: members.unwrap_or_default(),
+            name: name.to_owned(),
+            member_ids,
             source_session_id,
         };
         return match service.create_room(&user.id, input) {

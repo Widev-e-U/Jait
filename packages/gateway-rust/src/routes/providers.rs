@@ -66,7 +66,7 @@ pub(crate) mod remote;
 
 use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::Instant;
@@ -100,6 +100,8 @@ pub struct ProviderRoutes {
     pub probes: Option<Arc<dyn ProviderProbes>>,
     pub ws_hub: Arc<Mutex<Option<Arc<WsHub>>>>,
     pub updates: Option<ProviderUpdateService>,
+    pub(crate) update_checks_enabled: bool,
+    pub(crate) remote_updates: remote::RemoteUpdates,
     pub(crate) login_watches: ProviderLoginWatches,
 }
 
@@ -347,6 +349,9 @@ pub trait ProviderDirectory: Send + Sync {
     }
 }
 
+/// Collect probed gateway rows after asynchronous discovery and account reads.
+pub type GatewayProviderListing = Box<dyn FnOnce() -> Vec<Value> + Send>;
+
 /// TS `providerRegistry` + `resolveProvider(id, userId)` and the optional
 /// adapter methods (`getAuthStatus`, `startLogin`, `sendLoginInput`, `logout`,
 /// `listModels`, `resetModels`).
@@ -357,9 +362,14 @@ pub trait ProviderRuntime: Send + Sync {
     }
     /// Read only the caller's gateway providers. The native registry also
     /// refreshes the command availability cache for `?fresh=1`.
-    fn gateway_providers(&self, _user: &str, _force: bool) -> BoxFuture<'static, Vec<Value>> {
+    fn gateway_providers(
+        &self,
+        _user: &str,
+        _force: bool,
+    ) -> BoxFuture<'static, GatewayProviderListing> {
         let list = self.list();
-        Box::pin(async move { list })
+        let listing: GatewayProviderListing = Box::new(move || list);
+        Box::pin(async move { listing })
     }
     /// TS `providerRegistry.isVisibleTo(id, userId)`.
     fn is_visible_to(&self, _id: &str, _user: &str) -> bool {
@@ -433,11 +443,19 @@ pub trait UsageStore: Send + Sync {
     }
 }
 
+pub struct ModelPreferences {
+    pub backend: String,
+    pub recent_models: Vec<String>,
+}
+
 /// TS `deps.userService` settings access.
 pub trait SettingsStore: Send + Sync {
     /// TS `settings.apiKeys`.
     fn api_keys(&self, _user: &str) -> BoxFuture<'static, Map<String, Value>> {
         Box::pin(async { Map::new() })
+    }
+    fn model_preferences(&self, _user: &str) -> BoxFuture<'static, Option<ModelPreferences>> {
+        Box::pin(async { None })
     }
     /// Change one credential while preserving unrelated settings.
     fn update_api_key(
@@ -1108,7 +1126,9 @@ async fn usage_summary(
         None => Ok(json!({ "profiles": [] })),
     };
     match summary {
-        Ok(ref summary) if profile.is_some() && summary["profiles"].as_array().is_none_or(Vec::is_empty) => {
+        Ok(ref summary)
+            if profile.is_some() && summary["profiles"].as_array().is_none_or(Vec::is_empty) =>
+        {
             fail(404, "Usage profile not found.")
         }
         Ok(summary) => summary_response(redact_value(&summary)),
@@ -1250,13 +1270,8 @@ async fn ollama_api_key(
 // Provider handlers
 // ---------------------------------------------------------------------------
 
-/// TS `GET /api/providers`: every provider the caller may see, stamped with
-/// its owning node, plus the caller's accounts.
-///
-/// Deviation (documented): the TS handler also merges rows fetched from remote
-/// nodes over the control-plane WebSocket and a snapshot cache that keeps
-/// provider metadata warm. The native gateway has neither, so this handler
-/// reports local providers only and returns an empty `remoteProviders` array.
+/// List the caller's accounts and the providers visible on the gateway and
+/// paired devices, grouped by the owning node.
 async fn list_providers(
     State(state): State<ProviderRoutes>,
     uri: axum::http::Uri,
@@ -1271,65 +1286,12 @@ async fn list_providers(
         Err(response) => return response,
     };
     let directory = state.directory.clone();
-    let updates = state.updates.clone();
-    let mut providers: Vec<Value> = Vec::new();
     let force = parse_fresh(query_params(&uri).get("fresh").map(String::as_str));
-    for entry in runtime
-        .gateway_providers(&user.id, force)
-        .await
-        .into_iter()
-        .filter(|entry| {
-            entry
-                .get("id")
-                .and_then(Value::as_str)
-                .map(|id| runtime.is_visible_to(id, &user.id))
-                .unwrap_or(false)
-        })
-    {
-        let id = entry
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let info = entry;
-        let icon = directory
-            .as_ref()
-            .and_then(|directory| directory.icon(info["providerType"].as_str().unwrap_or(&id)));
-        let mut item = provider_entry(&info, icon.as_deref());
-        let provider_type = info
-            .get("providerType")
-            .and_then(Value::as_str)
-            .unwrap_or(&id);
-        if let Some(update) = updates
-            .as_ref()
-            .and_then(|updates| updates.cached_status(provider_type))
-            && let Value::Object(map) = &mut item
-        {
-            map.insert("update".into(), json!(update));
-        }
-        providers.push(item);
-    }
-    let listed = match directory.as_ref() {
-        Some(directory) => directory.list_accounts(&user.id).await.ok(),
-        None => None,
-    };
-    let accounts = listed.unwrap_or_default();
-    let remote = remote::list(&state, &user.id, &accounts, &mut providers).await;
-    let accounts = accounts
-        .into_iter()
-        .map(|account| {
-            let mut value = redact_value(&account);
-            if let Value::Object(map) = &mut value {
-                let node = account_node(Some(&account));
-                map.insert("nodeId".into(), Value::String(node.clone()));
-                if !map.contains_key("nodeName") {
-                    map.insert("nodeName".into(), Value::String(node));
-                }
-            }
-            value
-        })
-        .collect::<Vec<_>>();
-    let owner = user.id;
+    let (gateway, paired) = tokio::join!(
+        runtime.gateway_providers(&user.id, force),
+        remote::probe(&state, &user.id),
+    );
+    let owner = user.id.clone();
     let recent = state
         .auth
         .worker()
@@ -1349,6 +1311,58 @@ async fn list_providers(
         })
         .await
         .unwrap_or_default();
+    let accounts = match directory.as_ref() {
+        Some(directory) => directory.list_accounts(&user.id).await.unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let updates = state
+        .updates
+        .as_ref()
+        .filter(|_| state.update_checks_enabled);
+    let mut providers: Vec<Value> = Vec::new();
+    for entry in gateway().into_iter().filter(|entry| {
+        entry
+            .get("id")
+            .and_then(Value::as_str)
+            .map(|id| runtime.is_visible_to(id, &user.id))
+            .unwrap_or(false)
+    }) {
+        let id = entry
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let info = entry;
+        let icon = directory
+            .as_ref()
+            .and_then(|directory| directory.icon(info["providerType"].as_str().unwrap_or(&id)));
+        let mut item = provider_entry(&info, icon.as_deref());
+        let provider_type = info
+            .get("providerType")
+            .and_then(Value::as_str)
+            .unwrap_or(&id);
+        if let Some(update) = updates.and_then(|updates| updates.cached_status(provider_type))
+            && let Value::Object(map) = &mut item
+        {
+            map.insert("update".into(), json!(update));
+        }
+        providers.push(item);
+    }
+    let remote = remote::append_listing(&state, &user.id, paired, &accounts, &mut providers);
+    let accounts = accounts
+        .into_iter()
+        .map(|account| {
+            let mut value = redact_value(&account);
+            if let Value::Object(map) = &mut value {
+                let node = account_node(Some(&account));
+                map.insert("nodeId".into(), Value::String(node.clone()));
+                if !map.contains_key("nodeName") {
+                    map.insert("nodeName".into(), Value::String(node));
+                }
+            }
+            value
+        })
+        .collect::<Vec<_>>();
     for provider in &mut providers {
         let count = provider["id"]
             .as_str()
@@ -1418,7 +1432,12 @@ async fn update_provider(
         return fail(404, "Unknown provider");
     };
     match remote::request(&state, &user.id, &account, "update", None).await {
-        Ok(result) => ok_json(result),
+        Ok(result) => {
+            state
+                .remote_updates
+                .record_explicit(&user.id, &account, &result);
+            ok_json(result)
+        }
         Err(FilesystemRequestError::Permission) => fail(403, "Remote node agent permission denied"),
         Err(FilesystemRequestError::Remote(error)) => fail(500, redact_text(&error)),
         Err(_) => fail(503, "Remote provider update is unavailable"),
@@ -1886,9 +1905,28 @@ async fn list_models(
         id == "jait" && refresh.next().as_deref() == Some("true") && refresh.next().is_none();
     match runtime.list_models(&id, &user.id, refresh_ollama).await {
         Ok(models) => {
-            let mut response = ok_json(json!({
-                "models": models.into_iter().map(|model| redact_value(&model)).collect::<Vec<_>>(),
-            }));
+            let mut payload = Map::new();
+            if id == "jait"
+                && let Some(settings) = &state.settings
+                && let Some(preferences) = settings.model_preferences(&user.id).await
+            {
+                payload.insert("currentBackend".into(), json!(preferences.backend));
+                if !preferences.recent_models.is_empty() {
+                    let available: HashSet<_> = models
+                        .iter()
+                        .filter_map(|model| model["id"].as_str())
+                        .collect();
+                    let recent: Vec<_> = preferences
+                        .recent_models
+                        .into_iter()
+                        .filter(|id| available.contains(id.as_str()))
+                        .take(5)
+                        .collect();
+                    payload.insert("recentModels".into(), json!(recent));
+                }
+            }
+            payload.insert("models".into(), Value::Array(models));
+            let mut response = ok_json(redact_value(&Value::Object(payload)));
             if id == "jait" {
                 response.headers_mut().insert(
                     axum::http::header::CACHE_CONTROL,
@@ -1926,6 +1964,20 @@ impl SettingsStore for DbSettingsStore {
                         .collect()
                 })
                 .unwrap_or_default()
+        })
+    }
+    fn model_preferences(&self, user: &str) -> BoxFuture<'static, Option<ModelPreferences>> {
+        let (db, user) = (self.db.clone(), user.to_owned());
+        Box::pin(async move {
+            db.run(move |db| {
+                let settings = crate::services::users::UserService::new(db).get_settings(&user)?;
+                Ok(ModelPreferences {
+                    backend: settings.jait_backend,
+                    recent_models: settings.recent_models,
+                })
+            })
+            .await
+            .ok()
         })
     }
     fn update_api_key(

@@ -76,12 +76,20 @@ fn acp_recovery_distinguishes_a_pending_command_from_the_last_actual_check() {
         json!({"command":"cargo clippy"}),
         json!({"ok":true,"data":{"exitCode":null,"isBackground":true,"executionId":"e","terminalId":"t","contextEvidence":{"reference":"a".repeat(64)}}}),
     );
+    push_result(
+        &mut history,
+        "terminal_run",
+        "yielded",
+        json!({"command":"cargo check"}),
+        json!({"ok":true,"data":{"exitCode":null,"yielded":true}}),
+    );
     let saved = build(&history, "/project", "session", false).unwrap();
     assert!(
         saved.contains(r#"Last recorded verification: "terminal_run" "cargo test" — exit code 1"#),
         "{saved}"
     );
-    assert!(saved.contains(r#"Last recorded action: "terminal_run" "cargo clippy" — pending"#));
+    assert!(saved.contains(r#"Last recorded action: "terminal_run" "cargo check" — pending"#));
+    assert!(saved.contains(r#"Recent tool outcome: "terminal_run" "cargo clippy" — pending"#));
     assert!(saved.contains(r#"execution ID "e", terminal ID "t", context.read reference "#));
     assert!(!saved.contains("PRIVATE") && !saved.contains("Done already"));
     assert!(saved.contains(r#"Remaining plan (in-progress): "Inspect the result""#));

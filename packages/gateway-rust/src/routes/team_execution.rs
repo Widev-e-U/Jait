@@ -12,7 +12,8 @@ use crate::{
         repositories::RepositoryService,
         sessions::{CreateSession, SessionService},
         team_chat::{PersonaAgentProfile, TeamRoom, TeamRoomMessage},
-        team_handoff_authority::{self, ThreadHandoff},
+        team_handoff_authority::{self, StoredRuntimeMode, ThreadHandoff},
+        thread_recovery::{BLOCKED_ATTEMPTS_EXHAUSTED, LocalDelivery},
         users::UserService,
     },
 };
@@ -76,8 +77,9 @@ fn scoped_assignment(db: &Connection, id: &str, allow_general: bool) -> Result<O
          JOIN agent_threads t ON t.id = d.session_id AND t.user_id = r.user_id AND t.persona_agent_id = d.agent_id
          JOIN persona_agents p ON p.id = d.agent_id AND p.user_id = r.user_id
          WHERE d.id = ?1 AND d.status = 'running' AND t.kind = 'delivery'
-           AND t.status IN ('idle','completed')",
-        [id], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,
+           AND ((NOT ?2 AND t.status IN ('idle','completed'))
+                OR (?2 AND t.status IN ('blocked','interrupted','running','completed','error')))",
+        params![id, recovering], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,
             r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,
             r.get::<_,String>(7)?,r.get::<_,Option<String>>(8)?,r.get::<_,String>(9)?,
             r.get::<_,String>(10)?)),
@@ -275,6 +277,29 @@ pub(super) struct Admission {
 }
 
 impl Admission {
+    pub(super) fn local_delivery(&self) -> LocalDelivery {
+        LocalDelivery {
+            id: self.id.clone(),
+            room_id: self.work.room.id.clone(),
+            agent_id: self.work.agent.id.clone(),
+            message_id: self.work.message.id.clone(),
+            session_id: self.session.clone(),
+            owner: self.work.owner.clone(),
+            provider: self.work.agent.provider_id.clone(),
+            model: self.work.agent.model.clone(),
+            project_id: self.work.room.project_id.clone(),
+            project_root: self.work.room.project_path.clone(),
+            workspace: self.path.clone(),
+            runtime_mode: match self.handoff.as_ref().map(ThreadHandoff::runtime_mode) {
+                Some(StoredRuntimeMode::Supervised) => "supervised".into(),
+                Some(StoredRuntimeMode::FullAccess) => "full-access".into(),
+                None => self.work.mode.clone(),
+            },
+            allowed_tools: self.work.profile["allowedTools"].clone(),
+            handoff: self.handoff.clone(),
+        }
+    }
+
     pub(super) fn may_admit(&self, db: &Connection, thread: &str, owner: &str) -> Result<bool> {
         if self.stopped.is_cancelled()
             || self.work.thread != thread
@@ -288,6 +313,147 @@ impl Admission {
             WHERE t.id=?1 AND t.user_id=?2 AND t.session_id=?3 AND t.working_directory=?4 AND s.project_path=?4 AND s.project_id=?5 AND s.metadata=?6 AND s.status='active'
              AND NOT EXISTS (SELECT 1 FROM agent_threads other WHERE other.working_directory=?4 AND other.id<>?1 AND other.status='running'))",
             params![thread,owner,self.session,self.path,self.work.room.project_id,self.metadata],|r|r.get(0))
+    }
+}
+
+impl LocalDelivery {
+    pub(crate) fn may_recover(&self, db: &Connection, owner: &str, thread: &str) -> Result<bool> {
+        // Team metadata limits auto routing to native models. External provider
+        // sessions have their own recovery path and cannot use this checkpoint.
+        if self.owner != owner || !matches!(self.provider.as_str(), "jait" | "auto") {
+            return Ok(false);
+        }
+        let Some(work) = current_assignment(db, &self.id, true)? else {
+            return Ok(false);
+        };
+        if work.owner != owner
+            || work.thread != thread
+            || work.node != "gateway"
+            || work.room.id != self.room_id
+            || work.room.project_id != self.project_id
+            || work.room.project_path != self.project_root
+            || work.agent.id != self.agent_id
+            || work.agent.provider_id != self.provider
+            || work.agent.model != self.model
+            || work.profile["allowedTools"] != self.allowed_tools
+            || work.mode != self.runtime_mode
+            || !team_handoff_authority::for_thread(db, owner, thread)
+                .is_ok_and(|scope| scope == self.handoff)
+        {
+            return Ok(false);
+        }
+        let Some(session) = SessionService::new(db).get(&self.session_id, Some(owner))? else {
+            return Ok(false);
+        };
+        let metadata: Value = session
+            .metadata
+            .as_deref()
+            .and_then(|raw| serde_json::from_str(raw).ok())
+            .unwrap_or_default();
+        if session.status.as_deref() != Some("active")
+            || session.project_id != self.project_id
+            || session.project_path.as_deref() != Some(self.workspace.as_str())
+            || metadata["teamWork"]["roomId"] != self.room_id
+            || metadata["teamWork"]["agentId"] != self.agent_id
+            || metadata["teamDelivery"].as_object().is_none()
+            || metadata["teamDelivery"]["allowedTools"] != self.allowed_tools
+            || !session.allows_local_execution(db, owner)?
+            || work.message.id != self.message_id
+        {
+            return Ok(false);
+        }
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_threads t WHERE t.id = ?1 AND t.user_id = ?2
+               AND t.session_id = ?3 AND t.working_directory = ?4 AND t.provider_session_id IS NULL
+               AND (t.pr_state IS NULL OR t.pr_state NOT IN ('merged','closed')))",
+            params![thread, owner, self.session_id, self.workspace],
+            |row| row.get(0),
+        )
+    }
+
+    pub(super) fn workspace_available(&self, db: &Connection, thread: &str) -> Result<bool> {
+        db.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM agent_threads WHERE working_directory = ?1
+                                AND id <> ?2 AND status = 'running')",
+            params![self.workspace, thread],
+            |row| row.get(0),
+        )
+    }
+
+    pub(crate) fn release_recovery(
+        &self,
+        db: &Connection,
+        owner: &str,
+        thread: &str,
+    ) -> Result<()> {
+        if self.owner == owner {
+            let reason = if halted(db, owner)? {
+                "Autonomous work halted by user."
+            } else {
+                "Automatic continuation ended. Review the work thread before retrying."
+            };
+            db.execute(
+                "UPDATE team_room_deliveries AS d SET status = 'interrupted', error = ?7
+                  WHERE d.id = ?1 AND d.session_id = ?2 AND d.room_id = ?3 AND d.agent_id = ?4
+                    AND d.message_id = ?5 AND d.status = 'running'
+                    AND EXISTS (SELECT 1 FROM team_rooms r WHERE r.id = d.room_id AND r.user_id = ?6)",
+                params![self.id, thread, self.room_id, self.agent_id, self.message_id, owner, reason],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn settle(
+        &self,
+        db: &Connection,
+        owner: &str,
+        thread: &str,
+        status: &str,
+        error: Option<&str>,
+        answer: Option<&str>,
+    ) -> Result<bool> {
+        let same_assignment = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM team_room_deliveries d
+             JOIN team_room_messages m ON m.id=d.message_id AND m.room_id=d.room_id
+             JOIN agent_threads t ON t.id=d.session_id AND t.user_id=?3
+             WHERE d.id=?1 AND d.session_id=?2 AND t.session_id=?4
+               AND d.room_id=?5 AND d.agent_id=?6 AND d.message_id=?7)",
+            params![
+                self.id,
+                thread,
+                owner,
+                self.session_id,
+                self.room_id,
+                self.agent_id,
+                self.message_id
+            ],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if !same_assignment {
+            return Ok(false);
+        }
+        settle(db, &self.id, owner, thread, status, error, answer)
+    }
+
+    pub(super) fn settle_exhausted(
+        &self,
+        tx: &Transaction<'_>,
+        owner: &str,
+        thread: &str,
+        guard_reason: &str,
+    ) -> Result<()> {
+        let settled = self.settle(
+            tx,
+            owner,
+            thread,
+            "blocked",
+            Some(BLOCKED_ATTEMPTS_EXHAUSTED),
+            None,
+        )?;
+        if settled {
+            coordination::review_exhausted(tx, owner, self, guard_reason)?;
+        }
+        Ok(())
     }
 }
 
@@ -602,20 +768,30 @@ pub(super) fn settle(
     status: &str,
     error: Option<&str>,
     answer: Option<&str>,
-) -> Result<()> {
-    let Some((room,agent,parent,profile))=db.query_row(
+) -> Result<bool> {
+    let Some((room, agent, parent, profile)) = db.query_row(
         "SELECT d.room_id,d.agent_id,d.message_id,p.data FROM team_room_deliveries d
          JOIN team_rooms r ON r.id=d.room_id AND r.user_id=?2
          JOIN agent_threads t ON t.id=d.session_id AND t.user_id=r.user_id AND t.persona_agent_id=d.agent_id
          LEFT JOIN persona_agents p ON p.id=d.agent_id AND p.user_id=r.user_id
-         WHERE d.id=?1 AND d.session_id=?3 AND d.status='running'",
-        params![id,owner,thread],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?)),
-    ).optional()? else{return Ok(())};
+         WHERE d.id=?1 AND d.session_id=?3 AND d.status='running'
+           AND (?4 <> 'blocked' OR (t.kind='delivery'
+             AND (t.status='blocked' OR (t.status='error' AND t.error=?5 AND ?6=?5))
+             AND EXISTS (SELECT 1 FROM team_room_messages m WHERE m.room_id=d.room_id AND m.id=d.message_id)))",
+        params![id, owner, thread, status, BLOCKED_ATTEMPTS_EXHAUSTED, error],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, Option<String>>(3)?)),
+    ).optional()? else {
+        return Ok(false);
+    };
     let reply = answer.map(str::trim).filter(|s| !s.is_empty());
-    let posted=db.query_row("SELECT EXISTS(SELECT 1 FROM team_room_messages m
-        WHERE m.room_id=?1 AND m.rowid > (SELECT rowid FROM team_room_messages WHERE room_id=?1 AND id=?2)
-        AND json_valid(m.data) AND json_extract(m.data,'$.sender.sourceSessionId')=?3
-        AND json_extract(m.data,'$.kind') IN ('blocked','result','verification'))",params![room,parent,thread],|row|row.get::<_,bool>(0))?;
+    let posted = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM team_room_messages m
+         WHERE m.room_id=?1 AND m.rowid > (SELECT rowid FROM team_room_messages WHERE room_id=?1 AND id=?2)
+         AND json_valid(m.data) AND json_extract(m.data,'$.sender.sourceSessionId')=?3
+         AND json_extract(m.data,'$.kind') IN ('blocked','result','verification'))",
+        params![room, parent, thread],
+        |row| row.get::<_, bool>(0),
+    )?;
     let (state, detail) = match status {
         "completed" if posted || reply.is_some() => ("completed", None),
         "completed" => (
@@ -623,55 +799,83 @@ pub(super) fn settle(
             Some("The provider ended the turn without an answer."),
         ),
         "interrupted" => ("cancelled", error),
+        "blocked" if halted(db, owner)? => ("interrupted", Some("Autonomous work halted by user.")),
+        "blocked" => ("blocked", error),
         _ => ("failed", error),
     };
-    db.execute(
+    let changed = db.execute(
         "UPDATE team_room_deliveries SET status=?2,error=?3 WHERE id=?1 AND status='running'",
         params![id, state, detail],
     )?;
-    if state != "completed" || posted {
-        return coordination::review(db, owner, id);
+    if changed != 1 {
+        return Ok(false);
     }
-    let Some(reply) = reply else { return Ok(()) };
+    let (kind, content) = match (state, posted, reply) {
+        ("blocked", false, _) => (
+            "blocked",
+            "An execution guard stopped this work. See the task thread for details.",
+        ),
+        ("completed", false, Some(reply)) => {
+            let content = if reply.encode_utf16().count() > 600
+                || reply.split('\n').count() > 4
+                || reply.lines().any(|line| {
+                    let count = line.bytes().take_while(|b| *b == b'#').count();
+                    (1..=6).contains(&count) && line[count..].starts_with(char::is_whitespace)
+                }) {
+                "I've left a detailed update in my task thread. Please check it for the outcome and next steps."
+            } else {
+                reply
+            };
+            ("result", content)
+        }
+        // A guard block goes to the room for visibility without queuing a manager turn.
+        _ if status == "blocked" => return Ok(true),
+        _ => {
+            coordination::review(db, owner, id)?;
+            return Ok(true);
+        }
+    };
     let Some(profile) = profile.and_then(|data| serde_json::from_str::<Value>(&data).ok()) else {
-        return Ok(());
+        return Ok(true);
     };
     let Some(name) = profile["name"].as_str() else {
-        return Ok(());
+        return Ok(true);
     };
     if !with_service(db, |service| {
         service
             .room_members(owner, &room)
             .is_ok_and(|members| members.iter().any(|a| a.id == agent && !a.paused))
     })? {
-        return Ok(());
+        return Ok(true);
     }
-    let content = if reply.encode_utf16().count() > 600
-        || reply.split('\n').count() > 4
-        || reply.lines().any(|line| {
-            let count = line.bytes().take_while(|b| *b == b'#').count();
-            (1..=6).contains(&count) && line[count..].starts_with(char::is_whitespace)
-        }) {
-        "I've left a detailed update in my task thread. Please check it for the outcome and next steps."
-    } else {
-        reply
-    };
     let message = crate::db::identifiers::uuidv7().to_string();
-    let data = json!({"id":message,"roomId":room,"sender":{"kind":"agent","id":agent,"name":name,"avatar":profile["avatar"],"sourceSessionId":thread},
-        "content":content,"kind":"result","recipientIds":[],"parentMessageId":parent,"depth":0,
+    let mut data = json!({"id":message,"roomId":room,"sender":{"kind":"agent","id":agent,"name":name,"avatar":profile["avatar"],"sourceSessionId":thread},
+        "content":content,"kind":kind,"recipientIds":[],"parentMessageId":parent,"depth":0,
         "createdAt":chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis,true)});
+    if kind == "blocked" {
+        data["workSessionId"] = json!(thread);
+        data["workThreadId"] = json!(thread);
+    }
     db.execute(
         "INSERT INTO team_room_messages(id,room_id,client_key,data) VALUES (?1,?2,?3,?4)
                 ON CONFLICT(room_id,client_key) DO NOTHING",
-        params![message, room, format!("{id}:result"), data.to_string()],
+        params![message, room, format!("{id}:{kind}"), data.to_string()],
     )?;
-    coordination::review(db, owner, id)
+    if kind == "result" {
+        coordination::review(db, owner, id)?;
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::projects::CreateProject;
+    use super::super::{ThreadStatusWrite, thread_message_activity, write_thread_status};
+    use crate::{
+        runtime::{execution_sessions::MAX_RESTART_ATTEMPTS, team_chat_mount::recover_deliveries},
+        routes::auth::AuthState,
+        services::{execution_guard::ExecutionCheckpoint, projects::CreateProject, thread_recovery},
+    };
 
     fn fixture() -> Connection {
         let db = Connection::open_in_memory().unwrap();
@@ -822,19 +1026,89 @@ mod tests {
     }
 
     #[test]
+    fn supervised_delivery_cannot_adopt_an_unscoped_legacy_session() {
+        let db = fixture();
+        let project_id = db
+            .query_row(
+                "SELECT json_extract(data, '$.projectId') FROM team_rooms WHERE id='room'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap();
+        let legacy = SessionService::new(&db)
+            .create_with_runtime_mode(
+                CreateSession {
+                    user_id: Some("owner".into()),
+                    project_id: Some(project_id),
+                    project_path: Some("/repo".into()),
+                    name: Some("Legacy chat".into()),
+                    metadata: None,
+                },
+                Some("full-access"),
+            )
+            .unwrap();
+        db.execute(
+            "UPDATE agent_threads SET session_id=?1,runtime_mode='full-access' WHERE id='thread'",
+            [&legacy.id],
+        )
+        .unwrap();
+        let handoff = ThreadHandoff::relay(false, Some(vec!["file.read".into()]), "source", None);
+        db.execute(
+            "UPDATE team_room_messages SET data=json_set(data,'$.handoffAuthority',json(?1))",
+            [serde_json::to_string(&handoff).unwrap()],
+        )
+        .unwrap();
+
+        let QueueStep::Ready(claim) = claim_next(&db, 1).unwrap() else {
+            panic!("expected a scoped delivery claim");
+        };
+        assert_eq!(claim.handoff.as_ref(), Some(&handoff));
+        assert!(
+            prepare(
+                &db,
+                *claim,
+                ("/repo".into(), None, None),
+                ProcessCancellation::default(),
+            )
+            .unwrap()
+            .is_none()
+        );
+        let (session, mode) = db
+            .query_row(
+                "SELECT session_id,runtime_mode FROM agent_threads WHERE id='thread'",
+                [],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .unwrap();
+        assert_eq!(session, legacy.id);
+        assert_eq!(mode, "full-access");
+    }
+
+    #[test]
     fn final_admission_rechecks_the_current_owner_scope_and_cancellation() {
         let db = fixture();
-        let prepared = ready(&db);
+        let QueueStep::Ready(claim) = claim_next(&db, 1).unwrap() else {
+            panic!("expected a runnable delivery");
+        };
+        let prepared = prepare(
+            &db,
+            *claim,
+            (
+                "/worktrees/review".into(),
+                Some("jait/review".into()),
+                Some("main".into()),
+            ),
+            ProcessCancellation::default(),
+        )
+        .unwrap()
+        .expect("approved thread in its assigned worktree");
         let ticket = prepared.admission;
         let can_run = || ticket.may_admit(&db, "thread", "owner").unwrap();
         assert!(can_run());
         assert!(!ticket.may_admit(&db, "thread", "other").unwrap());
-        assert!(
-            prepared.body["message"]
-                .as_str()
-                .unwrap()
-                .contains("Read the file.")
-        );
+        let prompt = prepared.body["message"].as_str().unwrap();
+        assert!(prompt.contains("Read the file."));
+        assert!(prompt.contains("Use relative paths in the assigned worktree at /worktrees/review."));
         for statement in [
             "UPDATE team_rooms SET user_id='other'",
             "UPDATE agent_threads SET provider_id='other'",
@@ -884,16 +1158,109 @@ mod tests {
         assert_eq!(claim.id, "second");
     }
 
-    fn led_team() -> Connection {
+    fn team_with_manager() -> Connection {
         let db = fixture();
         db.execute_batch(r#"
             INSERT INTO persona_agents VALUES ('lead','owner','{"name":"Lead","providerId":"jait"}','now');
             UPDATE persona_agents SET data=json_set(data,'$.reportsToId','lead') WHERE id='agent';
             UPDATE team_rooms SET root_agent_id='lead',data=json_set(data,'$.rootAgentId','lead','$.goal',json('{"description":"Check work","criteria":["Read"],"status":"active"}'));
-            UPDATE team_room_deliveries SET status='running';
             UPDATE team_room_messages SET data=json_set(data,'$.handoffAuthority',json('{"runtimeMode":"supervised","consentSessionId":"original","allowedTools":["file.read","file.write"]}'));
         "#).unwrap();
         db
+    }
+
+    fn led_team() -> Connection {
+        let db = team_with_manager();
+        db.execute("UPDATE team_room_deliveries SET status='running'", [])
+            .unwrap();
+        db
+    }
+
+    #[test]
+    fn execution_block_settles_exact_delivery_without_enqueuing_review() {
+        let db = led_team();
+        db.execute("UPDATE agent_threads SET status='blocked'", [])
+            .unwrap();
+        let reason = "Execution blocked: private failure details";
+        let block =
+            |owner: &str| settle(&db, "first", owner, "thread", "blocked", Some(reason), None);
+        block("other").unwrap();
+        let state = || {
+            db.query_row(
+                "SELECT status FROM team_room_deliveries WHERE id='first'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(state(), "running");
+        block("owner").unwrap();
+        block("owner").unwrap();
+        assert_eq!(state(), "blocked");
+        let (key, raw): (String, String) = db
+            .query_row(
+                "SELECT client_key,data FROM team_room_messages WHERE id <> 'message'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let notice: TeamRoomMessage = serde_json::from_str(&raw).unwrap();
+        assert_eq!(key, "first:blocked");
+        assert_eq!(notice.kind, "blocked");
+        assert_eq!(notice.parent_message_id.as_deref(), Some("message"));
+        assert_eq!(notice.work_thread_id.as_deref(), Some("thread"));
+        assert!(notice.recipient_ids.is_empty());
+        assert!(!notice.content.contains(reason));
+        for table in ["team_room_messages", "team_room_deliveries"] {
+            let count: i64 = db
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(count, if table == "team_room_messages" { 2 } else { 1 });
+        }
+    }
+
+    #[test]
+    fn execution_block_does_not_post_after_halt_stop_or_removed_assignment() {
+        for (setup, expected) in [
+            (
+                "UPDATE team_room_deliveries SET status='cancelled'",
+                "cancelled",
+            ),
+            (
+                "DELETE FROM team_room_messages WHERE id='message'",
+                "running",
+            ),
+            (
+                "INSERT INTO agent_control(user_id,halted,updated_at) VALUES ('owner',1,'now')",
+                "interrupted",
+            ),
+        ] {
+            let db = led_team();
+            db.execute("UPDATE agent_threads SET status='blocked'", [])
+                .unwrap();
+            db.execute_batch(setup).unwrap();
+            settle(
+                &db,
+                "first",
+                "owner",
+                "thread",
+                "blocked",
+                Some("Execution blocked: test"),
+                None,
+            )
+            .unwrap();
+            let (state, notices): (String, i64) = db
+                .query_row(
+                    "SELECT status,(SELECT count(*) FROM team_room_messages WHERE id <> 'message')
+                 FROM team_room_deliveries WHERE id='first'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!((state.as_str(), notices), (expected, 0), "{setup}");
+        }
     }
 
     #[test]
@@ -1030,6 +1397,464 @@ mod tests {
                 1,
                 "{setup} {reason}"
             );
+        }
+    }
+
+    fn ready_followup(db: &Connection) -> Prepared {
+        db.execute_batch(
+            "UPDATE team_room_deliveries SET status='completed' WHERE id='first';
+             UPDATE agent_threads SET status='completed' WHERE id='thread';
+             INSERT INTO team_room_messages
+               SELECT 'followup','room','followup',json_set(data,'$.id','followup')
+               FROM team_room_messages WHERE id='message';
+             INSERT INTO team_room_deliveries
+               VALUES ('second','room','followup','agent','thread','queued',NULL);",
+        )
+        .unwrap();
+        ready(db)
+    }
+
+    #[test]
+    fn local_finish_is_bound_to_the_admitted_delivery_on_a_reused_thread() {
+        let db = fixture();
+        let first = ready(&db).admission.local_delivery();
+        let second = ready_followup(&db).admission.local_delivery();
+        assert_eq!(first.session_id, second.session_id);
+        assert_eq!(second.message_id, "followup");
+        db.execute("UPDATE agent_threads SET status='blocked'", [])
+            .unwrap();
+        let reason = "Execution blocked: a repeated tool failure in the task thread";
+        let block = |delivery: &LocalDelivery| {
+            delivery
+                .settle(&db, "owner", "thread", "blocked", Some(reason), None)
+                .unwrap()
+        };
+        let state = || {
+            db.query_row(
+                "SELECT status FROM team_room_deliveries WHERE id='second'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+        };
+        let notice = || {
+            db.query_row(
+                "SELECT data FROM team_room_messages WHERE client_key='second:blocked'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .unwrap()
+        };
+        block(&first);
+        assert_eq!(state(), "running");
+        for (change, expected) in [
+            (
+                "UPDATE team_room_deliveries SET message_id='message' WHERE id='second'",
+                "running",
+            ),
+            (
+                "UPDATE agent_threads SET session_id=NULL WHERE id='thread'",
+                "running",
+            ),
+            (
+                "UPDATE agent_threads SET status='interrupted' WHERE id='thread'",
+                "running",
+            ),
+            (
+                "UPDATE team_room_deliveries SET status='cancelled' WHERE id='second'",
+                "cancelled",
+            ),
+        ] {
+            db.execute_batch("SAVEPOINT changed").unwrap();
+            db.execute(change, []).unwrap();
+            block(&second);
+            assert_eq!(state(), expected);
+            assert!(notice().is_none());
+            db.execute_batch("ROLLBACK TO changed; RELEASE changed")
+                .unwrap();
+        }
+        block(&second);
+        block(&second);
+        assert_eq!(state(), "blocked");
+        let notice = notice().unwrap();
+        assert!(!notice.contains(reason));
+        let message: TeamRoomMessage = serde_json::from_str(&notice).unwrap();
+        assert_eq!(message.parent_message_id.as_deref(), Some("followup"));
+        assert_eq!(message.sender.id, "agent");
+    }
+
+    const BLOCK_REASON: &str = "Execution blocked: the task thread recorded a tool failure";
+
+    async fn blocked_followup(reason: &str) -> (AuthState, LocalDelivery) {
+        let db = team_with_manager();
+        db.execute(
+            "UPDATE team_rooms SET data=json_set(data,'$.goal.verificationAfterId','message')",
+            [],
+        )
+        .unwrap();
+        let first = ready(&db).admission.local_delivery();
+        let admitted = ready_followup(&db).admission;
+        let second = admitted.local_delivery();
+        assert_eq!(first.session_id, second.session_id);
+        let auth = AuthState::new(db, "fixture-key".into()).unwrap();
+        assert!(matches!(
+            write_thread_status(
+                &auth,
+                "owner",
+                "thread",
+                "running",
+                None,
+                None,
+                ThreadStatusGuard::TeamStart(Box::new(admitted)),
+                None,
+            )
+            .await,
+            Ok(ThreadStatusWrite::Saved(_))
+        ));
+        assert!(matches!(
+            write_thread_status(
+                &auth,
+                "owner",
+                "thread",
+                "blocked",
+                Some(reason),
+                None,
+                ThreadStatusGuard::Finish {
+                    session_id: second.session_id.clone(),
+                    delivery: Some(Box::new(second.clone())),
+                    recovered: false,
+                    checkpoint: Some(Box::new(ExecutionCheckpoint {
+                        calls: 9,
+                        stop_reason: Some(reason.into()),
+                        evidence: vec!["detail kept in the work thread".into()],
+                        ..ExecutionCheckpoint::default()
+                    })),
+                },
+                None,
+            )
+            .await,
+            Ok(ThreadStatusWrite::Saved(_))
+        ));
+        (auth, second)
+    }
+
+    async fn recover_followup(
+        auth: &AuthState,
+        binding: &LocalDelivery,
+        status: &'static str,
+    ) -> ThreadStatusWrite {
+        write_thread_status(
+            auth,
+            "owner",
+            "thread",
+            status,
+            None,
+            (status == "running")
+                .then(|| thread_message_activity(&Value::Null, "Continue the work thread")),
+            ThreadStatusGuard::Recovery {
+                handoff: binding.handoff.clone(),
+                session_id: binding.session_id.clone(),
+                stopped: ProcessCancellation::default(),
+                turn: None,
+            },
+            None,
+        )
+        .await
+        .unwrap()
+    }
+
+    fn delivery_state(db: &Connection, id: &str) -> Result<String> {
+        db.query_row(
+            "SELECT status FROM team_room_deliveries WHERE id=?1",
+            [id],
+            |r| r.get(0),
+        )
+    }
+
+    #[tokio::test]
+    async fn recovered_guard_keeps_the_exact_delivery_at_boot_and_settles_only_that_assignment() {
+        for exhausted in [false, true] {
+            let (auth, second) = blocked_followup(BLOCK_REASON).await;
+            let before_claim = if exhausted {
+                MAX_RESTART_ATTEMPTS - 1
+            } else {
+                0
+            };
+            auth.with_database(move |db| {
+                assert_eq!(delivery_state(db, "second")?, "running");
+                assert_eq!(queued_manager_reviews(db)?, 0);
+                let pending = thread_recovery::get_recovery(db, "thread")?.unwrap();
+                assert!(pending.pending);
+                assert_eq!(pending.attempts, 0);
+                db.execute("UPDATE thread_recovery SET attempts=?1 WHERE thread_id='thread'", [before_claim])?;
+                db.execute("INSERT INTO agent_threads(id,user_id,title,provider_id,working_directory,status,created_at,updated_at)
+                    VALUES('busy','owner','Busy','jait','/repo','running','now','now')", [])?;
+                Ok(())
+            }).await.unwrap();
+            assert!(matches!(
+                recover_followup(&auth, &second, "running").await,
+                ThreadStatusWrite::Unavailable
+            ));
+            auth.with_database(move |db| {
+                assert_eq!(
+                    thread_recovery::get_recovery(db, "thread")?
+                        .unwrap()
+                        .attempts,
+                    before_claim
+                );
+                db.execute("DELETE FROM agent_threads WHERE id='busy'", [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+            let ThreadStatusWrite::Saved(update) =
+                recover_followup(&auth, &second, "running").await
+            else {
+                panic!("the continuing assignment should be admitted");
+            };
+            assert_eq!(update.recovery_checkpoint.unwrap().calls, 9);
+            assert_eq!(update.recovered_delivery.as_deref(), Some(&second));
+            let restarted = auth
+                .with_database(move |db| {
+                    // An assistant update during the claimed turn does not replace its admission marker.
+                    crate::services::thread_activity::append_activity(
+                        db,
+                        "thread",
+                        "message",
+                        "Partial answer",
+                        Some(&json!({"role":"assistant","content":"Partial answer"})),
+                    )?;
+                    let mut restarted = Connection::open_in_memory()?;
+                    rusqlite::backup::Backup::new(db, &mut restarted)?.run_to_completion(
+                        64,
+                        Duration::ZERO,
+                        None,
+                    )?;
+                    assert_eq!(
+                        thread_recovery::queue_restart_recovery(&mut restarted, "restart")?,
+                        ["thread"]
+                    );
+                    recover_deliveries(&mut restarted)?;
+                    assert_eq!(delivery_state(&restarted, "first")?, "completed");
+                    assert_eq!(delivery_state(&restarted, "second")?, "running");
+                    let pending = thread_recovery::get_recovery(&restarted, "thread")?.unwrap();
+                    assert!(pending.pending);
+                    assert_eq!(pending.attempts, before_claim + 1);
+                    Ok(restarted)
+                })
+                .await
+                .unwrap();
+            let auth = AuthState::new(restarted, "fixture-key".into()).unwrap();
+            let (notice_key, delivery_status) = if exhausted {
+                assert!(matches!(
+                    recover_followup(&auth, &second, "running").await,
+                    ThreadStatusWrite::Unavailable
+                ));
+                let ThreadStatusWrite::Saved(update) =
+                    recover_followup(&auth, &second, "error").await
+                else {
+                    panic!("the capped assignment should settle");
+                };
+                assert_eq!(update.status["error"], BLOCKED_ATTEMPTS_EXHAUSTED);
+                assert!(matches!(
+                    recover_followup(&auth, &second, "error").await,
+                    ThreadStatusWrite::Unavailable
+                ));
+                ("second:blocked", "blocked")
+            } else {
+                let ThreadStatusWrite::Saved(update) =
+                    recover_followup(&auth, &second, "running").await
+                else {
+                    panic!("the boot retry should retain its original assignment");
+                };
+                assert_eq!(update.recovered_delivery.as_deref(), Some(&second));
+                assert!(matches!(
+                    write_thread_status(
+                        &auth,
+                        "owner",
+                        "thread",
+                        "completed",
+                        None,
+                        Some((
+                            "message",
+                            "Done".into(),
+                            json!({"role":"assistant","content":"Reviewed the document."})
+                        )),
+                        ThreadStatusGuard::Finish {
+                            session_id: second.session_id.clone(),
+                            delivery: update.recovered_delivery,
+                            recovered: true,
+                            checkpoint: None,
+                        },
+                        None,
+                    )
+                    .await,
+                    Ok(ThreadStatusWrite::Saved(_))
+                ));
+                ("second:result", "completed")
+            };
+            auth.with_database(move |db| {
+                assert!(thread_recovery::get_recovery(db, "thread")?.is_none());
+                assert_eq!(delivery_state(db, "first")?, "completed");
+                assert_eq!(delivery_state(db, "second")?, delivery_status);
+                let notice: String = db.query_row(
+                    "SELECT data FROM team_room_messages WHERE client_key=?1",
+                    [notice_key],
+                    |r| r.get(0),
+                )?;
+                let notice: TeamRoomMessage = serde_json::from_str(&notice).unwrap();
+                assert_eq!(notice.parent_message_id.as_deref(), Some("followup"));
+                assert!(!notice.content.contains(BLOCK_REASON));
+                assert!(!notice.content.contains("detail kept in the work thread"));
+                if exhausted {
+                    assert_eq!(queued_manager_reviews(db)?, 1);
+                    let review: String = db.query_row(
+                        "SELECT data FROM team_room_messages WHERE client_key='second:recovery'",
+                        [],
+                        |row| row.get(0),
+                    )?;
+                    let review: Value = serde_json::from_str(&review).unwrap();
+                    assert_eq!(review["parentMessageId"], "followup");
+                    assert_eq!(review["workThreadId"], "thread");
+                    assert_eq!(review["recipientIds"], json!(["lead"]));
+                    assert_eq!(review["coordinationEvent"]["deliveryId"], "second");
+                    let grant = &review["handoffAuthority"];
+                    assert_eq!(grant["consentSessionId"], "original");
+                    assert_eq!(grant["runtimeMode"], "supervised");
+                    assert_eq!(grant["allowedTools"], json!(["file.read"]));
+                    let public = review["content"].as_str().unwrap();
+                    assert!(!public.contains(BLOCK_REASON));
+                    assert!(!public.contains("detail kept in the work thread"));
+                } else {
+                    assert_eq!(queued_manager_reviews(db)?, 0);
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+    }
+
+    fn queued_manager_reviews(db: &Connection) -> Result<i64> {
+        db.query_row(
+            "SELECT count(*) FROM team_room_deliveries d
+             JOIN team_room_messages m ON m.room_id=d.room_id AND m.id=d.message_id
+             WHERE d.agent_id='lead' AND d.status='queued'
+               AND json_extract(m.data,'$.coordinationEvent.kind')='recovery'",
+            [],
+            |row| row.get(0),
+        )
+    }
+
+    #[tokio::test]
+    async fn exhausted_guard_skips_review_for_an_obsolete_goal_an_identical_backend_or_halt() {
+        for (setup, reason, settled) in [
+            (
+                "UPDATE team_rooms SET data=json_set(data,'$.goal.verificationAfterId','followup')",
+                BLOCK_REASON,
+                true,
+            ),
+            (
+                "UPDATE team_rooms SET data=json_set(data,'$.goal.status','completed')",
+                BLOCK_REASON,
+                true,
+            ),
+            ("", "Execution blocked: HTTP 429 quota exceeded.", true),
+            (
+                "INSERT INTO agent_control(user_id,halted,updated_at) VALUES('owner',1,'now')",
+                BLOCK_REASON,
+                false,
+            ),
+        ] {
+            let (auth, second) = blocked_followup(reason).await;
+            auth.with_database(move |db| {
+                db.execute(
+                    "UPDATE thread_recovery SET attempts=?1 WHERE thread_id='thread'",
+                    [MAX_RESTART_ATTEMPTS],
+                )?;
+                db.execute_batch(setup)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                matches!(
+                    recover_followup(&auth, &second, "error").await,
+                    ThreadStatusWrite::Saved(_)
+                ),
+                settled,
+                "{setup}"
+            );
+            auth.with_database(move |db| {
+                let state = if settled { "blocked" } else { "running" };
+                assert_eq!(delivery_state(db, "second")?, state);
+                assert_eq!(queued_manager_reviews(db)?, 0);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_revoked_and_manually_superseded_retries_release_only_their_own_delivery() {
+        for (setup, expected_status) in [
+            (
+                "UPDATE team_room_deliveries SET status='cancelled' WHERE id='second'",
+                "cancelled",
+            ),
+            (
+                "UPDATE persona_agents SET data=json_set(data,'$.allowedTools',json('[]'))",
+                "interrupted",
+            ),
+            ("", "interrupted"),
+        ] {
+            let (auth, second) = blocked_followup(BLOCK_REASON).await;
+            auth.with_database(move |db| {
+                db.execute_batch(setup)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+            if setup.is_empty() {
+                assert!(matches!(
+                    write_thread_status(
+                        &auth,
+                        "owner",
+                        "thread",
+                        "running",
+                        None,
+                        Some(thread_message_activity(&Value::Null, "Manual continuation")),
+                        ThreadStatusGuard::Start(second.handoff.clone()),
+                        None,
+                    )
+                    .await,
+                    Ok(ThreadStatusWrite::Saved(_))
+                ));
+            } else {
+                assert!(matches!(
+                    recover_followup(&auth, &second, "running").await,
+                    ThreadStatusWrite::Unavailable
+                ));
+            }
+            assert!(matches!(
+                recover_followup(&auth, &second, "error").await,
+                ThreadStatusWrite::Unavailable
+            ));
+            auth.with_database(move |db| {
+                assert!(thread_recovery::get_recovery(db, "thread")?.is_none());
+                assert_eq!(delivery_state(db, "first")?, "completed");
+                assert_eq!(delivery_state(db, "second")?, expected_status);
+                assert_eq!(
+                    db.query_row("SELECT count(*) FROM team_room_messages", [], |r| r
+                        .get::<_, i64>(0))?,
+                    2
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
         }
     }
 

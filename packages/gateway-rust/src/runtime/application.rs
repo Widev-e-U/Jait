@@ -580,6 +580,7 @@ pub struct Application {
     plugins: crate::routes::plugins::PluginManagerPort,
     /// Shared with the provider routes; `serve` owns periodic CLI update checks.
     provider_updates: Option<crate::services::provider_updates::ProviderUpdateService>,
+    provider_update_checks_enabled: bool,
     provider_login_watches: crate::routes::providers::ProviderLoginWatches,
     /// Shared Matrix messenger routes and background connection/presence/reauth services.
     messenger_bridge: Arc<crate::services::messenger_bridge::MessengerBridge>,
@@ -901,13 +902,18 @@ impl crate::routes::sessions::SessionRuntime for SessionRuntimeAdapter {
             if provider == "jait" {
                 return true;
             }
-            let mut registered = None;
-            if let Some(adapter) = self.providers.get_for_user(provider, user) {
-                let mut info = adapter.info();
-                info["executionNodeId"] = serde_json::json!(adapter.execution_node_id());
-                info["available"] = serde_json::json!(adapter.check_availability().await.is_ok());
-                registered = Some(info);
-            }
+            let adapter = self.providers.get_for_user(provider, user);
+            // Paired accounts have no local process to probe. Their provider type
+            // must be advertised by the owner's connected filesystem node.
+            let local_availability = if let Some(adapter) = &adapter
+                && adapter
+                    .execution_node_id()
+                    .is_none_or(|id| id.is_empty() || id == "gateway")
+            {
+                Some(adapter.check_availability().await.is_ok())
+            } else {
+                None
+            };
             let devices = if node.is_some_and(|node| !node.is_empty() && node != "gateway") {
                 if let Some(nodes) = &self.nodes {
                     nodes
@@ -919,6 +925,18 @@ impl crate::routes::sessions::SessionRuntime for SessionRuntimeAdapter {
                 }
             } else {
                 Vec::new()
+            };
+            let registered = match (adapter, self.providers.get_for_user(provider, user)) {
+                (Some(previous), Some(active)) if Arc::ptr_eq(&previous, &active) => {
+                    let mut info = active.info();
+                    info["executionNodeId"] = serde_json::json!(active.execution_node_id());
+                    if let Some(available) = local_availability {
+                        info["available"] = serde_json::json!(available);
+                    }
+                    Some(info)
+                }
+                (None, None) => None,
+                _ => return false,
             };
             project_supports_provider(provider, node, registered.as_ref(), &devices)
         })
@@ -1745,7 +1763,7 @@ impl Application {
                         ws_hub.clone(),
                         mobile_push.clone(),
                     ));
-                    chat.thread_completion = Some(super::chat_completion::user_notification_sink(
+                    chat.user_notification = Some(super::chat_completion::user_notification_sink(
                         ws_hub.clone(),
                         mobile_push.clone(),
                     ));
@@ -1760,7 +1778,7 @@ impl Application {
                     if settings_chat {
                         chat.loop_wake = Some(loop_wake.clone());
                     }
-                    chat.with_database_owner(database_owner.clone())
+                    chat.with_active_state(active.clone())
                         .with_user_events(repository_events.clone())
                         .with_thread_events(thread_events.clone())
                         .with_session_events(session_events.clone())
@@ -1768,13 +1786,6 @@ impl Application {
                 })
             })
             .transpose()?;
-        let turn_cancel: crate::routes::threads::TurnCancel = {
-            let chat = chat.clone();
-            Arc::new(move |owner: &str, session: &str| {
-                chat.as_ref()
-                    .and_then(|chat| chat.cancel_thread_turn(owner, session))
-            })
-        };
         let mut sessions = SessionRoutes::new(
             auth.clone(),
             config.project_root.to_string_lossy().into_owned(),
@@ -1828,6 +1839,7 @@ impl Application {
         project_collection.project_events = Some(owner_events.clone());
         let repo_generator = super::repository_generation::strategy_generator(
             &auth,
+            consent.clone(),
             ws_hub.clone(),
             provider_directory.clone(),
             provider_registry.clone(),
@@ -1845,8 +1857,8 @@ impl Application {
                 let auth = auth.clone();
                 Box::pin(async move {
                     auth.with_database(move |db| {
-                        if session.starts_with("workflow:") {
-                            let owner = crate::security::control_access::workflow_consent_owner(
+                        if crate::security::control_access::is_virtual_consent_session(&session) {
+                            let owner = crate::security::control_access::virtual_consent_owner(
                                 db, &session,
                             )?;
                             return Ok(owner.map_or_else(
@@ -1929,11 +1941,25 @@ impl Application {
         let live_view_ports = crate::routes::preview_proxy::PreviewPortRegistry::with_profiles(
             browser_profiles.clone(),
         );
-        let persona_self_check = Arc::new(
-            crate::services::persona_self_check::PersonaSelfCheck::new(auth.worker()),
-        );
+        let mut persona_self_check =
+            crate::services::persona_self_check::PersonaSelfCheck::new(auth.worker());
+        if let Some(chat) = chat.clone() {
+            let active_chat = chat.clone();
+            let failure_chat = chat.clone();
+            persona_self_check = persona_self_check
+                .with_chat_busy(Arc::new(move |owner, agent, session| {
+                    active_chat.persona_chat_busy(owner, agent, session)
+                }))
+                .with_failure_publisher(Arc::new(move |reply| reply.publish(&failure_chat)))
+                .with_starter(Arc::new(move |launch| {
+                    let chat = chat.clone();
+                    Box::pin(async move { chat.admit_persona_self_check(launch).await })
+                }));
+        }
+        let persona_self_check = Arc::new(persona_self_check);
         let provider_updates =
             super::provider_updates::local_service().map_err(ApplicationError::from)?;
+        let provider_update_checks_enabled = super::provider_updates::background_checks_enabled();
         let provider_login_watches = crate::routes::providers::ProviderLoginWatches::default();
         let interactive_tools = super::tools_mount::InteractiveTools {
             personal_tools,
@@ -2121,6 +2147,10 @@ impl Application {
                     )),
                     ws_hub: ws_hub.clone(),
                     updates: provider_updates.clone(),
+                    update_checks_enabled: provider_update_checks_enabled,
+                    remote_updates: crate::routes::providers::remote::RemoteUpdates::new(
+                        provider_update_checks_enabled,
+                    ),
                     login_watches: provider_login_watches.clone(),
                 },
             ))
@@ -2161,10 +2191,12 @@ impl Application {
             .merge({
                 let mut routes = crate::routes::agent_control::AgentControlRoutes::new(auth.clone());
                 let halt_chat = chat.clone();
+                let halt_self_checks = persona_self_check.clone();
                 let halt_grants = paired_mcp.clone();
                 let halt_plans = plan_worker.clone();
                 let plan_run_events = plan_run_events.clone();
                 routes.on_halt_persisted = Arc::new(move |db, owner| {
+                    halt_self_checks.halt(owner);
                     if let Some(grants) = &halt_grants {
                         grants.revoke_owner(owner);
                     }
@@ -2624,6 +2656,7 @@ impl Application {
                 channels,
                 plugins,
                 provider_updates,
+                provider_update_checks_enabled,
                 provider_login_watches,
                 messenger_bridge,
                 messenger,
@@ -2879,7 +2912,7 @@ impl Application {
         // periodically in the background (Node ProviderUpdateService.start).
         let provider_updates = self.provider_updates.clone();
         if let Some(updates) = &provider_updates
-            && super::provider_updates::background_checks_enabled()
+            && self.provider_update_checks_enabled
         {
             updates.start();
         }
@@ -3234,6 +3267,7 @@ impl Application {
             Some(task) => task.await,
             None => Ok(()),
         };
+        self.providers.dispose_all().await;
         let recovered = scheduler.reconcile_interrupted_runs().await;
         let cleanup = self.auth.shutdown().await;
         result?;
@@ -3668,6 +3702,8 @@ mod ownership_tests {
                 Arc::new(|| 0),
             )
             .unwrap();
+        let provider = app.providers.get("jait").unwrap();
+        assert!(provider.check_availability().await.is_ok());
         let address = app.local_addr().unwrap();
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(app.serve(async move {
@@ -3704,6 +3740,10 @@ mod ownership_tests {
             .unwrap()
             .unwrap()
             .unwrap();
+        assert_eq!(
+            provider.check_availability().await.unwrap_err(),
+            "Jait provider has shut down."
+        );
         let context = StoreContext {
             user,
             cancellation: ProcessCancellation::default(),

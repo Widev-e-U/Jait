@@ -257,6 +257,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn acp_mcp_advertises_authenticated_loopback_for_wildcard_listeners() {
+        for (listener, authority) in [
+            ("0.0.0.0:1234", "127.0.0.1:1234"),
+            ("[::]:4321", "[::1]:4321"),
+            ("[::1]:5432", "[::1]:5432"),
+        ] {
+            let grants = Grants::default();
+            grants.set_endpoint(listener.parse().unwrap());
+            let scope = QuestionResume {
+                project_id: Some("local".into()),
+                project_root: "/project".into(),
+                selection: Default::default(),
+            };
+            let lease = grants
+                .issue("owner".into(), "session".into(), scope, false)
+                .unwrap();
+            let grant = grants.lookup(&lease.token).unwrap();
+            assert_eq!(grant.owner, "owner");
+            assert_eq!(grant.session, "session");
+            let servers = lease.servers();
+            assert_eq!(servers.len(), 2);
+            let headers = json!([{
+                "name": "Authorization",
+                "value": format!("Bearer {}", lease.token),
+            }]);
+            for (server, tool_set) in servers.iter().zip(["core", "deferred"]) {
+                assert_eq!(
+                    server["url"],
+                    format!("http://{authority}/mcp?toolSet={tool_set}")
+                );
+                assert!(
+                    server["headers"] == headers,
+                    "expected the scoped bearer header"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn acp_attachment_grants_do_not_expose_other_interactive_tools() {
         let grants = Grants::default();
         grants.set_endpoint("127.0.0.1:1234".parse().unwrap());

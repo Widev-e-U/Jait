@@ -161,6 +161,45 @@ async fn plan_tools_draft_requires_owner_approval_before_dispatch_and_scopes_his
     guest.denied(CREATE, foreign).await;
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plan_tools_create_template_draft_with_title_override_in_current_repo() {
+    let h = Chats::start("http://127.0.0.1:9/v1").await;
+    let repo = h
+        .post(
+            "repos",
+            json!({"name":"Template fixture","localPath":h.gateway.directory}),
+        )
+        .await;
+    let repo_id = repo["repo"]["id"].as_str().unwrap();
+    let input = json!({
+        "title": "  Refresh the guide  ",
+        "template": {"id":"docs-update","params":{"codeDir":"src","doc":"docs/guide.md"}}
+    });
+    let missing_param = json!({"template":{"id":"docs-update","params":{"codeDir":"src"}}});
+    let rejected = h.denied(CREATE, missing_param).await;
+    assert!(rejected["message"].as_str().unwrap().contains("doc"));
+    assert_eq!(
+        h.get(&format!("repos/{repo_id}/plans")).await["plans"],
+        json!([])
+    );
+
+    let (review, job) = h.reviewed(CREATE, input).await;
+    assert_eq!(review["preview"]["target"]["repository"]["repoId"], repo_id);
+    let result = h.finish(review, job, true).await;
+    assert_eq!(result["ok"], true, "{result}");
+    let draft = &result["data"];
+    assert_eq!(draft["repoId"], repo_id);
+    assert_eq!(draft["approvalRequired"], true);
+    assert_eq!(draft["order"], json!(["update"]));
+    assert_eq!(draft["plan"]["title"], "Refresh the guide");
+    let task = &draft["plan"]["tasks"][0];
+    assert_eq!(task["title"], "Update docs/guide.md");
+    assert_eq!(task["status"], "proposed");
+    assert_eq!(task["resources"]["reads"], json!(["src"]));
+    assert_eq!(task["resources"]["writes"], json!(["docs/guide.md"]));
+    assert_eq!(task["verification"][0]["check"]["path"], "docs/guide.md");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn plan_tools_inspect_interrupted_runs_before_retry_or_cancel() {
     let h = Chats::start("http://127.0.0.1:9/v1").await;
     h.post(

@@ -45,6 +45,63 @@ fn replay(db: &Connection) -> Vec<Value> {
     messages
 }
 
+#[test]
+fn imported_steering_segments_reach_fresh_acp_recovery_once() {
+    let mut db = fixture();
+    let segments = json!([
+        {"type":"text","content":"Assistant-only segment"},
+        {"type":"steering","content":"Raw first correction","displayContent":"  Use the shorter draft  ","attachments":[{"mimeType":"image/png","url":"hidden-attachment"}]},
+        {"type":"steering","content":"Unsupported hidden correction","hidden":true},
+        {"type":"steering","content":"Only summarize the draft","displayContent":"\u{feff} "},
+        {"type":"steering","content":" "},
+        null
+    ]);
+    db.execute(
+        "UPDATE messages SET segments=?1 WHERE id='d'",
+        [segments.to_string()],
+    )
+    .unwrap();
+    db.execute_batch(
+        "UPDATE messages SET segments=(SELECT segments FROM messages WHERE id='d') WHERE id='c';
+         INSERT INTO messages(id,session_id,role,content,created_at,segments) VALUES
+         ('e','s','assistant','later response','2025-01-01T00:00:04Z','invalid JSON');",
+    )
+    .unwrap();
+    run(&mut db, true).unwrap();
+    let messages = replay(&db);
+    assert_eq!(messages[5]["content"], "saved answer");
+    assert_eq!(
+        messages[6],
+        json!({"role":"user","content":"Use the shorter draft"})
+    );
+    assert_eq!(
+        messages[7],
+        json!({"role":"user","content":"Only summarize the draft"})
+    );
+    assert_eq!(messages[8]["content"], "later response");
+    assert_eq!(messages.len(), 9);
+
+    let context = crate::runtime::chat_recovery::context::build(&messages, "/repo", "s", false)
+        .expect("reconstruct the owner-bound ACP history");
+    assert!(context.contains(r#"Earlier user instruction: "Use the shorter draft""#));
+    assert!(context.contains(r#"Latest prior instruction: "Only summarize the draft""#));
+    assert_eq!(context.matches("Use the shorter draft").count(), 1);
+    for skipped in [
+        "Assistant-only segment",
+        "Raw first correction",
+        "Unsupported hidden correction",
+        "hidden-attachment",
+    ] {
+        assert!(!context.contains(skipped));
+    }
+    let stored: String = db
+        .query_row("SELECT segments FROM messages WHERE id='d'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(stored, segments.to_string());
+}
+
 #[tokio::test]
 async fn explicit_conversion_preserves_display_rows_and_replays_but_never_runs_tools() {
     let mut db = fixture();

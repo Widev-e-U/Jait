@@ -5,12 +5,12 @@
 //! closed, and the model may only confirm one of the bounded candidate ids. It
 //! never supplies a selector or authorizes a click.
 
-use std::sync::LazyLock;
+use std::{future::Future, sync::LazyLock, time::Duration};
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use crate::text::js_trim;
+use crate::{execution::process_runner::ProcessCancellation, text::js_trim};
 
 const CLICKABLE_ROLES: &[&str] = &[
     "button",
@@ -224,6 +224,19 @@ pub(super) fn request(prepared: &Prepared, target: &str) -> Value {
     })
 }
 
+/// Confirm while the same browser sharing grant still authorizes inference.
+pub(super) async fn confirm<'a>(
+    prepared: &'a Prepared,
+    revoked: &ProcessCancellation,
+    decision: impl Future<Output = Value>,
+) -> Option<&'a Candidate> {
+    let result = tokio::select! { biased;
+        () = revoked.wait_cancelled() => return None,
+        result = tokio::time::timeout(Duration::from_secs(3), decision) => result.ok()?,
+    };
+    select(prepared, &result).ok()
+}
+
 /// Apply the model answer to the fixed candidate list. The model only chooses
 /// a candidate index; it cannot invent selectors or bypass the confidence floor.
 pub(super) fn select<'a>(
@@ -377,6 +390,26 @@ mod tests {
         assert_eq!(selected.guard["documentUrl"], "https://example.test/");
         assert_eq!(selected.guard["tagName"], "button");
         assert!(selected.guard.get("inputType").is_none());
+    }
+
+    #[tokio::test]
+    async fn revoked_sharing_discards_an_in_flight_decision() {
+        let prepared = prepare(&snapshot(vec![element("Save", "button", "#save")]), "Save").unwrap();
+        let grant = ProcessCancellation::default();
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let (reply, result) = tokio::sync::oneshot::channel();
+        let confirmation = confirm(&prepared, &grant, async {
+            started.send(()).unwrap();
+            result.await.unwrap()
+        });
+        tokio::pin!(confirmation);
+        tokio::select! {
+            selected = &mut confirmation => panic!("confirmed before the model replied: {selected:?}"),
+            started = ready => started.unwrap(),
+        }
+        grant.cancel();
+        reply.send(answer("c0", Some(1.0))).unwrap();
+        assert!(confirmation.await.is_none());
     }
 
     #[test]

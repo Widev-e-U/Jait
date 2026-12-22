@@ -331,6 +331,19 @@ mod tests {
         );
         assert_eq!(disabled.command, "codex");
         assert_eq!(disabled.scope_unit, None);
+
+        let unavailable = resolve_agent_spawn_spec_with(
+            "codex",
+            &["acp".to_string()],
+            "codex-1",
+            AgentIsolationKind::Agent,
+            "linux",
+            false,
+            &env_lookup(&[("JAIT_AGENT_ISOLATION", "1")]),
+        );
+        assert_eq!(unavailable.command, "codex");
+        assert_eq!(unavailable.args, vec!["acp"]);
+        assert_eq!(unavailable.scope_unit, None);
     }
 
     #[test]
@@ -373,6 +386,7 @@ mod tests {
             true,
             &env_lookup(&[
                 ("JAIT_AGENT_ISOLATION", "1"),
+                ("JAIT_UNIT", "not a service unit"),
                 ("JAIT_AGENT_SLICE", "bad;slice"),
                 ("JAIT_AGENT_MEMORY_MAX", "8G --property=Delegate=yes"),
             ]),
@@ -384,6 +398,16 @@ mod tests {
                 .any(|a| a == "--slice=jait-agents.slice")
         );
         assert!(injected.args.iter().any(|a| a == "--property=MemoryMax=6G"));
+        assert!(
+            !injected
+                .args
+                .iter()
+                .any(|arg| arg.starts_with("--property=PartOf="))
+        );
+        assert_eq!(
+            injected.scope_unit.as_deref(),
+            Some("jait-acp-terminal-codex-3.scope")
+        );
     }
 
     #[test]

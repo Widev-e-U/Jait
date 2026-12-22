@@ -605,16 +605,11 @@ fn dechunk(headers: &str, body: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Parse the first JSON object in a health response body (chunked framing is
-/// stripped first when present).
+/// Parse the full decoded health response as a single JSON object.
 pub fn parse_health_body(headers: &str, body: &[u8]) -> Option<serde_json::Value> {
-    let decoded = dechunk(headers, body);
-    let start = decoded.iter().position(|b| *b == b'{')?;
-    serde_json::Deserializer::from_slice(&decoded[start..])
-        .into_iter::<serde_json::Value>()
-        .next()
-        .and_then(Result::ok)
-        .filter(|value| value.is_object())
+    serde_json::from_slice(&dechunk(headers, body))
+        .ok()
+        .filter(serde_json::Value::is_object)
 }
 
 /// One `GET /health` probe: `(status_ok, parsed_body)`.
@@ -1124,26 +1119,28 @@ mod staged_update_focused_tests {
 
     #[test]
     fn parse_health_body_handles_plain_and_chunked_bodies() {
-        let plain = parse_health_body("HTTP/1.0 200 OK", br#"{"healthy":true,"version":"1.4.0"}"#)
+        let plain_headers = "HTTP/1.0 200 OK";
+        let plain = parse_health_body(plain_headers, br#"  {"healthy":true,"version":"1.4.0"}  "#)
             .unwrap();
         assert_eq!(plain["version"], "1.4.0");
         assert_eq!(plain["healthy"], true);
+
+        let chunked_headers = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked";
         let chunked = parse_health_body(
-            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked",
-            b"1a\r\n{\"healthy\":true,\"ver\r\n0\r\n\r\n",
-        );
-        // First chunk is header-split; parser must still not panic and must
-        // return None or a value only from a complete first JSON object.
-        if let Some(value) = chunked {
-            assert!(value.is_object());
-        }
-        let whole = parse_health_body(
-            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked",
-            b"22\r\n{\"healthy\":true,\"version\":\"1.4.0\"}\r\n0\r\n\r\n",
+            chunked_headers,
+            b"f\r\n{\"healthy\":true\r\n13\r\n,\"version\":\"1.4.0\"}\r\n0\r\n\r\n",
         )
         .unwrap();
-        assert_eq!(whole["version"], "1.4.0");
-        assert!(parse_health_body("HTTP/1.0 200 OK", b"not json").is_none());
+        assert_eq!(chunked, plain);
+        assert!(parse_health_body(chunked_headers, b"3\r\n{\"h\r\n0\r\n\r\n").is_none());
+
+        for body in [
+            b"not json".as_slice(),
+            br#"[{"healthy":true,"version":"1.4.0"}]"#,
+            br#"{"healthy":true,"version":"1.4.0"} {}"#,
+        ] {
+            assert!(parse_health_body(plain_headers, body).is_none());
+        }
     }
 
     #[test]

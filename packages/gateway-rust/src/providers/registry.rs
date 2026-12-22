@@ -1,6 +1,6 @@
 //! Provider registration, ownership visibility and MCP endpoint construction.
 //! Adapter process execution is supplied by concrete native adapters.
-use super::contracts::{ProviderAuthStatus, ProviderFuture};
+use super::contracts::{ProviderAuthStatus, ProviderFuture, RuntimeMode};
 use super::jait_mcp::{
     JAIT_CORE_MCP_SERVER_NAME, JAIT_DEFERRED_MCP_SERVER_NAME, OMNIROUTE_MCP_SERVER_NAME,
 };
@@ -19,25 +19,28 @@ pub(crate) struct SupervisedLaunch {
     pub launch: super::acp_adapter::AcpLaunch,
     pub stamp: [u8; 32],
 }
-pub(crate) fn supervised_launch(
-    registry: &ProviderRegistry,
+/// Validate a launch taken from a registry entry already selected for the owner.
+pub(crate) fn local_acp_launch(
+    adapter: &dyn ProviderAdapter,
     owner: &str,
-    id: &str,
-) -> Option<SupervisedLaunch> {
-    let adapter = registry.get_for_user(id, owner)?;
+    mode: RuntimeMode,
+) -> Option<super::acp_adapter::AcpLaunch> {
     if adapter
-        .execution_node_id()
-        .is_some_and(|n| !n.is_empty() && n != "gateway")
+        .owner_user_id()
+        .is_some_and(|user| !user.is_empty() && user != owner)
+        || adapter
+            .execution_node_id()
+            .is_some_and(|n| !n.is_empty() && n != "gateway")
         || !adapter.info()["modes"]
             .as_array()?
             .iter()
-            .any(|m| m == "supervised")
+            .any(|m| m == mode.as_str())
     {
         return None;
     }
     let launch = adapter.acp_launch()?;
     let config = &launch.config;
-    if config.id != id
+    if config.id != adapter.id()
         || config
             .execution_node_id
             .as_ref()
@@ -51,6 +54,17 @@ pub(crate) fn supervised_launch(
         }
         scope.verify().ok()?;
     }
+    Some(launch)
+}
+
+pub(crate) fn supervised_launch(
+    registry: &ProviderRegistry,
+    owner: &str,
+    id: &str,
+) -> Option<SupervisedLaunch> {
+    let adapter = registry.get_for_user(id, owner)?;
+    let launch = local_acp_launch(adapter.as_ref(), owner, RuntimeMode::Supervised)?;
+    let config = &launch.config;
     // Private account environments come from a randomized HashMap. Persist
     // the same fingerprint across restarts without storing any credentials.
     let mut env = launch.env.clone();

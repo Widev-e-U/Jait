@@ -249,7 +249,15 @@ case "$1" in
       shift
     done
     mkdir -p "$out/graphify-out" || exit 1
-    printf '%s' '{"nodes":[{"id":"main","label":"main","source_file":"main.rs"},{"id":"helper","label":"helper","source_file":"main.rs"}],"links":[{"source":"main","target":"helper"}]}' > "$out/graphify-out/graph.json" || exit 1
+    cat > "$out/graphify-out/graph.json" <<'GRAPH' || exit 1
+{"nodes":[null, ["ignored"], {"id":"n1","label":"main","source_file":"main.rs"},
+          {"id":"n1","label":"duplicate"}, {"id":"n2","label":"helper","source_file":"main.rs"}],
+ "links":[false, {"source":["n1"],"target":"n2"},
+          {"source":{"id":"n1"},"target":"n2","relation":"calls",
+           "confidence":"extracted","source_file":"main.rs","source_line":42},
+          {"source":"n2","target":"missing"}],
+ "edges":[{"source":"n2","target":"n1","relation":"ignored"}]}
+GRAPH
     ;;
   *) exit 2 ;;
 esac
@@ -351,6 +359,27 @@ async fn owner_index_builds_the_graph_through_the_binary() {
         Some(2),
         "{snapshot}"
     );
+    let edges = snapshot["snapshot"]["edges"].as_array().unwrap();
+    assert_eq!(edges.len(), 1, "{snapshot}");
+    assert_eq!(edges[0]["source"], "n1");
+    assert_eq!(edges[0]["target"], "n2");
+    assert_eq!(edges[0]["confidence"], "EXTRACTED");
+
+    let bounded = client
+        .get(url(&format!("/api/code-graph/snapshot?{query}&maxNodes=1")))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let bounded = &bounded["snapshot"];
+    assert_eq!(bounded["truncated"], true, "{bounded}");
+    assert_eq!(bounded["nodes"].as_array().map(Vec::len), Some(1));
+    assert_eq!(bounded["edges"], json!([]));
 
     let found = client
         .post(url("/api/code-graph/query"))
@@ -361,12 +390,9 @@ async fn owner_index_builds_the_graph_through_the_binary() {
         .unwrap();
     assert_eq!(found.status(), 200);
     let found = found.json::<Value>().await.unwrap();
-    assert!(
-        found["result"]["nodes"]
-            .as_array()
-            .is_some_and(|nodes| !nodes.is_empty()),
-        "{found}"
-    );
+    let context = found["result"]["context"].as_str().unwrap();
+    assert!(context.contains("main -[calls]-> helper"), "{found}");
+    assert!(context.contains("main.rs:42"), "{found}");
 
     let path = client
         .post(url("/api/code-graph/path"))
@@ -377,7 +403,13 @@ async fn owner_index_builds_the_graph_through_the_binary() {
         .unwrap();
     assert_eq!(path.status(), 200);
     let path = path.json::<Value>().await.unwrap();
-    assert!(!path["result"].is_null(), "{path}");
+    let path_nodes = path["result"]["nodes"].as_array().unwrap();
+    let path_labels: Vec<_> = path_nodes
+        .iter()
+        .map(|node| node["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(path_labels, ["main", "helper"], "{path}");
+    assert_eq!(path["result"]["edges"].as_array().map(Vec::len), Some(1));
 
     // The operator's registered project is the only authority for tool
     // calls. A model cannot supply its own projectRoot in the arguments.
@@ -505,4 +537,51 @@ async fn owner_index_builds_the_graph_through_the_binary() {
         .unwrap();
     assert_eq!(status["index"]["graphRagStatus"], "prepared");
     assert_eq!(status["index"]["graphRagPath"], index["graphRagPath"]);
+
+    let graph_path = status["index"]["graphPath"].as_str().unwrap();
+    assert!(
+        PathBuf::from(graph_path)
+            .canonicalize()
+            .unwrap()
+            .starts_with(&gateway.directory)
+    );
+    let valid_graph = std::fs::read(graph_path).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(graph_path)
+        .unwrap()
+        .set_len(64 * 1024 * 1024 + 1)
+        .unwrap();
+    let oversized = client
+        .get(url(&format!("/api/code-graph/snapshot?{query}")))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(oversized.status(), 500);
+    assert_eq!(
+        oversized.json::<Value>().await.unwrap(),
+        json!({"error": format!("EIO: input/output error, open '{graph_path}'")})
+    );
+    std::fs::write(graph_path, valid_graph).unwrap();
+    let recovered = client
+        .get(url(&format!("/api/code-graph/snapshot?{query}")))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(recovered["snapshot"]["index"]["status"], "ready");
+    assert_eq!(
+        recovered["snapshot"]["nodes"],
+        snapshot["snapshot"]["nodes"]
+    );
+    assert_eq!(
+        recovered["snapshot"]["edges"],
+        snapshot["snapshot"]["edges"]
+    );
 }

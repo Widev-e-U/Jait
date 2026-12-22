@@ -299,6 +299,43 @@ mod tests {
         }
     }
     #[test]
+    fn active_rule_requires_all_four_fields_to_match() {
+        let db = db();
+        save(&db, "u", "a", &rule()).unwrap();
+        for (field, value) in [
+            ("repository", json!({"full_name": "owner/other"})),
+            ("sender", json!({"login": "another-bot"})),
+            ("action", json!("Opened")),
+            ("event", json!("Issues")),
+        ] {
+            let mut input = delivery("u", "a", field);
+            if field == "event" {
+                input[field] = value;
+            } else {
+                input["payload"][field] = value;
+            }
+            receive(&db, &input).unwrap();
+            let result: String = db
+                .query_row(
+                    "SELECT result FROM github_intake_decisions WHERE delivery_id=?1",
+                    [field],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(result, "ignored", "{field}");
+        }
+        receive(&db, &delivery("u", "a", "unchanged")).unwrap();
+        let result: String = db
+            .query_row(
+                "SELECT result FROM github_intake_decisions WHERE delivery_id='unchanged'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(result, "would_accept");
+    }
+
+    #[test]
     fn durable_idempotence_isolated_by_user_and_agent() {
         let db = db();
         save(&db, "u", "a", &rule()).unwrap();
@@ -387,6 +424,55 @@ mod tests {
             assert_eq!(result["decisions"][0]["result"], "would_accept");
         }
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn started_intake_commits_when_the_caller_is_cancelled() {
+        let mut connection = db();
+        save(&connection, "u", "a", &rule()).unwrap();
+        let timeout = std::time::Duration::from_secs(5);
+        let (entered, committing) = tokio::sync::oneshot::channel();
+        let (release, proceed) = std::sync::mpsc::channel();
+        let mut entered = Some(entered);
+        connection.commit_hook(Some(move || {
+            let Some(entered) = entered.take() else {
+                return false;
+            };
+            entered.send(()).is_err() || proceed.recv_timeout(timeout).is_err()
+        }));
+
+        let worker =
+            DatabaseWorker::new(connection, std::num::NonZeroU16::new(4).unwrap()).unwrap();
+        let port = owned_github_intake_port(worker.clone());
+        let event = delivery("u", "a", "cancelled-after-start");
+        let pending = tokio::spawn(port(GithubIntakeOperation::Receive {
+            event: event.clone(),
+        }));
+        tokio::time::timeout(timeout, committing)
+            .await
+            .unwrap()
+            .unwrap();
+        pending.abort();
+        assert!(pending.await.unwrap_err().is_cancelled());
+        release.send(()).unwrap();
+
+        let get_decisions = || {
+            port(GithubIntakeOperation::Get {
+                user: "u".into(),
+                agent: "a".into(),
+            })
+        };
+        let recorded = get_decisions().await.unwrap();
+        assert_eq!(recorded["decisions"].as_array().unwrap().len(), 1);
+        assert_eq!(recorded["decisions"][0]["result"], "would_accept");
+        port(GithubIntakeOperation::Receive { event })
+            .await
+            .unwrap();
+        assert_eq!(
+            get_decisions().await.unwrap()["decisions"],
+            recorded["decisions"]
+        );
+        worker.shutdown().await.unwrap();
     }
 
     #[tokio::test]

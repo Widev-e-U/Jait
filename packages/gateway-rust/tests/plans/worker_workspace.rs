@@ -194,6 +194,14 @@ async fn plan_tools_worktree_writes_require_consent_and_explicit_apply() {
         .iter()
         .find(|t| t["taskId"] == "writer" || t["id"] == "writer")
         .unwrap();
+    let report = &writer["result"];
+    assert_eq!(report["taskId"], "writer");
+    assert_eq!(report["changedFiles"], json!(["src/result.txt"]));
+    let history = read(&format!("{path}/tasks/writer/attempts"), &owner).await;
+    let attempts = history["attempts"].as_array().unwrap();
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0]["id"], report["attemptId"]);
+    assert_eq!(&attempts[0]["result"], report);
     let checks = writer["verification"]
         .as_array()
         .unwrap()

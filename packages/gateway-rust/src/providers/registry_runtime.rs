@@ -7,7 +7,7 @@ use super::{
     snapshot::{ProviderSnapshotCache, SnapshotProvider},
 };
 use crate::{
-    routes::providers::{ProviderRuntime, SettingsStore},
+    routes::providers::{GatewayProviderListing, ProviderRuntime, SettingsStore},
     services::jait_models::{self, JaitModelsConfig, ListJaitModelsOptions, ProviderModelInfo},
 };
 use futures_util::{StreamExt, future::BoxFuture};
@@ -107,7 +107,11 @@ impl ProviderRuntime for RegistryRuntime {
     fn list(&self) -> Vec<Value> {
         self.registry.list().iter().map(|p| p.info()).collect()
     }
-    fn gateway_providers(&self, user: &str, force: bool) -> BoxFuture<'static, Vec<Value>> {
+    fn gateway_providers(
+        &self,
+        user: &str,
+        force: bool,
+    ) -> BoxFuture<'static, GatewayProviderListing> {
         let pending = self.snapshot.get(force);
         let registry = self.registry.clone();
         let user = user.to_owned();
@@ -149,8 +153,18 @@ impl ProviderRuntime for RegistryRuntime {
                 {
                     rows.push(row);
                 }
-            }
-            rows
+                // An adapter can change while the paired probes or account read are pending.
+                for (provider, row) in accounts {
+                    if registry
+                        .get_for_user(provider.id(), &user)
+                        .is_some_and(|active| Arc::ptr_eq(&active, &provider))
+                    {
+                        rows.push(row);
+                    }
+                }
+                rows
+            });
+            listing
         })
     }
     fn is_visible_to(&self, id: &str, user: &str) -> bool {

@@ -578,14 +578,17 @@ impl WsNodeControl for ComposedNodes {
                                 |row| row.get(0),
                             )?;
                             if let Some(error) = error {
-                                thread_recovery::mark_error(&tx, &thread_id, error, &now)?;
-                                status = if error.starts_with(thread_recovery::BLOCKED_ERROR_PREFIX)
-                                {
-                                    "blocked"
-                                } else {
+                                status = thread_recovery::record_paired_error(
+                                    &tx,
+                                    &thread_id,
+                                    &identity.user_id,
+                                    error,
+                                    &now,
+                                    true,
+                                )?;
+                                if status == "error" {
                                     failed_worker = Some((thread_id.clone(), now));
-                                    "error"
-                                };
+                                }
                             } else if session_completed {
                                 thread_recovery::mark_completed_and_clear_session(
                                     &tx, &thread_id, &now,

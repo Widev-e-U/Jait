@@ -638,7 +638,13 @@ pub fn package_desktop(options: &PackageOptions) -> Result<PackageReport, Packag
     })?;
 
     let mut installer = Installer::new(root, output.join(NODE_MODULES));
-    installer.install(&gateway_package, &installer_root_modules(&output), None, 0)?;
+    installer.install(
+        &gateway_package,
+        "@jait/gateway",
+        &installer_root_modules(&output),
+        None,
+        0,
+    )?;
 
     let manifest_path = output.join("manifest.json");
     let body = ManifestBody {
@@ -894,6 +900,7 @@ impl Installer {
     fn install(
         &mut self,
         source: &Path,
+        install_name: &str,
         parent_modules: &Path,
         ancestors: Option<&HashMap<String, PathBuf>>,
         depth: usize,
@@ -911,33 +918,34 @@ impl Installer {
         let src = fs::canonicalize(source).map_err(|error| PackageError::io(source, error))?;
         let manifest_path = src.join("package.json");
         let manifest = read_manifest(&manifest_path)?;
-        let name = manifest_string(&manifest, "name")
+        let package_name = manifest_string(&manifest, "name")
             .ok_or_else(|| PackageError::manifest(&manifest_path, "missing name"))?;
-
-        let empty = HashMap::new();
-        let chain = ancestors.unwrap_or(&empty);
-        if chain.get(&name) == Some(&src) {
-            return Ok(());
-        }
-        if !chain.contains_key(&name) && self.hoisted.get(&name) == Some(&src) {
-            return Ok(());
-        }
-
-        let hoist_here = !self.hoisted.contains_key(&name);
-        let modules = if hoist_here {
-            self.root_modules.clone()
-        } else {
-            parent_modules.to_path_buf()
-        };
-        if !valid_package_name(&name) {
+        if !valid_package_name(&package_name) {
             return Err(PackageError::manifest(
                 &manifest_path,
                 "invalid package name",
             ));
         }
-        let dest = modules.join(&name);
+
+        // Distinct dependency aliases can share the same package manifest name.
+        let empty = HashMap::new();
+        let chain = ancestors.unwrap_or(&empty);
+        if chain.get(install_name) == Some(&src) {
+            return Ok(());
+        }
+        if !chain.contains_key(install_name) && self.hoisted.get(install_name) == Some(&src) {
+            return Ok(());
+        }
+
+        let hoist_here = !self.hoisted.contains_key(install_name);
+        let modules = if hoist_here {
+            self.root_modules.clone()
+        } else {
+            parent_modules.to_path_buf()
+        };
+        let dest = modules.join(install_name);
         if hoist_here && modules == self.root_modules {
-            self.hoisted.insert(name.clone(), src.clone());
+            self.hoisted.insert(install_name.to_owned(), src.clone());
         }
         fs::create_dir_all(&dest).map_err(|error| PackageError::io(&dest, error))?;
 
@@ -956,7 +964,9 @@ impl Installer {
                 }
             }
             if !dest.join("dist/index.js").exists() {
-                return Err(PackageError::MissingBuild { package: name });
+                return Err(PackageError::MissingBuild {
+                    package: package_name,
+                });
             }
         } else {
             let mut entries: Vec<PathBuf> = fs::read_dir(&src)
@@ -979,7 +989,7 @@ impl Installer {
         }
 
         let mut next_chain = chain.clone();
-        next_chain.insert(name.clone(), src.clone());
+        next_chain.insert(install_name.to_owned(), src.clone());
         let nested_modules = dest.join(NODE_MODULES);
         for dependency in dependency_names(&manifest) {
             if !valid_package_name(&dependency) {
@@ -990,14 +1000,20 @@ impl Installer {
             }
             match dependency_path(&src, &dependency) {
                 Some(resolved) => {
-                    self.install(&resolved, &nested_modules, Some(&next_chain), depth + 1)?;
+                    self.install(
+                        &resolved,
+                        &dependency,
+                        &nested_modules,
+                        Some(&next_chain),
+                        depth + 1,
+                    )?;
                 }
                 None => {
                     if is_optional_dependency(&manifest, &dependency) {
                         continue;
                     }
                     return Err(PackageError::MissingDependency {
-                        package: name,
+                        package: package_name,
                         dependency,
                     });
                 }
@@ -1181,6 +1197,43 @@ mod tests {
         copy_entry(&source.join("dir"), &base.join("out3"), &boundary).unwrap();
         assert_eq!(fs::read_to_string(base.join("out3/alias")).unwrap(), "ok");
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn packages_dependencies_under_their_import_aliases() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/disposable")
+            .join(format!("desktop-alias-{}", uuid::Uuid::new_v4()));
+        let gateway = root.join("packages/gateway");
+        fs::create_dir_all(gateway.join("dist")).unwrap();
+        fs::write(gateway.join("dist/index.js"), "").unwrap();
+        fs::write(
+            gateway.join("package.json"),
+            br#"{"name":"@jait/gateway","dependencies":{"runtime-legacy":"npm:runtime@1","runtime-current":"npm:runtime@2"}}"#,
+        )
+        .unwrap();
+        for (alias, version) in [("runtime-legacy", "1"), ("runtime-current", "2")] {
+            let package = root.join("node_modules").join(alias);
+            fs::create_dir_all(&package).unwrap();
+            fs::write(package.join("package.json"), br#"{"name":"runtime"}"#).unwrap();
+            fs::write(package.join("version.txt"), version).unwrap();
+        }
+
+        let root = fs::canonicalize(root).unwrap();
+        let staged = root.join("stage/node_modules");
+        let mut installer = Installer::new(&root, staged.clone());
+        installer
+            .install(&gateway, "@jait/gateway", &staged, None, 0)
+            .unwrap();
+        let legacy = fs::read_to_string(staged.join("runtime-legacy/version.txt"));
+        let current = fs::read_to_string(staged.join("runtime-current/version.txt"));
+        let installed_by_manifest_name = staged.join("runtime").exists();
+        fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(legacy.unwrap(), "1");
+        assert_eq!(current.unwrap(), "2");
+        assert!(!installed_by_manifest_name);
+        assert_eq!(installer.count, 3);
     }
 
     #[test]

@@ -5266,7 +5266,7 @@ async fn team_rooms_are_stored_per_user_and_authenticated() {
     let posted = client
         .post(format!("{base}/api/team-rooms/{room}/messages"))
         .bearer_auth(&token)
-        .json(&serde_json::json!({"content": "hello team", "clientKey": "k1"}))
+        .json(&serde_json::json!({"content": "\u{feff}hello team\u{a0}", "clientKey": "k1"}))
         .send()
         .await
         .unwrap();
@@ -5381,13 +5381,14 @@ async fn team_rooms_are_stored_per_user_and_authenticated() {
     let created2 = client
         .post(format!("{base}/api/team-rooms"))
         .bearer_auth(&token)
-        .json(&serde_json::json!({"name": "Second", "memberIds": [agent_id]}))
+        .json(&serde_json::json!({"name": "\u{feff}Second\u{85}", "memberIds": [agent_id]}))
         .send()
         .await
         .unwrap();
     let status2 = created2.status();
     let body2: serde_json::Value = created2.json().await.unwrap();
     assert_eq!(status2, 200, "{body2}");
+    assert_eq!(body2["room"]["name"], "Second\u{85}");
     let room2 = body2["room"]["id"].as_str().unwrap().to_owned();
     let anon_delete = client
         .delete(format!("{base}/api/team-rooms/{room2}"))

@@ -51,7 +51,7 @@ pub(super) async fn dispatch(
     if blocked(routes, session_id, &state, monitor).await {
         return None;
     }
-    let lease = match routes.try_admit(&owner, session_id, false) {
+    let lease = match routes.try_admit(&owner, session_id, None) {
         Ok(lease) => lease,
         Err(super::AdmitError::Closed) => return None,
         Err(_) => return Some(Duration::from_millis(250)),
@@ -385,7 +385,8 @@ pub(crate) async fn run_saved_loops(
             (session, retry)
         }
     };
-    let mut progress = tokio::time::interval(Duration::from_secs(5));
+    let mut tracker = crate::services::chat_loops::ProgressTracker::default();
+    let mut progress = tokio::time::interval(Duration::from_millis(500));
     progress.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let debounce = Duration::from_millis(250);
     loop {
@@ -402,8 +403,13 @@ pub(crate) async fn run_saved_loops(
                 }
             }
             _ = progress.tick() => {
-                let runtime=routes.loop_runtime();
-                let _=routes.auth.with_database(move |db|Ok(ChatLoopService::new(db,runtime).refresh_progress())).await;
+                if tracker.due() {
+                    let runtime = routes.loop_runtime();
+                    tracker = routes.auth.with_database(move |db| {
+                        let _ = tracker.tick(&ChatLoopService::new(db, runtime));
+                        Ok(tracker)
+                    }).await.unwrap_or_default();
+                }
             }
             ended = watcher_ends.recv() => {
                 match ended {
@@ -416,6 +422,7 @@ pub(crate) async fn run_saved_loops(
             }
             next = wakeups.recv() => {
                 let Some(session) = next else { break };
+                tracker.wake(&session);
                 if active.insert(session.clone()) {
                     tasks.push(dispatch_after(session, debounce));
                 } else {

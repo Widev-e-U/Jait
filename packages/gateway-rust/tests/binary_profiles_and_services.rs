@@ -525,6 +525,37 @@ async fn browser_profiles_use_pinned_docker_and_reclaim_owned_sessions_through_t
         })
     );
     assert_eq!(probes.load(Ordering::SeqCst), 1);
+    let session: Value = client
+        .post(format!("{}/api/sessions", gateway.base))
+        .bearer_auth(&alice)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let inventory: Value = client
+        .post(format!("{}/api/tools/execute", gateway.base))
+        .bearer_auth(&alice)
+        .json(&json!({"tool":"browser.profiles","sessionId":session["id"],"input":{"action":"list"}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(inventory["ok"], true, "{inventory}");
+    assert_eq!(
+        inventory["data"]["profiles"][0],
+        json!({"id":id,"name":"Personal","busy":"private"})
+    );
+    assert!(inventory["data"].get("setup").is_none());
+    assert!(!inventory.to_string().contains("api/live-view/"));
     let first: Value = serde_json::from_slice(&std::fs::read(&lease).unwrap()).unwrap();
     assert_eq!(
         post(&bob, json!({"action":"close","id":id}))
@@ -655,14 +686,73 @@ async fn teams_calendar_denial_through_the_binary() {
 }
 
 #[tokio::test]
-async fn persona_self_check_persists_one_supervised_thread_through_the_binary() {
-    // Local mock System One server for personaSelfCheck.
+async fn persona_self_check_waits_for_its_direct_chat_and_completes_through_the_binary() {
+    const JAMES_TURN: &str = "Hold the calendar chat.";
+    const OTHER_TURN: &str = "Hold the unrelated chat.";
     let s1_calls = Arc::new(AtomicUsize::new(0));
     let s1_counter = s1_calls.clone();
-    let s1_app = axum::Router::new().fallback(move || {
+    let decision_started = Arc::new(tokio::sync::Notify::new());
+    let release_decision = Arc::new(tokio::sync::Notify::new());
+    let pending_decision = decision_started.clone();
+    let decision_gate = release_decision.clone();
+    let james_started = Arc::new(tokio::sync::Notify::new());
+    let other_started = Arc::new(tokio::sync::Notify::new());
+    let release_james = Arc::new(tokio::sync::Notify::new());
+    let release_other = Arc::new(tokio::sync::Notify::new());
+    let james_model = (james_started.clone(), release_james.clone());
+    let other_model = (other_started.clone(), release_other.clone());
+    let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let model_requests = requests.clone();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let finish_model = release.clone();
+    let s1_app = axum::Router::new().route(
+        "/model/v1/chat/completions",
+        axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+            let requests = model_requests.clone();
+            let finish = finish_model.clone();
+            let james = james_model.clone();
+            let other = other_model.clone();
+            async move {
+                if body["stream"] != true {
+                    let summary = json!({"choices":[{"message":{"content":"Calendar checked."}}]});
+                    return ([("content-type", "application/json")], summary.to_string());
+                }
+                let text = body.to_string();
+                let held_turn = if text.contains(JAMES_TURN) {
+                    Some(james)
+                } else if text.contains(OTHER_TURN) {
+                    Some(other)
+                } else {
+                    None
+                };
+                if let Some((started, release)) = held_turn {
+                    started.notify_one();
+                    release.notified().await;
+                } else {
+                    requests.lock().unwrap().push(body);
+                    finish.notified().await;
+                }
+                let event = json!({"choices":[{"delta":{"content":"Calendar checked."},"finish_reason":"stop"}]});
+                (
+                    [("content-type", "text/event-stream")],
+                    format!("data: {event}\n\ndata: [DONE]\n\n"),
+                )
+            }
+        }),
+    ).fallback(move |axum::Json(body): axum::Json<Value>| {
         let counter = s1_counter.clone();
+        let started = pending_decision.clone();
+        let release = decision_gate.clone();
         async move {
-            counter.fetch_add(1, Ordering::SeqCst);
+            let choice = if body.to_string().contains("Check calendar deadlines.") {
+                if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+                    started.notify_one();
+                    release.notified().await;
+                }
+                "update"
+            } else {
+                "idle"
+            };
             axum::Json(json!({
                 "choices": [{
                     "message": {
@@ -670,7 +760,7 @@ async fn persona_self_check_persists_one_supervised_thread_through_the_binary() 
                             "answers": {
                                 "next": {
                                     "type": "choice",
-                                    "choice": "update",
+                                    "choice": choice,
                                     "confidence": 0.95
                                 }
                             }
@@ -691,7 +781,7 @@ async fn persona_self_check_persists_one_supervised_thread_through_the_binary() 
         .timeout(Duration::from_secs(15))
         .build()
         .unwrap();
-    let (alice, _bob) = register_two_users(&client, &gateway.base).await;
+    let (alice, bob) = register_two_users(&client, &gateway.base).await;
 
     // personaSelfCheck: configure System One for Alice, save an active persona agent, verify periodic sweep creates one deduplicated supervised thread.
     let s1_url = format!("http://{s1_addr}");
@@ -702,6 +792,9 @@ async fn persona_self_check_persists_one_supervised_thread_through_the_binary() 
             .json(&json!({
                 "api_keys": {
                     "SYSTEM_ONE_BASE_URL": s1_url,
+                    "OPENAI_BASE_URL": format!("http://{s1_addr}/model/v1"),
+                    "OPENAI_API_KEY": "fixture-key",
+                    "OPENAI_MODEL": "owner-model",
                 }
             }))
             .send()
@@ -717,25 +810,99 @@ async fn persona_self_check_persists_one_supervised_thread_through_the_binary() 
             r.get(0)
         })
         .unwrap();
-    let profile_json = json!({
-        "id": "james",
-        "name": "James",
-        "persona": "Check calendar deadlines.",
-        "providerId": "jait",
-        "model": "owner-model",
-        "paused": false,
-        "usesAllSkills": true,
-        "skillIds": [],
-    })
-    .to_string();
-    db.execute(
-        "INSERT INTO persona_agents (id, user_id, data, updated_at) VALUES (?1, ?2, ?3, ?4)",
-        rusqlite::params!["james", user_id, profile_json, "2026-01-01T00:00:00Z"],
-    )
-    .unwrap();
+    for (id, name, persona) in [
+        ("other-agent", "Other", "Review the unrelated source."),
+        ("james", "James", "Check calendar deadlines."),
+    ] {
+        let profile_json = json!({
+            "id": id,
+            "name": name,
+            "persona": persona,
+            "providerId": "jait",
+            "model": "owner-model",
+            "paused": false,
+            "usesAllSkills": true,
+            "skillIds": [],
+        })
+        .to_string();
+        db.execute(
+            "INSERT INTO persona_agents (id, user_id, data, updated_at) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![id, user_id, profile_json, "2026-01-01T00:00:00Z"],
+        )
+        .unwrap();
+    }
     drop(db);
 
-    let created_thread = tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(8), decision_started.notified())
+        .await
+        .expect("the first James decision should be in flight");
+    let start_direct = |agent: &'static str, text: &'static str| {
+        let client = client.clone();
+        let base = gateway.base.clone();
+        let alice = alice.clone();
+        async move {
+            let session: Value = client
+                .post(format!("{base}/api/sessions"))
+                .bearer_auth(&alice)
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            client
+                .post(format!("{base}/api/chat"))
+                .bearer_auth(&alice)
+                .json(&json!({"sessionId":session["id"],"content":text,"personaAgentId":agent}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+        }
+    };
+    let (james_chat, other_chat) = tokio::join!(
+        start_direct("james", JAMES_TURN),
+        start_direct("other-agent", OTHER_TURN),
+    );
+    tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::join!(james_started.notified(), other_started.notified());
+    })
+    .await
+    .expect("both direct turn requests should reach their provider");
+    release_decision.notify_one();
+    // Let the pending decision return and several later sweeps discover the held chat.
+    tokio::time::sleep(Duration::from_millis(330)).await;
+    assert_eq!(s1_calls.load(Ordering::SeqCst), 1);
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        db.busy_timeout(Duration::from_secs(5)).unwrap();
+        let count: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM agent_threads WHERE user_id=?1 AND persona_agent_id='james'",
+                [&user_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            count, 0,
+            "an already reviewed profile must still defer while its chat runs"
+        );
+    }
+    release_james.notify_one();
+    assert!(
+        james_chat
+            .text()
+            .await
+            .unwrap()
+            .contains("Calendar checked.")
+    );
+    // Keep the other persona's turn open through James's supervised self-check.
+
+    let running_thread = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let listed: Value = client
                 .get(format!("{}/api/threads", gateway.base))
@@ -753,7 +920,10 @@ async fn persona_self_check_persists_one_supervised_thread_through_the_binary() 
                 .into_iter()
                 .find(|t| t["personaAgentId"] == "james" && t["title"] == "Agent self-check")
             {
-                break found;
+                assert_ne!(found["status"], "error", "self-check failed: {found}");
+                if found["status"] == "running" {
+                    break found;
+                }
             }
             tokio::time::sleep(Duration::from_millis(40)).await;
         }
@@ -765,16 +935,77 @@ async fn persona_self_check_persists_one_supervised_thread_through_the_binary() 
             s1_calls.load(Ordering::SeqCst)
         )
     });
-    // The public thread projection omits runtimeMode. Check the actual stored
-    // execution policy for the exact owner and thread returned by the API.
-    assert!(created_thread.get("runtimeMode").is_none());
+    let thread_id = running_thread["id"].as_str().unwrap();
+    let session_id = running_thread["sessionId"].as_str().unwrap();
+    let thread_url = format!("{}/api/threads/{thread_id}", gateway.base);
+    assert_eq!(
+        client
+            .get(&thread_url)
+            .bearer_auth(&bob)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert!(running_thread.get("runtimeMode").is_none());
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        let (mode, scope): (String, String) = db
+            .query_row(
+                "SELECT t.runtime_mode, ss.value FROM agent_threads t
+             JOIN sessions s ON s.id=t.session_id AND s.user_id=t.user_id
+             JOIN session_state ss ON ss.session_id=t.id AND ss.key='thread.personaSelfCheck'
+             WHERE t.id=?1 AND t.user_id=?2 AND t.persona_agent_id='james' AND s.id=?3",
+                rusqlite::params![thread_id, user_id, session_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(mode, "supervised");
+        // The profile is unassigned, so the turn has evidence and no host tool scope.
+        assert_eq!(scope, "[]");
+    }
+
+    release.notify_one();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let thread: Value = client
+                .get(&thread_url)
+                .bearer_auth(&alice)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_ne!(thread["status"], "error", "self-check failed: {thread}");
+            if thread["status"] == "completed" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    })
+    .await
+    .expect("self-check should finish its supervised model turn");
     let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
-    let mode: String = db.query_row(
-        "SELECT runtime_mode FROM agent_threads WHERE id=?1 AND user_id=?2 AND persona_agent_id='james'",
-        [created_thread["id"].as_str().unwrap(), &user_id], |row| row.get(0),
+    let output: String = db.query_row(
+        "SELECT content FROM messages WHERE session_id=?1 AND role='assistant' ORDER BY created_at DESC LIMIT 1",
+        [session_id],
+        |row| row.get(0),
     ).unwrap();
-    assert_eq!(mode, "supervised");
-    assert!(s1_calls.load(Ordering::SeqCst) >= 1);
+    assert_eq!(output, "Calendar checked.");
+    drop(db);
+    assert!(s1_calls.load(Ordering::SeqCst) >= 2);
+    release_other.notify_one();
+    assert!(
+        other_chat
+            .text()
+            .await
+            .unwrap()
+            .contains("Calendar checked.")
+    );
 
     // Wait across another interval tick and verify deduplication prevents duplicate threads.
     tokio::time::sleep(Duration::from_millis(180)).await;
@@ -800,6 +1031,23 @@ async fn persona_self_check_persists_one_supervised_thread_through_the_binary() 
         "personaSelfCheck cooldown must prevent duplicate self-check threads within one interval"
     );
 
+    let calls = requests.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["model"], "owner-model");
+    assert!(calls[0]["tools"].as_array().is_none_or(Vec::is_empty));
+    assert!(
+        calls[0]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| {
+                message["role"] == "user"
+                    && message["content"].as_str().is_some_and(|text| {
+                        text.contains("Check calendar deadlines.")
+                            && text.contains("This periodic check grants no permissions.")
+                    })
+            })
+    );
     s1_handle.abort();
 }
 

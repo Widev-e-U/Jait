@@ -112,8 +112,14 @@ pub async fn microsoft_tokens(
         .filter(|s| !s.is_empty())
         .or(fallback_refresh)
         .ok_or("Microsoft did not grant ongoing calendar access.")?;
-    let expires_in = data["expires_in"].as_f64().unwrap_or(3600.0);
-    let expires_at = (clock)() as f64 + expires_in * 1000.0;
+    let expires_in = data["expires_in"].as_f64().or_else(|| {
+        data["expires_in"]
+            .as_str()
+            .and_then(|seconds| crate::text::js_trim(seconds).parse::<f64>().ok())
+    });
+    let expires_at = expires_in
+        .map(|seconds| (clock)() as f64 + seconds * 1000.0)
+        .filter(|expires_at| expires_at.is_finite());
     Ok(json!({
         "accessToken": access_token,
         "refreshToken": refresh_token,
@@ -233,7 +239,7 @@ pub async fn microsoft_events(
     let mut next_url = Some(url.to_string());
     let mut events = Vec::new();
     let search = query
-        .map(str::trim)
+        .map(crate::text::js_trim)
         .filter(|s| !s.is_empty())
         .map(str::to_lowercase);
     let cal = teams_calendar_info();

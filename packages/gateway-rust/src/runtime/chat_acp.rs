@@ -18,6 +18,7 @@ use crate::{
         codex_event_mapper::ProviderEvent as MappedEvent,
         contracts::{ProviderEvent, RuntimeMode},
         openai_stream::{EventSink, ParsedStream, StreamFailure},
+        provider_retry::is_free_usage_limit_message,
         session_idle::{CliSessionIdleTracker, DriverToken},
         session_process::{ESCALATION_DELAY_MS, GroupSignals, OsGroupSignals, SessionProcessTable},
     },
@@ -855,14 +856,10 @@ impl AcpModel {
                     })?;
             }
             if supports_session_modes && let Some(mode) = self.runtime_mode {
-                let mode_id = match mode {
-                    RuntimeMode::FullAccess => "full-access",
-                    RuntimeMode::Supervised => "supervised",
-                };
                 let _ = transport
                     .request_typed(acp::SetSessionModeRequest::new(
                         acp_session.clone(),
-                        mode_id,
+                        mode.as_str(),
                     ))
                     .await;
             }
@@ -909,7 +906,29 @@ impl TurnProvider for AcpModel {
         cancellation: &'a ProcessCancellation,
         sink: EventSink,
     ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
+        self.stream_with_generation_authority(body, cancellation, sink, None)
+    }
+}
+
+impl AcpModel {
+    pub(crate) fn stream_with_generation_authority<'a>(
+        &'a self,
+        body: Value,
+        cancellation: &'a ProcessCancellation,
+        sink: EventSink,
+        generation: Option<&'a Authority>,
+    ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
         Box::pin(async move {
+            let approval_authority = self
+                .workflow
+                .as_ref()
+                .map(|task| &task.authority)
+                .or(generation);
+            let authority_error = if generation.is_some() {
+                "Repository generation authority changed."
+            } else {
+                "Workflow authority changed before startup."
+            };
             if let Some(allowed) = &self.text_only
                 && (self.mcp.is_some()
                     || self.workflow.is_some()
@@ -918,10 +937,10 @@ impl TurnProvider for AcpModel {
             {
                 return Err(failure("Provider selection changed before startup."));
             }
-            if let Some(task) = &self.workflow
-                && (self.mcp.is_some() || cancellation.is_cancelled() || !(task.authority)().await)
+            if let Some(allowed) = approval_authority
+                && (self.mcp.is_some() || cancellation.is_cancelled() || !allowed().await)
             {
-                return Err(failure("Workflow authority changed before startup."));
+                return Err(failure(authority_error));
             }
             let cwd = if self.account.is_some() {
                 crate::providers::account_process::WORKSPACE.to_owned()
@@ -1020,12 +1039,16 @@ impl TurnProvider for AcpModel {
                     (t, ev, s, sm, lease, false, id)
                 };
 
-                if let Some(task) = &self.workflow
-                    && (cancellation.is_cancelled() || !(task.authority)().await)
+                if let Some(allowed) = approval_authority
+                    && (cancellation.is_cancelled() || !allowed().await)
                 {
                     let mut transport = transport;
                     transport.shutdown().await;
-                    return Err(failure("Workflow authority changed before the prompt."));
+                    return Err(failure(if generation.is_some() {
+                        authority_error
+                    } else {
+                        "Workflow authority changed before the prompt."
+                    }));
                 }
                 if let Some(allowed) = &self.text_only
                     && (cancellation.is_cancelled() || !allowed().await)
@@ -1045,7 +1068,7 @@ impl TurnProvider for AcpModel {
                 {
                     messages.insert(0, json!({"role":"system","content":instructions}));
                 }
-                let mut text = if reused {
+                let mut text = if reused || generation.is_some() {
                     reused_prompt_text(&turn_body)
                 } else {
                     prompt_text(
@@ -1081,6 +1104,7 @@ impl TurnProvider for AcpModel {
                 })?;
 
                 let mut content = String::new();
+                let mut generation_message = String::new();
                 let mut thinking = String::new();
                 let mut emitted_output = false;
                 let mut waiting = FuturesUnordered::new();
@@ -1095,7 +1119,9 @@ impl TurnProvider for AcpModel {
                         }
                         Some((request_id, approved)) = waiting.next() => {
                             let request_id: String = request_id;
-                            if let Some(task)=&self.workflow && (cancellation.is_cancelled() || !(task.authority)().await){
+                            if let Some(allowed) = approval_authority
+                                && (!allowed().await || cancellation.is_cancelled())
+                            {
                                 interrupted=true;
                                 waiting.clear();
                                 owner.cancel();
@@ -1133,6 +1159,16 @@ impl TurnProvider for AcpModel {
                                             emitted_output = true;
                                             content.clone_from(t);
                                         }
+                                        AcpEvent::Provider(MappedEvent::Message{content:t,role,..}) if generation.is_some() && role=="assistant"=> {
+                                            emitted_output = true;
+                                            generation_message.push_str(t);
+                                        }
+                                        AcpEvent::Provider(MappedEvent::SessionError{..}) if generation.is_some()=> {
+                                            waiting.clear();
+                                            owner.cancel();
+                                            let _ = owner.settle().await;
+                                            return Err(failure("CLI provider generation failed."));
+                                        }
                                         AcpEvent::Provider(MappedEvent::ToolStart{..}|MappedEvent::ToolOutput{..}|MappedEvent::ToolResult{..}|MappedEvent::SessionError{..})
                                             if self.text_only.is_some()=>{
                                                 interrupted=true;
@@ -1149,7 +1185,9 @@ impl TurnProvider for AcpModel {
                                         _ => {}
                                     }
                                     if (self.workflow.is_some() && (content.len()>64*1024 || thinking.len()>256*1024))
-                                        || (self.text_only.is_some() && (content.len()>8192 || thinking.len()>64*1024)) {
+                                        || (self.text_only.is_some() && (content.len()>8192 || thinking.len()>64*1024))
+                                        || (generation.is_some() && [content.len(), generation_message.len(), thinking.len()]
+                                            .into_iter().any(|length| length > 512 * 1024)) {
                                         interrupted=true;waiting.clear();owner.cancel();continue;
                                     }
                                     tokio::select! {
@@ -1162,7 +1200,10 @@ impl TurnProvider for AcpModel {
                                         result = sink(update.to_value()) => result.map_err(failure)?,
                                     }
                                 }
-                                AcpOwnerEvent::Steering(receipt) => {
+                                AcpOwnerEvent::Steering(steering) => {
+                                    let crate::providers::acp_provider::AcpSteeringReceipt {
+                                        receipt, ticket: _delivery,
+                                    } = steering;
                                     emitted_output = true;
                                     tokio::select! {
                                         biased;
@@ -1187,6 +1228,14 @@ impl TurnProvider for AcpModel {
                                     }
                                     if session_id != &self.session_id {
                                         return Err(failure("ACP approval does not match the chat session"));
+                                    }
+                                    if let Some(allowed) = generation
+                                        && (!allowed().await || cancellation.is_cancelled())
+                                    {
+                                        interrupted = true;
+                                        waiting.clear();
+                                        owner.cancel();
+                                        continue;
                                     }
                                     if self.runtime_mode == Some(RuntimeMode::FullAccess) {
                                         owner
@@ -1242,6 +1291,12 @@ impl TurnProvider for AcpModel {
                                         preview.insert("args".into(),json!(safe.chars().take(2000).collect::<String>()));
                                         request.preview=preview;
                                         self.consent.request_individual_consent(request)
+                                    } else if generation.is_some() {
+                                        request.policy.consent_level = ConsentLevel::Dangerous;
+                                        request.policy.description = "One provider action during repository generation.".into();
+                                        let safe = crate::routes::providers::redact_value(args).to_string();
+                                        request.preview.insert("args".into(), json!(safe.chars().take(2000).collect::<String>()));
+                                        self.consent.request_individual_consent(request)
                                     }else{
                                         preview.insert("args".into(),args.clone());
                                         request.preview=preview;
@@ -1259,7 +1314,9 @@ impl TurnProvider for AcpModel {
                                             return Err(failure(error));
                                         }
                                     };
-                                    waiting.push(wait_for_acp_consent(self.consent.clone(),handle,request_id.clone(),self.workflow.is_some()));
+                                    waiting.push(wait_for_acp_consent(
+                                        self.consent.clone(), handle, request_id.clone(), approval_authority.is_some(),
+                                    ));
                                 }
                             }
                         }
@@ -1298,8 +1355,13 @@ impl TurnProvider for AcpModel {
                         if let Some(ReusableAcpTransport { mut transport, .. }) = settled.reusable {
                             transport.shutdown().await;
                         }
-                        // Cached session likely died while idle: recover once with a fresh session.
-                        if reused && !emitted_output && !tried_reuse {
+                        // An explicit quota denial persists across sessions, so surface it
+                        // before attempting to recover a possibly stale cached session.
+                        if reused
+                            && !emitted_output
+                            && !tried_reuse
+                            && !is_free_usage_limit_message(&err)
+                        {
                             tried_reuse = true;
                             continue;
                         }
@@ -1311,6 +1373,14 @@ impl TurnProvider for AcpModel {
                 }
                 if self.workflow.is_some() && result["stopReason"] != "end_turn" {
                     return Err(failure("Workflow provider did not finish its turn."));
+                }
+                if generation.is_some() {
+                    if result["stopReason"] != "end_turn" {
+                        return Err(failure("CLI provider did not finish its generation turn."));
+                    }
+                    if content.is_empty() {
+                        content = generation_message;
+                    }
                 }
                 if let (Some(pool), Some(id), Some(ReusableAcpTransport { transport, events })) =
                     (reusable_pool, pool_identity.as_ref(), settled.reusable)
@@ -1771,6 +1841,25 @@ for line in sys.stdin:
     #[cfg(unix)]
     #[tokio::test]
     async fn acp_session_pool_recovers_transparently_when_idle_child_exits() {
+        check_acp_session_pool_recovery("idle-exit").await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn acp_session_pool_reopens_a_stale_live_session_once() {
+        check_acp_session_pool_recovery("stale").await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn acp_session_pool_does_not_replay_a_free_usage_denial() {
+        check_acp_session_pool_recovery("free-usage").await;
+    }
+
+    #[cfg(unix)]
+    async fn check_acp_session_pool_recovery(scenario: &str) {
+        use crate::providers::provider_retry::FREE_USAGE_LIMIT;
+
         let pool = AcpSessionPool::with_clock_and_escalation(
             crate::time::default_clock(),
             Duration::from_millis(120),
@@ -1779,10 +1868,11 @@ for line in sys.stdin:
             .join("../../.jait/artifacts/disposable/acp-pool-recovery")
             .join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&dir).unwrap();
-        // Child serves one turn then exits immediately so the parked session is dead on turn 2.
         let script = r#"python3 -u -c '
 import json, os, sys
 pid = os.getpid()
+scenario = sys.argv[1]
+turn = 0
 for line in sys.stdin:
     msg = json.loads(line)
     mid = msg.get("id")
@@ -1792,6 +1882,19 @@ for line in sys.stdin:
     elif method == "session/new":
         print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": f"acp-{pid}"}}), flush=True)
     elif method == "session/prompt":
+        turn += 1
+        with open("prompts", "a") as log:
+            print(f"pid={pid} turn={turn}", file=log)
+        if turn > 1:
+            error = {"code": -32602, "message": "Session not found"}
+            if scenario == "free-usage":
+                error = {
+                    "code": -32603,
+                    "message": "Rate limit, retry in 0s",
+                    "data": {"message": "FreeUsageLimitError: private provider detail"}
+                }
+            print(json.dumps({"jsonrpc": "2.0", "id": mid, "error": error}), flush=True)
+            continue
         print(json.dumps({
             "jsonrpc": "2.0",
             "method": "session/update",
@@ -1804,8 +1907,12 @@ for line in sys.stdin:
             }
         }), flush=True)
         print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}}), flush=True)
-        sys.exit(0)
-'"#;
+        if scenario == "idle-exit":
+            sys.exit(0)
+    elif method == "session/close":
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {}}), flush=True)
+        break
+' "$1""#;
         let make_model = || AcpModel {
             text_only: None,
             workflow: None,
@@ -1816,7 +1923,12 @@ for line in sys.stdin:
             config: AcpProviderConfig {
                 id: "test-acp".into(),
                 command: "/bin/sh".into(),
-                args: vec!["-c".into(), script.into()],
+                args: vec![
+                    "-c".into(),
+                    script.into(),
+                    "acp-pool-test".into(),
+                    scenario.into(),
+                ],
                 provider_type: "test".into(),
                 execution_node_id: None,
             },
@@ -1842,8 +1954,12 @@ for line in sys.stdin:
             )
             .await
             .unwrap();
-        // Wait briefly for child process exit EOF to propagate.
-        tokio::time::sleep(Duration::from_millis(80)).await;
+        if scenario == "idle-exit" {
+            // Wait briefly for child process exit EOF to propagate.
+            tokio::time::sleep(Duration::from_millis(80)).await;
+        } else {
+            assert!(pool.has_session("chat-recover"));
+        }
         let t2 = make_model()
             .stream(
                 json!({"messages":[{"role":"user","content":"one"},{"role":"assistant","content":"a"},{"role":"user","content":"two"}]}),

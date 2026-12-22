@@ -39,6 +39,63 @@ pub trait TitleProvider: Send + Sync {
     fn send_turn(&self, session: &str, prompt: &str) -> BoxFuture<'static, Result<(), HostError>>;
 }
 
+/// Accumulates provider text and settles on the first terminal event.
+#[derive(Default)]
+pub(crate) struct TitleTurnText {
+    text: String,
+    remote_aliases: bool,
+}
+
+impl TitleTurnText {
+    pub(crate) fn with_remote_aliases() -> Self {
+        Self {
+            remote_aliases: true,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn collect(&mut self, event: &Value) -> Option<Result<String, String>> {
+        match event["type"].as_str() {
+            Some("token") => self.text.push_str(event["content"].as_str().unwrap_or("")),
+            Some("message") if event["role"] == "assistant" => {
+                // The full assistant message replaces the streamed tokens.
+                self.text = event["content"].as_str().unwrap_or("").into();
+            }
+            Some("text.delta" | "content.delta" | "message.delta" | "turn.delta" | "text")
+                if self.remote_aliases =>
+            {
+                let delta = event
+                    .get("delta")
+                    .or_else(|| event.get("text"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                self.text.push_str(delta);
+            }
+            Some("turn.completed" | "session.completed") => {
+                if self.remote_aliases && self.text.is_empty() {
+                    self.text = event
+                        .get("content")
+                        .or_else(|| event.get("text"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .into();
+                }
+                return Some(Ok(std::mem::take(&mut self.text)));
+            }
+            // Fail fast so the caller can fall back if an unattended title
+            // turn starts a tool or asks for approval.
+            Some("tool.start" | "tool.approval-required") => {
+                return Some(Err("Unexpected tool use in provider turn".into()));
+            }
+            Some("session.error") => {
+                return Some(Err(event["error"].as_str().unwrap_or("").into()));
+            }
+            _ => {}
+        }
+        None
+    }
+}
+
 pub async fn generate_title_via_turn(
     provider: &dyn TitleProvider,
     session: &str,
@@ -54,7 +111,7 @@ pub async fn generate_title_via_turn(
     let mut sent = false;
     let mut send_error = None;
     let mut closed = false;
-    let mut text = String::new();
+    let mut text = TitleTurnText::default();
     loop {
         tokio::select! {
             biased;
@@ -62,17 +119,8 @@ pub async fn generate_title_via_turn(
             event = subscription.events.recv(), if !closed => {
                 let Some(event) = event else { closed=true; continue; };
                 if event["sessionId"].as_str()!=Some(session) { continue; }
-                match event["type"].as_str() {
-                    Some("token") => text.push_str(event["content"].as_str().unwrap_or("")),
-                    Some("message") if event["role"]=="assistant" => text=event["content"].as_str().unwrap_or("").into(),
-                    Some("turn.completed"|"session.completed") => return Ok(js_trim(&text).into()),
-                    // Text-only title turns fail fast on tool use so callers
-                    // can fall back to a direct API completion instead of
-                    // waiting out the full timeout (parity with the TS
-                    // collectProviderTurnText rejectOnToolUse path).
-                    Some("tool.start"|"tool.approval-required") => return Err(HostError::Error("Unexpected tool use in provider turn".into())),
-                    Some("session.error") => return Err(HostError::Error(event["error"].as_str().unwrap_or("").into())),
-                    _ => {}
+                if let Some(result) = text.collect(&event) {
+                    return result.map(|text| js_trim(&text).into()).map_err(HostError::Error);
                 }
             }
             result = &mut send, if !sent => {

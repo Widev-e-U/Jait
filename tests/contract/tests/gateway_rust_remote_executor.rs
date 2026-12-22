@@ -382,6 +382,21 @@ async fn gateway_owned_reads_stay_local_but_remote_project_reads_and_all_writes_
     compare(cases).await;
 }
 #[tokio::test]
+async fn scoped_unattended_reads_require_a_boundary_enforcing_filesystem() {
+    let mut cases = vec![json!({
+        "tool": "read", "context": {"projectScopedRead": true}, "input": {"path": "."},
+        "response": {"ok": true, "data": "local project"}
+    })];
+    for connected in [true, false] {
+        cases.push(json!({
+            "tool": "read", "node": "remote", "connected": connected,
+            "context": {"projectScopedRead": true}, "input": {"path": "."}
+        }));
+    }
+    compare(cases).await;
+}
+
+#[tokio::test]
 async fn local_lookup_and_proxy_failures_keep_exception_boundaries() {
     let mut cases = vec![];
     for failure in [

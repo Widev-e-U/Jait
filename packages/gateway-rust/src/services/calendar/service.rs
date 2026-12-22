@@ -818,6 +818,96 @@ mod teams_calendar_tests {
     use std::time::Duration;
 
     #[tokio::test]
+    async fn microsoft_calendar_tools_project_the_account_and_enforce_owner_scope() {
+        use crate::services::calendar::Response;
+        use crate::services::users::UserService;
+        use crate::tools::calendar::CalendarTools;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        const NOW_MS: i64 = 1_767_225_600_000;
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        let users = UserService::new(&db);
+        let owner = users
+            .create_user_with_hash("owner", "fixture")
+            .unwrap()
+            .id;
+        let other = users
+            .create_user_with_hash("other", "fixture")
+            .unwrap()
+            .id;
+        let requests = Arc::new(AtomicUsize::new(0));
+        let http: Transport = {
+            let requests = requests.clone();
+            Arc::new(move |request| {
+                requests.fetch_add(1, Ordering::Relaxed);
+                Box::pin(async move {
+                    assert_eq!(request.method, "GET");
+                    assert!(
+                        request.url.starts_with("https://graph.microsoft.com/v1.0/me/calendarView?")
+                    );
+                    assert_eq!(request.headers["Authorization"], "Bearer fixture-token");
+                    Ok(Response {
+                        status: 200,
+                        data: Ok(json!({"value": [{
+                            "id": "meeting",
+                            "subject": "Planning",
+                            "start": {"dateTime": "2026-01-01T11:00:00"},
+                            "end": {"dateTime": "2026-01-01T11:30:00"}
+                        }]})),
+                    })
+                })
+            })
+        };
+        let service = Arc::new(CalendarService::with_options(
+            DatabaseWorker::new(db, std::num::NonZeroU16::new(8).unwrap()).unwrap(),
+            UserSecretService::new("calendar-test-key"),
+            http,
+            Arc::new(|| NOW_MS),
+            Arc::new(|| None),
+        ));
+        let account = service
+            .save_connection(
+                Some(owner.clone()),
+                "microsoft",
+                "owner@example.test".into(),
+                json!({"accessToken": "fixture-token", "expiresAt": NOW_MS + 3_600_000}),
+                None,
+            )
+            .await
+            .unwrap();
+        let public_account = json!({
+            "id": account["id"],
+            "email": "owner@example.test",
+            "provider": "microsoft"
+        });
+        let input = json!({"accountId": account["id"], "calendarId": "primary", "limit": 1});
+        let tools = CalendarTools::new(service.clone());
+
+        let list = tools.execute("calendar_list", &input, Some(&owner)).await;
+        assert_eq!(list["ok"], true);
+        assert_eq!(list["data"]["account"], public_account);
+        assert_eq!(list["data"]["calendars"][0]["id"], "primary");
+        assert_eq!(requests.load(Ordering::Relaxed), 0);
+
+        let events = tools.execute("calendar_events", &input, Some(&owner)).await;
+        assert_eq!(events["ok"], true);
+        assert_eq!(events["data"]["account"], public_account);
+        assert_eq!(events["data"]["events"][0]["title"], "Planning");
+        assert_eq!(requests.load(Ordering::Relaxed), 1);
+
+        let mut foreign_input = input;
+        foreign_input["userId"] = json!(owner);
+        for tool in ["calendar_list", "calendar_events"] {
+            let denied = tools.execute(tool, &foreign_input, Some(&other)).await;
+            assert_eq!(denied["ok"], false);
+            assert!(denied.get("data").is_none());
+        }
+        assert_eq!(requests.load(Ordering::Relaxed), 1);
+        service.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn teams_calendar_callback_is_single_use_and_reauth_drop_cleans_up() {
         let db = Connection::open_in_memory().unwrap();
         crate::db::migrate_database(&db).unwrap();

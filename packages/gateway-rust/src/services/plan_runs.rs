@@ -365,8 +365,15 @@ pub(super) struct CompletedDependency {
 }
 
 #[derive(Clone)]
+pub(super) struct PreviousAttempt {
+    pub error: String,
+    pub verification: Vec<Value>,
+}
+
+#[derive(Clone)]
 pub(super) struct TextAttempt {
     pub completed_dependencies: Vec<CompletedDependency>,
+    pub previous_attempt: Option<PreviousAttempt>,
     pub provider_key: String,
     pub run: String,
     pub plan_id: Option<String>,
@@ -1026,29 +1033,67 @@ fn claims_conflict(a: &TaskClaims, b: &TaskClaims) -> bool {
     touches(&a.writes, b) || touches(&b.writes, a)
 }
 
-fn propagate_blocked(
+fn reconcile_dependencies(
     tx: &Transaction<'_>,
     run: &str,
-    failed_id: &str,
+    definition: &Value,
     tasks: &[TextTask],
     now: &str,
 ) -> rusqlite::Result<()> {
-    let mut stack = vec![failed_id.to_owned()];
-    let mut visited = std::collections::HashSet::new();
-    visited.insert(failed_id.to_owned());
-    while let Some(cur) = stack.pop() {
-        for task in tasks {
-            if task.depends_on.iter().any(|dep| dep == &cur) && visited.insert(task.id.clone()) {
-                let reason = format!(r#"blocked by failed dependency "{failed_id}""#);
-                tx.execute(
-                    "UPDATE orchestration_task_runs
-                     SET state = 'blocked', last_error = ?3, finished_at = ?4, updated_at = ?4
-                     WHERE run_id = ?1 AND task_id = ?2 AND state IN ('pending', 'ready')",
-                    params![run, task.id, reason, now],
-                )?;
-                stack.push(task.id.clone());
-            }
+    let order: Vec<String> = serde_json::from_value(definition["order"].clone())
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+    let tasks_by_id: HashMap<_, _> = tasks.iter().map(|task| (task.id.as_str(), task)).collect();
+    let mut statement =
+        tx.prepare("SELECT task_id, state FROM orchestration_task_runs WHERE run_id = ?1")?;
+    let mut states: HashMap<String, String> = statement
+        .query_map([run], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    drop(statement);
+
+    // Reconcile in the persisted topological order so each task sees its dependencies' new states.
+    for id in order {
+        let Some(task) = tasks_by_id.get(id.as_str()) else {
+            continue;
+        };
+        let state_of = |id: &str| states.get(id).map(String::as_str);
+        let Some(current @ ("pending" | "ready" | "blocked")) = state_of(&id) else {
+            continue;
+        };
+        let blocker = task.depends_on.iter().find_map(|dependency| {
+            let state = state_of(dependency)?;
+            matches!(state, "failed" | "blocked" | "cancelled").then_some((dependency, state))
+        });
+        let next = if blocker.is_some() {
+            "blocked"
+        } else if task
+            .depends_on
+            .iter()
+            .all(|dep| state_of(dep) == Some("passed"))
+        {
+            "ready"
+        } else {
+            "pending"
+        };
+        if next == current {
+            continue;
         }
+        let reason = blocker
+            .map(|(dependency, state)| format!(r#"blocked by {state} dependency "{dependency}""#));
+        tx.execute(
+            "UPDATE orchestration_task_runs
+             SET state = ?3, last_error = ?4, finished_at = ?5, updated_at = ?6
+             WHERE run_id = ?1 AND task_id = ?2 AND state = ?7",
+            params![
+                run,
+                id,
+                next,
+                reason,
+                (next == "blocked").then_some(now),
+                now,
+                current
+            ],
+        )?;
+        states.insert(id, next.to_owned());
     }
     Ok(())
 }
@@ -1500,7 +1545,16 @@ impl PlanRunStore<'_> {
             }
         }
         let will_run = inspections.values().any(|(retry, _)| *retry)
-            || rows.values().any(|(state, _)| state == "ready");
+            || rows.values().any(|(state, _)| state == "ready")
+            || tasks.iter().any(|task| {
+                rows.get(&task.id).is_some_and(|(state, _)| {
+                    matches!(state.as_str(), "pending" | "blocked")
+                        && task.depends_on.iter().all(|dependency| {
+                            rows.get(dependency)
+                                .is_some_and(|(state, _)| state == "passed")
+                        })
+                })
+            });
         // Interrupted runs are outside the dispatch queue even without an explicit pause.
         if (paused || status == "interrupted") && will_run && text_queue_full(tx, owner)? {
             return Ok(ResumeRun::Full);
@@ -1524,11 +1578,9 @@ impl PlanRunStore<'_> {
                  WHERE run_id = ?1 AND task_id = ?2 AND state = 'interrupted'",
                 params![run, task_id, next, format!("{action} after inspection: {note}"), finished, now],
             )?;
-            if !*retry {
-                propagate_blocked(tx, run, task_id, &tasks, &now)?;
-            }
         }
         if paused || !inspections.is_empty() {
+            reconcile_dependencies(tx, run, &definition, &tasks, &now)?;
             recompute_run_status(tx, run, &now)?;
             tx.execute(
                 "UPDATE orchestration_runs SET paused = 0 WHERE id = ?1",
@@ -1544,6 +1596,7 @@ impl PlanRunStore<'_> {
     pub(super) fn claim_text_attempt(
         &self,
         budget: &mut quota::DispatchBudget,
+        in_flight: &[(String, String)],
     ) -> rusqlite::Result<Option<TextAttempt>> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
         let mut stmt = tx.prepare(
@@ -1584,20 +1637,28 @@ impl PlanRunStore<'_> {
             if previous >= task.max_attempts.saturating_add(MANUAL_RETRY_BUDGET) {
                 continue;
             }
-            let mut running_stmt = tx.prepare(
-                "SELECT task_id FROM orchestration_task_runs WHERE run_id = ?1 AND state = 'running'",
+            let mut occupied_stmt = tx.prepare(
+                "SELECT task_id FROM orchestration_task_runs
+                 WHERE run_id = ?1 AND state IN ('running', 'verifying')",
             )?;
-            let running_ids: Vec<String> = running_stmt
+            let mut occupied: HashSet<String> = occupied_stmt
                 .query_map([&run], |row| row.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
-            drop(running_stmt);
-            if running_ids.len() as i64 >= max_workers.max(1) {
+            // Live executors hold their resource claims until they finish, even if
+            // the stored task state changed while their cancellation winds down.
+            occupied.extend(
+                in_flight
+                    .iter()
+                    .filter(|(active_run, _)| active_run == &run)
+                    .map(|(_, active_task)| active_task.clone()),
+            );
+            if occupied.contains(&task_id) || occupied.len() as i64 >= max_workers.max(1) {
                 continue;
             }
-            let conflicts = running_ids.iter().any(|rid| {
+            let conflicts = occupied.iter().any(|occupied_id| {
                 tasks
                     .iter()
-                    .find(|t| t.id == *rid)
+                    .find(|t| t.id == *occupied_id)
                     .is_some_and(|other| claims_conflict(&task.claims, &other.claims))
             });
             if conflicts {
@@ -1615,6 +1676,20 @@ impl PlanRunStore<'_> {
             return Ok(None);
         };
         let completed_dependencies = completed_dependencies(&tx, &run, &task.depends_on)?;
+        let previous_attempt = tx
+            .query_row(
+                "SELECT last_error, verification FROM orchestration_task_runs
+                 WHERE run_id = ?1 AND task_id = ?2 AND attempt_count > 0 AND last_error <> ''",
+                params![run, task.id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+            )
+            .optional()?
+            .map(|(error, verification)| PreviousAttempt {
+                error,
+                verification: verification
+                    .and_then(|raw| serde_json::from_str(&raw).ok())
+                    .unwrap_or_default(),
+            });
         let repo_path = PlanRunStore(&tx).owned_local_root(&owner, repo_id.as_deref())?;
         let id = crate::db::identifiers::uuidv7().to_string();
         let number = previous + 1;
@@ -1640,6 +1715,7 @@ impl PlanRunStore<'_> {
         tx.commit()?;
         Ok(Some(TextAttempt {
             completed_dependencies,
+            previous_attempt,
             provider_key,
             run,
             plan_id,
@@ -1795,8 +1871,15 @@ impl PlanRunStore<'_> {
         } else {
             None
         };
-        tx.execute("UPDATE orchestration_attempts SET state = ?2, outcome = ?3, error = ?4, finished_at = ?5
-                    WHERE id = ?1 AND state = 'running'", params![attempt.id, state, saved, error, now])?;
+        if tx.execute(
+            "UPDATE orchestration_attempts SET state = ?2, outcome = ?3, error = ?4, finished_at = ?5
+             WHERE id = ?1 AND run_id = ?6 AND task_id = ?7 AND state = 'running'",
+            params![attempt.id, state, saved, error, now, attempt.run, attempt.task.id],
+        )? != 1
+        {
+            // Dropping the transaction also rolls back the task update.
+            return Ok(false);
+        }
 
         let def_raw: String = tx.query_row(
             "SELECT definition FROM orchestration_runs WHERE id = ?1",
@@ -1807,32 +1890,7 @@ impl PlanRunStore<'_> {
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
         let tasks = dispatch_tasks(&definition)?;
 
-        if next == "passed" {
-            // Unlock any pending task whose dependencies are all passed.
-            let mut stmt =
-                tx.prepare("SELECT task_id, state FROM orchestration_task_runs WHERE run_id = ?1")?;
-            let states: HashMap<String, String> = stmt
-                .query_map([&attempt.run], |row| Ok((row.get(0)?, row.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            drop(stmt);
-            for task in &tasks {
-                if states.get(&task.id).map(String::as_str) == Some("pending")
-                    && task
-                        .depends_on
-                        .iter()
-                        .all(|dep| states.get(dep).map(String::as_str) == Some("passed"))
-                {
-                    tx.execute(
-                        "UPDATE orchestration_task_runs SET state = 'ready', updated_at = ?3
-                         WHERE run_id = ?1 AND task_id = ?2 AND state = 'pending'",
-                        params![attempt.run, task.id, now],
-                    )?;
-                }
-            }
-        } else if next == "failed" {
-            propagate_blocked(&tx, &attempt.run, &attempt.task.id, &tasks, &now)?;
-        }
-
+        reconcile_dependencies(&tx, &attempt.run, &definition, &tasks, &now)?;
         recompute_run_status(&tx, &attempt.run, &now)?;
         tx.commit()?;
         Ok(true)
@@ -2115,6 +2173,283 @@ impl PlanRunStore<'_> {
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(AttemptHistory::Found(attempts))
+    }
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+
+    #[test]
+    fn retry_claim_carries_failed_gate_context_for_its_task() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO users (id, username, password_hash, created_at, updated_at)
+             VALUES ('owner', 'owner', 'unused', 'now', 'now');",
+        )
+        .unwrap();
+        let definition = json!({
+            "rustQueue": TEXT_QUEUE,
+            "order": ["check"],
+            "tasks": [{"id": "check", "title": "Check output", "maxAttempts": 2,
+                       "worker": {"kind": "none"}}],
+        });
+        db.execute(
+            "INSERT INTO orchestration_runs
+             (id, user_id, title, status, max_workers, definition, created_at, updated_at)
+             VALUES ('run', 'owner', 'Repair', 'running', 1, ?1, 'now', 'now')",
+            [definition.to_string()],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO orchestration_task_runs (run_id, task_id, state, attempt_count, updated_at)
+             VALUES ('run', 'check', 'ready', 0, 'now')",
+            [],
+        )
+        .unwrap();
+
+        let store = PlanRunStore(&db);
+        let mut budget = quota::DispatchBudget::default();
+        let first = store.claim_text_attempt(&mut budget, &[]).unwrap().unwrap();
+        assert!(first.previous_attempt.is_none());
+        let error = "verification failed: Output exists";
+        let gate = json!({"gateId": "output", "passed": false, "detail": "file missing"});
+        assert!(
+            store
+                .finish_text_attempt(
+                    &first,
+                    TextOutcome::Failed {
+                        error: error.into(),
+                        report: Some(json!({"summary": "Completed the first attempt"})),
+                        verification: Some(vec![gate.clone()]),
+                        retryable: true,
+                    },
+                )
+                .unwrap()
+        );
+        let AttemptHistory::Found(history) = store.attempts("owner", "run", "check").unwrap() else {
+            panic!("expected the failed attempt in history");
+        };
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0]["state"], "failed");
+        assert_eq!(history[0]["verification"], json!([gate.clone()]));
+
+        let retry = store.claim_text_attempt(&mut budget, &[]).unwrap().unwrap();
+        assert_eq!(retry.task.id, "check");
+        assert_eq!(retry.number, 2);
+        let previous = retry.previous_attempt.unwrap();
+        assert_eq!(previous.error, error);
+        assert_eq!(previous.verification, vec![gate]);
+    }
+
+    #[test]
+    fn finishing_requires_the_matching_active_attempt_history() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            r#"INSERT INTO users (id, username, password_hash, created_at, updated_at)
+             VALUES ('owner', 'owner', 'unused', 'now', 'now');
+             INSERT INTO orchestration_runs (id, user_id, title, status, max_workers, definition, created_at, updated_at)
+             VALUES ('run', 'owner', 'Snapshot', 'running', 1,
+                     '{"order":["task"],"tasks":[{"id":"task","title":"Task","dependsOn":[],"claims":{"reads":[],"writes":[]},"maxAttempts":2}]}',
+                     'now', 'now');
+             INSERT INTO orchestration_task_runs (run_id, task_id, state, attempt_count, current_attempt_id, updated_at)
+             VALUES ('run', 'task', 'running', 1, 'attempt', 'now');
+             INSERT INTO orchestration_attempts (id, run_id, task_id, attempt_no, state, started_at)
+             VALUES ('attempt', 'run', 'task', 1, 'interrupted', 'now');"#,
+        )
+        .unwrap();
+        let attempt = TextAttempt {
+            completed_dependencies: vec![],
+            previous_attempt: None,
+            provider_key: String::new(),
+            run: "run".into(),
+            plan_id: None,
+            owner: "owner".into(),
+            id: "attempt".into(),
+            task: serde_json::from_value(json!({"id":"task","title":"Task"})).unwrap(),
+            number: 1,
+            repo_id: None,
+            repo_path: None,
+            workspace: None,
+        };
+        let store = PlanRunStore(&db);
+        let finish = |summary| {
+            store
+                .finish_text_attempt(
+                    &attempt,
+                    TextOutcome::Passed {
+                        report: json!({"summary": summary}),
+                        verification: vec![],
+                    },
+                )
+                .unwrap()
+        };
+        assert!(!finish("Late report"));
+        let view = store.get("owner", "run").unwrap().unwrap();
+        assert_eq!(view["tasks"][0]["state"], "running");
+        assert_eq!(view["tasks"][0]["currentAttemptId"], "attempt");
+        assert!(view["tasks"][0]["result"].is_null());
+
+        db.execute("UPDATE orchestration_attempts SET state = 'running'", [])
+            .unwrap();
+        assert!(finish("Verified report"));
+        assert!(!finish("Duplicate report"));
+        let view = store.get("owner", "run").unwrap().unwrap();
+        assert_eq!(view["status"], "passed");
+        assert_eq!(view["tasks"][0]["result"]["summary"], "Verified report");
+        let AttemptHistory::Found(history) = store.attempts("owner", "run", "task").unwrap() else {
+            panic!("expected one persisted attempt");
+        };
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0]["state"], "passed");
+        assert_eq!(history[0]["result"]["summary"], "Verified report");
+    }
+
+    #[test]
+    fn resuming_a_plan_reconciles_blocked_dependencies_before_dispatch() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO users (id, username, password_hash, created_at, updated_at)
+             VALUES ('owner', 'owner', 'unused', 'now', 'now');",
+        )
+        .unwrap();
+        let task = |id: &str, dependencies: &[&str]| {
+            json!({
+                "id": id, "title": id, "dependsOn": dependencies,
+                "claims": {"reads": [], "writes": []}, "maxAttempts": 1,
+                "worker": {"kind": "none"},
+            })
+        };
+        let definition = json!({
+            "rustQueue": TEXT_QUEUE,
+            "order": ["retry", "fail", "child", "grandchild", "join"],
+            "tasks": [task("grandchild", &["child"]), task("child", &["retry"]),
+                      task("retry", &[]), task("fail", &[]), task("join", &["grandchild", "fail"])],
+        });
+        db.execute(
+            "INSERT INTO orchestration_runs
+             (id, user_id, title, status, paused, max_workers, definition, created_at, updated_at)
+             VALUES ('run', 'owner', 'Recovery', 'interrupted', 1, 1, ?1, 'now', 'now')",
+            [definition.to_string()],
+        )
+        .unwrap();
+        db.execute_batch(
+            "INSERT INTO orchestration_task_runs
+             (run_id, task_id, state, attempt_count, last_error, finished_at, updated_at)
+             VALUES ('run', 'retry', 'interrupted', 1, 'interrupted', 'now', 'now'),
+                    ('run', 'fail', 'interrupted', 1, 'interrupted', 'now', 'now'),
+                    ('run', 'child', 'blocked', 0, 'old blocker', 'now', 'now'),
+                    ('run', 'grandchild', 'blocked', 0, 'old blocker', 'now', 'now'),
+                    ('run', 'join', 'pending', 0, NULL, NULL, 'now');",
+        )
+        .unwrap();
+
+        let store = PlanRunStore(&db);
+        let decisions = [
+            InspectionDecision {
+                task_id: "retry".into(),
+                decision: InspectionAction::Retry,
+                note: "No changes to recover".into(),
+            },
+            InspectionDecision {
+                task_id: "fail".into(),
+                decision: InspectionAction::Fail,
+                note: "Reject this branch".into(),
+            },
+        ];
+        let ResumeRun::Resumed(view) = store.resume_text_run("owner", "run", &decisions).unwrap()
+        else {
+            panic!("expected the interrupted plan to resume");
+        };
+        assert_eq!(view["status"], "running");
+        assert_eq!(view["tasks"][0]["state"], "ready");
+        assert_eq!(view["tasks"][1]["state"], "failed");
+        for task in &view["tasks"].as_array().unwrap()[2..4] {
+            assert_eq!(task["state"], "pending");
+            assert!(task["lastError"].is_null());
+            assert!(task["finishedAt"].is_null());
+        }
+        assert_eq!(view["tasks"][4]["state"], "blocked");
+
+        let mut budget = quota::DispatchBudget::default();
+        for expected in ["retry", "child", "grandchild"] {
+            let attempt = store.claim_text_attempt(&mut budget, &[]).unwrap().unwrap();
+            assert_eq!(attempt.task.id, expected);
+            let finished = store
+                .finish_text_attempt(
+                    &attempt,
+                    TextOutcome::Passed {
+                        report: json!({"summary": "Completed"}),
+                        verification: vec![],
+                    },
+                )
+                .unwrap();
+            assert!(finished);
+        }
+        assert!(
+            store
+                .claim_text_attempt(&mut budget, &[])
+                .unwrap()
+                .is_none()
+        );
+        let finished = store.get("owner", "run").unwrap().unwrap();
+        assert_eq!(finished["tasks"][3]["state"], "passed");
+        assert_eq!(finished["tasks"][4]["state"], "blocked");
+        assert_eq!(finished["status"], "failed");
+    }
+
+    #[test]
+    fn recompute_run_status_preserves_reference_task_priority() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE orchestration_runs(
+                    id TEXT PRIMARY KEY, status TEXT, error TEXT, updated_at TEXT, finished_at TEXT
+                 );
+                 CREATE TABLE orchestration_task_runs(run_id TEXT, state TEXT);",
+            )
+            .unwrap();
+        let cases: &[(&[&str], &str)] = &[
+            (&[], "cancelled"),
+            (&["passed", "passed"], "passed"),
+            (&["passed", "cancelled"], "cancelled"),
+            (&["failed", "passed"], "failed"),
+            (&["cancelled", "blocked"], "failed"),
+            (&["failed", "ready"], "running"),
+            (&["pending", "blocked"], "running"),
+            (&["pending", "interrupted", "ready"], "interrupted"),
+            (&["interrupted", "running"], "running"),
+            (&["verifying", "interrupted"], "running"),
+        ];
+        for (index, &(states, expected)) in cases.iter().enumerate() {
+            let run_id = index.to_string();
+            let tx = connection.transaction().unwrap();
+            tx.execute(
+                "INSERT INTO orchestration_runs(id, status) VALUES (?1, 'running')",
+                [&run_id],
+            )
+            .unwrap();
+            for state in states {
+                tx.execute(
+                    "INSERT INTO orchestration_task_runs(run_id, state) VALUES (?1, ?2)",
+                    params![run_id, state],
+                )
+                .unwrap();
+            }
+            recompute_run_status(&tx, &run_id, "2026-01-01T00:00:00Z").unwrap();
+            let status: String = tx
+                .query_row(
+                    "SELECT status FROM orchestration_runs WHERE id = ?1",
+                    [&run_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(status, expected, "task states {states:?}");
+            tx.commit().unwrap();
+        }
     }
 }
 

@@ -2264,6 +2264,11 @@ mod unix_impl {
                             cancel: cancel.clone(),
                         })
                     }
+                    PageAction::FastClickSnapshot(target, cancel, _) => Some(PreviewInteraction {
+                        operation: json!({"kind":"fastClickSnapshot","target":target}),
+                        revoked: revoked.clone(),
+                        cancel: cancel.clone(),
+                    }),
                     PageAction::ReviewClick(operation, cancel, _)
                     | PageAction::Interact(operation, cancel) => Some(PreviewInteraction {
                         operation: operation.clone(),
@@ -2356,6 +2361,18 @@ mod unix_impl {
                 }
                 pinned.set(revoked.clone()).ok()?;
                 return Some(json!({"browserId":browser_id,"review":page["clickReview"]}));
+            }
+            if let PageAction::FastClickSnapshot(_, cancel, pinned) = action {
+                if cancel.is_cancelled() || !page["elements"].is_array() {
+                    return None;
+                }
+                pinned.set(revoked).ok()?;
+                return Some(json!({
+                    "browserId": browser_id,
+                    "documentUrl": page["url"].take(),
+                    "documentTimeOrigin": page["documentTimeOrigin"].take(),
+                    "elements": page["elements"].take(),
+                }));
             }
             let max = crate::text::js_unsigned_integer(&input["maxElements"]).unwrap_or(10) as usize;
             let elements = page["elements"].take();

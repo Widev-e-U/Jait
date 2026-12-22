@@ -39,6 +39,7 @@ export async function dispatch(call:any) {
      case 'throw':v=names.get(registry.getOrThrow(s.id));break;
      case 'list':v=registry.list().map(p=>names.get(p));break;
      case 'unregister':v=await registry.unregister(s.id);break;
+     case 'shutdown':await registry.disposeAll({ shutdown: true });break;
      case 'check':v=await registry.checkAll();break;
      case 'begin':pending=registry.checkAll();break;
      case 'release':defs.get(s.alias).release?.();break;

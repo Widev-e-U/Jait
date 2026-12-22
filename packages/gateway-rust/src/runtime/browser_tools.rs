@@ -14,6 +14,11 @@ use std::sync::{Arc, OnceLock, Weak};
 pub(super) enum PageAction<'a> {
     Read,
     Discovery,
+    FastClickSnapshot(
+        &'a str,
+        &'a crate::execution::process_runner::ProcessCancellation,
+        &'a OnceLock<crate::execution::process_runner::ProcessCancellation>,
+    ),
     ReviewClick(
         &'a Value,
         &'a crate::execution::process_runner::ProcessCancellation,
@@ -909,6 +914,7 @@ impl BrowserTools {
         let routed = managed_browser_input("browser.click", std::borrow::Cow::Borrowed(input)).ok()?;
         let input = routed.as_ref();
         let runtime = self.runtime.get().and_then(Weak::upgrade)?;
+        let snapshot_grant = OnceLock::new();
         let resolved;
         let input = if input.get("target").is_some() {
             if input.get("selector").is_some() || input.get("expected").is_some() {
@@ -916,24 +922,27 @@ impl BrowserTools {
             }
             let target = fast_click_target(input)?;
             let snapshot = runtime
-                .agent_page(&ctx.user_id, &ctx.session_id, input, PageAction::Read)
+                .agent_page(
+                    &ctx.user_id,
+                    &ctx.session_id,
+                    input,
+                    PageAction::FastClickSnapshot(target, &ctx.cancellation, &snapshot_grant),
+                )
                 .await?;
             let prepared = super::browser_fast_click::prepare(&snapshot, target).ok()?;
             let request = super::browser_fast_click::request(&prepared, target);
-            let result = tokio::time::timeout(
-                std::time::Duration::from_secs(3),
-                super::chat_tools::run_decision(
-                    self.database.clone(),
-                    ctx.user_id.clone(),
-                    request,
-                    None,
-                ),
-            )
-            .await
-            .ok()?;
-            let selected = super::browser_fast_click::select(&prepared, &result).ok()?.clone();
+            let decision = super::chat_tools::run_decision(
+                self.database.clone(),
+                ctx.user_id.clone(),
+                request,
+                None,
+            );
+            let selected =
+                super::browser_fast_click::confirm(&prepared, snapshot_grant.get()?, decision)
+                    .await?;
             let mut object = input.as_object()?.clone();
             object.remove("target");
+            object.insert("browserId".into(), json!(snapshot["browserId"].as_str()?));
             object.insert("selector".into(), json!(selected.selector));
             object.insert("expected".into(), json!(selected.guard.to_string()));
             resolved = Value::Object(object);
@@ -951,6 +960,9 @@ impl BrowserTools {
                 PageAction::ReviewClick(&operation, &ctx.cancellation, &pinned),
             )
             .await?;
+        if snapshot_grant.get().is_some_and(|grant| grant.is_cancelled()) {
+            return None;
+        }
         let revoked = pinned.into_inner()?;
         let review = &captured["review"];
         let selector = review["selector"]

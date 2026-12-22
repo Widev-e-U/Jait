@@ -56,10 +56,31 @@ describe("parseAgentTaskReport", () => {
 
   it("enforces error rules by status", () => {
     expect(parseAgentTaskReport(report({ error: "oops" }), expected).ok).toBe(false);
+    expect(parseAgentTaskReport(report({ error: null }), expected).ok).toBe(false);
     expect(parseAgentTaskReport(report({ status: "failed" }), expected).ok).toBe(false);
     expect(parseAgentTaskReport(report({ status: "failed", error: "compile error" }), expected)).toMatchObject({
       ok: true,
       report: { status: "failed", error: "compile error" },
+    });
+  });
+
+  it("projects optional artifact fields and bounds UTF-16 text", () => {
+    const summaryPrefix = `${"x".repeat(3997)}🦀`;
+    const artifactKind = `${"x".repeat(62)}🦀`;
+    expect(parseAgentTaskReport(report({
+      summary: `${summaryPrefix}xx`,
+      artifacts: [
+        { path: "out/first.txt", kind: false, comment: "ignored" },
+        { path: "out/second.txt", kind: null },
+        { path: "out/third.txt", kind: `${artifactKind}xx` },
+      ],
+    }), expected)).toMatchObject({
+      ok: true,
+      report: { summary: `${summaryPrefix}…`, artifacts: [
+        { path: "out/first.txt" },
+        { path: "out/second.txt" },
+        { path: "out/third.txt", kind: artifactKind },
+      ] },
     });
   });
 

@@ -68,11 +68,11 @@ pub(crate) fn instantiate(id: &str, params: &Map<String, Value>) -> Result<Value
     let mut values = HashMap::new();
     for parameter in &template.parameters {
         let name = parameter.name.as_str();
-        let supplied = params.get(name).and_then(Value::as_str).map(js_trim);
-        let Some(value) = supplied
-            .or(parameter.default.as_deref())
-            .filter(|value| !value.is_empty())
-        else {
+        let value = match params.get(name) {
+            Some(raw) => raw.as_str().map(js_trim),
+            None => parameter.default.as_deref(),
+        };
+        let Some(value) = value.filter(|value| !value.is_empty()) else {
             return Err(error(format!(
                 "template parameter \"{name}\" is required: {}",
                 parameter.description
@@ -147,7 +147,18 @@ fn resource_key(input: &str) -> Option<String> {
 }
 
 fn describe(input: &str) -> String {
-    let excerpt = String::from_utf16_lossy(&input.encode_utf16().take(80).collect::<Vec<_>>());
+    let mut excerpt = String::new();
+    for unit in char::decode_utf16(input.encode_utf16().take(80)) {
+        match unit {
+            Ok(character) => excerpt.push(character),
+            Err(error) => {
+                // A truncation can leave a lone high surrogate. JSON.stringify escapes it.
+                let mut quoted = serde_json::to_string(&excerpt).expect("serialize string");
+                quoted.pop();
+                return format!("{quoted}\\u{:04x}\"", error.unpaired_surrogate());
+            }
+        }
+    }
     serde_json::to_string(&excerpt).expect("serialize string")
 }
 
@@ -281,6 +292,42 @@ fn validate_filled_fields(task: &Value, issues: &mut Vec<Value>) {
                 "invalid_verification",
                 format!("gate \"{gate_id}\": {reason}"),
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn template_defaults_apply_only_to_omitted_parameters() {
+        let mut params = Map::from_iter([
+            ("source".into(), json!("src/old.ts")),
+            ("target".into(), json!("src/new.rs")),
+            ("testCommand".into(), json!("bun test")),
+        ]);
+        let plan = instantiate("code-migration", &params).unwrap();
+        assert_eq!(
+            plan["tasks"][0]["resources"]["reads"],
+            json!(["src/old.ts", "tests"])
+        );
+
+        params.insert("tests".into(), json!("\u{feff} spec \u{feff}"));
+        let plan = instantiate("code-migration", &params).unwrap();
+        assert_eq!(
+            plan["tasks"][0]["resources"]["reads"],
+            json!(["src/old.ts", "spec"])
+        );
+
+        for invalid in [Value::Null, json!(42), json!(" \t"), json!([])] {
+            params.insert("tests".into(), invalid);
+            let error = instantiate("code-migration", &params).unwrap_err();
+            assert_eq!(
+                error["error"],
+                "template parameter \"tests\" is required: Path of the tests that must keep passing and stay untouched"
+            );
+            assert_eq!(error["issues"], json!([]));
         }
     }
 }

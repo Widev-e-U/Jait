@@ -16,6 +16,7 @@ use crate::{
     time::{Clock, default_clock, iso},
 };
 mod progress;
+pub(crate) use progress::ProgressTracker;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1576,9 +1577,18 @@ impl<'a> ChatLoopService<'a> {
         if let Some(user) = updated.user_id.as_deref().filter(|s| !s.is_empty())
             && let Some(broadcast) = &self.runtime.broadcast
         {
+            let timestamp = if observing {
+                state
+                    .progress_snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot["observedAt"].clone())
+            } else {
+                None
+            }
+            .unwrap_or_else(|| json!(state.updated_at));
             broadcast(
                 user,
-                json!({"type":"chat.updated","sessionId":id,"timestamp":state.updated_at,"payload":{"session":updated}}),
+                json!({"type":"chat.updated","sessionId":id,"timestamp":timestamp,"payload":{"session":updated}}),
             )?;
         }
         if !observing
@@ -3926,15 +3936,41 @@ mod gate_plan_tests {
         assert_eq!(saved_loop(&db)["progressSnapshot"]["status"], "error");
         let path = dir.join("progress.json");
         std::fs::write(&path, r#"{"completed":1,"total":2,"unit":"tasks"}"#).unwrap();
-        let restored = ChatLoopService::new(&db, LoopRuntime::default());
-        restored.refresh_progress().unwrap();
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = events.clone();
+        let restored = ChatLoopService::new(
+            &db,
+            LoopRuntime {
+                clock: Arc::new(|| 1_800_000_000_000),
+                broadcast: Some(Arc::new(move |_, event| {
+                    captured.lock().unwrap().push(event);
+                    Ok(())
+                })),
+                ..Default::default()
+            },
+        );
+        let mut tracker = ProgressTracker::default();
+        tracker.tick(&restored).unwrap();
+        tracker.tick(&restored).unwrap();
+        assert_eq!(events.lock().unwrap().len(), 1);
+        assert_eq!(
+            events.lock().unwrap()[0]["timestamp"],
+            saved_loop(&db)["progressSnapshot"]["observedAt"]
+        );
         assert_eq!(saved_loop(&db)["progressSnapshot"]["status"], "current");
         std::fs::write(&path, "{").unwrap();
-        restored.refresh_progress().unwrap();
+        tracker.tick(&restored).unwrap();
         let saved = saved_loop(&db);
         assert_eq!(saved["progressSnapshot"]["status"], "stale");
         assert_eq!(saved["measurement"]["completed"], 1);
         assert_eq!(saved["revision"].as_f64(), Some(initial.revision));
+        let replacement = dir.join("replacement.json");
+        std::fs::write(&replacement, r#"{"completed":2,"total":2,"unit":"tasks"}"#).unwrap();
+        std::fs::rename(replacement, &path).unwrap();
+        tracker.tick(&restored).unwrap();
+        assert_eq!(saved_loop(&db)["measurement"]["completed"], 2);
+        assert_eq!(saved_loop(&db)["progressSnapshot"]["status"], "current");
+        assert_eq!(events.lock().unwrap().len(), 3);
         restored
             .set_progress(
                 "chat",
@@ -3944,6 +3980,8 @@ mod gate_plan_tests {
             )
             .unwrap();
         assert!(saved_loop(&db).get("progressSource").is_none());
+        tracker.tick(&restored).unwrap();
+        assert!(!tracker.due());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

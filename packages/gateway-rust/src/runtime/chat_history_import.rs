@@ -7,6 +7,7 @@ use super::{
     chat_recovery::excerpt,
     chat_turn::{TurnEvent, TurnHistory},
 };
+use crate::text::js_trim;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 
@@ -69,7 +70,7 @@ pub(super) fn run(db: &mut Connection, apply: bool) -> Result<Value, Error> {
         TransactionBehavior::Deferred
     })?;
     // Check the Node contract even for a database with no eligible sessions.
-    tx.prepare("SELECT id,session_id,role,content,created_at,thinking,tool_calls,context_flow FROM messages LIMIT 0")?;
+    tx.prepare("SELECT id,session_id,role,content,created_at,thinking,tool_calls,context_flow,segments FROM messages LIMIT 0")?;
     tx.prepare("SELECT session_id,log_id,type FROM session_events LIMIT 0")?;
     let mut existing = String::from(
         "SELECT EXISTS(SELECT 1 FROM session_events WHERE session_id=?1 AND type GLOB 'rust.chat.*')",
@@ -336,7 +337,11 @@ fn read_history(
              WHEN json_valid(m.context_flow) AND m.context_flow IS NOT NULL THEN
                CASE WHEN json_type(m.context_flow,'$.rounds')='array'
                THEN coalesce(json_extract(m.context_flow,'$.provider')='jait',0) ELSE 1 END
-             ELSE 1 END
+             ELSE 1 END,
+        CASE WHEN m.role='assistant' AND typeof(m.segments)='text'
+             AND length(CAST(m.segments AS BLOB))<=1048576 THEN m.segments END,
+        CASE WHEN m.role='assistant' AND length(CAST(m.segments AS BLOB))>1048576
+             THEN 1 ELSE 0 END
         FROM messages m WHERE m.session_id=?1 AND m.role IN ('user','assistant')
         AND (?2 IS NULL OR (m.created_at,m.id)>=(?2,?3))",
     );
@@ -388,6 +393,31 @@ fn read_history(
                 thinking: excerpt(&thinking, 16384).into(),
                 tool_calls: vec![],
             });
+            truncated |= row.get::<_, bool>(7)?;
+            // Node stores delivered human steering in the assistant's transcript row.
+            // Reconstruct user text in the same order as fresh provider recovery.
+            if let Some(raw) = row.get::<_, Option<String>>(6)?
+                && let Ok(Value::Array(segments)) = serde_json::from_str(&raw)
+            {
+                for segment in segments {
+                    if segment["type"] != "steering" || segment["hidden"] == true {
+                        continue;
+                    }
+                    let correction = ["displayContent", "content"]
+                        .into_iter()
+                        .filter_map(|field| segment[field].as_str())
+                        .map(js_trim)
+                        .find(|text| !text.is_empty());
+                    if let Some(correction) = correction {
+                        let content = excerpt(correction, 65536);
+                        truncated |= content.len() != correction.len();
+                        group.push(TurnEvent::Steering {
+                            content: json!(content),
+                            receipt: json!({"type":"steering","message":content}),
+                        });
+                    }
+                }
+            }
         }
         let encoded =
             serde_json::to_vec(&group.iter().map(TurnEvent::to_message).collect::<Vec<_>>())?.len();

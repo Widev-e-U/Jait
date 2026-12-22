@@ -1144,6 +1144,220 @@ read keep"#;
 }
 
 #[tokio::test]
+async fn gateway_restart_enforces_the_saved_native_thread_tool_budget() {
+    use jait_gateway::services::{execution_guard::ExecutionCheckpoint, thread_activity};
+
+    let history = "Read the local fixture after recovery.";
+    let private_evidence = "saved-guard-evidence-marker";
+    let block_reason = "Execution blocked: the same tool failure persisted after two retries.";
+    let budget_stop = "Execution stopped at 120 tool calls. Review the checkpoint before resuming.";
+    let read_call = "recovered-file-read";
+    let read_args = json!({"path":"notes.txt"}).to_string();
+    let (base, mut requests, model) = recorded_model_with_reply(json!({"choices":[{
+        "delta":{"tool_calls":[{
+            "index":0,"id":read_call,"type":"function",
+            "function":{"name":"file_read","arguments":read_args}
+        }]},
+        "finish_reason":"tool_calls"
+    }]}))
+    .await;
+    let mut gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let owner: Value = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"owner","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = owner["access_token"].as_str().unwrap();
+    client
+        .patch(format!("{}/api/auth/settings", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({
+            "api_keys":{"OPENAI_API_KEY":"fixture-key","OPENAI_BASE_URL":base},
+            "selected_model":"default-model"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let session: Value = client
+        .post(format!("{}/api/sessions", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session_id = session["id"].as_str().unwrap();
+    let thread: Value = client
+        .post(format!("{}/api/threads", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({
+            "title":"Local guard recovery","providerId":"jait",
+            "sessionId":session_id,"model":"saved-thread-model"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let thread_id = thread["id"].as_str().unwrap();
+    gateway.child.kill().unwrap();
+    gateway.child.wait().unwrap();
+
+    let db_path = gateway.directory.join("gateway.sqlite");
+    let checkpoint = {
+        let mut db = rusqlite::Connection::open(&db_path).unwrap();
+        let tx = db.transaction().unwrap();
+        let mut payload = serde_json::to_value(ExecutionCheckpoint {
+            calls: 120,
+            evidence: vec![private_evidence.into()],
+            stop_reason: Some(block_reason.into()),
+            ..Default::default()
+        })
+        .unwrap();
+        payload["sessionId"] = json!(session_id);
+        let activity = thread_activity::append_activity(
+            &tx,
+            thread_id,
+            "execution.checkpoint",
+            block_reason,
+            Some(&payload),
+        )
+        .unwrap();
+        tx.execute(
+            "UPDATE agent_threads SET status='blocked', error=?2, execution_node_id='gateway'
+             WHERE id=?1 AND session_id=?3",
+            rusqlite::params![thread_id, block_reason, session_id],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO thread_recovery (thread_id, pending) VALUES (?1, 1)",
+            [thread_id],
+        )
+        .unwrap();
+        let event = json!({"version":1,"event":{"type":"user","content":history}});
+        tx.execute(
+            "INSERT INTO session_events (session_id, log_id, type, payload, created_at)
+             VALUES (?1, 1, 'rust.chat.message', ?2, 0)",
+            rusqlite::params![session_id, event.to_string()],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        activity
+    };
+    let checkpoint_id = checkpoint["id"].as_str().unwrap();
+    (gateway.child, gateway.base) = Gateway::spawn(&gateway.directory, None);
+
+    let request = tokio::time::timeout(Duration::from_secs(10), requests.recv())
+        .await
+        .expect("startup recovery should reach the saved native model")
+        .unwrap();
+    assert_eq!(request["model"], "saved-thread-model");
+    assert!(
+        request["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| { tool["function"]["name"] == "file_read" })
+    );
+    let replay = request["messages"].to_string();
+    assert!(replay.contains(history));
+    assert!(replay.contains("The execution guard stopped the previous turn."));
+    for private_value in [
+        checkpoint_id,
+        private_evidence,
+        block_reason,
+        "recoveryCheckpointId",
+    ] {
+        assert!(
+            !replay.contains(private_value),
+            "checkpoint detail entered model history"
+        );
+    }
+
+    let thread_url = format!("{}/api/threads/{thread_id}", gateway.base);
+    let finished = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let thread: Value = client
+                .get(&thread_url)
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if !matches!(thread["status"].as_str(), Some("blocked" | "running")) {
+                break thread;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the recovered thread should finish at the saved tool limit");
+    assert_eq!(finished["status"], "error");
+    assert_eq!(finished["error"], budget_stop);
+    assert!(
+        requests.try_recv().is_err(),
+        "the stopped turn asked the model to continue"
+    );
+
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let (admitted_checkpoint, read_started, pending): (String, bool, bool) = db
+        .query_row(
+            "SELECT
+               (SELECT json_extract(payload,'$.recoveryCheckpointId') FROM agent_thread_activities
+                 WHERE thread_id=?1 AND kind='message' ORDER BY rowid DESC LIMIT 1),
+               EXISTS(SELECT 1 FROM agent_thread_activities WHERE thread_id=?1 AND kind='tool.start'
+                       AND json_extract(payload,'$.callId')=?2),
+               EXISTS(SELECT 1 FROM thread_recovery WHERE thread_id=?1)",
+            rusqlite::params![thread_id, read_call],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(admitted_checkpoint, checkpoint_id);
+    assert!(!read_started, "the guarded file read reached dispatch");
+    assert!(
+        !pending,
+        "the exhausted tool budget queued another recovery"
+    );
+    let result: String = db
+        .query_row(
+            "SELECT json_extract(payload,'$.event.result') FROM session_events
+              WHERE session_id=?1 AND type='rust.chat.message'
+                AND json_extract(payload,'$.event.tool_call_id')=?2",
+            rusqlite::params![session_id, read_call],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&result).unwrap(),
+        json!({"ok":false,"message":budget_stop})
+    );
+    model.abort();
+}
+
+#[tokio::test]
 async fn halt_interrupts_running_acp_thread_through_binary() {
     let script = r#"read a; printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
 read b; printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"agent"}}'
@@ -1958,9 +2172,22 @@ async fn recorded_model() -> (
     tokio::sync::mpsc::UnboundedReceiver<Value>,
     tokio::task::JoinHandle<()>,
 ) {
+    let delta = json!({"choices":[{"delta":{"content":"Direct answer"},"finish_reason":"stop"}]});
+    recorded_model_with_reply(delta).await
+}
+
+async fn recorded_model_with_reply(
+    delta: Value,
+) -> (
+    String,
+    tokio::sync::mpsc::UnboundedReceiver<Value>,
+    tokio::task::JoinHandle<()>,
+) {
+    let stream = format!("data: {delta}\n\ndata: [DONE]\n\n");
     let (captured, requests) = tokio::sync::mpsc::unbounded_channel();
     let endpoint = axum::Router::new().route("/v1/chat/completions",axum::routing::post(move |axum::Json(body):axum::Json<Value>| {
         let captured=captured.clone();
+        let stream = stream.clone();
         async move {
             // A completed chat also requests a non-streaming phone summary.
             // Answer it independently so a duplicate chat turn still fails the test.
@@ -1969,8 +2196,7 @@ async fn recorded_model() -> (
                 return ([("content-type","application/json")],json!({"choices":[{"message":{"role":"assistant","content":"Task completed."}}]}).to_string());
             }
             let _=captured.send(body);
-            let delta=json!({"choices":[{"delta":{"content":"Direct answer"},"finish_reason":"stop"}]});
-            ([("content-type","text/event-stream")],format!("data: {delta}\n\ndata: [DONE]\n\n"))
+            ([("content-type","text/event-stream")],stream)
         }
     }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2593,6 +2819,20 @@ async fn chat_uploads_reach_the_model_and_remain_scoped_to_the_originating_sessi
     );
     assert!(!parts[1]["text"].as_str().unwrap().contains("needle"));
     assert_eq!(parts[2]["image_url"]["url"], image["data"]);
+    let legacy = "\u{feff}Imported file";
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        db.busy_timeout(Duration::from_secs(2)).unwrap();
+        let original = base64::engine::general_purpose::STANDARD_NO_PAD.encode(legacy.as_bytes());
+        let segments = json!([{"type":"attachment","name":"original.txt","mimeType":"text/plain",
+            "data":format!("data:text/plain;base64,{original}")}]);
+        db.execute(
+            "INSERT INTO messages(id,session_id,role,content,segments,created_at)
+             VALUES('legacy-upload',?1,'user','',?2,'2020-01-01T00:00:00Z')",
+            rusqlite::params![id, segments.to_string()],
+        )
+        .unwrap();
+    }
     let tool = |session_id: &str, name: &str, input: Value| {
         post(
             "tools/execute",
@@ -2610,10 +2850,47 @@ async fn chat_uploads_reach_the_model_and_remain_scoped_to_the_originating_sessi
         .unwrap();
     assert_eq!(list["ok"], true, "{list}");
     let files = list["data"]["attachments"].as_array().unwrap();
-    assert_eq!(files.len(), 2);
+    assert_eq!(files.len(), 3);
     assert_eq!(
         files[0],
         json!({"name":file["name"],"mimeType":"text/csv","messageId":"user-12345678","index":1})
+    );
+    assert_eq!(
+        files[2],
+        json!({"name":"original.txt","mimeType":"text/plain","messageId":"legacy-upload","index":0})
+    );
+    let imported_page: Value = tool(
+        id,
+        "chat.attachment.read",
+        json!({"messageId":"legacy-upload","index":0}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(imported_page["data"]["content"], legacy);
+    assert_eq!(imported_page["data"]["size"], legacy.encode_utf16().count());
+    let invalid_page = tool(
+        id,
+        "chat.attachment.read",
+        json!({"messageId":"missing-upload","index":0,"limit":1}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json::<Value>()
+    .await
+    .unwrap();
+    assert_eq!(invalid_page["ok"], false);
+    assert_eq!(
+        invalid_page["message"],
+        "Invalid attachment page or search bounds."
     );
     let key = json!({"messageId":"user-12345678","index":1});
     let mut args = key.clone();
@@ -2832,6 +3109,9 @@ async fn team_chat_solo_relay_uses_private_profile_session_and_only_permitted_to
 
 #[tokio::test]
 async fn user_notify_delivers_one_live_private_reply_per_agent_run() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+
     let gateway = Gateway::start();
     let (client, token, source) = team_tools_fixture(&gateway, json!([])).await;
     let url = |path: &str| format!("{}/api/{path}", gateway.base);
@@ -2852,6 +3132,35 @@ async fn user_notify_delivers_one_live_private_reply_per_agent_run() {
             .await
             .unwrap()
     };
+    let snapshot = || async {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            let ws_url = format!("{}/ws", gateway.base.replacen("http://", "ws://", 1));
+            let mut request = ws_url.as_str().into_client_request().unwrap();
+            request
+                .headers_mut()
+                .insert("Authorization", format!("Bearer {token}").parse().unwrap());
+            let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+            socket
+                .send(Message::Text(
+                    json!({"type":"resource.subscribe","payload":{"resource":"root:/chat-notifications"}})
+                        .to_string()
+                        .into(),
+                ))
+                .await
+                .unwrap();
+            while let Some(message) = socket.next().await {
+                if let Message::Text(text) = message.unwrap() {
+                    let event: Value = serde_json::from_str(&text).unwrap();
+                    if event["type"] == "notification.snapshot" {
+                        return event["payload"]["deliveries"].as_array().unwrap().clone();
+                    }
+                }
+            }
+            panic!("the socket closed before the notification snapshot");
+        })
+        .await
+        .expect("notification snapshot timed out")
+    };
     let ordinary = read(notify(&source["id"], "unbound")).await;
     assert_eq!(ordinary["ok"], false, "{ordinary}");
     let target = read(post("persona-agents/worker/chat", json!({}))).await;
@@ -2860,8 +3169,55 @@ async fn user_notify_delivers_one_live_private_reply_per_agent_run() {
     let here = read(notify(target, "already here")).await;
     assert_eq!(here["ok"], true, "{here}");
     let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
-    db.execute("INSERT INTO agent_threads(id,user_id,session_id,persona_agent_id,title,provider_id,status,created_at,updated_at) SELECT 'notify',user_id,id,'worker','Fixture','jait','running','now','now' FROM sessions WHERE id=?1",[source["id"].as_str().unwrap()]).unwrap();
-    db.execute("INSERT INTO agent_thread_activities(id,thread_id,kind,summary,payload,created_at) VALUES('start','notify','message','first',json_object('role','user'),'fixture')",[]).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    let source_id = source["id"].as_str().unwrap();
+    db.execute(
+        "INSERT INTO agent_threads(id,user_id,session_id,persona_agent_id,title,provider_id,status,created_at,updated_at)
+         SELECT 'notify',user_id,id,'worker','Fixture','jait','running','now','now' FROM sessions WHERE id=?1",
+        [source_id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO agent_thread_activities(id,thread_id,kind,summary,payload,created_at)
+         VALUES('start','notify','message','first',json_object('role','user'),'fixture')",
+        [],
+    )
+    .unwrap();
+    let scope: String = db
+        .query_row(
+            "SELECT 'notifications:' || user_id FROM sessions WHERE id=?1",
+            [source_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let now = chrono::Utc::now().timestamp_millis();
+    // Newest first. The receipt just ahead of the oldest unread entry still occupies a slot.
+    let seeded: Vec<_> = (0..256)
+        .map(|age| {
+            let id = format!("seeded:{age}");
+            let mut delivery = json!({"id":id,"createdAt":now - age - 1});
+            if age != 254 {
+                delivery["notification"] = json!({"id":id,"title":"Earlier update"});
+            }
+            delivery
+        })
+        .collect();
+    db.execute(
+        "INSERT INTO session_state(session_id,key,value,updated_at)
+         VALUES(?1,'notification.delivery',?2,datetime('now'))",
+        [&scope, &serde_json::to_string(&seeded).unwrap()],
+    )
+    .unwrap();
+    let stored_deliveries = || {
+        let value: String = db
+            .query_row(
+                "SELECT value FROM session_state WHERE session_id=?1 AND key='notification.delivery'",
+                [&scope],
+                |row| row.get(0),
+            )
+            .unwrap();
+        serde_json::from_str::<Vec<Value>>(&value).unwrap()
+    };
     let mut stream = client
         .get(url(&format!("sessions/{session}/events")))
         .bearer_auth(&token)
@@ -2901,6 +3257,19 @@ async fn user_notify_delivers_one_live_private_reply_per_agent_run() {
     .expect("live agent reply");
     assert_eq!(reply["persona"]["sourceThreadId"], "notify");
     assert_eq!(reply["content"], "The test report is ready.");
+    let before_read = snapshot().await;
+    let id = &result["data"]["id"];
+    assert_eq!(before_read[0]["id"], *id);
+    assert_eq!(before_read[0]["notification"]["body"], reply["content"]);
+    assert_eq!(&before_read[1..], &seeded[..255]);
+    assert_eq!(stored_deliveries(), before_read);
+    let read_status = post("mobile/notifications/read", json!({"id":id}))
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(read_status, reqwest::StatusCode::NO_CONTENT);
+
     let retry = read(notify(&source["id"], "A different retry.")).await;
     assert_eq!(retry["data"]["id"], result["data"]["id"]);
     let stored: (i64, String, String) = db

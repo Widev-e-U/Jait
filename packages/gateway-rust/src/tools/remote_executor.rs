@@ -208,6 +208,12 @@ impl RemoteToolExecutor {
         else {
             return (self.local)(tool, input, context, options).await;
         };
+        if context.data["projectScopedRead"] == true {
+            return Ok(json!({
+                "ok": false,
+                "message": "Unattended project reads require a filesystem that enforces the project boundary."
+            }));
+        }
         if terminal(tool) {
             if !self.ws.find_node(node)? {
                 return Ok(

@@ -29,3 +29,34 @@ pub fn project_supports_provider(
         .and_then(|entry| entry["providers"].as_array())
         .is_some_and(|providers| providers.iter().any(|entry| entry == provider_type))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn remote_provider_requires_matching_capability_on_the_project_device() {
+        let registered = json!({
+            "available": true,
+            "executionNodeId": "project-device",
+            "providerType": "workspace-cli"
+        });
+        let mut devices = [
+            json!({"id":"other-device","providers":["workspace-cli"]}),
+            json!({"id":"project-device","providers":["other-cli"]}),
+        ];
+        let supports = |devices: &[Value]| {
+            project_supports_provider(
+                "saved-account",
+                Some("project-device"),
+                Some(&registered),
+                devices,
+            )
+        };
+        assert!(!supports(&[]));
+        assert!(!supports(&devices));
+        devices[1]["providers"] = json!(["workspace-cli"]);
+        assert!(supports(&devices));
+    }
+}

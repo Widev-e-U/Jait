@@ -39,6 +39,7 @@ fn start_gateway(layout: &str) -> Gateway {
         .join(uuid::Uuid::new_v4().to_string());
     let project = root.join("project");
     let project_skill = project.join(".jait/skills/example");
+    let bundled_skill = project.join("packages/gateway/skills/dependency-review");
     let target = root.join("target");
     let sibling_skill = if layout == "directory" {
         root.join("openclaw/skills/example")
@@ -47,6 +48,12 @@ fn start_gateway(layout: &str) -> Gateway {
     };
     std::fs::create_dir_all(&project_skill).unwrap();
     std::fs::create_dir_all(&sibling_skill).unwrap();
+    std::fs::create_dir_all(&bundled_skill).unwrap();
+    std::fs::write(
+        bundled_skill.join("SKILL.md"),
+        include_str!("../../gateway/skills/dependency-review/SKILL.md"),
+    )
+    .unwrap();
     #[cfg(unix)]
     match layout {
         "openclaw-symlink" => std::os::unix::fs::symlink(&target, root.join("openclaw")).unwrap(),
@@ -138,13 +145,15 @@ async fn check_discovery(layout: &str) {
         .await
         .unwrap();
     assert_eq!(response.status(), 200);
-    let skills = response.json::<Value>().await.unwrap();
-    let skill = skills
-        .as_array()
-        .unwrap()
+    let skills = response.json::<Vec<Value>>().await.unwrap();
+    let dependency_review = skills
         .iter()
-        .find(|skill| skill["id"] == "example")
+        .find(|skill| skill["id"] == "dependency-review")
         .unwrap();
+    assert_eq!(dependency_review["source"], "bundled");
+    assert_eq!(dependency_review["enabled"], true);
+
+    let skill = skills.iter().find(|skill| skill["id"] == "example").unwrap();
     if layout == "directory" {
         assert_eq!(skill["name"], "OpenClaw skill");
         assert_eq!(skill["source"], "bundled");

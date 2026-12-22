@@ -633,6 +633,17 @@ fn script(path: &std::path::Path, body: &str) {
 #[cfg(unix)]
 #[tokio::test]
 async fn local_provider_cli_update_through_the_binary() {
+    assert_local_provider_cli_update(true).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_provider_cli_update_with_background_checks_disabled() {
+    assert_local_provider_cli_update(false).await;
+}
+
+#[cfg(unix)]
+async fn assert_local_provider_cli_update(checks_enabled: bool) {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../.jait/artifacts/disposable")
         .join(format!("provider-update-{}", uuid::Uuid::new_v4()));
@@ -667,6 +678,10 @@ printf 'codex-cli 1.2.3\n'"#,
     let gateway = Gateway::start_with(&[
         ("PATH", root.to_string_lossy().into_owned()),
         ("JAIT_RUST_PROVIDER_REGISTRY_TEST_ORIGIN", origin),
+        (
+            "JAIT_DISABLE_PROVIDER_UPDATE_CHECKS",
+            if checks_enabled { "0" } else { "1" }.into(),
+        ),
         (
             "JAIT_ACP_PROVIDERS",
             json!([{"id":"codex-test","providerType":"codex","command":"codex"}]).to_string(),
@@ -731,7 +746,11 @@ printf 'codex-cli 1.2.3\n'"#,
             .iter()
             .find(|provider| provider["id"] == "codex-test")
             .unwrap();
-        assert_eq!(codex["update"]["latestVersion"], "1.2.3", "{query}");
+        if checks_enabled {
+            assert_eq!(codex["update"]["latestVersion"], "1.2.3", "{query}");
+        } else {
+            assert!(codex.get("update").is_none(), "{query}: {codex}");
+        }
     }
     registry.abort();
     std::fs::remove_dir_all(root).unwrap();
@@ -1409,6 +1428,51 @@ async fn builtin_provider_models_and_reset_through_the_binary() {
         .find(|model| model["id"] == "gpt-4o")
         .unwrap_or_else(|| panic!("gpt-4o missing from {models}"));
     assert_eq!(default["isDefault"], json!(true));
+    assert_eq!(models["currentBackend"], "openai");
+    assert!(models.get("recentModels").is_none());
+
+    let saved = client
+        .patch(format!("{}/api/auth/settings", gateway.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "jait_backend": "openrouter",
+            "recent_models": [
+                "gpt-4o-mini", "missing-model", "gpt-4o", "gpt-4.1", "gpt-4.1-mini",
+                "gpt-4.1-nano", "o4-mini"
+            ]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), 200);
+
+    let refreshed = client
+        .get(format!(
+            "{}/api/providers/jait/models?refresh=true",
+            gateway.base
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refreshed.status(), 200);
+    assert_eq!(
+        refreshed.headers()[reqwest::header::CACHE_CONTROL],
+        "no-store"
+    );
+    let refreshed = refreshed.json::<Value>().await.unwrap();
+    assert_eq!(refreshed["currentBackend"], "openrouter");
+    assert_eq!(
+        refreshed["recentModels"],
+        json!([
+            "gpt-4o-mini",
+            "gpt-4o",
+            "gpt-4.1",
+            "gpt-4.1-mini",
+            "gpt-4.1-nano"
+        ])
+    );
+    assert_eq!(refreshed["models"], models["models"]);
 
     let reset = client
         .post(format!("{}/api/providers/models/reset", gateway.base))

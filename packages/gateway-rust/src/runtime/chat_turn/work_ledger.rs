@@ -88,7 +88,6 @@ impl WorkLedger {
         round: usize,
         caller: Option<[u8; 32]>,
         inspect: bool,
-        from_tool: bool,
     ) {
         let Some(status) = Status::parse(&view.status) else {
             return;
@@ -103,7 +102,9 @@ impl WorkLedger {
             .entries
             .iter_mut()
             .find(|e| e.terminal == *terminal && e.execution == *execution);
-        if existing.is_none() && status != Status::Running && !from_tool {
+        // A terminal result already informs the caller. Announce a settlement
+        // only for an execution the ledger previously observed running.
+        if existing.is_none() && status != Status::Running {
             return;
         }
         let hash: [u8; 32] =
@@ -136,14 +137,14 @@ impl WorkLedger {
                 progress: round,
                 hash,
                 unchanged: 0,
-                fresh: status != Status::Running,
+                fresh: false,
             });
         }
     }
 
     pub(super) fn refresh(&mut self, snapshots: Vec<ExecutionSnapshot>, round: usize) {
         for view in &snapshots {
-            self.update(view, round, None, false, false);
+            self.update(view, round, None, false);
         }
     }
 
@@ -185,12 +186,6 @@ impl WorkLedger {
                 {
                     caller = Some(fingerprint(input));
                     "running"
-                } else if !self
-                    .entries
-                    .iter()
-                    .any(|entry| entry.terminal == t && entry.execution == e)
-                {
-                    return;
                 } else if data["timedOut"] == true {
                     "timed_out"
                 } else if data["exitCode"].as_i64().is_some_and(|c| c != 0) {
@@ -209,7 +204,7 @@ impl WorkLedger {
             exit_code: data["exitCode"].as_f64(),
             duration_ms: 0.0,
         };
-        self.update(&snapshot, round, caller, inspect, true);
+        self.update(&snapshot, round, caller, inspect);
     }
 
     /// Skips only redundant work, never cancellation. This produces a local

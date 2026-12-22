@@ -534,7 +534,11 @@ async fn plan_template_instantiation_validates_and_returns_proposed_tasks_throug
     );
 
     let mut invalid_path = params;
-    invalid_path["params"]["source"] = json!("../private.ts");
+    let prefix = format!("../{}", "a".repeat(76));
+    invalid_path["params"]["source"] = json!(format!("{prefix}😀.ts"));
+    let path_issue = format!(
+        r#"resources.reads entry "{prefix}\ud83d" is not a safe project path or name:<id>"#
+    );
     let invalid = client
         .post(&url)
         .bearer_auth(&owner)
@@ -546,9 +550,9 @@ async fn plan_template_instantiation_validates_and_returns_proposed_tasks_throug
     assert_eq!(
         invalid.json::<Value>().await.unwrap()["issues"],
         json!([
-            {"code":"invalid_resource", "taskId":"analyze", "message":"resources.reads entry \"../private.ts\" is not a safe project path or name:<id>"},
+            {"code":"invalid_resource", "taskId":"analyze", "message":path_issue},
             {"code":"invalid_verification", "taskId":"analyze", "message":"gate \"source-exists\": artifact path must be a project-relative file"},
-            {"code":"invalid_resource", "taskId":"port", "message":"resources.reads entry \"../private.ts\" is not a safe project path or name:<id>"}
+            {"code":"invalid_resource", "taskId":"port", "message":path_issue}
         ])
     );
 }
@@ -2268,7 +2272,11 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
 
 #[tokio::test]
 async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
-    use axum::{Json, Router, http::HeaderMap, routing::post};
+    use axum::{
+        Json, Router,
+        http::{HeaderMap, StatusCode},
+        routing::post,
+    };
     use reqwest::Method as M;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -2298,7 +2306,16 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
                     "summary":"Completed with fixture-workflow-key",
                 });
                 let chunk = json!({"choices":[{"index":0,"delta":{"content":report.to_string()},"finish_reason":"stop"}]});
-                ([ ("content-type", "text/event-stream") ], format!("data: {chunk}\n\ndata: [DONE]\n\n"))
+                let status = if task["taskId"] == "provider-rejected" {
+                    StatusCode::BAD_REQUEST
+                } else {
+                    StatusCode::OK
+                };
+                (
+                    status,
+                    [("content-type", "text/event-stream")],
+                    format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+                )
             }
         }),
     );
@@ -2571,6 +2588,8 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
             {"id":"artifact", "label":"Proof file", "check":{"kind":"artifact", "path":"./gate-proof.txt"}},
             {"id":"unsafe-artifact", "label":"Unsafe file", "required":false,
                 "check":{"kind":"artifact", "path":"unsafe-artifact"}},
+            {"id":"deadline", "label":"Command deadline", "required":false,
+                "check":{"kind":"command", "command":"sleep 10", "timeoutSeconds":1}},
         ],
     }))
     .await;
@@ -2650,6 +2669,17 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     )
     .await;
     assert_eq!(status, 200, "{rejected}");
+    let deadline_id = wait_for_approval(Some(optional_id))
+        .await
+        .expect("the deadline gate requests command consent");
+    let (status, approved) = call(
+        M::POST,
+        format!("/api/mobile/consent/{deadline_id}/approve"),
+        &owner,
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{approved}");
     let completed = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let (status, value) = call(M::GET, finished_run.clone(), &owner, None).await;
@@ -2684,7 +2714,7 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     .await;
     assert_eq!(history["attempts"][0]["state"], "passed");
     let outcomes = history["attempts"][0]["verification"].as_array().unwrap();
-    assert_eq!(outcomes.len(), 4);
+    assert_eq!(outcomes.len(), 5);
     assert_eq!(
         outcomes[0],
         json!({
@@ -2720,10 +2750,60 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
             "detail":unsafe_detail,
         })
     );
+    assert_eq!(
+        outcomes[4],
+        json!({
+            "gateId":"deadline", "label":"Command deadline", "required":false, "passed":false,
+            "detail":"command did not finish before its deadline, so the gate cannot pass",
+        })
+    );
     assert!(!repository_root.join("optional-proof.txt").exists());
     assert_eq!(std::fs::read_to_string(proof).unwrap(), "verified");
     assert!(!gateway.directory.join("gate-proof.txt").exists());
     assert_eq!(history["attempts"][0]["id"], second["attemptId"]);
+
+    // A provider error must leave the attempt interrupted even when its body looks complete.
+    let rejected_plan = create_plan(json!({
+        "id":"provider-rejected", "title":"Provider rejection", "status":"approved",
+        "resources":{}, "maxAttempts":2,
+        "verification":[{"id":"ok","label":"Ok","check":{"kind":"command","command":"true"}}],
+    }))
+    .await;
+    let (status, run) = call(M::POST, rejected_plan, &owner, Some(json!({}))).await;
+    assert_eq!(status, 201, "{run}");
+    let rejected_run = format!("/api/plan-runs/{}", run["run"]["id"].as_str().unwrap());
+    let rejected_request = tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(rejected_request["taskId"], "provider-rejected");
+    let rejected = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let (status, run) = call(M::GET, rejected_run.clone(), &owner, None).await;
+            assert_eq!(status, 200, "{run}");
+            if run["run"]["status"] != "running" {
+                break run;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(rejected["run"]["status"], "interrupted", "{rejected}");
+    let (status, history) = call(
+        M::GET,
+        format!("{rejected_run}/tasks/provider-rejected/attempts"),
+        &owner,
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{history}");
+    let attempts = history["attempts"].as_array().unwrap();
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0]["id"], rejected_request["attemptId"]);
+    assert_eq!(attempts[0]["state"], "interrupted");
+    assert!(attempts[0]["result"].is_null());
+    assert!(attempts[0]["verification"].is_null());
 
     let (status, run) = call(M::POST, held, &owner, Some(json!({}))).await;
     assert_eq!(status, 201, "{run}");

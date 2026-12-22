@@ -230,25 +230,26 @@ pub(crate) fn for_thread(
     )?;
     let mut rows = statement.query(params![thread_id, owner])?;
     let mut handoff: Option<ThreadHandoff> = None;
-    // TS `sessionTeamHandoffAuthority`: a recorded self-check scope seeds a
-    // full-access, self-checking authority before delivery grants intersect
-    // over it. The stored value is the TS writer's JSON tool array, or `true`
-    // for an unrestricted private check; anything else is rejected rather
-    // than treated as unlimited.
-    let seed_raw: Option<String> = db
+    // A recorded self-check scope seeds authority before delivery grants intersect.
+    // Checks created by this gateway require supervision; older rows still use
+    // the TypeScript authority format with a JSON tool array or `true`.
+    let seed: Option<(String, bool)> = db
         .query_row(
-            "SELECT ss.value FROM agent_threads t
+            "SELECT ss.value, EXISTS(
+                SELECT 1 FROM session_state mode WHERE mode.session_id=t.id AND mode.key=?4
+             ) FROM agent_threads t
              JOIN session_state ss ON ss.session_id = t.id
              WHERE t.id = ?1 AND t.user_id = ?2 AND ss.key = ?3",
             params![
                 thread_id,
                 owner,
-                crate::services::persona_self_check::PERSONA_SELF_CHECK_SCOPE
+                super::persona_self_check::PERSONA_SELF_CHECK_SCOPE,
+                super::persona_self_check::SUPERVISED_SELF_CHECK,
             ],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    if let Some(raw) = seed_raw {
+    if let Some((raw, supervised)) = seed {
         let stored: Value = serde_json::from_str(&raw).map_err(invalid_message)?;
         let allowed_tools = if stored == Value::Bool(true) {
             None
@@ -269,7 +270,11 @@ pub(crate) fn for_thread(
             )));
         };
         handoff = Some(ThreadHandoff {
-            runtime_mode: RuntimeMode::FullAccess,
+            runtime_mode: if supervised {
+                RuntimeMode::Supervised
+            } else {
+                RuntimeMode::FullAccess
+            },
             allowed_tools,
             consent_session_id: thread_id.to_owned(),
             self_check: true,

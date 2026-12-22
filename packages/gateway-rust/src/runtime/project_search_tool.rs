@@ -140,3 +140,48 @@ pub(super) async fn execute(
         Err(_) => json!({"ok":false,"message":"Search unavailable."}),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[tokio::test]
+    async fn search_tool_limits_file_and_content_search_to_the_named_file() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/disposable")
+            .join(format!("project-search-file-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(root.join("notes")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let selected = "notes/shared-selected.txt";
+        let sibling = "notes/shared-neighbor.txt";
+        fs::write(root.join(selected), "shared marker\n").unwrap();
+        fs::write(
+            root.join(sibling),
+            "shared marker in the neighboring file\n",
+        )
+        .unwrap();
+        let cancel = ProcessCancellation::default();
+        let files = execute(
+            root.clone(),
+            &json!({"pattern":"shared","path":selected,"mode":"files","include":"*.txt"}),
+            &cancel,
+        )
+        .await;
+        let lines = execute(
+            root.clone(),
+            &json!({"pattern":"shared","path":selected,"mode":"content","include":"*.txt"}),
+            &cancel,
+        )
+        .await;
+        fs::remove_dir_all(&root).unwrap();
+        let selected = root.join(selected);
+        assert_eq!(files["ok"], true, "{files}");
+        assert_eq!(files["data"]["files"], json!([selected]));
+        assert_eq!(lines["ok"], true, "{lines}");
+        assert_eq!(
+            lines["data"]["matches"],
+            json!([{"file":selected,"line":1,"content":"shared marker"}])
+        );
+    }
+}

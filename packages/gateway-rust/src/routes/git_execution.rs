@@ -1195,6 +1195,41 @@ pub(super) fn lanes() -> (ProcessPool, BlockingLane) {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn legacy_inventory_preserves_verbose_refs_and_worktree_records() {
+        let local = concat!(
+            "* main abc1234 subject\r\n",
+            "+ feature/with-slash\u{feff}def5678 subject\n",
+            "   padded abc1234\n",
+            "  uppercase ABC1234\n",
+        );
+        let remote = "  origin/HEAD -> origin/main\n  origin/main abc1234 subject";
+        let worktrees = concat!(
+            "worktree \0HEAD abc1234\0\0",
+            "worktree /repo\0HEAD abc1234\0branch refs/heads/main\0\0",
+            "worktree /work tree\nsecond line\0HEAD def5678\0detached\0locked reason\0\0",
+            "worktree /gone\0HEAD def5678\0branch refs/heads/topic\0prunable missing\0\0",
+            "worktree /bare\0bare\0\0",
+        );
+        let result = crate::routes::git::parse_legacy_inventory("/repo", local, remote, worktrees);
+        assert_eq!(
+            result,
+            json!({
+                "branches": [
+                    {"name":"main","remote":false,"head":"abc1234"},
+                    {"name":"feature/with-slash","remote":false,"head":"def5678"},
+                    {"name":"origin/main","remote":true,"head":"abc1234"}
+                ],
+                "worktrees": [
+                    {"path":"/repo","head":"abc1234","branch":"main","current":true,"bare":false,"locked":false,"prunable":false},
+                    {"path":"/work tree\nsecond line","head":"def5678","branch":null,"current":false,"bare":false,"locked":true,"prunable":false},
+                    {"path":"/gone","head":"def5678","branch":"topic","current":false,"bare":false,"locked":false,"prunable":true},
+                    {"path":"/bare","head":null,"branch":null,"current":false,"bare":true,"locked":false,"prunable":false}
+                ]
+            })
+        );
+    }
+
+    #[test]
     fn authorization_debug_does_not_expose_credentials() {
         let request = super::GitAuthorizationRequest {
             owner: "private-owner".into(),

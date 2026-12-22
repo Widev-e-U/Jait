@@ -64,6 +64,18 @@ function consentFetch(url: string, init: RequestInit = {}): Promise<Response> {
   return fetch(url, { ...init, headers })
 }
 
+export function fetchConsentRequest(requestId: string, signal: AbortSignal): Promise<Response> {
+  return consentFetch(`${GATEWAY}/api/consent/${encodeURIComponent(requestId)}`, { signal, cache: 'no-store' })
+}
+
+export function postConsentDecision(requestId: string, decision: ConsentChoice, reason?: string): Promise<Response> {
+  const action = decision === 'reject' ? 'reject' : 'approve'
+  const body = decision === 'reject' ? { reason } : { scope: decision === 'approve-forever' ? 'forever' : 'once' }
+  return consentFetch(`${GATEWAY}/api/consent/${encodeURIComponent(requestId)}/${action}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+}
+
 // Keep the request visible when the gateway rejects a decision.
 export async function submitConsentDecision(
   requestId: string,
@@ -71,11 +83,7 @@ export async function submitConsentDecision(
   setQueue: (update: (previous: ConsentRequestInfo[]) => ConsentRequestInfo[]) => void,
   reason?: string,
 ): Promise<boolean> {
-  const action = decision === 'reject' ? 'reject' : 'approve'
-  const body = decision === 'reject' ? { reason } : { scope: decision === 'approve-forever' ? 'forever' : 'once' }
-  const res = await consentFetch(`${GATEWAY}/api/consent/${requestId}/${action}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  })
+  const res = await postConsentDecision(requestId, decision, reason)
   if (!res.ok) return false
   setQueue((previous) => previous.filter((request) => request.id !== requestId))
   return true

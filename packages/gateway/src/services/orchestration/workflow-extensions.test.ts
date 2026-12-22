@@ -78,7 +78,9 @@ describe("saved agent resolver", () => {
   });
 
   it("resolves the owner's agent into a run snapshot, and refuses paused, missing or unsupported ones", () => {
-    let stored: Record<string, unknown> | null = profile({});
+    let stored: Record<string, unknown> | null = profile({
+      name: "\uFEFFRita\u00A0", role: " Reviewer ", model: " gemma4:e4b\uFEFF",
+    });
     const resolve = createAgentResolver(
       { getPersonaAgent: (id, userId) => (id === "agent-1" && userId === "owner" ? stored : null) },
       { isAcpProvider: (providerId) => providerId === "claude-code" },
@@ -90,8 +92,11 @@ describe("saved agent resolver", () => {
     expect(resolve("intruder", "agent-1")).toMatch(/not found/);
     stored = profile({ paused: true });
     expect(resolve("owner", "agent-1")).toMatch(/paused/);
-    stored = profile({ providerId: "claude-code", model: null });
-    expect(resolve("owner", "agent-1")).toMatchObject({ base: { kind: "acp", providerId: "claude-code" } });
+    stored = profile({ providerId: "claude-code", model: null, name: "\uFEFF ", role: " Reviewer " });
+    delete stored.requiresApproval;
+    expect(resolve("owner", "agent-1")).toMatchObject({
+      name: "agent-1", role: "Reviewer", base: { kind: "acp", providerId: "claude-code" },
+    });
     stored = profile({ providerId: "telegram-bot" });
     expect(resolve("owner", "agent-1")).toMatch(/cannot carry workflow tasks/);
   });

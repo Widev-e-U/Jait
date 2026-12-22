@@ -15,16 +15,18 @@
 //!   `running`, plus rows that are already `interrupted` *and* still have a
 //!   `thread_recovery` row (so a restart in the middle of a recovery attempt
 //!   does not forget it), de-duplicated by thread id, running rows first in
-//!   `updated_at DESC` order.
+//!   `updated_at DESC` order within that set. It also recovers legacy paired
+//!   blocks with a current owned chat and a live session on the saved device.
 //! - a stale provider session id is only overwritten when the thread still
 //!   carries one; a `None` session never erases a previous stale id.
-//! - every mutation runs inside a single transaction per thread so a crash
-//!   cannot leave a `pending` flag without the matching `interrupted` status.
+//! - queue records and their thread status and handle changes are committed
+//!   together so recovery only sees complete transitions.
 //! - `claim_recovery` is a compare-and-set: it only succeeds while
 //!   `pending = 1`, and increments `attempts` on success.
 //! - `mark_error` maps any `Execution blocked: …` message onto the `blocked`
-//!   status and keeps the provider session id in that case, mirroring the
-//!   reference; all other errors clear the session.
+//!   status and keeps the provider session id for manual continuation.
+//!   `record_paired_error` can queue a blocked turn and retire its handle in
+//!   the transaction that records the failure.
 //! - `mark_interrupted` deliberately does *not* touch `error`; the reference
 //!   leaves the previous error text in place and only the restart path
 //!   (`RESTART_ERROR`) rewrites it.
@@ -32,12 +34,21 @@
 //! - interruption atomically clears recovery, updates the thread, and cancels
 //!   its queued team deliveries, including when invoked inside a transaction.
 
-use rusqlite::{Connection, OptionalExtension, params};
+use crate::runtime::execution_sessions::MAX_RESTART_ATTEMPTS;
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde_json::Value;
+
+use super::{
+    execution_guard::ExecutionCheckpoint, sessions::SessionService,
+    thread_activity::MAX_ACTIVITY_PAYLOAD_BYTES,
+};
 
 /// Status while boot recovery records interrupted work for manual continuation.
 pub const RESTART_ERROR: &str = "Gateway restarted. Resume this thread to continue saved work.";
 pub(crate) const RESTART_ATTEMPTS_EXHAUSTED: &str =
     "Automatic recovery stopped after repeated gateway failures. Resume this thread manually.";
+pub(crate) const BLOCKED_ATTEMPTS_EXHAUSTED: &str =
+    "Automatic continuation stopped after repeated execution blocks. Resume this thread manually; the blocker evidence is in the activity log.";
 /// Activity summary recorded alongside the interrupted status.
 pub const RESTART_ACTIVITY_SUMMARY: &str = "Gateway restarted. Thread interrupted.";
 /// Activity `kind` used when the restart queue records itself on a thread.
@@ -138,12 +149,23 @@ pub(crate) struct RestartCandidate {
     pub attempts: i64,
 }
 
-// A paired node may outlive the gateway. Its lease must stay queued until remote
-// provider control can confirm that the previous session has ended.
-const RECOVERY_PENDING: &str = "r.pending = 1 AND t.status = 'interrupted' \
-    AND ((t.provider_session_id IS NULL AND (t.execution_node_id IS NULL OR t.execution_node_id = 'gateway' OR t.execution_node_id = '')) \
-         OR (t.provider_session_id IS NOT NULL AND t.provider_session_id <> '' \
-             AND t.execution_node_id IS NOT NULL AND t.execution_node_id <> 'gateway' AND t.execution_node_id <> '')) \
+// Local blocks need a checkpoint written under the current chat binding.
+// Paired recovery still requires a live or retired provider handle.
+const RECOVERY_PENDING: &str = "r.pending = 1 \
+    AND ((t.provider_session_id IS NULL \
+          AND (t.execution_node_id IS NULL OR t.execution_node_id IN ('gateway', '')) \
+          AND (t.status = 'interrupted' \
+               OR (t.status = 'blocked' AND t.error GLOB 'Execution blocked:*' \
+                   AND r.stale_provider_session_id IS NULL \
+                   AND EXISTS (SELECT 1 FROM agent_thread_activities a \
+                                WHERE a.thread_id = t.id AND a.kind = 'execution.checkpoint' \
+                                  AND a.summary = t.error \
+                                  AND CASE WHEN json_valid(a.payload) \
+                                      THEN json_extract(a.payload, '$.sessionId') END = t.session_id)))) \
+         OR (t.execution_node_id NOT IN ('gateway', '') \
+             AND ((t.status = 'interrupted' AND t.provider_session_id <> '') \
+                  OR (t.status IN ('interrupted', 'blocked') AND t.provider_session_id IS NULL \
+                      AND r.stale_provider_session_id <> '')))) \
     AND (t.pr_state IS NULL OR t.pr_state NOT IN ('merged', 'closed'))";
 
 pub(crate) fn list_restart_candidates(
@@ -189,6 +211,241 @@ pub(crate) fn pending_owned_recovery(
         row_to_entry,
     )
     .optional()
+}
+
+/// The assignment admitted on a local thread. A reused chat session can retain
+/// the first assignment's provenance, so the turn carries its own binding.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub(crate) struct LocalDelivery {
+    pub(crate) id: String,
+    pub(crate) room_id: String,
+    pub(crate) agent_id: String,
+    pub(crate) message_id: String,
+    pub(crate) session_id: String,
+    pub(crate) owner: String,
+    pub(crate) provider: String,
+    pub(crate) model: Option<String>,
+    pub(crate) project_id: Option<String>,
+    pub(crate) project_root: Option<String>,
+    pub(crate) workspace: String,
+    pub(crate) runtime_mode: String,
+    pub(crate) allowed_tools: Value,
+    pub(crate) handoff: Option<super::team_handoff_authority::ThreadHandoff>,
+}
+
+pub(crate) enum LocalRecovery {
+    Restart,
+    Guard {
+        checkpoint_id: String,
+        checkpoint: Box<ExecutionCheckpoint>,
+        stop_reason: String,
+        delivery: Option<Box<LocalDelivery>>,
+    },
+    Unavailable,
+}
+
+enum CheckpointLookup {
+    Restart,
+    Saved(String, Value),
+    Unavailable,
+}
+
+fn local_checkpoint(db: &Connection, id: &str, status: &str) -> Result<CheckpointLookup> {
+    let activity = db.query_row(
+        "SELECT id, kind, CASE WHEN kind = 'message' AND length(CAST(payload AS BLOB)) <= ?2
+                               THEN payload END
+           FROM agent_thread_activities WHERE thread_id = ?1
+             AND (kind = 'execution.checkpoint' OR (kind = 'message' AND CASE WHEN json_valid(payload)
+                 THEN json_extract(payload, '$.role') IS NOT 'assistant' ELSE 1 END))
+          ORDER BY rowid DESC LIMIT 1",
+        params![id, MAX_ACTIVITY_PAYLOAD_BYTES as i64],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?)),
+    ).optional()?;
+    let checkpoint_id = match (status, activity) {
+        ("blocked", Some((id, kind, _))) if kind == "execution.checkpoint" => id,
+        ("interrupted" | "running", Some((_, kind, Some(message)))) if kind == "message" => {
+            // A claimed turn records the checkpoint ID on its admission message.
+            // A later manual start records a new message without that identity.
+            let message: Value = serde_json::from_str(&message).unwrap_or_default();
+            match message.get("recoveryCheckpointId") {
+                Some(Value::String(id)) => id.to_owned(),
+                Some(_) => return Ok(CheckpointLookup::Unavailable),
+                None => return Ok(CheckpointLookup::Restart),
+            }
+        }
+        ("interrupted", _) => return Ok(CheckpointLookup::Restart),
+        _ => return Ok(CheckpointLookup::Unavailable),
+    };
+    let raw = db
+        .query_row(
+            "SELECT payload FROM agent_thread_activities
+          WHERE id = ?1 AND thread_id = ?2 AND kind = 'execution.checkpoint'
+            AND length(CAST(payload AS BLOB)) <= ?3",
+            params![checkpoint_id, id, MAX_ACTIVITY_PAYLOAD_BYTES as i64],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    let Some(payload) = raw.and_then(|raw| serde_json::from_str::<Value>(&raw).ok()) else {
+        return Ok(CheckpointLookup::Unavailable);
+    };
+    Ok(CheckpointLookup::Saved(checkpoint_id, payload))
+}
+
+/// Looks up the exact saved assignment even if its session or room has since
+/// changed. Callers must validate the current assignment before using it.
+pub(crate) fn saved_local_delivery(
+    db: &Connection,
+    id: &str,
+    owner: &str,
+) -> Result<Option<LocalDelivery>> {
+    let status: Option<String> = db
+        .query_row(
+            "SELECT t.status FROM agent_threads t JOIN thread_recovery q ON q.thread_id = t.id
+          WHERE t.id = ?1 AND t.user_id = ?2 AND q.stale_provider_session_id IS NULL",
+            params![id, owner],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(status) = status else {
+        return Ok(None);
+    };
+    let CheckpointLookup::Saved(_, payload) = local_checkpoint(db, id, &status)? else {
+        return Ok(None);
+    };
+    Ok(serde_json::from_value(payload["localDelivery"].clone()).ok())
+}
+
+/// Called inside the owned recovery transaction before the saved error is cleared.
+pub(crate) fn local_recovery(
+    tx: &Transaction<'_>,
+    id: &str,
+    owner: &str,
+    session_id: &str,
+) -> Result<LocalRecovery> {
+    let (status, error): (String, Option<String>) = tx.query_row(
+        "SELECT status, error FROM agent_threads WHERE id = ?1 AND user_id = ?2 AND session_id = ?3",
+        params![id, owner, session_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let (checkpoint_id, payload) = match local_checkpoint(tx, id, &status)? {
+        CheckpointLookup::Restart => return Ok(LocalRecovery::Restart),
+        CheckpointLookup::Unavailable => return Ok(LocalRecovery::Unavailable),
+        CheckpointLookup::Saved(id, payload) => (id, payload),
+    };
+    if payload["sessionId"].as_str() != Some(session_id) {
+        return Ok(LocalRecovery::Unavailable);
+    }
+    let delivery = if let Some(binding) = payload.get("localDelivery") {
+        let Ok(delivery) = serde_json::from_value::<LocalDelivery>(binding.clone()) else {
+            return Ok(LocalRecovery::Unavailable);
+        };
+        if delivery.session_id != session_id || delivery.owner != owner {
+            return Ok(LocalRecovery::Unavailable);
+        }
+        Some(Box::new(delivery))
+    } else {
+        if !local_guard_authorized(tx, id, owner)? {
+            return Ok(LocalRecovery::Unavailable);
+        }
+        None
+    };
+    let Ok(checkpoint) = serde_json::from_value::<ExecutionCheckpoint>(payload) else {
+        return Ok(LocalRecovery::Unavailable);
+    };
+    let Some(stop_reason) = checkpoint.stop_reason.clone() else {
+        return Ok(LocalRecovery::Unavailable);
+    };
+    if status == "blocked" && error.as_deref() != Some(stop_reason.as_str()) {
+        return Ok(LocalRecovery::Unavailable);
+    }
+    let Some(checkpoint) = checkpoint.continue_blocked() else {
+        return Ok(LocalRecovery::Unavailable);
+    };
+    Ok(LocalRecovery::Guard {
+        checkpoint_id,
+        checkpoint: Box::new(checkpoint),
+        stop_reason,
+        delivery,
+    })
+}
+
+fn local_guard_authorized(tx: &Transaction<'_>, id: &str, owner: &str) -> Result<bool> {
+    // Team handoffs and running deliveries require their own admission grant.
+    if !super::team_handoff_authority::for_thread(tx, owner, id).is_ok_and(|scope| scope.is_none())
+    {
+        return Ok(false);
+    }
+    tx.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM team_room_deliveries d
+                             JOIN team_rooms r ON r.id = d.room_id AND r.user_id = ?2
+                            WHERE d.session_id = ?1 AND d.status = 'running')",
+        params![id, owner],
+        |row| row.get(0),
+    )
+}
+
+/// Records an eligible newly committed local block, preserving its previous claims.
+pub(crate) fn queue_local_guard_block(
+    tx: &Transaction<'_>,
+    id: &str,
+    owner: &str,
+    session_id: &str,
+    delivery: Option<&LocalDelivery>,
+) -> Result<bool> {
+    let Some(session) = SessionService::new(tx)
+        .get(session_id, Some(owner))?
+        .filter(|session| session.status.as_deref() == Some("active"))
+    else {
+        return Ok(false);
+    };
+    let authorized = match delivery {
+        Some(delivery) => delivery.may_recover(tx, owner, id)?,
+        None => local_guard_authorized(tx, id, owner)?,
+    };
+    if !session.allows_local_execution(tx, owner)? || !authorized {
+        return Ok(false);
+    }
+    tx.execute(
+        "INSERT INTO thread_recovery (thread_id, pending) SELECT t.id, 1 FROM agent_threads t
+          WHERE t.id = ?1 AND t.user_id = ?2 AND t.session_id = ?3 AND t.status = 'blocked'
+            AND (t.execution_node_id IS NULL OR t.execution_node_id IN ('gateway', ''))
+            AND t.provider_session_id IS NULL AND (t.pr_state IS NULL OR t.pr_state NOT IN ('merged','closed'))
+         ON CONFLICT(thread_id) DO UPDATE SET pending = 1, stale_provider_session_id = NULL",
+        params![id, owner, session_id],
+    ).map(|rows| rows == 1)
+}
+
+/// Releases revoked local team retries before provider preparation and reports
+/// the exact running deliveries startup reconciliation must keep.
+pub(crate) fn reconcile_local_deliveries(tx: &Transaction<'_>) -> Result<Vec<String>> {
+    let candidates = {
+        let mut statement = tx.prepare(
+            "SELECT t.id, t.user_id FROM thread_recovery q JOIN agent_threads t ON t.id = q.thread_id
+              WHERE q.pending = 1 AND q.stale_provider_session_id IS NULL AND t.user_id IS NOT NULL
+                AND (t.kind = 'delivery' OR EXISTS (
+                    SELECT 1 FROM team_room_deliveries d WHERE d.session_id = t.id))",
+        )?;
+        statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<Result<Vec<_>>>()?
+    };
+    let mut retained = Vec::new();
+    for (thread, owner) in candidates {
+        let Some(delivery) = saved_local_delivery(tx, &thread, &owner)? else {
+            continue;
+        };
+        if pending_owned_recovery(tx, &thread, &owner, &delivery.session_id)?.is_some()
+            && delivery.may_recover(tx, &owner, &thread)?
+        {
+            retained.push(delivery.id);
+        } else {
+            delivery.release_recovery(tx, &owner, &thread)?;
+            clear_recovery(tx, &thread)?;
+        }
+    }
+    Ok(retained)
 }
 
 /// The remote node a pending recovery thread is pinned to, if it is a paired thread.
@@ -239,7 +496,8 @@ pub fn queue_restart_recovery(connection: &mut Connection, now: &str) -> Result<
         [],
     )?;
 
-    let mut queued = Vec::with_capacity(targets.len());
+    let mut queued = queue_legacy_paired_blocks(connection, now)?;
+    queued.reserve(targets.len());
     for thread in targets {
         let transaction = connection.transaction()?;
         match thread.provider_session_id.as_deref() {
@@ -284,6 +542,56 @@ pub fn queue_restart_recovery(connection: &mut Connection, now: &str) -> Result<
         transaction.commit()?;
         queued.push(thread.id);
     }
+    Ok(queued)
+}
+
+fn queue_legacy_paired_blocks(connection: &mut Connection, now: &str) -> Result<Vec<String>> {
+    let tx = connection.transaction()?;
+    let candidates = {
+        let mut statement = tx.prepare(
+            "SELECT t.id, u.id, t.session_id, t.execution_node_id FROM agent_threads t
+             JOIN users u ON u.id = t.user_id
+             LEFT JOIN thread_recovery r ON r.thread_id = t.id
+             WHERE t.status = 'blocked' AND t.provider_session_id <> ''
+               AND t.execution_node_id NOT IN ('', 'gateway') AND t.session_id <> ''
+               AND u.id <> '' AND coalesce(r.attempts, 0) < ?1
+             ORDER BY t.updated_at DESC, t.id ASC",
+        )?;
+        statement
+            .query_map([MAX_RESTART_ATTEMPTS], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>>>()?
+    };
+    let mut queued = Vec::new();
+    for (id, owner, chat, node) in candidates {
+        let current_chat = SessionService::new(&tx)
+            .get(&chat, Some(&owner))?
+            .is_some_and(|session| {
+                session.status.as_deref() == Some("active")
+                    && session.execution_node_id().as_deref() == Some(node.as_str())
+            });
+        if !current_chat || !queue_paired_block(&tx, &id, &owner, None, now)? {
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO agent_thread_activities (id, thread_id, kind, summary, payload, created_at)
+             VALUES (?1, ?2, ?3, 'Blocked work queued for automatic continuation', NULL, ?4)",
+            params![
+                crate::db::identifiers::uuidv7().to_string(),
+                id,
+                RESTART_ACTIVITY_KIND,
+                now,
+            ],
+        )?;
+        queued.push(id);
+    }
+    tx.commit()?;
     Ok(queued)
 }
 
@@ -381,6 +689,67 @@ pub fn mark_error(connection: &Connection, id: &str, error: &str, now: &str) -> 
     Ok(changed > 0)
 }
 
+/// A current authenticated paired turn can retry a guard block on its saved
+/// device. The caller has already checked its binding in this transaction.
+pub(crate) fn record_paired_error(
+    tx: &Transaction<'_>,
+    id: &str,
+    owner: &str,
+    error: &str,
+    now: &str,
+    may_recover: bool,
+) -> Result<&'static str> {
+    let blocked = error.starts_with(BLOCKED_ERROR_PREFIX);
+    let queued = blocked && may_recover && queue_paired_block(tx, id, owner, Some(error), now)?;
+    if !queued {
+        mark_error(tx, id, error, now)?;
+    }
+    Ok(if blocked { "blocked" } else { "error" })
+}
+
+/// Retire the paired handle and preserve the attempt count. A new failure
+/// starts from a running row. At startup a blocked row keeps its saved error.
+fn queue_paired_block(
+    tx: &Transaction<'_>,
+    id: &str,
+    owner: &str,
+    new_error: Option<&str>,
+    now: &str,
+) -> Result<bool> {
+    // Team handoffs need their original grant and delivery to resume.
+    if !super::team_handoff_authority::for_thread(tx, owner, id).is_ok_and(|scope| scope.is_none()) {
+        return Ok(false);
+    }
+    let expected_status = if new_error.is_some() {
+        "running"
+    } else {
+        "blocked"
+    };
+    let queued = tx.execute(
+        "INSERT INTO thread_recovery (thread_id, attempts, stale_provider_session_id, pending)
+         SELECT t.id, 0, t.provider_session_id, 1 FROM agent_threads t
+          WHERE t.id = ?1 AND t.user_id = ?2 AND t.status = ?3
+            AND t.execution_node_id NOT IN ('', 'gateway') AND t.provider_session_id <> ''
+            AND t.session_id IS NOT NULL AND (t.pr_state IS NULL OR t.pr_state NOT IN ('merged', 'closed'))
+            AND NOT EXISTS (SELECT 1 FROM team_room_deliveries d
+                             JOIN team_rooms r ON r.id = d.room_id AND r.user_id = t.user_id
+                            WHERE d.session_id = t.id AND d.status = 'running')
+         ON CONFLICT(thread_id) DO UPDATE SET
+             stale_provider_session_id = excluded.stale_provider_session_id,
+             pending = 1",
+        params![id, owner, expected_status],
+    )? == 1;
+    if queued {
+        tx.execute(
+            "UPDATE agent_threads SET status = 'blocked', error = coalesce(?3, error),
+                    provider_session_id = NULL, updated_at = ?4
+              WHERE id = ?1 AND user_id = ?2",
+            params![id, owner, new_error, now],
+        )?;
+    }
+    Ok(queued)
+}
+
 /// `markInterrupted(id)` — atomically clears recovery, interrupts the thread,
 /// and cancels its queued team deliveries. Leaves the thread error untouched.
 /// A savepoint permits callers to include this operation in a larger transaction.
@@ -393,22 +762,26 @@ pub fn mark_error(connection: &Connection, id: &str, error: &str, now: &str) -> 
 /// can overwrite this state or an active worker can continue after it is saved.
 /// A turn-only interrupt has different semantics and must not call this helper:
 /// it retains the provider session and does not cancel queued deliveries.
-pub fn mark_interrupted(connection: &Connection, id: &str, now: &str) -> Result<bool> {
+pub fn mark_interrupted(connection: &Connection, id: &str, owner: &str, now: &str) -> Result<bool> {
     connection.execute_batch("SAVEPOINT mark_interrupted")?;
     let result = (|| {
-        clear_recovery(connection, id)?;
         let changed = connection.execute(
-            "update agent_threads \
-                set status = 'interrupted', provider_session_id = null, updated_at = ?2 \
-              where id = ?1",
-            params![id, now],
+            "update agent_threads
+                set status = 'interrupted', provider_session_id = null, updated_at = ?2
+              where id = ?1 and user_id = ?3",
+            params![id, now, owner],
         )?;
+        if changed == 0 {
+            return Ok(false);
+        }
+        clear_recovery(connection, id)?;
         connection.execute(
-            "update team_room_deliveries set status = 'cancelled', error = ?2 \
-              where session_id = ?1 and status = 'queued'",
-            params![id, CANCELLED_DELIVERY_ERROR],
+            "update team_room_deliveries set status = 'cancelled', error = ?2
+              where session_id = ?1 and status = 'queued'
+                and room_id in (select id from team_rooms where user_id = ?3)",
+            params![id, CANCELLED_DELIVERY_ERROR, owner],
         )?;
-        Ok(changed > 0)
+        Ok(true)
     })();
     match result {
         Ok(changed) => {
@@ -571,6 +944,141 @@ mod tests {
     }
 
     #[test]
+    fn startup_retires_only_eligible_legacy_paired_blocks() {
+        let mut connection = database();
+        connection
+            .execute_batch(
+                r#"INSERT INTO users (id, username, password_hash, created_at, updated_at) VALUES
+                    ('owner-a', 'owner-a', 'hash', 't0', 't0'),
+                    ('owner-b', 'owner-b', 'hash', 't0', 't0');
+                INSERT INTO sessions (id, user_id, status, metadata, created_at, last_active_at) VALUES
+                    ('paired-chat', 'owner-a', 'active', '{"chat":{"nodeId":"node-a"}}', 't0', 't0'),
+                    ('foreign-chat', 'owner-b', 'active', '{"chat":{"nodeId":"node-a"}}', 't0', 't0'),
+                    ('archived-chat', 'owner-a', 'archived', '{"chat":{"nodeId":"node-a"}}', 't0', 't0');
+                INSERT INTO team_rooms (id, user_id, root_agent_id, data)
+                    VALUES ('room', 'owner-a', 'agent', '{}');
+                INSERT INTO team_room_messages (id, room_id, client_key, data) VALUES
+                    ('message', 'room', 'key',
+                     '{"handoffAuthority":{"runtimeMode":"supervised","consentSessionId":"origin","allowedTools":[]}}'),
+                    ('legacy-message', 'room', 'legacy-key', '{"sender":{"kind":"user"}}');
+                INSERT INTO team_room_deliveries (id, room_id, message_id, agent_id, session_id, status) VALUES
+                    ('scoped', 'room', 'message', 'agent', 'scoped', 'blocked'),
+                    ('active', 'room', 'legacy-message', 'agent', 'active-delivery', 'running');"#,
+            )
+            .unwrap();
+        let blocker = "Execution blocked: quota";
+        for (id, owner, chat, node) in [
+            ("eligible", Some("owner-a"), "paired-chat", "node-a"),
+            ("ownerless", None, "paired-chat", "node-a"),
+            ("foreign", Some("owner-a"), "foreign-chat", "node-a"),
+            ("archived", Some("owner-a"), "archived-chat", "node-a"),
+            ("moved", Some("owner-a"), "paired-chat", "node-b"),
+            ("gateway-local", Some("owner-a"), "paired-chat", "gateway"),
+            ("scoped", Some("owner-a"), "paired-chat", "node-a"),
+            ("active-delivery", Some("owner-a"), "paired-chat", "node-a"),
+            ("exhausted", Some("owner-a"), "paired-chat", "node-a"),
+            ("retired", Some("owner-a"), "paired-chat", "node-a"),
+            ("stopped", Some("owner-a"), "paired-chat", "node-a"),
+        ] {
+            insert_thread(&connection, id, "blocked", Some(&format!("{id}-handle")));
+            connection
+                .execute(
+                    "UPDATE agent_threads SET user_id = ?2, session_id = ?3,
+                         execution_node_id = ?4, error = ?5 WHERE id = ?1",
+                    params![id, owner, chat, node, blocker],
+                )
+                .unwrap();
+        }
+        connection
+            .execute_batch(
+                "UPDATE agent_threads SET provider_session_id = NULL WHERE id = 'retired';
+                 UPDATE agent_threads SET status = 'interrupted', provider_session_id = NULL
+                  WHERE id = 'stopped';",
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO thread_recovery (thread_id, attempts, stale_provider_session_id, pending) VALUES
+                    ('eligible', 2, 'older-handle', 0),
+                    ('retired', 1, 'retired-handle', 1),
+                    ('exhausted', ?1, NULL, 0)",
+                [MAX_RESTART_ATTEMPTS],
+            )
+            .unwrap();
+
+        let queued = queue_restart_recovery(&mut connection, "t1").unwrap();
+        assert_eq!(queued, ["eligible"]);
+        let thread = get_thread(&connection, "eligible").unwrap().unwrap();
+        assert_eq!(thread.status, "blocked");
+        assert_eq!(thread.provider_session_id, None);
+        let error: String = connection
+            .query_row(
+                "SELECT error FROM agent_threads WHERE id = 'eligible'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(error, blocker);
+        let recovery = pending_owned_recovery(&connection, "eligible", "owner-a", "paired-chat")
+            .unwrap()
+            .unwrap();
+        assert_eq!(recovery.attempts, 2);
+        assert_eq!(
+            recovery.stale_provider_session_id.as_deref(),
+            Some("eligible-handle")
+        );
+        assert_eq!(
+            pending_recovery_node(&connection, "eligible", "owner-a")
+                .unwrap()
+                .as_deref(),
+            Some("node-a")
+        );
+        for id in [
+            "ownerless",
+            "foreign",
+            "archived",
+            "moved",
+            "scoped",
+            "active-delivery",
+        ] {
+            let thread = get_thread(&connection, id).unwrap().unwrap();
+            assert_eq!(thread.provider_session_id, Some(format!("{id}-handle")));
+            assert!(get_recovery(&connection, id).unwrap().is_none(), "{id}");
+        }
+        assert!(get_recovery(&connection, "gateway-local").unwrap().is_none());
+        assert!(get_recovery(&connection, "stopped").unwrap().is_none());
+        let exhausted = get_recovery(&connection, "exhausted").unwrap().unwrap();
+        assert_eq!(exhausted.attempts, MAX_RESTART_ATTEMPTS);
+        assert!(!exhausted.pending);
+        assert_eq!(
+            get_thread(&connection, "exhausted")
+                .unwrap()
+                .unwrap()
+                .provider_session_id
+                .as_deref(),
+            Some("exhausted-handle")
+        );
+        let retired = get_recovery(&connection, "retired").unwrap().unwrap();
+        assert!(retired.pending);
+        assert_eq!(retired.attempts, 1);
+        assert_eq!(
+            retired.stale_provider_session_id.as_deref(),
+            Some("retired-handle")
+        );
+
+        assert!(queue_restart_recovery(&mut connection, "t2").unwrap().is_empty());
+        let activity_count: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM agent_thread_activities WHERE thread_id = 'eligible'
+                   AND summary = 'Blocked work queued for automatic continuation'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(activity_count, 1);
+    }
+
+    #[test]
     fn claim_is_compare_and_set() {
         let mut connection = database();
         insert_thread(&connection, "a", "running", Some("sess-a"));
@@ -601,7 +1109,21 @@ mod tests {
     #[test]
     fn interruption_cancels_only_queued_deliveries_for_the_thread() {
         let connection = database();
+        connection
+            .execute_batch(
+                "insert into users (id, username, password_hash, created_at, updated_at)
+                values ('owner', 'owner', 'hash', 't0', 't0');
+             insert into team_rooms (id, user_id, root_agent_id, data)
+                values ('r', 'owner', 'agent', '{}'), ('foreign', 'other', 'agent', '{}');",
+            )
+            .unwrap();
         insert_thread(&connection, "a", "running", Some("sess-a"));
+        connection
+            .execute(
+                "update agent_threads set user_id = 'owner' where id = 'a'",
+                [],
+            )
+            .unwrap();
         insert_thread(&connection, "b", "running", Some("sess-b"));
         connection
             .execute(
@@ -622,7 +1144,14 @@ mod tests {
         ] {
             connection.execute("insert into team_room_deliveries (id, room_id, message_id, agent_id, session_id, status, error) values (?1, 'r', 'm', 'agent', ?2, ?3, 'old')", params![id, session, status]).unwrap();
         }
-        assert!(mark_interrupted(&connection, "a", "t1").unwrap());
+        connection.execute(
+            "insert into team_room_deliveries (id, room_id, message_id, agent_id, session_id, status, error)
+                values ('foreign', 'foreign', 'm', 'agent', 'a', 'queued', 'old')",
+            [],
+        ).unwrap();
+        assert!(!mark_interrupted(&connection, "a", "other", "t1").unwrap());
+        assert!(get_recovery(&connection, "a").unwrap().unwrap().pending);
+        assert!(mark_interrupted(&connection, "a", "owner", "t1").unwrap());
         assert!(get_recovery(&connection, "a").unwrap().is_none());
         let thread: (String, Option<String>, String) = connection
             .query_row(
@@ -643,6 +1172,7 @@ mod tests {
         assert_eq!(
             rows,
             vec![
+                ("foreign".into(), "queued".into(), "old".into()),
                 (
                     "one".into(),
                     "cancelled".into(),
@@ -657,7 +1187,21 @@ mod tests {
     #[test]
     fn interruption_rolls_back_on_delivery_failure_and_nests() {
         let connection = database();
+        connection
+            .execute_batch(
+                "insert into users (id, username, password_hash, created_at, updated_at)
+                values ('owner', 'owner', 'hash', 't0', 't0');
+             insert into team_rooms (id, user_id, root_agent_id, data)
+                values ('r', 'owner', 'agent', '{}'), ('foreign', 'other', 'agent', '{}');",
+            )
+            .unwrap();
         insert_thread(&connection, "a", "running", Some("sess-a"));
+        connection
+            .execute(
+                "update agent_threads set user_id = 'owner' where id = 'a'",
+                [],
+            )
+            .unwrap();
         connection
             .execute(
                 "insert into thread_recovery (thread_id, pending) values ('a', 1)",
@@ -665,7 +1209,7 @@ mod tests {
             )
             .unwrap();
         connection.execute_batch("create trigger reject_cancel before update on team_room_deliveries begin select raise(abort, 'reject'); end; insert into team_room_deliveries values ('d', 'r', 'm', 'agent', 'a', 'queued', null);").unwrap();
-        assert!(mark_interrupted(&connection, "a", "t1").is_err());
+        assert!(mark_interrupted(&connection, "a", "owner", "t1").is_err());
         assert_eq!(
             get_thread(&connection, "a").unwrap().unwrap().status,
             "running"
@@ -674,7 +1218,7 @@ mod tests {
         connection
             .execute_batch("drop trigger reject_cancel; begin")
             .unwrap();
-        assert!(mark_interrupted(&connection, "a", "t2").unwrap());
+        assert!(mark_interrupted(&connection, "a", "owner", "t2").unwrap());
         connection.execute_batch("rollback").unwrap();
         assert_eq!(
             get_thread(&connection, "a").unwrap().unwrap().status,

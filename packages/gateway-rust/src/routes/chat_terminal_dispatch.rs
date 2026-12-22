@@ -161,7 +161,7 @@ async fn continue_chat(routes: &ChatRoutes, settlement: TerminalSettlement) -> R
     } = settlement;
     let lease = loop {
         let changed = routes.active.admission_changed.notified();
-        match routes.try_admit(&owner_id, &session_id, false) {
+        match routes.try_admit(&owner_id, &session_id, None) {
             Ok(lease) => break lease,
             Err(AdmitError::Closed) => return Ok(()),
             Err(AdmitError::Busy { .. } | AdmitError::Capacity) => changed.await,

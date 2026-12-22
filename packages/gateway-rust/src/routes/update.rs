@@ -1111,17 +1111,42 @@ mod native_update_backend_focused_tests {
             Box::pin(async { Ok("0.9.0".into()) })
         }
         fn releases(&self) -> BoxFuture<'_, Result<Vec<Release>, UpdateError>> {
-            Box::pin(async { Ok(vec![self.release.clone()]) })
+            Box::pin(async {
+                let mut releases: Vec<_> = ["v0.9.9", "v1.0.0-rc.1", "v0.9.10"]
+                    .into_iter()
+                    .map(|tag| Release {
+                        tag_name: Some(tag.into()),
+                        name: None,
+                        published_at: None,
+                        html_url: None,
+                        assets: vec![],
+                    })
+                    .collect();
+                releases.push(self.release.clone());
+                Ok(releases)
+            })
         }
         fn latest_release(&self) -> BoxFuture<'_, Result<Release, UpdateError>> {
             Box::pin(async { Ok(self.release.clone()) })
         }
         fn commits(
             &self,
-            _base: String,
-            _head: String,
+            base: String,
+            head: String,
         ) -> BoxFuture<'_, Result<Vec<Commit>, UpdateError>> {
-            Box::pin(async { Ok(Vec::new()) })
+            Box::pin(async move {
+                if base == "0.9.9" && head == "0.9.10" {
+                    return Err(UpdateError {
+                        detail: "Previous comparison unavailable".into(),
+                        code: None,
+                    });
+                }
+                Ok(vec![Commit {
+                    message: format!("Changes from {base} to {head}"),
+                    sha: "fixture-commit".into(),
+                    date: "2026-01-01T00:00:00Z".into(),
+                }])
+            })
         }
         fn apply(&self, _version: String) -> BoxFuture<'_, Result<String, UpdateError>> {
             Box::pin(async {
@@ -1256,13 +1281,16 @@ mod native_update_backend_focused_tests {
             "https://example.invalid/wear.apk"
         );
 
-        for (query, expected) in [
-            ("from=1.0.0", 0),
-            ("from=1.0.0&limit=0", 0),
-            ("from=1.0.0&limit=1", 1),
-            ("from=1.0.0&limit=18446744073709551616", 1),
-            ("from=1.0.0&limit=1&to=0.9.0", 0),
-        ] {
+        let cases: &[(&str, &[&str])] = &[
+            ("from=1.0.0", &[]),
+            ("from=1.0.0&limit=0", &[]),
+            ("from=0.9.9", &["1.0.0", "0.9.10"]),
+            ("from=1.0.0&limit=1", &["1.0.0"]),
+            ("from=1.0.0&limit=18446744073709551616", &["1.0.0", "0.9.10", "0.9.9"]),
+            ("from=1.0.0&limit=1&to=0.9.10", &["0.9.10"]),
+            ("from=1.0.0&limit=1&to=0.9.0", &[]),
+        ];
+        for &(query, expected) in cases {
             let response = routes
                 .clone()
                 .router()
@@ -1281,10 +1309,26 @@ mod native_update_backend_focused_tests {
                 .expect("body");
             let payload: Value = serde_json::from_slice(&bytes).expect("json");
             let releases = payload["releases"].as_array().expect("release notes");
-            assert_eq!(releases.len(), expected, "{query}");
-            if let Some(release) = releases.first() {
-                assert_eq!(release["version"], "1.0.0");
-                assert_eq!(release["commits"], json!([]));
+            let versions: Vec<_> = releases
+                .iter()
+                .map(|release| release["version"].as_str().expect("release version"))
+                .collect();
+            assert_eq!(versions.as_slice(), expected, "{query}");
+            for release in releases {
+                let (previous, commits) = match release["version"].as_str().unwrap() {
+                    "1.0.0" => (
+                        "0.9.10",
+                        json!([{
+                            "message":"Changes from 0.9.10 to 1.0.0",
+                            "sha":"fixture-commit",
+                            "date":"2026-01-01T00:00:00Z"
+                        }]),
+                    ),
+                    "0.9.10" => ("0.9.9", json!([])),
+                    _ => ("", json!([])),
+                };
+                assert_eq!(release["previousVersion"], previous, "{query}");
+                assert_eq!(release["commits"], commits, "{query}");
             }
         }
     }

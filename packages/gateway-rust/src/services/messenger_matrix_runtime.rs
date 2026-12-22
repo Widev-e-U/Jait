@@ -422,14 +422,13 @@ impl SimpleFsStorageProvider {
     pub fn storage_for_user(&self, user_id: &str) -> NamespacedStorage<'_> {
         NamespacedStorage {
             inner: self,
-            prefix: format!("_u_{user_id}"),
+            prefix: user_id.to_owned(),
         }
     }
 }
 
-/// Mirror of the SDK's `NamespacedStorage`: the same backing file, but every
-/// key is prefixed with the owning user id, so `storeValue("k", v)` lands in
-/// `kvStore["_u_<userId>k"]`.
+/// Read view over the SDK's `NamespacedFsProvider` entries in the same file.
+/// User values use `<userId>_kv_<key>`, and sync state uses `<userId>_int_*`.
 pub struct NamespacedStorage<'a> {
     inner: &'a SimpleFsStorageProvider,
     prefix: String,
@@ -445,7 +444,7 @@ impl NamespacedStorage<'_> {
     }
 
     pub fn read_value(&self, key: &str) -> Option<Value> {
-        self.inner.read_value(&self.key(key))
+        self.inner.read_value(&format!("{}_kv_{key}", self.prefix))
     }
 
     pub fn get_sync_token(&self) -> Option<String> {
@@ -455,10 +454,10 @@ impl NamespacedStorage<'_> {
     }
 
     pub fn get_filter(&self) -> Option<Value> {
-        match self.inner.read_value(&self.key("_int_filter")) {
-            Some(Value::Null) | None => None,
-            Some(value) => Some(value),
-        }
+        self.inner
+            .read_value(&self.key("_int_filter"))
+            .and_then(|value| serde_json::from_str::<Value>(value.as_str()?).ok())
+            .filter(|filter| !filter.is_null())
     }
 }
 
@@ -2386,6 +2385,48 @@ impl CryptoBackend for NativeMatrixCryptoStore {
             .cloned()
             .unwrap_or_else(|| json!({}));
         Ok(decrypted)
+    }
+}
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+
+    #[test]
+    fn reads_sdk_namespaced_sync_state_and_values() {
+        let storage = SimpleFsStorageProvider {
+            path: PathBuf::new(),
+            storage: json!({
+                "syncToken": "global-sync",
+                "filter": {"filterId": "global-filter"},
+                "kvStore": {
+                    "@alice:example.test_int_syncToken": "alice-sync",
+                    "@alice:example.test_int_filter": r#"{"filterId":"alice-filter"}"#,
+                    "@alice:example.test_kv_label": "alice-label",
+                    "@bob:example.test_int_syncToken": "bob-sync",
+                    "@bob:example.test_int_filter": "null",
+                    "@bob:example.test_kv_label": "bob-label",
+                    "label": "global-label"
+                }
+            }),
+            track_transactions_in_memory: true,
+            completed_transactions: Vec::new(),
+        };
+        let alice = storage.storage_for_user("@alice:example.test");
+        assert_eq!(alice.get_sync_token().as_deref(), Some("alice-sync"));
+        assert_eq!(alice.get_filter(), Some(json!({"filterId": "alice-filter"})));
+        assert_eq!(alice.read_value("label"), Some(json!("alice-label")));
+        assert_eq!(alice.read_value("_int_syncToken"), None);
+
+        let bob = storage.storage_for_user("@bob:example.test");
+        assert_eq!(bob.get_sync_token().as_deref(), Some("bob-sync"));
+        assert_eq!(bob.get_filter(), None);
+        assert_eq!(bob.read_value("label"), Some(json!("bob-label")));
+
+        let new_user = storage.storage_for_user("@new:example.test");
+        assert_eq!(new_user.get_sync_token(), None);
+        assert_eq!(new_user.get_filter(), None);
+        assert_eq!(new_user.read_value("label"), None);
     }
 }
 

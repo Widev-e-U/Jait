@@ -598,36 +598,37 @@ fn supplied_steps(actions: &Value) -> Checked<Vec<(usize, Value)>> {
         .as_array()
         .filter(|a| (1..=12).contains(&a.len()))
         .ok_or(INVALID)?;
-    if list.iter().any(|a| {
-        let step = &a["step"];
-        // TS `z.string().trim().min(1).max(500)`: the length bounds apply
-        // to the trimmed value, and the parsed item carries the trimmed
-        // `when` into the decision prompt.
-        !definition::shape(a, &["when", "step"])
-            || !a["when"]
-                .as_str()
-                .is_some_and(|v| (1..=500).contains(&js_trim(v).encode_utf16().count()))
-            || !definition::valid_step(step)
-            || !matches!(
-                step["action"].as_str(),
-                Some("navigate" | "click" | "type" | "select" | "wait" | "check")
-            )
-            || step.to_string().encode_utf16().count() > 1400
-    }) {
-        return Err(INVALID);
-    }
-    Ok(list
-        .iter()
-        .cloned()
-        .map(|mut a| {
-            let trimmed = a["when"].as_str().map(|when| js_trim(when).to_owned());
-            if let Some(trimmed) = trimmed {
-                a["when"] = json!(trimmed);
-            }
-            a
-        })
+    list.iter()
         .enumerate()
-        .collect())
+        .map(|(index, item)| {
+            if !definition::shape(item, &["when", "step"]) {
+                return Err(INVALID);
+            }
+            let when = item["when"]
+                .as_str()
+                .map(js_trim)
+                .filter(|value| (1..=500).contains(&value.encode_utf16().count()))
+                .ok_or(INVALID)?;
+            let step = &item["step"];
+            if !definition::valid_step(step)
+                || !matches!(
+                    step["action"].as_str(),
+                    Some("navigate" | "click" | "type" | "select" | "wait" | "check")
+                )
+            {
+                return Err(INVALID);
+            }
+            let mut step = step.clone();
+            // JSON.stringify uses the integer spelling for a parsed wait timeout.
+            if let Some(timeout_ms) = crate::text::js_unsigned_integer(&step["timeoutMs"]) {
+                step["timeoutMs"] = json!(timeout_ms);
+            }
+            if step.to_string().encode_utf16().count() > 1400 {
+                return Err(INVALID);
+            }
+            Ok((index, json!({"when": when, "step": step})))
+        })
+        .collect()
 }
 
 impl Task<'_> {
@@ -768,6 +769,26 @@ mod tests {
         // U+0085 is not JS whitespace, so it survives trimming and counts.
         let nel = json!({"when": "\u{85}", "step": item["step"]});
         assert!(supplied_steps(&json!([nel])).is_ok());
+    }
+
+    #[test]
+    fn supplied_wait_steps_measure_the_parsed_integer_timeout() {
+        let mut step = json!({"action":"wait","label":"Wait","selector":"","timeoutMs":15000});
+        let escaped_backslashes = 1400 - step.to_string().len() - 1000;
+        let selector = format!(
+            "{}{}",
+            "\\".repeat(escaped_backslashes),
+            "x".repeat(1000 - escaped_backslashes)
+        );
+        step["selector"] = json!(selector);
+        step["timeoutMs"] = json!(15000.0);
+        let steps = supplied_steps(&json!([{"when":"ready","step":step}])).unwrap();
+        let parsed = &steps[0].1["step"];
+        assert_eq!(parsed["timeoutMs"], json!(15000));
+        assert_eq!(parsed.to_string().len(), 1400);
+
+        step["label"] = json!("Wait!");
+        assert!(supplied_steps(&json!([{"when":"ready","step":step}])).is_err());
     }
 
     #[test]

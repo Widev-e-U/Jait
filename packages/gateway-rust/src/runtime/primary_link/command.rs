@@ -7,6 +7,7 @@ use super::{
     INITIAL_RECONNECT_DELAY_MS, MAX_RECONNECT_DELAY_MS, PrimaryLink, Socket, next_reconnect_delay,
     paired_token, state_directory, write_private,
 };
+use crate::text::js_trim;
 use serde::{Deserialize, Serialize};
 use std::{ffi::OsString, io, time::Duration};
 use url::{Host, Url};
@@ -45,7 +46,7 @@ impl Options {
                 "--pair" => options.pair = true,
                 "--name" => {
                     let name = args.next().ok_or_else(invalid)??;
-                    let name = name.trim();
+                    let name = js_trim(&name);
                     if name.is_empty()
                         || name.starts_with('-')
                         || name.chars().any(char::is_control)
@@ -67,7 +68,7 @@ impl Options {
 fn gateway_url(value: &str) -> io::Result<Url> {
     let invalid =
         || io::Error::other("Enter a gateway URL without credentials, a query, or a fragment.");
-    let value = value.trim();
+    let value = js_trim(value);
     if value.is_empty() || value.contains(['?', '#', '\\']) || value.chars().any(char::is_control) {
         return Err(invalid());
     }

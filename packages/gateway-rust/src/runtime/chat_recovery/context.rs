@@ -203,7 +203,8 @@ impl Evidence {
         let interrupted = data["outcome"] == "unknown";
         let timed_out = data["timedOut"] == true;
         let pending = code.is_none()
-            && (data["isBackground"] == true
+            && (data["yielded"] == true
+                || data["isBackground"] == true
                 || data["status"] == "running"
                 || data["needsInteraction"] == true);
         let outcome = if interrupted {

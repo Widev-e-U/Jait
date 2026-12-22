@@ -158,7 +158,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn workflow_consent_events_and_reconnect_are_scoped_to_the_run_owner() {
+    async fn virtual_consent_events_and_reconnect_are_scoped_to_the_owner() {
         use crate::{db::worker::DatabaseWorker, ws_user_authority::WsUserAuthority};
         use std::num::NonZeroU16;
 
@@ -167,16 +167,16 @@ mod tests {
             r#"CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id TEXT);
              INSERT INTO sessions VALUES ('origin', 'owner'), ('private', 'other');
              CREATE TABLE agent_threads (id TEXT PRIMARY KEY, user_id TEXT);
+             CREATE TABLE automation_repositories (id TEXT PRIMARY KEY, user_id TEXT);
+             INSERT INTO automation_repositories VALUES ('repo', 'owner');
              CREATE TABLE orchestration_runs (id TEXT PRIMARY KEY, user_id TEXT, definition TEXT);
              INSERT INTO orchestration_runs VALUES
                  ('run', 'owner', '{"originSessionId":"origin"}'),
                  ('other-origin', 'owner', '{"originSessionId":"private"}');"#,
         )
         .unwrap();
-        let authority = Arc::new(WsUserAuthority::new(
-            DatabaseWorker::new(db, NonZeroU16::new(1).unwrap()).unwrap(),
-            Duration::from_secs(1),
-        ));
+        let db = DatabaseWorker::new(db, NonZeroU16::new(1).unwrap()).unwrap();
+        let authority = Arc::new(WsUserAuthority::new(db.clone(), Duration::from_secs(1)));
         let identity = |user: &str| WsIdentity {
             user_id: user.into(),
             session_id: None,
@@ -263,6 +263,49 @@ mod tests {
         assert_eq!(resolved["payload"]["requestId"], pending.id);
         assert_eq!(snapshot(&mut other).await, json!([]));
         assert_eq!(snapshot(&mut owner).await, json!([]));
+
+        const REPOSITORY_SESSION: &str =
+            "repository-generation:owner:repo:00000000-0000-4000-8000-000000000001";
+        let repository = consent
+            .request_individual_consent(RequestConsent {
+                session_id: REPOSITORY_SESSION.into(),
+                ..request("repository generation")
+            })
+            .unwrap();
+        let required = next(&mut owner).await;
+        assert_eq!(required["type"], "consent.required");
+        assert_eq!(required["sessionId"], REPOSITORY_SESSION);
+        assert_eq!(required["payload"]["id"], repository.id);
+        assert_eq!(required["payload"]["individualApproval"], true);
+        assert!(required["payload"].get("originSessionId").is_none());
+        let attention = |_: &str| {
+            json!({
+                "type": "attention.raised",
+                "sessionId": REPOSITORY_SESSION,
+                "payload": {"kind": "consent", "requestId": repository.id},
+            })
+        };
+        assert_eq!(
+            hub.broadcast_attention(Some("owner"), REPOSITORY_SESSION, &attention),
+            1
+        );
+        assert_eq!(next(&mut owner).await["type"], "attention.raised");
+        assert_eq!(snapshot(&mut other).await, json!([]));
+        drop(owner);
+        let mut owner = connect(&hub, "owner-token").await;
+        assert_eq!(snapshot(&mut owner).await, json!([required["payload"]]));
+        db.run(|db| {
+            db.execute(
+                "UPDATE automation_repositories SET user_id = 'other' WHERE id = 'repo'",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        hub.broadcast_attention(Some("owner"), REPOSITORY_SESSION, &attention);
+        assert_eq!(snapshot(&mut owner).await, json!([]));
+        assert_eq!(snapshot(&mut other).await, json!([]));
 
         consent
             .request_consent(RequestConsent {

@@ -1,24 +1,11 @@
 //! Port of `packages/gateway/src/voice/wake-candidate.ts`.
 //!
-//! Only a final transcript that resembles an address is eligible for model
-//! review. The reference gates on
-//! `AMBIGUOUS_ADDRESS = /^\s*(?:hey|hi|hello|hej|okay|ok)[\s,!.:;?]+(?:jay|jai|jake|gate|date|jet)(?![\p{L}\p{N}])/iu`
-//! and then asks System One whether the speaker is addressing the assistant.
-//!
-//! No JavaScript-compatible regex engine is used here, so
-//! [`is_ambiguous_address`] is a hand-written matcher for that pattern,
-//! reproducing ECMAScript backtracking order (leading `\s*`, ordered greeting
-//! alternation, greedy `[\s,!.:;?]+` that can give characters back, ordered
-//! name alternation, and a conservative Unicode lookahead). System One itself is not
-//! reimplemented: the already-constructed [`SystemOne`] handle is injected, so
-//! tests never touch the network.
+//! Only final transcripts that resemble an address reach the decision service.
 
-use crate::{
-    services::system_one::{Cancellation, SystemOne, system_one_enabled},
-    text::js_whitespace,
-};
+use crate::services::system_one::{Cancellation, SystemOne, system_one_enabled};
+use regress::Regex;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::LazyLock};
 
 /// Longest reviewable transcript, measured in UTF-16 code units exactly like
 /// JavaScript's `transcript.length` (`> 1000` is rejected).
@@ -26,106 +13,16 @@ pub const MAX_TRANSCRIPT_LENGTH: usize = 1000;
 /// Minimum System One confidence for an affirmative `yes`.
 pub const MIN_CONFIDENCE: f64 = 0.85;
 
-/// Ordered alternatives of `(?:hey|hi|hello|hej|okay|ok)`.
-const GREETINGS: [&str; 6] = ["hey", "hi", "hello", "hej", "okay", "ok"];
-/// Ordered alternatives of `(?:jay|jai|jake|gate|date|jet)`.
-const NAMES: [&str; 6] = ["jay", "jai", "jake", "gate", "date", "jet"];
+static AMBIGUOUS_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::with_flags(
+        r"^\s*(?:hey|hi|hello|hej|okay|ok)[\s,!.:;?]+(?:jay|jai|jake|gate|date|jet)(?![\p{L}\p{N}])",
+        "iu",
+    )
+    .expect("static wake-candidate pattern")
+});
 
-/// JS case-insensitive comparison (`i` + `u`) against the ASCII letters that
-/// appear in [`GREETINGS`] and [`NAMES`].
-///
-/// With the `u` flag the `i` flag means "simple case folding", not "uppercase
-/// then lowercase": a code point may only fold onto an ASCII letter when it has
-/// a case-folding entry for it. That set was enumerated exhaustively (every
-/// code point below `0x110000` tested against `/^<letter>$/iu`), and for the
-/// pattern letters used here it contains exactly two non-ASCII code points:
-/// `U+212A KELVIN SIGN` (`k`) and `U+017F LATIN SMALL LETTER LONG S` (`s`, not
-/// used by any alternative).
-///
-/// In particular `U+0131 LATIN SMALL LETTER DOTLESS I` does *not* fold to `i`,
-/// and neither does `U+0130 LATIN CAPITAL LETTER I WITH DOT ABOVE`, so both are
-/// kept as-is. Everything else outside `A`-`Z`/`a`-`z` is left unchanged.
-fn fold(c: char) -> char {
-    match c {
-        'A'..='Z' => c.to_ascii_lowercase(),
-        '\u{212a}' => 'k',
-        _ => c,
-    }
-}
-
-/// Membership in the separator class `[\s,!.:;?]` (JS `\s`, not Rust's).
-fn is_separator(c: char) -> bool {
-    js_whitespace(c) || matches!(c, ',' | '!' | '.' | ':' | ';' | '?')
-}
-
-/// Membership in `[\p{L}\p{N}]`, used by the negative lookahead.
-///
-/// `\p{N}` is exactly `char::is_numeric` (`Nd` | `Nl` | `No`). `\p{L}` is
-/// approximated by the Rust `Alphabetic` property, which additionally contains
-/// `Nl` (already a number, so blocked either way) and the `Other_Alphabetic`
-/// combining marks (e.g. Indic vowel signs).
-///
-/// An exhaustive comparison against `/^[\p{L}\p{N}]$/iu` in Node 22.22.1
-/// found that Rust 1.98.0 rejects 1,509 additional code points, including
-/// `Other_Alphabetic` marks such as `U+093F`. The comparison found no extra
-/// matches. The negative lookahead therefore prevents these additional
-/// transcripts from reaching model review on the tested runtimes.
-fn is_letter_or_number(c: char) -> bool {
-    c.is_alphabetic() || c.is_numeric()
-}
-
-/// Case-insensitive match of the lowercase `literal` at `at`.
-fn matches_literal_at(chars: &[char], at: usize, literal: &str) -> bool {
-    let mut index = at;
-    for expected in literal.chars() {
-        match chars.get(index) {
-            Some(actual) if fold(*actual) == expected => index += 1,
-            _ => return false,
-        }
-    }
-    true
-}
-
-/// Try the greeting at `greeting_at`: ordered greeting alternation, greedy
-/// separator run that backtracks, ordered name alternation, negative lookahead.
-fn matches_from(chars: &[char], greeting_at: usize) -> bool {
-    for greeting in GREETINGS {
-        if !matches_literal_at(chars, greeting_at, greeting) {
-            continue;
-        }
-        let separator_at = greeting_at + greeting.len();
-        let run = chars[separator_at.min(chars.len())..]
-            .iter()
-            .take_while(|c| is_separator(**c))
-            .count();
-        // `+` is greedy: longest run first, then give characters back.
-        for separator_len in (1..=run).rev() {
-            let name_at = separator_at + separator_len;
-            for name in NAMES {
-                if !matches_literal_at(chars, name_at, name) {
-                    continue;
-                }
-                // `(?![\p{L}\p{N}])`: end of string satisfies the lookahead.
-                if !chars
-                    .get(name_at + name.len())
-                    .copied()
-                    .is_some_and(is_letter_or_number)
-                {
-                    return true;
-                }
-            }
-        }
-    }
-    false
-}
-
-/// Hand-written equivalent of the reference `AMBIGUOUS_ADDRESS.test(transcript)`.
 pub fn is_ambiguous_address(transcript: &str) -> bool {
-    let chars: Vec<char> = transcript.chars().collect();
-    // `^` without `m` anchors at the start; `\s*` is greedy but may give back
-    // characters, so try every prefix length from the longest run down to zero.
-    let leading = chars.iter().take_while(|c| js_whitespace(**c)).count();
-    (0..=leading).rev().any(|at| matches_from(&chars, at))
+    AMBIGUOUS_ADDRESS.find(transcript).is_some()
 }
 
 /// The exact questions object the reference sends to System One.
@@ -197,7 +94,7 @@ mod tests {
 
     #[test]
     fn every_greeting_alternative_matches() {
-        for greeting in GREETINGS {
+        for greeting in ["hey", "hi", "hello", "hej", "okay", "ok"] {
             assert!(
                 is_ambiguous_address(&format!("{greeting} jay")),
                 "greeting {greeting} should match"
@@ -241,7 +138,7 @@ mod tests {
 
     #[test]
     fn every_name_alternative_matches() {
-        for name in NAMES {
+        for name in ["jay", "jai", "jake", "gate", "date", "jet"] {
             assert!(
                 is_ambiguous_address(&format!("hello {name}")),
                 "name {name} should match"
@@ -284,22 +181,19 @@ mod tests {
     }
 
     #[test]
-    fn lookahead_approximates_unicode_letter_class_fail_closed() {
-        // `\p{L}` members outside ASCII block a match, as in the reference.
-        for candidate in ["hey jay\u{4e2d}", "hey jay\u{410}", "hey jay\u{5d0}"] {
+    fn lookahead_uses_unicode_categories_and_case_folding() {
+        for candidate in [
+            "hey jay\u{4e2d}",
+            "hey jay\u{410}",
+            "hey jay\u{5d0}",
+            "hey jay\u{0345}", // Folds to a Greek letter under the case-insensitive pattern.
+        ] {
             assert!(
                 !is_ambiguous_address(candidate),
                 "{candidate} must not match"
             );
         }
-        // The reference accepts this vowel sign after the name. Rust treats
-        // it as alphabetic and keeps the transcript out of model review.
-        assert!(is_letter_or_number('\u{93f}'));
-        assert!(!is_ambiguous_address("Hey Jay\u{93f}"));
-        // The class never matches separators or punctuation.
-        for c in [' ', ',', '.', '?', '-', '_'] {
-            assert!(!is_letter_or_number(c), "{c:?} is not a letter or number");
-        }
+        assert!(is_ambiguous_address("Hey Jay\u{093f}"));
     }
 
     #[test]
@@ -353,12 +247,6 @@ mod tests {
         // case-folding orbit of `i`, so the greeting is not recognised.
         assert!(!is_ambiguous_address("h\u{131} jay"));
         assert!(!is_ambiguous_address("h\u{130} jay"));
-        // `U+017F` (long s) folds to `s`, which no alternative contains; make
-        // sure the fold helper is the only thing that decides this.
-        assert_eq!(fold('\u{17f}'), '\u{17f}');
-        assert_eq!(fold('\u{212a}'), 'k');
-        assert_eq!(fold('\u{131}'), '\u{131}');
-        assert_eq!(fold('K'), 'k');
     }
 
     #[test]
@@ -489,6 +377,16 @@ mod tests {
         assert!(body.contains("transcript"), "{body}");
         assert!(body.contains("Hey Jay"), "{body}");
         assert!(body.contains("choice"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn review_passes_a_combining_mark_through_as_transcript_data() {
+        let (fixture, engine) = engine(answer("yes", 0.95));
+        let keys = keys();
+        let transcript = "Hey Jay\u{093f}";
+        assert!(is_wake_candidate(transcript, Some(&keys), None, &engine).await);
+        assert_eq!(fixture.calls(), 1);
+        assert!(fixture.bodies.lock().unwrap()[0].contains(transcript));
     }
 
     #[tokio::test]

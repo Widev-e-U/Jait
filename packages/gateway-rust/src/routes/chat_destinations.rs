@@ -436,6 +436,9 @@ fn confirm(
     };
     data["href"] = json!(href);
     data["pageLinks"] = json!([{"pageId":"chat","title":title,"href":href}]);
+    if created.is_some() {
+        data["destinationLinks"] = json!([{"label":"Open new project chat","href":href}]);
+    }
     Ok(Destination {
         user,
         session,
