@@ -35,7 +35,7 @@ export class MeetingJobs {
   private active?: Promise<void>;
 
   constructor(private readonly db: SqliteDatabase, private readonly settings: (userId: string) => MeetingConfiguration,
-    private readonly voices: ParticipantVoices) {}
+    private readonly voices: ParticipantVoices, private readonly provider: (userId: string) => import("./provider.js").MeetingCompletion) {}
 
   private row(userId: string, id?: string): Recording | undefined {
     return (id
@@ -187,7 +187,7 @@ export class MeetingJobs {
     let stage = row.stage;
     try {
       const configuration = this.settings(row.user_id);
-      const endpoints = new MeetingEndpoints(configuration, this.shutdown.signal);
+      const endpoints = new MeetingEndpoints(configuration, this.shutdown.signal, this.provider(row.user_id));
       const collect = collectsVoices(configuration);
       let transcript = row.transcript;
       if (transcript === null) {
@@ -240,7 +240,7 @@ export class MeetingJobs {
     } catch {
       if (this.shutdown.signal.aborted) return;
       const message = stage === "transcribing" ? "Parakeet could not transcribe this recording."
-        : stage === "summarizing" ? "Nemotron could not summarize this transcript." : "Jait Memory could not save the note.";
+        : stage === "summarizing" ? "The meeting chat provider could not summarize this transcript." : "Jait Memory could not save the note.";
       this.db.prepare("UPDATE meeting_recordings SET stage = 'failed', error = ? WHERE id = ?").run(message, row.id);
     }
   }

@@ -1,18 +1,21 @@
-import { MEETING_ATTACHMENT_MAX_BYTES, MEETING_ATTACHMENT_MIME_TYPES, MEETING_TRANSCRIPT_MAX_LENGTH, type MeetingAttachmentInput } from '@jait/shared'
-import { ArrowUp, CircleCheck, FileText, ImagePlus, Loader2, MessageCircle, Mic, Minus, Scissors, Square, X } from 'lucide-react'
+import { MEETING_TRANSCRIPT_MAX_LENGTH, type MeetingAttachmentInput } from '@jait/shared'
+import { CircleCheck, FileText, ImagePlus, Loader2, MessageCircle, Mic, Minus, Scissors, Square, X } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { MeetingChatPanel } from './MeetingChatPanel'
+import type { DictationCommand, MeetingVoiceState } from './MeetingChatVoice'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { useMeetingRecording } from '@/hooks/useMeetingRecording'
-import { blobToBase64 } from '@/lib/blob-to-base64'
+import { useMeetingScreenshots } from './useMeetingScreenshots'
 import { meetingTimestamp, type LiveMeetingLine } from '@/lib/meeting-live-transcript'
 
 const inputStyle = 'min-w-0 rounded-md border border-input bg-background px-2.5 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70'
 
 type Recorder = ReturnType<typeof useMeetingRecording>
-export type MeetingPanelState = Pick<Recorder, 'phase' | 'seconds' | 'processingStartedAt' | 'transcript' | 'job' | 'pending' | 'error' | 'saving' | 'review' | 'suggestedSpeakerLabels' | 'speakerMessage' | 'chatMessages' | 'chatPending' | 'chatError' | 'chatOpen' | 'attachments' | 'attachmentError'> & { configured: boolean }
+export type MeetingPanelState = Pick<Recorder, 'phase' | 'seconds' | 'processingStartedAt' | 'transcript' | 'job' | 'pending' | 'error' | 'saving' | 'review' | 'suggestedSpeakerLabels' | 'speakerMessage' | 'chatMessages' | 'chatPending' | 'chatError' | 'chatOpen' | 'attachments' | 'attachmentError'> & { configured: boolean; model?: string; voice?: MeetingVoiceState }
 export type MeetingPanelActions = Pick<Recorder, 'editLine' | 'editReview' | 'rememberSpeakers' | 'askMeeting' | 'toggleChat' | 'closeChat' | 'addAttachment' | 'retryAttachments'> & {
+  dictate?: (command: DictationCommand) => void
   removeAttachment: (id: string) => void
   start: () => void
   stop: () => void
@@ -92,108 +95,6 @@ function ProcessingTimer({ label, startedAt }: { label: string; startedAt?: numb
   return <time className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground" aria-label={label}>{meetingTimestamp(elapsed)}</time>
 }
 
-const meetingChatSuggestions = ['What was decided so far?', 'What are the open action items?', 'Who agreed to do what?']
-
-export function MeetingChatPanel({ messages, pending, error, hasContext, contextDetail, onAsk, onClose, variant = 'dock', onHeaderMouseDown }: {
-  messages: MeetingPanelState['chatMessages']
-  pending: boolean
-  error: string
-  hasContext: boolean
-  contextDetail: string
-  onAsk: (question: string) => void
-  onClose: () => void
-  /** Docked beside the transcript, or filling its own attached window. */
-  variant?: 'dock' | 'window'
-  onHeaderMouseDown?: () => void
-}) {
-  const [draft, setDraft] = useState('')
-  const input = useRef<HTMLTextAreaElement>(null)
-  const list = useRef<HTMLDivElement>(null)
-  useEffect(() => { input.current?.focus() }, [])
-  useLayoutEffect(() => {
-    const panel = list.current
-    if (panel) panel.scrollTop = panel.scrollHeight
-  }, [messages.length, pending, error])
-  const lastUser = [...messages].reverse().find(message => message.role === 'user')
-  const send = (question: string) => {
-    const text = question.trim()
-    if (!text || pending || !hasContext) return
-    onAsk(text)
-    setDraft('')
-  }
-  return (
-    <aside aria-label="Meeting chat" className={variant === 'window'
-      ? 'flex h-full min-h-0 flex-1 flex-col bg-background'
-      : 'flex h-[45%] min-h-0 shrink-0 flex-col border-t bg-background min-[560px]:h-auto min-[560px]:w-80 min-[560px]:border-l min-[560px]:border-t-0'}
-      onKeyDown={event => {
-        if (event.key === 'Escape') { event.stopPropagation(); onClose() }
-      }}>
-      <div className={`flex shrink-0 items-center gap-2 border-b px-3 py-2 ${variant === 'window' ? 'cursor-grab select-none active:cursor-grabbing' : ''}`}
-        onMouseDown={variant === 'window' && onHeaderMouseDown ? event => { if (event.button === 0) onHeaderMouseDown() } : undefined}>
-        <MessageCircle aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <h2 className="min-w-0 flex-1 truncate text-sm font-medium">Meeting chat</h2>
-        <span className="shrink-0 text-xs text-muted-foreground">{contextDetail}</span>
-        <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0 text-muted-foreground"
-          aria-label={variant === 'window' ? 'Minimize meeting chat' : 'Close meeting chat'} onClick={onClose}>
-          {variant === 'window' ? <Minus aria-hidden="true" className="h-4 w-4" /> : <X aria-hidden="true" className="h-4 w-4" />}
-        </Button>
-      </div>
-      <div ref={list} role="log" aria-label="Meeting chat messages" className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-3">
-        {messages.length === 0 && !pending ? <div className="flex flex-col items-start gap-2 px-1 py-1">
-          <p className="text-sm font-medium">Ask about this meeting</p>
-          <p className="text-sm leading-relaxed text-muted-foreground">{hasContext
-            ? 'Answers use the transcript so far, including lines added while you type.'
-            : 'Once speech is transcribed, its text becomes the context for your questions.'}</p>
-          {hasContext && meetingChatSuggestions.map(suggestion => (
-            <Button key={suggestion} type="button" variant="outline" size="sm" className="rounded-full" onClick={() => send(suggestion)}>{suggestion}</Button>
-          ))}
-        </div> : messages.map((message, index) => (
-          <p key={index} className={message.role === 'user'
-            ? 'ml-auto w-fit max-w-[88%] whitespace-pre-wrap break-words rounded-lg bg-primary px-3 py-2 text-sm leading-relaxed text-primary-foreground'
-            : 'mr-auto w-fit max-w-[94%] whitespace-pre-wrap break-words rounded-lg border bg-card px-3 py-2 text-sm leading-relaxed text-foreground'}>
-            {message.content}
-          </p>
-        ))}
-        {pending && <p className="mr-auto flex w-fit max-w-[94%] items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm text-muted-foreground">
-          <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />Thinking…
-        </p>}
-        {error && <div role="alert" className="flex flex-col items-start gap-2 rounded-md border border-destructive/25 bg-destructive/5 px-3 py-2">
-          <p className="text-sm leading-relaxed text-destructive">{error}</p>
-          {lastUser && !pending && <Button type="button" variant="outline" size="sm" onClick={() => send(lastUser.content)}>Retry question</Button>}
-        </div>}
-      </div>
-      <form className="shrink-0 border-t p-3" onSubmit={event => { event.preventDefault(); send(draft) }}>
-        <div className="flex items-end gap-2">
-          <textarea ref={input} rows={2} className={`${inputStyle} min-h-14 flex-1 resize-none leading-relaxed`} aria-label="Ask about this meeting"
-            placeholder="Ask about this meeting…" maxLength={2000} value={draft} disabled={!hasContext}
-            onChange={event => setDraft(event.target.value)}
-            onKeyDown={event => {
-              if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() }
-            }} />
-          <Button type="submit" size="icon" className="h-9 w-9 shrink-0" disabled={!draft.trim() || pending || !hasContext} aria-label="Send question">
-            <ArrowUp aria-hidden="true" className="h-4 w-4" />
-          </Button>
-        </div>
-        <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{hasContext
-          ? 'Each question sends the current transcript plus this chat’s earlier questions to the local meeting model. Nothing is saved.'
-          : 'Waiting for transcript text to ask about.'}</p>
-      </form>
-    </aside>
-  )
-}
-
-async function readImageFile(file: File): Promise<MeetingAttachmentInput | null> {
-  if (!(MEETING_ATTACHMENT_MIME_TYPES as readonly string[]).includes(file.type) || file.size === 0 || file.size > MEETING_ATTACHMENT_MAX_BYTES) {
-    return null
-  }
-  try {
-    const data = await blobToBase64(file)
-    return { id: crypto.randomUUID(), name: file.name || 'screenshot', mimeType: file.type, data }
-  } catch {
-    return null
-  }
-}
-
 function MeetingScreenshotDrop({ attachments, error, recording, disabled, onAdd, onRemove, onRetry }: {
   attachments: MeetingPanelState['attachments']
   error: string
@@ -204,14 +105,9 @@ function MeetingScreenshotDrop({ attachments, error, recording, disabled, onAdd,
   onRetry: () => void
 }) {
   const [dragging, setDragging] = useState(false)
-  const [notice, setNotice] = useState('')
+  const { notice, addFiles } = useMeetingScreenshots(onAdd)
   const dragDepth = useRef(0)
   const input = useRef<HTMLInputElement>(null)
-  const addFiles = useCallback(async (files: File[]) => {
-    const accepted = (await Promise.all(files.map(readImageFile))).filter((item): item is MeetingAttachmentInput => item !== null)
-    for (const item of accepted) onAdd(item)
-    setNotice(files.length === accepted.length ? '' : 'Choose a PNG, JPEG, GIF or WebP image up to 4 MB.')
-  }, [onAdd])
   useEffect(() => {
     const surface = input.current?.closest('[role="dialog"], main')
     if (!surface || disabled) return
@@ -303,9 +199,6 @@ export function MeetingRecordingPanel({ state, actions, heading, startDrag }: {
   useLayoutEffect(scrollToLatest, [scrollToLatest, transcript.lines.length])
   const active = phase === 'recording'
   const partial = active ? transcript.partial : undefined
-  const hasChatContext = transcript.lines.length > 0 || !!partial || state.review.trim().length > 0
-  const chatContextDetail = transcript.lines.length > 0 ? (transcript.lines.length === 1 ? '1 line' : `${transcript.lines.length} lines`)
-    : state.review.trim() ? 'Review text' : 'No transcript yet'
   const starting = phase === 'starting'
   const uploading = phase === 'uploading'
   const reviewing = job?.stage === 'reviewing'
@@ -318,7 +211,7 @@ export function MeetingRecordingPanel({ state, actions, heading, startDrag }: {
   const suggestedSpeakers = [...new Set([...state.suggestedSpeakerLabels, ...labeledSpeakers])]
   const status = active ? 'Recording' : starting ? 'Starting microphone' : uploading ? 'Preparing transcript'
     : reviewing ? 'Review transcript' : job?.stage === 'transcribing' ? 'Transcribing recording'
-      : job?.stage === 'summarizing' ? 'Summarizing with Nemotron' : job?.stage === 'saving' ? 'Saving to Memory'
+      : job?.stage === 'summarizing' ? 'Summarizing meeting' : job?.stage === 'saving' ? 'Saving to Memory'
         : completed ? (job?.noteUrl?.startsWith('/memory?meeting=') ? 'Saved to Memory' : 'Recording complete') : failure ? 'Recording needs attention' : pending ? 'Recording ready to upload' : 'Ready to record'
   const StatusLabel = floating ? 'h1' : 'span'
   return (
@@ -388,8 +281,8 @@ export function MeetingRecordingPanel({ state, actions, heading, startDrag }: {
           {job?.stage === 'uploading' && !pending && !processing && <p className="text-sm text-muted-foreground">Resume the upload on the device that recorded the audio.</p>}
         </>}
       </div>
-      {chatOpen && !floating && <MeetingChatPanel messages={state.chatMessages ?? []} pending={state.chatPending} error={state.chatError ?? ''}
-        hasContext={hasChatContext} contextDetail={chatContextDetail} onAsk={askMeeting} onClose={toggleChat} />}
+      {chatOpen && !floating && <MeetingChatPanel state={state} onAsk={askMeeting} onClose={toggleChat}
+        onAdd={addAttachment} voice={state.voice} onDictate={actions.dictate} />}
       </div>
       <footer className={`flex min-h-16 shrink-0 flex-wrap items-center justify-end gap-2 border-t px-4 py-3 sm:px-6 ${floating ? 'empty:hidden' : ''}`}>
         {confirmDiscard ? <>
@@ -418,7 +311,7 @@ export function MeetingRecordingDialog({ open, state, actions }: { open: boolean
   const heading = useRef<HTMLHeadingElement>(null)
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) actions.hide() }}>
-      <DialogContent className={`flex max-h-[min(86dvh,48rem)] w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden p-0 shadow-2xl sm:w-[calc(100%-2rem)] ${state.chatOpen ? 'max-w-[64rem]' : 'max-w-[44rem]'}`}
+      <DialogContent className={`flex max-h-[min(86dvh,48rem)] w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden p-0 shadow-2xl sm:w-[calc(100%-2rem)] ${state.chatOpen ? 'h-[86dvh] max-w-[64rem]' : 'max-w-[44rem]'}`}
         showCloseButton={false} aria-describedby={undefined}
         onOpenAutoFocus={event => { event.preventDefault(); heading.current?.focus() }}>
         <MeetingRecordingPanel state={state} actions={actions} heading={heading} />

@@ -1,3 +1,5 @@
+import { meetingProvider } from "../meetings/provider.js";
+import { loadConfig } from "../config.js";
 import { randomUUID } from "node:crypto";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,8 +14,8 @@ import { UserService } from "../services/users.js";
 import { registerMeetingRecordingRoutes } from "./meeting-recordings.js";
 
 const jwtSecret = "meeting-test-private-key";
-const settings = { parakeetUrl: "http://127.0.0.1:18170", nemotronUrl: "http://127.0.0.1:18172/v1",
-  nemotronModel: "nemotron", obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
+const settings = { parakeetUrl: "http://127.0.0.1:18170",
+  obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
 
 describe("meeting recording routes", () => {
   let sqlite: SqliteDatabase;
@@ -25,7 +27,7 @@ describe("meeting recording routes", () => {
 
   function createApp() {
     const server = Fastify();
-    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite);
+    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite, meetingProvider({ ...loadConfig(), openaiApiKey: "fixture", openaiModel: "meeting-fixture", openaiBaseUrl: "https://example.test/v1" }, users, {}));
     return server;
   }
 
@@ -70,11 +72,10 @@ describe("meeting recording routes", () => {
     expect(await client().saveSettings(rest)).toMatchObject({ hasObsidianToken: true });
   });
 
-  it("discovers the saved summary endpoint and applies the private profile only on requested previews", async () => {
-    const model = "nvidia/nemotron-3-ultra";
+  it("applies the private profile only on requested previews", async () => {
     const api = client();
     await expect(api.saveVoiceProfile("Jakob")).rejects.toThrow("Save a Parakeet URL");
-    await api.saveSettings({ ...settings, nemotronModel: model });
+    await api.saveSettings(settings);
     await expect(client(guestToken).saveVoiceProfile("Jakob")).rejects.toThrow("gateway owner");
     await expect(api.saveVoiceProfile("Jakob:")).rejects.toThrow("Invalid speaker name");
     const result = await api.saveVoiceProfile("Jakob");
@@ -87,19 +88,10 @@ describe("meeting recording routes", () => {
       learnFromDictation(profile, { model: "a".repeat(64), vector }, Buffer.from([byte])), configuration.voiceProfile!);
     saveMeetingConfiguration(secrets, owner.id, configuration);
     expect(await api.saveVoiceProfile(" Jakob ")).toMatchObject({
-      configured: true, dictationVoiceLabel: "Jakob", nemotronModel: model, voiceProfileSamples: 3,
+      configured: true, dictationVoiceLabel: "Jakob", voiceProfileSamples: 3,
     });
-    const external = vi.fn(async (url: string, init: RequestInit) => {
-      if (url.endsWith("/models")) return Response.json({ data: [{ id: model }] });
-      if (url.endsWith("/chat/completions")) {
-        expect(JSON.parse(String(init.body))).toMatchObject({ model, stream: false });
-        return Response.json({ choices: [{ message: { content: "## Zusammenfassung\n\nJakob stimmt zu." } }] });
-      }
-      return Response.json({ segments: [{ start: 0, text: "Ja.", ownerMatch: true }, { start: 5, text: "Nein." }] });
-    });
+    const external = vi.fn(async () => Response.json({ segments: [{ start: 0, text: "Ja.", ownerMatch: true }, { start: 5, text: "Nein." }] }));
     vi.stubGlobal("fetch", external);
-    await expect(client(guestToken).summaryModels()).rejects.toThrow("gateway owner");
-    expect(await api.summaryModels()).toEqual([model]);
     expect(await api.preview("AQID", "audio/wav")).toEqual([{ start: 0, text: "Ja." }, { start: 5, text: "Nein." }]);
     expect(await api.preview("AQID", "audio/wav", true)).toEqual([
       { start: 0, text: "Ja.", speaker: "Jakob" }, { start: 5, text: "Nein." },
@@ -110,14 +102,13 @@ describe("meeting recording routes", () => {
     const endpoints = new MeetingEndpoints(configuration);
     const transcript = await endpoints.transcribe(Buffer.from([1, 2, 3]), "audio/wav");
     expect(transcript).toBe("[00:00:00] Jakob: Ja.\n[00:00:05] Nein.");
-    expect(await endpoints.summarize(transcript)).toContain("Jakob stimmt zu.");
     await api.saveVoiceProfile("");
-    expect(await api.settings()).toMatchObject({ configured: true, nemotronModel: model });
+    expect(await api.settings()).toMatchObject({ configured: true });
     expect(readMeetingConfiguration(secrets, owner.id).voiceProfile).toBeUndefined();
     expect((await api.preview("AQID", "audio/wav", true))[0]).not.toHaveProperty("speaker");
   });
 
-  it("answers live meeting questions from the transcript through the local model", async () => {
+  it("answers live meeting questions from the transcript through the chat provider", async () => {
     const api = client();
     const input = {
       transcript: "[00:10:40] Speaker: Dann gibt es Situationen, wo wir Produkte von Microsoft nutzen.",
@@ -134,7 +125,7 @@ describe("meeting recording routes", () => {
     const external = vi.fn(async (url: string, init: RequestInit) => {
       expect(String(url).endsWith("/chat/completions")).toBe(true);
       const body = JSON.parse(String(init.body));
-      expect(body).toMatchObject({ model: "nemotron", stream: false, temperature: 0.3 });
+      expect(body).toMatchObject({ model: "meeting-fixture", stream: false, temperature: 0.3 });
       expect(body.messages[0].content).toContain("live meeting assistant");
       expect(body.messages[1].content).toContain("Microsoft nutzen");
       expect(body.messages.slice(2, 4)).toEqual(input.history);
@@ -265,8 +256,8 @@ describe("meeting recording routes", () => {
     });
     vi.stubGlobal("fetch", external);
     const api = client();
-    const { parakeetUrl, nemotronUrl, nemotronModel } = settings;
-    expect(await api.saveSettings({ parakeetUrl, nemotronUrl, nemotronModel })).toMatchObject({ configured: true, hasObsidianToken: false });
+    const { parakeetUrl } = settings;
+    expect(await api.saveSettings({ parakeetUrl })).toMatchObject({ configured: true, hasObsidianToken: false });
     const id = randomUUID();
     const create = { id, startedAt: "2026-11-27T08:15:30.000Z", totalBytes: 3, mimeType: "audio/webm;codecs=opus" };
     expect((await api.create(create)).stage).toBe("uploading");

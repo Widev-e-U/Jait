@@ -31,6 +31,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 import { registerChatRoutes, publishInvitedReply, getPersonaChatRuntime, haltPersonaChatRuns, syncActiveCliRuntimeMode } from "./routes/chat.js";
 import { registerHealthRoutes } from "./routes/health.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
+import { meetingProvider } from "./meetings/provider.js";
 import { registerMeetingRecordingRoutes } from "./routes/meeting-recordings.js";
 import { warmAutoRouting } from "./services/auto-provider.js";
 import { registerAuthRoutes } from "./routes/auth.js";
@@ -382,7 +383,7 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
     });
   }
   if (deps.userService && deps.userSecretService && deps.sqlite) {
-    registerMeetingRecordingRoutes(app, config.jwtSecret, deps.userService, deps.userSecretService, deps.sqlite);
+    registerMeetingRecordingRoutes(app, config.jwtSecret, deps.userService, deps.userSecretService, deps.sqlite, meetingProvider(config, deps.userService, deps));
   }
   // Owner-wide autonomous-execution kill switch. Created before the routes that
   // consult it so every dispatch path shares one instance (and one durable row).

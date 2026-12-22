@@ -104,3 +104,30 @@ test.describe('mobile Messenger emoji keyboard', () => {
     await expect(editor).toHaveText('👍👍! line')
   })
 })
+
+test('a dropped image can be retried after an interrupted read on desktop without native paths', async ({ page }) => {
+  const editor = await openComposer(page, 'assistant')
+  await page.evaluate(() => {
+    Object.assign(window, { jaitDesktop: { getPathForFile: () => '' } })
+    const read = FileReader.prototype.readAsDataURL
+    FileReader.prototype.readAsDataURL = function (file) {
+      FileReader.prototype.readAsDataURL = read
+      read.call(this, file)
+      this.abort()
+    }
+  })
+  const drop = () => editor.evaluate(element => {
+    const dataTransfer = new DataTransfer()
+    const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='), c => c.charCodeAt(0))
+    dataTransfer.items.add(new File([bytes], 'diagram.png', { type: 'image/png' }))
+    element.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }))
+  })
+  await drop()
+  await expect(page.getByRole('alert')).toContainText('Could not read the attachment')
+  await expect(editor.getByRole('status')).toHaveCount(0)
+  await expect(editor).toHaveText('first line')
+  await drop()
+  await expect(editor.getByAltText('diagram.png')).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Send message' })).toBeEnabled()
+})

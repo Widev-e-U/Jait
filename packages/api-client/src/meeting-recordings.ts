@@ -26,7 +26,6 @@ export function createMeetingRecordingApi(fetchRequest: (path: string, init?: Re
     settings: () => request<MeetingSetup>('/settings'),
     saveSettings: (settings: MeetingSettings & { obsidianToken?: string }) => request<MeetingSetup>('/settings', 'PUT', settings),
     saveVoiceProfile: (dictationVoiceLabel: string) => request<MeetingSetup>('/settings', 'PATCH', { dictationVoiceLabel }),
-    summaryModels: () => request<string[]>('/summary-models'),
     test: () => request<{ service: string; ok: boolean }[]>('/test', 'POST'),
     notes: () => request<MeetingNoteEntry[]>('/notes'),
     note: (id: string) => request<MeetingNote>(`/notes/${encodeURIComponent(id)}`),

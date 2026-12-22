@@ -83,8 +83,9 @@ export function MessageToolbar({
 export function MessageResponse({
   className,
   children,
+  allowImages = true,
   ...props
-}: ComponentProps<'div'>) {
+}: ComponentProps<'div'> & { allowImages?: boolean }) {
   return (
     <div
       className={cn(
@@ -94,6 +95,7 @@ export function MessageResponse({
       {...props}
     >
       <ReactMarkdown
+        disallowedElements={allowImages ? undefined : ['img']}
         remarkPlugins={[remarkGfm]}
         components={{
           a: ({ node: _node, ...props }) => <MessageLink {...props} />,

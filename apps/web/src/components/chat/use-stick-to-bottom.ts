@@ -219,6 +219,8 @@ export function useStickToBottom(): StickToBottomScroll {
       setIsAtBottom(true)
     })
     observer.observe(contentEl)
+    // A growing composer can shrink the viewport without resizing its messages.
+    if (scrollRef.current) observer.observe(scrollRef.current)
     return () => observer.disconnect()
   }, [updateBottomState])
 

@@ -64,7 +64,7 @@
           "id": "meeting_recording",
           "integration": "meetingRecording",
           "href": "/settings?tab=voice&q=Parakeet",
-          "description": "Record and transcribe a meeting in the Jait desktop or Android app with Parakeet and Nemotron, then save the Markdown note in Memory.",
+          "description": "Record and transcribe a meeting in the Jait desktop or Android app with Parakeet and summarize it with your chat provider, then save the Markdown note in Memory.",
           "examples": [
             "Record a meeting",
             "Transcribe a meeting",

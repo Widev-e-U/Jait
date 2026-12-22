@@ -1,9 +1,88 @@
 import { expect, test, type Page } from '@playwright/test'
 import path from 'node:path'
 
-const setup = { configured: true, hasObsidianToken: false, parakeetUrl: 'http://127.0.0.1:18170', nemotronUrl: 'http://127.0.0.1:18172/v1',
-  nemotronModel: 'nemotron' }
+const setup = { configured: true, hasObsidianToken: false, parakeetUrl: 'http://127.0.0.1:18170', chatProvider: 'Codex' }
 const screenshotPngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
+
+test('mini meeting chat uses the standard composer at desktop window widths', async ({ page }) => {
+  await page.setViewportSize({ width: 380, height: 480 })
+  const actions: Array<{ name: string; attachment?: { name: string } }> = []
+  await page.exposeFunction('meetingChatAction', (action: typeof actions[number]) => actions.push(action))
+  await page.addInitScript(() => {
+    Object.assign(window, { __JAIT_MEETING_CHAT__: true })
+    window.jaitMeetingWindow = { startDrag: async () => {}, send: async (message: any) => {
+      if (message.type === 'chatReady') document.body.dataset.ready = 'true'
+      if (message.type === 'action') await (window as any).meetingChatAction(message.action)
+    } }
+  })
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(() => import('/src/e2e-fixtures/meeting-recording.tsx'))
+  await expect(page.locator('body')).toHaveAttribute('data-ready', 'true')
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('jait:meeting-window', { detail: {
+    type: 'chatState', dark: true, state: {
+      phase: 'recording', chatOpen: true, review: '', model: 'Codex', attachments: [],
+      transcript: { lines: [{ speaker: 'Maya', text: 'I’ll update the release notes after the design review.' },
+        { speaker: 'Jakob', text: 'Let’s ship the dashboard on Thursday.' }] },
+      chatMessages: [
+        { role: 'user', content: 'When are we shipping?' },
+        { role: 'assistant', content: 'Jakob proposed **Thursday** for the dashboard release.' },
+        { role: 'user', content: 'Who’s writing the release notes?' },
+        { role: 'assistant', content: 'Maya will update the notes after the design review.' },
+      ],
+    },
+  } })))
+  const composer = page.getByTestId('chat-composer')
+  const editor = composer.getByRole('textbox', { name: 'Message' })
+  const send = composer.getByRole('button', { name: 'Send message' })
+  await expect(send).toBeDisabled()
+  await editor.fill('What do we still need to confirm before Thursday?')
+  await expect(send).toBeEnabled()
+  expect((await send.boundingBox())!.y).toBeGreaterThan((await editor.boundingBox())!.y + (await editor.boundingBox())!.height)
+  await composer.getByRole('button', { name: 'Suggested questions' }).click()
+  await page.getByRole('menuitem', { name: 'Who agreed to do what?' }).click()
+  await expect(editor).toContainText('Who agreed to do what?')
+  await expect(editor).toBeFocused()
+  await page.setViewportSize({ width: 350, height: 300 })
+  await expect(composer.getByRole('button', { name: 'Meeting privacy' })).toBeInViewport({ ratio: 1 })
+  await expect(send).toBeInViewport({ ratio: 1 })
+  const history = page.getByRole('log', { name: 'Meeting chat messages' })
+  await expect.poll(() => history.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2)
+  await history.hover()
+  await page.mouse.wheel(0, -400)
+  await page.getByRole('button', { name: 'Scroll to latest message' }).click()
+  await expect.poll(() => history.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2)
+  await composer.getByRole('button', { name: 'Meeting provider' }).click()
+  await expect(page.getByText('Codex')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByText('Codex')).toHaveCount(0)
+  await editor.evaluate((element, base64) => {
+    const transfer = new DataTransfer()
+    const bytes = Uint8Array.from(atob(base64), character => character.charCodeAt(0))
+    transfer.items.add(new File([bytes], 'slide.png', { type: 'image/png' }))
+    element.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer, cancelable: true }))
+    element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, clipboardData: transfer, cancelable: true }))
+  }, screenshotPngBase64)
+  await expect.poll(() => actions.map(action => action.attachment?.name)).toEqual(['slide.png', 'slide.png'])
+  await expect(editor).toContainText('What do we still need')
+  const picker = page.waitForEvent('filechooser')
+  await composer.getByRole('button', { name: 'Add screenshots to the meeting note' }).click()
+  await (await picker).setFiles({ name: 'picker.png', mimeType: 'image/png', buffer: Buffer.from(screenshotPngBase64, 'base64') })
+  await expect.poll(() => actions.at(-1)?.attachment?.name).toBe('picker.png')
+  await editor.fill('a'.repeat(2001))
+  await expect(send).toBeDisabled()
+  await editor.press('Enter')
+  await expect(editor).toHaveText('a'.repeat(2001))
+  await page.mouse.move(1, 1)
+  await page.setViewportSize({ width: 358, height: 480 })
+  await editor.fill('What do we still need to confirm before Thursday?')
+  await expect(send).toBeEnabled()
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/meeting-chat-mini.png'), animations: 'disabled' })
+  await editor.fill('Is the design ready?')
+  await send.click()
+  await expect.poll(() => actions.at(-1)).toEqual({ name: 'askMeeting', text: 'Is the design ready?' })
+  await expect(editor).toBeEmpty()
+})
 
 test('floating desktop recorder keeps the main app usable and saves live edits', async ({ page, context, browserName }) => {
   await page.setViewportSize({ width: 1120, height: 740 })
@@ -119,10 +198,10 @@ The team agreed to ship the release on Thursday after the design review.
     const method = route.request().method()
     if (pathname.endsWith('/settings')) {
       if (method === 'PUT') {
-        expect(route.request().postDataJSON()).toEqual({ parakeetUrl: setup.parakeetUrl, nemotronUrl: setup.nemotronUrl, nemotronModel: 'nemotron-fixture' })
+        expect(route.request().postDataJSON()).toEqual({ parakeetUrl: setup.parakeetUrl })
         configured = true
       }
-      return route.fulfill({ json: { ...setup, configured } })
+      return route.fulfill({ json: { ...setup, configured, parakeetUrl: configured ? setup.parakeetUrl : '' } })
     }
     if (pathname.endsWith('/notes')) return route.fulfill({ json: [entry, { id: 'prior', path: 'Meetings/2026/10/2026-10-19 Meeting.md', startedAt: '2026-10-19T13:00:00.000Z' }] })
     if (pathname.endsWith(`/notes/${entry.id}`)) {
@@ -133,7 +212,7 @@ The team agreed to ship the release on Thursday after the design review.
       }
       return route.fulfill({ json: { ...entry, markdown, revision } })
     }
-    if (pathname.endsWith('/test')) return route.fulfill({ json: ['Parakeet', 'Nemotron'].map(service => ({ service, ok: true })) })
+    if (pathname.endsWith('/test')) return route.fulfill({ json: ['Parakeet'].map(service => ({ service, ok: true })) })
     if (pathname.endsWith('/preview')) {
       const { audio, mimeType, identifySpeaker } = route.request().postDataJSON()
       expect(mimeType).toBe('audio/wav')
@@ -198,11 +277,11 @@ The team agreed to ship the release on Thursday after the design review.
   const button = page.getByRole('button', { name: 'Record meeting', exact: true })
   await expect(page.getByLabel('Parakeet URL')).toBeVisible()
   await expect(button).toHaveCount(0)
-  await page.getByLabel('Nemotron model').fill('nemotron-fixture')
+  await page.getByLabel('Parakeet URL').fill(setup.parakeetUrl)
   await page.getByRole('button', { name: 'Save meeting settings' }).click()
   await expect(button).toBeVisible()
   await page.getByRole('button', { name: 'Test connections' }).click()
-  await expect(page.getByText('Nemotron · Connected')).toBeVisible()
+  await expect(page.getByText('Parakeet · Connected')).toBeVisible()
   await button.click()
   await expect.poll(() => visible).toBe(true)
   const dialog = floating!.getByRole('main', { name: 'Meeting recorder window' })
@@ -256,9 +335,12 @@ The team agreed to ship the release on Thursday after the design review.
   const dropArea = dialog.getByRole('button', { name: 'Drop or paste screenshots' })
   await expect(dropArea).toBeVisible()
   expect((await dropArea.boundingBox())!.x).toBeLessThan((await dialog.getByRole('button', { name: 'Stop recording' }).boundingBox())!.x)
-  await dialog.locator('input[type="file"][aria-label="Add screenshots to this meeting"]').setInputFiles({
-    name: 'screen.png', mimeType: 'image/png', buffer: Buffer.from(screenshotPngBase64, 'base64'),
-  })
+  await dropArea.evaluate((element, base64) => {
+    const dataTransfer = new DataTransfer()
+    const bytes = Uint8Array.from(atob(base64), character => character.charCodeAt(0))
+    dataTransfer.items.add(new File([bytes], 'screen.png', { type: 'image/png' }))
+    element.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }))
+  }, screenshotPngBase64)
   await expect(dialog.getByText('screen.png')).toBeVisible()
   if (browserName === 'chromium') {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(floating!.url()).origin })
@@ -299,16 +381,44 @@ The team agreed to ship the release on Thursday after the design review.
   expect(askRequests).toHaveLength(1)
   expect(askRequests[0]!.question).toBe('What was decided so far?')
   expect(askRequests[0]!.history).toEqual([])
-  await chat.getByLabel('Ask about this meeting').fill('Who agreed to do what?')
-  await chat.getByRole('button', { name: 'Send question' }).click()
+  const composer = chat.getByTestId('chat-composer')
+  const question = composer.getByRole('textbox', { name: 'Message' })
+  await expect(question).toHaveAttribute('contenteditable', 'true')
+  await expect(question).toHaveAttribute('enterkeyhint', 'send')
+  await expect(chat.getByText('2 screenshots for meeting note')).toBeVisible()
+  await expect(chat.getByText('Queued')).toBeVisible()
+  await question.fill('Who agreed to do what?')
+  await question.press('End')
+  await question.press('Shift+Enter')
+  await chatFloating!.keyboard.insertText('List the owners.')
+  await expect.poll(() => question.innerText()).toContain('Who agreed to do what?\nList the owners.')
+  expect(askRequests).toHaveLength(1)
+  await question.press('Enter')
   await expect(chat.getByText('Jakob ships the dashboard; Maya updates the release notes.')).toBeVisible()
+  await expect(chat.locator('[data-message-from="assistant"] p')).toHaveCount(2)
+  await expect(question).toBeEmpty()
   expect(askRequests).toHaveLength(2)
   expect(askRequests[1]!.history).toEqual([
     { role: 'user', content: 'What was decided so far?' },
     { role: 'assistant', content: 'So far nothing is recorded as decided; Thursday was mentioned for the dashboard.' },
   ])
+  await page.evaluate(() => document.documentElement.classList.add('dark'))
+  await expect(chatFloating!.locator('html')).toHaveClass(/dark/)
+  await question.fill('What do we still need to confirm before Thursday?')
+  await expect.poll(() => chat.getByRole('log').evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2)
   await chatFloating!.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/meeting-recorder-live-chat-window.png'), animations: 'disabled' })
+  await question.fill('')
+  await page.evaluate(() => document.documentElement.classList.remove('dark'))
+  await expect(chatFloating!.locator('html')).not.toHaveClass(/dark/)
   await floating!.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/meeting-recorder-with-chat-window.png'), animations: 'disabled' })
+  await page.route('**/api/voice/transcribe-audio', route => route.fulfill({ json: { text: 'Any open decisions?' } }))
+  await composer.getByRole('button', { name: 'Voice input' }).click()
+  const finish = composer.getByRole('button', { name: 'Finish dictation' })
+  await expect(finish).toBeVisible()
+  await chatFloating!.waitForTimeout(500) // Collect a decodable audio sample from the fixture oscillator.
+  await finish.click()
+  await expect(question).toContainText('Any open decisions?')
+  expect(askRequests).toHaveLength(2)
   await chat.getByRole('button', { name: 'Minimize meeting chat' }).click()
   await expect.poll(() => chatVisible).toBe(false)
   await expect(dialog).toBeVisible()
@@ -342,8 +452,8 @@ The team agreed to ship the release on Thursday after the design review.
   expect(attachRequests).toEqual([attachRequests[0], attachRequests[0]])
   await floating!.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/meeting-recorder-review.png'), animations: 'disabled' })
   await save.click()
-  await expect(dialog.getByText('Summarizing with Nemotron')).toBeVisible()
-  await expect(header.getByLabel('Summarizing with Nemotron elapsed time')).toHaveText(/00:00:0[1-9]/)
+  await expect(dialog.getByText('Summarizing meeting')).toBeVisible()
+  await expect(header.getByLabel('Summarizing meeting elapsed time')).toHaveText(/00:00:0[1-9]/)
   await expect(dialog.getByLabel('Submitted transcript')).toHaveText(editedTranscript)
   const duration = await header.getByLabel('Recording duration').innerText()
   await floating!.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/meeting-recorder-summary-timer.png'), animations: 'disabled' })
@@ -457,8 +567,11 @@ test('Android foreground recorder shows speech and preserves edits on a narrow s
   await header.getByRole('button', { name: 'Ask about this meeting' }).click()
   const androidChat = dialog.getByRole('complementary', { name: 'Meeting chat' })
   await expect(androidChat).toBeVisible()
-  await androidChat.getByLabel('Ask about this meeting').fill('Wer bestätigt die Timeline?')
-  await androidChat.getByRole('button', { name: 'Send question' }).click()
+  const mobileQuestion = androidChat.getByTestId('chat-composer').getByRole('textbox', { name: 'Message' })
+  await expect(mobileQuestion).toHaveAttribute('enterkeyhint', 'enter')
+  await expect(androidChat.getByRole('button', { name: 'Meeting privacy' })).toBeInViewport({ ratio: 1 })
+  await mobileQuestion.fill('Wer bestätigt die Timeline?')
+  await androidChat.getByRole('button', { name: 'Send message' }).click()
   await expect(androidChat.getByText('Maya bestätigt die Timeline mit Design.')).toBeVisible()
   await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/meeting-recorder-live-chat-android.png'), animations: 'disabled' })
   await androidChat.getByRole('button', { name: 'Close meeting chat' }).click()
@@ -533,31 +646,14 @@ test('a long transcript scrolls inside the floating recorder', async ({ page }) 
   await expect(chatToggle).toHaveAttribute('aria-expanded', 'false')
 })
 
-test('keeps summary model configuration in meeting settings', async ({ page }) => {
-  const ultra = 'nvidia/nemotron-3-ultra'
-  await page.route('**/api/meeting-recordings/**', async route => {
-    const request = route.request()
-    if (request.url().endsWith('/summary-models')) return route.fulfill({ json: [ultra] })
-    if (request.url().endsWith('/settings')) {
-      if (request.method() === 'PUT') {
-        expect(request.postDataJSON()).toMatchObject({ nemotronModel: ultra })
-        expect(request.postDataJSON()).not.toHaveProperty('dictationVoiceLabel')
-        return route.fulfill({ json: { ...setup, nemotronModel: ultra, dictationVoiceLabel: 'Jakob' } })
-      }
-      return route.fulfill({ json: { ...setup, dictationVoiceLabel: 'Jakob' } })
-    }
-    return route.fulfill({ json: null })
-  })
+test('uses the chat provider without a separate summary endpoint', async ({ page }) => {
+  await page.route('**/api/meeting-recordings/**', route => route.fulfill({ json: route.request().url().endsWith('/settings') ? setup : null }))
   await page.goto('/src/e2e-fixtures/index.html')
   await page.evaluate(() => import('/src/e2e-fixtures/meeting-recording.tsx'))
-  await page.getByRole('button', { name: 'Load models' }).click()
-  await expect(page.getByRole('region', { name: 'Voice profile', exact: true })).toHaveCount(0)
-  const model = page.getByRole('combobox', { name: 'Nemotron model', exact: true })
-  await expect(model).toHaveAttribute('list', 'meeting-summary-models')
-  await expect(page.locator('#meeting-summary-models option')).toHaveAttribute('value', ultra)
-  await model.fill(ultra)
-  await page.getByRole('button', { name: 'Save meeting settings' }).click()
-  await expect(page.getByText('Meeting settings saved.')).toBeVisible()
+  await expect(page.getByText(/Your chat provider \(Codex\)/)).toBeVisible()
+  await expect(page.getByLabel('Parakeet URL')).toHaveValue(setup.parakeetUrl)
+  await expect(page.getByRole('button', { name: 'Load models' })).toHaveCount(0)
+  await page.getByText('Meeting recording', { exact: true }).first().locator('../..').screenshot({ path: path.resolve(__dirname, '../../.jait/shots/meeting-provider.png') })
 })
 
 test('manages the voice profile in Memory biometric data', async ({ page }) => {

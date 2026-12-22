@@ -12,8 +12,6 @@ export const MEETING_ASK_MESSAGE_MAX_LENGTH = 8_000;
 
 export interface MeetingSettings {
   parakeetUrl: string;
-  nemotronUrl: string;
-  nemotronModel: string;
   /** Legacy settings accepted for older clients. */
   obsidianUrl?: string;
   obsidianVault?: string;
@@ -22,6 +20,7 @@ export interface MeetingSettings {
 }
 
 export interface MeetingSetup extends MeetingSettings {
+  chatProvider?: string;
   configured: boolean;
   hasObsidianToken: boolean;
   voiceProfileSamples?: number;

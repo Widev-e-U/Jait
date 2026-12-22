@@ -18,13 +18,14 @@ import type { JaitBackend } from "./users.js";
 export async function callJaitLlmCompletion(
   llm: ResolvedJaitLlmConfig,
   messages: Array<{ role: string; content: string }>,
-  options: { maxTokens?: number; temperature?: number; signal?: AbortSignal; sessionId?: string } = {},
+  options: { maxTokens?: number; temperature?: number; signal?: AbortSignal; sessionId?: string; requireComplete?: boolean } = {},
 ): Promise<string> {
   // Ollama's native /api/chat endpoint is only needed for streaming num_ctx
   // control. For a single non-streaming completion the OpenAI-compatible
   // /v1/chat/completions endpoint works fine and keeps the URL shape uniform.
   const url = `${llm.openaiBaseUrl.replace(/\/+$/, "")}/chat/completions`;
   const res = await fetchJaitLlm(llm, url, {
+    ...(options.requireComplete ? { redirect: "error" as const } : {}),
     method: "POST",
     headers: llmRequestHeaders(llm, options.sessionId),
     body: JSON.stringify({
@@ -58,6 +59,7 @@ export async function callJaitLlmCompletion(
     }>;
   };
   const choice = data.choices?.[0];
+  if (options.requireComplete && choice?.finish_reason === "length") throw new Error("Incomplete completion");
   const message = choice?.message;
   const content = message?.content;
   if (typeof content === "string" && content.trim()) return content.trim();

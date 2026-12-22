@@ -5,7 +5,7 @@ import type { SqliteDatabase } from "../db/sqlite-shim.js";
 import { requireAuth } from "../security/http-auth.js";
 import type { UserService } from "../services/users.js";
 import type { UserSecretService } from "../services/user-secrets.js";
-import { MeetingEndpoints, meetingServices } from "../meetings/endpoints.js";
+import { MeetingEndpoints } from "../meetings/endpoints.js";
 import { meetingSettingsSchema, meetingSetup, patchMeetingConfiguration, readMeetingConfiguration, voiceLabel } from "../meetings/configuration.js";
 import { ParticipantVoices } from "../meetings/participant-voices.js";
 import { MeetingNotes, meetingNoteEdit } from "../meetings/notes.js";
@@ -45,10 +45,10 @@ const chunkSchema = z.object({
 });
 const prefix = "/api/meeting-recordings";
 
-export function registerMeetingRecordingRoutes(app: FastifyInstance, jwtSecret: string, users: UserService, secrets: UserSecretService, sqlite: SqliteDatabase) {
+export function registerMeetingRecordingRoutes(app: FastifyInstance, jwtSecret: string, users: UserService, secrets: UserSecretService, sqlite: SqliteDatabase, provider: (userId: string) => import("../meetings/provider.js").MeetingCompletion) {
   const read = (userId: string) => readMeetingConfiguration(secrets, userId);
   const voices = new ParticipantVoices(secrets);
-  const jobs = new MeetingJobs(sqlite, read, voices);
+  const jobs = new MeetingJobs(sqlite, read, voices, provider);
   const notes = new MeetingNotes(sqlite);
   let testing = false;
   let previewing = false;
@@ -74,7 +74,7 @@ export function registerMeetingRecordingRoutes(app: FastifyInstance, jwtSecret: 
       const parsed = z.object({ enabled: z.boolean() }).strict().safeParse(request.body);
       if (!parsed.success) return reply.code(400).send({ error: "Invalid voice collection setting." });
       const result = patchMeetingConfiguration(secrets, userId, { learnMeetingVoices: parsed.data.enabled });
-      return "error" in result ? reply.code(result.status).send({ error: result.error }) : result.setup;
+      return "error" in result ? reply.code(result.status).send({ error: result.error }) : setup(owner(request));
     });
     routes.get<{ Params: { id: string } }>("/speaker-profiles/:id/sample", async (request, reply) => {
       const sample = jobId.safeParse(request.params.id).success && voices.sample(owner(request), request.params.id);
@@ -96,28 +96,20 @@ export function registerMeetingRecordingRoutes(app: FastifyInstance, jwtSecret: 
       return { ok: true };
     });
 
-    routes.get("/settings", async (request) => meetingSetup(read(owner(request))));
+    const setup = (id: string) => ({ ...meetingSetup(read(id)), chatProvider: users.getSettings(id).chatProvider });
+    routes.get("/settings", async (request) => setup(owner(request)));
     routes.put("/settings", { bodyLimit: 8192 }, async (request, reply) => {
       const userId = owner(request);
       const parsed = meetingSettingsSchema.safeParse(request.body);
       if (!parsed.success) return reply.code(400).send({ error: "Invalid meeting settings." });
       const result = patchMeetingConfiguration(secrets, userId, parsed.data);
-      return "error" in result ? reply.code(result.status).send({ error: result.error }) : result.setup;
+      return "error" in result ? reply.code(result.status).send({ error: result.error }) : setup(owner(request));
     });
     routes.patch("/settings", { bodyLimit: 1024 }, async (request, reply) => {
       const parsed = z.object({ dictationVoiceLabel: voiceLabel }).strict().safeParse(request.body);
       if (!parsed.success) return reply.code(400).send({ error: "Invalid speaker name." });
       const result = patchMeetingConfiguration(secrets, owner(request), parsed.data);
-      return "error" in result ? reply.code(result.status).send({ error: result.error }) : result.setup;
-    });
-    routes.get("/summary-models", async (request, reply) => {
-      const configuration = read(owner(request));
-      if (!configuration.nemotronUrl) return reply.code(409).send({ error: "Save the Nemotron URL first." });
-      try {
-        return await new MeetingEndpoints(configuration).summaryModels();
-      } catch {
-        return reply.code(502).send({ error: "Could not load models from the saved Nemotron URL." });
-      }
+      return "error" in result ? reply.code(result.status).send({ error: result.error }) : setup(owner(request));
     });
     routes.post("/test", { bodyLimit: 4096 }, async (request, reply) => {
       const configuration = read(owner(request));
@@ -125,14 +117,10 @@ export function registerMeetingRecordingRoutes(app: FastifyInstance, jwtSecret: 
       if (testing) return reply.code(409).send({ error: "A connection test is already running." });
       testing = true;
       try {
-        return await Promise.all(meetingServices.map(async service => {
-          try {
-            await new MeetingEndpoints(configuration).test(service);
-            return { service, ok: true };
-          } catch {
-            return { service, ok: false };
-          }
-        }));
+        await new MeetingEndpoints(configuration).test();
+        return [{ service: "Parakeet", ok: true }];
+      } catch {
+        return [{ service: "Parakeet", ok: false }];
       } finally { testing = false; }
     });
     routes.post("/preview", { bodyLimit: 710_000 }, async (request, reply) => {
@@ -162,9 +150,9 @@ export function registerMeetingRecordingRoutes(app: FastifyInstance, jwtSecret: 
       asking = true;
       try {
         const { transcript, question, history } = parsed.data;
-        return { answer: await new MeetingEndpoints(configuration).ask(transcript, history, question) };
+        return { answer: await new MeetingEndpoints(configuration, undefined, provider(owner(request))).ask(transcript, history, question) };
       } catch {
-        return reply.code(502).send({ error: "The local meeting model could not answer that question." });
+        return reply.code(502).send({ error: "The meeting chat provider could not answer that question." });
       } finally { asking = false; }
     });
 

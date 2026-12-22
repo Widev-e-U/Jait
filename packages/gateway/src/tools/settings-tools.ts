@@ -49,8 +49,6 @@ const UPDATE_SCHEMA: ToolParametersSchema = {
       description: "Patch meeting recording or voice profile settings in a separate call. Requires the gateway owner.",
       properties: {
         parakeetUrl: { ...MEETING_TEXT, description: "Parakeet URL. Changing the endpoint resets training for your own voice profile." },
-        nemotronUrl: MEETING_TEXT,
-        nemotronModel: MEETING_TEXT,
         obsidianUrl: MEETING_TEXT,
         obsidianVault: MEETING_TEXT,
         dictationVoiceLabel: { type: "string", maxLength: 80, description: "Your own speaker name. An empty string removes your voice profile." },

@@ -7,23 +7,12 @@ from the gateway rather than from the device recording the audio.
 | Settings field | Loopback example | Service contract |
 | --- | --- | --- |
 | Parakeet URL | `http://127.0.0.1:18170` | `GET /health` returns `{"ready":true}`. `POST /transcribe` takes binary audio and returns `{"segments":[{"start":0.0,"text":"…"}]}` with timestamps in seconds. |
-| Nemotron URL | `http://127.0.0.1:18172/v1` | OpenAI-compatible `GET /models` and `POST /chat/completions`. Set the model to the ID advertised by the server, or use **Load models** after saving the URL. The example below advertises `nemotron`. |
 
-In **Settings → API keys → Meeting recording**, save the transcription URL and
-summary model. **Test connections** checks Parakeet and verifies that Nemotron
-lists the configured model. Open **Memory → Meetings** to browse the Markdown
-notes by year and month, edit them, or copy their source.
+Save the Parakeet URL in meeting settings. Your chat provider receives transcript text for live questions and automatic summaries. Open **Memory → Meetings** to browse the Markdown notes by year and month, edit them, or copy their source.
 
 The gateway owner's chat microphone also uses the saved Parakeet URL when one
 is set. Chat dictation only needs Parakeet. Press **Done** to keep the cleaned
 transcript in the draft or use the send arrow to stop and submit in one action.
-
-To use an existing Nemotron Ultra server, save its private OpenAI-compatible
-base URL (including `/v1` where required), load its models, and save the exact
-Ultra model ID it advertises. **Test connections** verifies that the server
-lists the saved ID. Configure the server's model template to return the final
-answer as `message.content` for non-streaming requests. The local Nano launch
-below is an example for gateways that need a separate summary service.
 
 ## Optional voice profile
 
@@ -65,14 +54,9 @@ removes its audio excerpt. You can rename or delete saved profiles in Memory.
 On Linux, create a virtual environment with `sherpa-onnx==2.0.3` and `numpy`.
 Install FFmpeg with the `fd` protocol enabled. Download and extract the
 [Parakeet TDT v3 INT8 model](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-transducer/nemo-transducer-models.html).
-Use a recent CPU build of [llama.cpp](https://github.com/ggml-org/llama.cpp/releases)
-and NVIDIA's [Nemotron 3 Nano 4B Q4_K_M](https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-4B-GGUF)
-model. Start the services with absolute paths for supervised runs.
 
 ```sh
 python scripts/meeting-recording/parakeet-server.py --model-dir "$parakeet_model_dir"
-llama-server -m "$nemotron_gguf" --alias nemotron --host 127.0.0.1 --port 18172 \
-  --ctx-size 8192 --parallel 1 --threads 6 --n-gpu-layers 0 --reasoning off
 ```
 
 Failed uploads can be resumed on the originating device. Stopping the recorder

@@ -1,3 +1,4 @@
+import { readBlobDataUrl } from '@/lib/blob-to-base64'
 import { collectAttachments } from './attachment-list'
 import { createInlineImageNode, createInlineNodeRef, readInlineImageNode } from './prompt-input-image'
 import { EmojiPickerPanel } from '../messenger/messenger-emoji-picker'
@@ -100,8 +101,13 @@ type PromptChipReference =
   | ({ type: 'skill' } & UserSkillReference)
 
 interface PromptInputProps {
-  /** Personal messaging keeps the editor, shortcuts and attachments without AI/project controls. */
-  variant?: 'assistant' | 'messenger'
+  /** Only assistant chats resolve project, file and session references. */
+  variant?: 'assistant' | 'messenger' | 'meeting'
+  /** Narrow desktop windows still use a physical keyboard. */
+  enterToSend?: boolean
+  attachmentLabel?: string
+  attachmentAccept?: string
+  contextLabel?: ReactNode
   layout?: 'compact' | 'standard'
   messengerService?: string
   /** Optional direct file transport, e.g. encrypted Matrix uploads (never the AI attachment path). */
@@ -1093,6 +1099,10 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   layout = variant === 'messenger' ? 'compact' : 'standard',
   messengerService,
   onFilesSelected,
+  enterToSend,
+  attachmentLabel = 'Attach files',
+  attachmentAccept,
+  contextLabel,
   maxPastedImageBytes,
   value,
   onChange,
@@ -1168,6 +1178,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const savedSelectionRef = useRef<Range | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const isMobile = useIsMobile()
+  const sendOnEnter = enterToSend ?? !isMobile
   const compactLayout = layout === 'compact'
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false)
   const emojiToggleRef = useRef<HTMLButtonElement>(null)
@@ -1910,7 +1921,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
 
   // Resolve only a complete UUID, and preserve edits made while the request is pending.
   const resolveChatId = useCallback((text: string, pastedNode?: Text) => {
-    if (variant === 'messenger' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text)) return
+    if (variant !== 'assistant' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text)) return
     void fetch(`${API_URL}/api/sessions/${encodeURIComponent(text)}`, {
       headers: { Authorization: `Bearer ${getAuthToken()}` },
       signal: AbortSignal.timeout(5000),
@@ -1966,7 +1977,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       isSyncing.current = false
       pushUndoRef.current()
       // Some mobile keyboards deliver a paste as a single insertText event.
-      if (variant !== 'messenger' && inputEvent.inputType?.startsWith('insert') && inputEvent.data) {
+      if (variant === 'assistant' && inputEvent.inputType?.startsWith('insert') && inputEvent.data) {
         const segments = parseUserMessageMarkdown(inputEvent.data)
         const selection = window.getSelection()
         const node = selection?.anchorNode
@@ -1997,7 +2008,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         if (entireDraft) resolveChatId(inputEvent.data)
       }
 
-      if (variant === 'messenger') return
+      if (variant !== 'assistant') return
 
       // Detect @ trigger — resolve cursor into a text node
       const sel = window.getSelection()
@@ -2162,7 +2173,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       return
     }
     if (composerDisabled) return
-    if (isMobile && e.key === 'Enter') {
+    if (!sendOnEnter && e.key === 'Enter') {
       if (applyLineBreak()) e.preventDefault()
       return
     }
@@ -2347,30 +2358,27 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       }
       runSendAction(action, { chips, segments: nextSegments })
     }
-  }, [composerDisabled, submitBlocked, isMobile, mentionOpen, searchResults, mentionIndex, insertMention, memberMentionsEnabled, memberMentionResults, activeMentionCount, insertMemberMention, slashOpen, slashResults, slashIndex, insertSkill, value, isLoading, sendTarget, defaultStreamingAction, onQueue, onSteer, onThreadSubmit, onAskInParallel, onSubmit, clearOnSubmit, attachments, segments, resetComposer, clearSubmittedAttachments, restoreSnapshot, runSendAction, readingAttachments, syncComposerSegments, applyLineBreak, onVoiceSend, voiceRecording, voiceTranscribing, handleVoiceSend])
+  }, [composerDisabled, submitBlocked, sendOnEnter, mentionOpen, searchResults, mentionIndex, insertMention, memberMentionsEnabled, memberMentionResults, activeMentionCount, insertMemberMention, slashOpen, slashResults, slashIndex, insertSkill, value, isLoading, sendTarget, defaultStreamingAction, onQueue, onSteer, onThreadSubmit, onAskInParallel, onSubmit, clearOnSubmit, attachments, segments, resetComposer, clearSubmittedAttachments, restoreSnapshot, runSendAction, readingAttachments, syncComposerSegments, applyLineBreak, onVoiceSend, voiceRecording, voiceTranscribing, handleVoiceSend])
 
-  const readFileAsAttachment = useCallback((file: File): Promise<ChatAttachment> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = () => {
-        const result = reader.result as string
-        const base64 = result.split(',')[1] ?? ''
-        const isImage = file.type.startsWith('image/')
-        resolve({
-          name: file.name,
-          mimeType: file.type || 'application/octet-stream',
-          data: base64,
-          preview: isImage ? result : undefined,
-        })
-      }
-      reader.onerror = reject
-      reader.readAsDataURL(file)
-    })
+  const readFileAsAttachment = useCallback(async (file: File): Promise<ChatAttachment> => {
+    const result = await readBlobDataUrl(file)
+    return {
+      name: file.name,
+      mimeType: file.type || 'application/octet-stream',
+      data: result.slice(result.indexOf(',') + 1),
+      preview: file.type.startsWith('image/') ? result : undefined,
+    }
   }, [])
 
   const addFilesAsAttachments = useCallback(async (files: FileList | File[], inline = false) => {
     if (composerDisabled) return
-    if (onFilesSelected && !inline) {
+    // Meeting screenshots belong to the note, including clipboard images.
+    if (variant === 'meeting' && !onFilesSelected) {
+      setAttachmentError('Add screenshots while recording or reviewing the meeting.')
+      return
+    }
+    if (onFilesSelected && (!inline || variant === 'meeting')) {
+      setAttachmentError(null)
       onFilesSelected(Array.from(files))
       return
     }
@@ -2428,13 +2436,13 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     } catch {
       if (el.contains(marker)) {
         marker.remove()
-        setAttachmentError('Could not read the attachment. Please try pasting it again.')
+        setAttachmentError('Could not read the attachment. Try dropping it again or use the file picker.')
       }
     } finally {
       setReadingAttachments(count => count - 1)
       if (el.isConnected) setIsEmpty(isTextEmpty(getTextFromEditable(el)) && !hasChipRefs(el))
     }
-  }, [readFileAsAttachment, handleRemoveChip, pushUndoSnapshot, syncComposerSegments, onFilesSelected, composerDisabled])
+  }, [readFileAsAttachment, handleRemoveChip, pushUndoSnapshot, syncComposerSegments, onFilesSelected, composerDisabled, variant])
 
   const handleCopy = useCallback((e: React.ClipboardEvent) => {
     const el = editableRef.current
@@ -2480,7 +2488,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       return
     }
     if (!el) return
-    const structured = variant === 'messenger' ? [] : parseUserMessageClipboardPayload(e.clipboardData.getData(JAIT_REF_MIME))
+    const structured = variant !== 'assistant' ? [] : parseUserMessageClipboardPayload(e.clipboardData.getData(JAIT_REF_MIME))
     const pastedText = e.clipboardData.getData('text/plain')
     // Text-only clipboard payloads still need plain-text handling, including UUID lookup.
     const hasStructuredReferences = structured.some(segment => segment.type !== 'text')
@@ -2497,7 +2505,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       scrollCaretIntoView(el)
       return
     }
-    const markdownSegments = variant === 'messenger' ? [] : hasStructuredReferences ? structured : parseUserMessageMarkdown(pastedText)
+    const markdownSegments = variant !== 'assistant' ? [] : hasStructuredReferences ? structured : parseUserMessageMarkdown(pastedText)
     if (markdownSegments.length > 0) {
       e.preventDefault()
       pushUndoSnapshot(true)
@@ -2586,7 +2594,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       return true
     }
 
-    if (variant === 'messenger') {
+    if (variant !== 'assistant') {
       if (e.dataTransfer.files?.length) void addFilesAsAttachments(e.dataTransfer.files)
       return
     }
@@ -2643,6 +2651,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     const getPath = window.jaitDesktop?.getPathForFile
     if (e.dataTransfer.files?.length && getPath) {
       const nativeFiles = Array.from(e.dataTransfer.files)
+      const images: File[] = []
       const items = e.dataTransfer.items
       let added = false
       cleanEmptyNodes(el)
@@ -2650,7 +2659,11 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         const f = nativeFiles[i]
         if (!f) continue
         const filePath = getPath(f)
-        if (!filePath) continue
+        if (!filePath) {
+          // Some desktop webviews expose the dropped image but no native path.
+          if (f.type.startsWith('image/') && f.size > 0) images.push(f)
+          continue
+        }
         const name = filePath.split(/[\\/]/).pop() ?? filePath
         const entry = items?.[i]?.webkitGetAsEntry?.()
         const kind: 'file' | 'dir' = entry?.isDirectory ? 'dir' : (f.type === '' && f.size === 0) ? 'dir' : 'file'
@@ -2659,6 +2672,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       if (added) {
         pushUndoRef.current(true)
       }
+      if (images.length) void addFilesAsAttachments(images)
     } else if (e.dataTransfer.files?.length) {
       // Web browser: read files as binary attachments. Directories dragged from
       // the OS have no filesystem path here, so they can't be referenced. They
@@ -2763,7 +2777,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   )
 
   const dictateButton = onVoiceInput && !voiceRecording && !voiceTranscribing ? (
-    <TooltipHint side="bottom" content={compactLayout ? 'Dictate with your configured speech-to-text provider' : 'Voice input'}>
+    <TooltipHint side="bottom" content={compactLayout || variant === 'meeting' ? 'Dictate with your configured speech-to-text provider' : 'Voice input'}>
       <Button
         type="button"
         size="icon"
@@ -2792,10 +2806,10 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const alignMicAndSend = Boolean(dictateButton) && !showStreamingSend && !footerTrailingContent
   const alignAttachmentAndSend = !dictateButton && !(voiceRecording && onVoiceStop)
     && !showVoiceSend && !showStreamingSend && !footerTrailingContent
-  const compactToolbar = isMobile && compactFooterControls && hasFooterLeftContent
+  const compactToolbar = hasFooterLeftContent && (variant === 'meeting' || (isMobile && compactFooterControls))
 
-  const attachButton = (
-    <TooltipHint side="bottom" content="Attach files">
+  const attachButton = (variant !== 'meeting' || onFilesSelected) && (
+    <TooltipHint side="bottom" content={attachmentLabel}>
       <Button
         type="button"
         size="icon"
@@ -2803,7 +2817,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         className={cn('shrink-0 rounded-lg', compactLayout && 'h-9 w-9 rounded-full text-muted-foreground hover:text-foreground [&_svg]:size-[22px]')}
         disabled={composerDisabled}
         onClick={() => fileInputRef.current?.click()}
-        aria-label="Attach files"
+        aria-label={attachmentLabel}
       >
         {/* The paperclip glyph extends farther right than the microphone. */}
         <Paperclip className={!compactLayout && alignAttachmentAndSend ? '-translate-x-0.5' : undefined} aria-hidden="true" />
@@ -2943,6 +2957,9 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
           {autoProviderLabel && <><span className="font-semibold text-foreground/60">AUTO</span>{' · '}{autoProviderLabel}</>}
         </p>
       )}
+      {contextLabel && <div className="pointer-events-none absolute right-3 top-2 z-10 text-[10px] leading-none text-muted-foreground">
+        {contextLabel}
+      </div>}
       {projectDisplayName && (
         <TooltipHint side="bottom" content={projectPath?.trim() || projectDisplayName}>
         <div
@@ -2987,7 +3004,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         aria-label="Attach a file"
         disabled={composerDisabled}
         multiple
-        accept={variant === 'messenger' ? undefined : "image/*,.txt,.md,.ts,.tsx,.js,.jsx,.py,.json,.yaml,.yml,.toml,.css,.html,.xml,.csv,.log,.sh,.bat,.rs,.go,.java,.c,.cpp,.h,.hpp"}
+        accept={attachmentAccept ?? (variant === 'messenger' ? undefined : "image/*,.txt,.md,.ts,.tsx,.js,.jsx,.py,.json,.yaml,.yml,.toml,.css,.html,.xml,.csv,.log,.sh,.bat,.rs,.go,.java,.c,.cpp,.h,.hpp")}
         className="hidden"
         onChange={(e) => {
           if (e.target.files?.length) {
@@ -3025,7 +3042,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
           <div
             ref={editableRef}
             contentEditable={!composerDisabled}
-            enterKeyHint={isMobile ? 'enter' : 'send'}
+            enterKeyHint={sendOnEnter ? 'send' : 'enter'}
             role="textbox"
             aria-label="Message"
             aria-disabled={composerDisabled}
@@ -3202,9 +3219,11 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
               {hasFooterControls && (
                 <div className="min-w-0">
                   <div className="-mx-1 -my-1 min-w-0 overflow-x-auto px-1 py-1 scrollbar-none">
-                    <div className={compactToolbar
-                      ? 'composer-mobile-selectors flex min-w-max items-center gap-[clamp(0.125rem,3vw,1.25rem)]'
-                      : 'flex min-w-max items-center gap-1 pr-1'}>
+                    <div className={cn('flex min-w-max items-center',
+                      // Share the remaining width after the fixed actions. Extra selectors scroll as a group.
+                      compactToolbar ? 'composer-mobile-selectors max-w-60 justify-between gap-px' : 'gap-1 pr-1',
+                      variant === 'meeting' && 'max-w-52',
+                    )}>
                       {footerLeadingContent}
                       {showResponseStyleSelector && (
                         <StyleSelector
@@ -3278,6 +3297,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
             alignMicAndSend || alignDictationMicAndSend || alignAttachmentAndSend
               ? 'gap-[15px] sm:[@media(pointer:fine)]:gap-[11px]' : 'gap-1.5',
             compactToolbar && 'shrink-0',
+            variant === 'meeting' && '[@media(pointer:fine)]:[&_button]:size-9',
             hasFooterLeftContent && !compactToolbar ? 'pl-1' : 'ml-auto',
           )}>
             <div className={cn('flex min-w-0 items-center', !alignMicAndSend && 'gap-1.5')}>
