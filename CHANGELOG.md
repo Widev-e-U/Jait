@@ -4,6 +4,10 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.2.17](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.17) — 2026-12-23
+
+- fix(cli): open terminal chat after gateway or node setup — b8f6a9005
+
 ## [v0.2.16](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.16) — 2026-12-22
 
 - feat: add agent responsibilities and update workspace tools — e911d5582
