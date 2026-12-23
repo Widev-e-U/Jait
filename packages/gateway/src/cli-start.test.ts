@@ -91,7 +91,7 @@ describe.skipIf(process.platform !== "linux")("supervised CLI start", () => {
     expect(result.stdout).toContain("--foreground");
   });
 
-  it("opens preconfigured chat by default in a terminal and honors explicit foreground mode", async () => {
+  it("uses the top-level command for chat and honors explicit foreground mode", async () => {
     const f = await fixture({ available: false });
     const isolatedCli = join(f.root, "bin/jait.mjs");
     await cp(dirname(cliPath), join(f.root, "bin"), { recursive: true });
@@ -101,7 +101,7 @@ describe.skipIf(process.platform !== "linux")("supervised CLI start", () => {
     await writeFile(join(f.root, "dist/index.js"), 'export async function main() { console.log(`foreground port=${process.env.PORT}`); }\n');
     await writeFile(join(f.root, "dist/terminal-chat.js"), `
       export function createChatCommand() {
-        return { name: () => ({ parseAsync: (args) => console.log(JSON.stringify(args)) }) };
+        return { parseAsync: (args) => console.log(JSON.stringify(args)) };
       }
     `);
     const run = (nodeArgs: string[], ...args: string[]) => spawnSync(process.execPath, [...nodeArgs, isolatedCli, ...args], {
@@ -113,9 +113,13 @@ describe.skipIf(process.platform !== "linux")("supervised CLI start", () => {
     expect(chat.status).toBe(0);
     expect(chat.stdout.trim()).toBe("[]");
 
-    const alias = run([], "chat", "--session", "test-session");
-    expect(alias.status).toBe(0);
-    expect(alias.stdout.trim()).toBe('["--session","test-session"]');
+    const piped = run([], "--session", "test-session");
+    expect(piped.status).toBe(0);
+    expect(piped.stdout.trim()).toBe('["--session","test-session"]');
+
+    const removed = run([], "chat", "--help");
+    expect(removed.status).toBe(1);
+    expect(removed.stderr).toContain("Unknown command: chat");
 
     const unattended = run([]);
     expect(unattended.status).toBe(0);

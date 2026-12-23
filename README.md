@@ -46,7 +46,7 @@ jait
 
 On Linux with systemd, choose **Gateway** to run Jait on this machine and open terminal chat. Create the first account, sign in with an existing account, or paste a Jait access token. To connect a model provider or CLI engine, open **Settings → API** in the [local web app](http://127.0.0.1:8000/settings?tab=api).
 
-Choose **Node** to connect this computer to a gateway you already have. Jait remembers your choice. Run `jait setup` to choose again. On systems without a systemd user service, run `jait start --foreground` in one terminal and `jait` in another.
+Choose **Node** to connect this computer to a gateway you already have. Jait remembers the gateway and your sign-in. After signing in, review the folder you launched Jait from and confirm that you trust it to open chat. Use `jait node` for a dedicated node connection or `jait setup` to choose again. On systems without a systemd user service, run `jait start --foreground` in one terminal and `jait` in another.
 
 ### Option B — Desktop app
 
@@ -196,12 +196,11 @@ This installs the latest gateway and automatically restarts gateways managed by 
 ## CLI reference
 
 ```
-jait                       Set up Jait or launch your configured role
+jait                       Set up Jait or open terminal chat
 jait setup                 Choose Gateway or Node again
 jait start                 Install/start the supervised service (Linux systemd)
 jait start --foreground    Run directly for development or containers
 jait node [gateway-url]    Connect this machine to an existing gateway in the foreground
-jait chat                  Chat in the terminal
 jait stop                  Stop the background gateway
 jait status                Check if the gateway is running
 jait doctor                Run local diagnostics
@@ -226,11 +225,11 @@ run `jait daemon install` with the desired flags, then `jait daemon restart`.
 
 ### Terminal chat
 
-Run `jait` in an interactive terminal and choose **Gateway** on first use. Jait remembers your sign-in on this machine and asks you to sign in again when it needs a new token. `jait chat --gateway-url <origin>` opens chat against an existing HTTPS gateway or a different loopback port, and `jait chat --session <id>` continues a chat. For scripts and piped prompts, set `JAIT_ACCESS_TOKEN` to the `access_token` returned by `POST /api/auth/login` and use `jait chat`. The standalone source client `bun packages/cli/src/index.ts chat` also uses `JAIT_ACCESS_TOKEN`.
+Run `jait` in an interactive terminal and choose **Gateway** or **Node** on first use. Sign in with an account or access token, then approve the current folder. While you chat, Jait can read files in the approved folder and send their contents to your configured model providers. Jait uses your saved username when you sign in again. `jait --session <id>` resumes a chat in the approved folder. For scripts and piped prompts, set `JAIT_ACCESS_TOKEN` and use `jait --gateway-url <url>`. The standalone source client `bun packages/cli/src/index.ts` also uses `JAIT_ACCESS_TOKEN`.
 
 The interactive terminal uses [Pi’s TUI library](https://github.com/earendil-works/pi/tree/main/packages/tui) for the multiline editor, slash picker, and streaming Markdown. Type `/` to open command suggestions and press Tab to complete commands and enabled skill names. Use `/help` for the command list, `/skills` to refresh available skills, `/session` to show the current ID, `/new` to start a chat, and `/resume <id>` to switch sessions. Use `/provider [id|--default]` and `/model [id|--default]` to inspect or change your overrides. Invoke a skill with `/skill-name [prompt]`. Use `/skill <slug> [prompt]` when a skill shares its name with a terminal command. Use `/exit` or `/quit` to leave.
 
-Open the session in Jait to respond to approval requests or questions. Press Esc or Ctrl+C during a turn to request cancellation. When piping prompts into `jait chat`, answers go to stdout and command output goes to stderr. Use `jait start --foreground` to run the gateway directly. Bare `jait` also starts the gateway when run without an interactive terminal for compatibility with existing services.
+Open the session in Jait to respond to approval requests or questions. Press Esc or Ctrl+C during a turn to request cancellation. With piped prompts, answers go to stdout and command output goes to stderr. Use `jait start --foreground` to run the gateway directly. Bare `jait` also starts the gateway when run without an interactive terminal for compatibility with existing services.
 
 ---
 

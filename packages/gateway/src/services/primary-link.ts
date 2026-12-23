@@ -266,7 +266,7 @@ export class PrimaryLink {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private registrationTimer?: ReturnType<typeof setTimeout>;
   private readonly terminalSessions = new Map<string, TerminalSurface>();
-  private readonly nodeId: string;
+  readonly nodeId: string;
   private bootstrapToken?: string;
   private startup?: { ready: () => void; fail: (message: string) => void };
 

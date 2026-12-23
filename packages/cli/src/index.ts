@@ -28,7 +28,7 @@ program
     printJson({ message: "Setup complete", config });
   });
 
-program.addCommand(createChatCommand());
+createChatCommand(program);
 
 program.command("start").description("Start Jait services").action(async () => {
   await runStart();

@@ -51,7 +51,7 @@ test("routes slash commands through the terminal entry point with piped input", 
   try {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Missing fixture gateway port");
-    const child = spawn("bun", [entry, "chat", "--gateway-url", `http://127.0.0.1:${address.port}`], {
+    const child = spawn("bun", [entry, "--gateway-url", `http://127.0.0.1:${address.port}`], {
       env: { ...process.env, JAIT_ACCESS_TOKEN: token },
       stdio: "pipe",
       timeout: 10_000,

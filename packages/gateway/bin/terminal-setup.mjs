@@ -1,5 +1,6 @@
+import { realpath } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { choose, gatewayAccessToken, isAccessToken } from "./terminal-auth.mjs";
+import { choose, gatewayAccessToken, isAccessToken, prompt } from "./terminal-auth.mjs";
 import { readPrivateTerminalState, writePrivateTerminalState } from "./terminal-state.mjs";
 
 async function localHealth(origin, deadline) {
@@ -31,79 +32,115 @@ async function waitForLocalGateway(origin, startGateway) {
     if (health) return health;
     await delay(250);
   }
-  throw new Error(`Jait did not become ready at ${origin.origin}. Check 'jait daemon logs'. If the gateway uses another port, pass its URL to 'jait chat --gateway-url'.`);
+  throw new Error(`Jait did not become ready at ${origin.origin}. Check the configured port and 'jait daemon logs'.`);
 }
 
-async function acceptsToken(origin, token) {
+function gatewayAddress(base) {
+  return base.pathname === "/" ? base.origin : base.href;
+}
+
+async function tokenAccount(base, token, signal) {
+  const timeout = AbortSignal.timeout(10_000);
   let response;
   try {
-    response = await fetch(new URL("/api/auth/me", origin), {
+    response = await fetch(new URL("api/auth/me", base), {
       headers: { authorization: `Bearer ${token}` },
       redirect: "error",
-      signal: AbortSignal.timeout(10_000),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
   } catch {
     throw new Error("Could not reach the gateway to check your sign-in.");
   }
   if (response.status === 401 || response.status === 403) {
     await response.body?.cancel();
-    return false;
+    return undefined;
   }
   const account = await response.json().catch(() => null);
   if (!response.ok || typeof account?.id !== "string") {
     throw new Error(`The gateway could not check your sign-in (HTTP ${response.status}).`);
   }
-  return true;
+  return account;
 }
 
-async function signIn(origin, { remembered, statePath, health, save }) {
-  if (remembered?.origin === origin.origin && isAccessToken(remembered.token)) {
-    if (await acceptsToken(origin, remembered.token)) return remembered.token;
-    console.error("Your saved access token has expired or was rejected. Sign in again.");
+async function signIn(base, { saved, health, signal }) {
+  const origin = gatewayAddress(base);
+  const previous = saved?.origin === origin ? saved : undefined;
+  let token = previous?.token;
+  let account;
+  if (isAccessToken(token)) {
+    account = await tokenAccount(base, token, signal);
+    if (!account) console.error("Your saved access token has expired or was rejected. Sign in again.");
   }
 
-  console.error(`Gateway ${origin.origin}`);
-  const token = await gatewayAccessToken(origin, { createUser: health?.hasUsers === false });
-  if (!await acceptsToken(origin, token)) {
-    throw new Error("The access token was rejected. Use a valid Jait token from this gateway or sign in with your account.");
-  }
-  if (save) await writePrivateTerminalState(statePath, { role: "gateway", origin: origin.origin, token });
-  return token;
-}
-
-export async function runInteractiveTerminal({ command, args, statePath, localGateway, startGateway, openChat }) {
-  const saved = command === "setup" ? undefined : await readPrivateTerminalState(statePath);
-  const remembered = saved?.role === "gateway" ? saved : undefined;
-  if (command === "chat") {
-    return openChat(args, {
-      gatewayUrl: remembered?.origin,
-      authenticate: (origin) => signIn(origin, { remembered, statePath, save: remembered?.origin === origin.origin }),
+  if (!account) {
+    console.error(`Gateway ${origin}`);
+    token = await gatewayAccessToken(base, {
+      createUser: health?.hasUsers === false, savedUsername: previous?.username, signal,
     });
+    account = await tokenAccount(base, token, signal);
+    if (!account) {
+      throw new Error("The access token was rejected. Use a valid Jait token from this gateway or sign in with your account.");
+    }
   }
+  return { origin, token, username: typeof account.username === "string" ? account.username : undefined };
+}
 
-  let role = saved?.role;
-  if (role !== "gateway" && role !== "node") {
+async function rememberSignIn(statePath, saved, role, auth) {
+  if (saved?.role !== role || saved?.origin !== auth.origin ||
+      saved.token !== auth.token || saved.username !== auth.username) {
+    await writePrivateTerminalState(statePath, { role, ...auth });
+  }
+}
+
+async function trustFolder(projectPath) {
+  const label = JSON.stringify(projectPath).replace(/[\p{Cc}\p{Bidi_Control}]/gu, (character) =>
+    "\\u" + character.codePointAt(0).toString(16).padStart(4, "0"));
+  console.error(`\nFolder ${label}`);
+  console.error("When you chat, Jait may read files in this folder and send their contents to your configured model providers.");
+  for (;;) {
+    const answer = (await prompt("Trust this folder? [y/N]: ")).trim().toLowerCase();
+    if (answer === "y" || answer === "yes") return true;
+    if (!answer || answer === "n" || answer === "no") return false;
+    console.error("Enter y or n.");
+  }
+}
+
+export async function runInteractiveTerminal({ setup, gatewayUrl, statePath, localGateway, startGateway, openChat }) {
+  const saved = setup ? undefined : await readPrivateTerminalState(statePath);
+  let role = saved?.role === "gateway" || saved?.role === "node" ? saved.role : undefined;
+  if (!role) {
     const selected = await choose("How will you use this computer?", [
       "Gateway — run Jait here and open terminal chat",
-      "Node — connect this computer to an existing Jait gateway",
+      "Node — connect to an existing Jait gateway and open terminal chat",
     ]);
     role = selected === 0 ? "gateway" : "node";
   }
+
+  const enterChat = async (base, auth, nodeId) => {
+    await rememberSignIn(statePath, saved, role, auth);
+    const projectPath = await realpath(process.cwd());
+    if (!await trustFolder(projectPath)) {
+      console.error("Chat canceled.");
+      return;
+    }
+    return openChat({ gatewayUrl: base.href, token: auth.token, project: { projectPath, nodeId } });
+  };
+
   if (role === "node") {
     const { connectNode } = await import("./node-connect.mjs");
-    return connectNode([], { onConnected: () => writePrivateTerminalState(statePath, { role }) });
+    return connectNode(gatewayUrl ? [gatewayUrl] : [], {
+      chat: { signIn: (base, signal) => signIn(base, { saved, signal }), open: enterChat },
+    });
   }
 
   const origin = localGateway();
+  if (gatewayUrl && new URL(gatewayUrl).href !== origin.href) {
+    throw new Error("Run 'jait setup' and choose Node to connect to another gateway.");
+  }
   const health = await waitForLocalGateway(origin, startGateway);
-  return openChat([], {
-    gatewayUrl: origin.href,
-    authenticate: async (target) => {
-      const token = await signIn(target, { remembered, statePath, health, save: true });
-      if (!remembered) {
-        console.error(`To connect an AI provider, open ${new URL("/settings?tab=api", target).href}`);
-      }
-      return token;
-    },
-  });
+  const auth = await signIn(origin, { saved, health });
+  if (saved?.role !== "gateway") {
+    console.error(`To connect an AI provider, open ${new URL("/settings?tab=api", origin).href}`);
+  }
+  return enterChat(origin, auth, "gateway");
 }

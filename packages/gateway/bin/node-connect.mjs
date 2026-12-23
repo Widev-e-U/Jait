@@ -1,8 +1,7 @@
-import { readFile } from "node:fs/promises";
 import { isIPv4 } from "node:net";
 import { join } from "node:path";
 import { gatewayAccessToken, prompt } from "./terminal-auth.mjs";
-import { writePrivateTerminalState } from "./terminal-state.mjs";
+import { readPrivateTerminalState, writePrivateTerminalState } from "./terminal-state.mjs";
 
 const CONNECTION_FILE = "node-connection.json";
 
@@ -30,6 +29,13 @@ function gatewayUrl(input) {
   return gateway;
 }
 
+function gatewayHttpUrl(gateway) {
+  const base = new URL(gateway);
+  base.protocol = gateway.protocol === "wss:" ? "https:" : "http:";
+  base.pathname = gateway.pathname.replace(/\/ws$/u, "/");
+  return base;
+}
+
 function parseArgs(args) {
   const options = { pair: false };
   for (let index = 0; index < args.length; index += 1) {
@@ -48,16 +54,11 @@ function parseArgs(args) {
 }
 
 async function readSavedConnection(path) {
-  try {
-    const saved = JSON.parse(await readFile(path, "utf8"));
-    if (typeof saved?.gateway === "string") return saved;
-  } catch (error) {
-    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
-  }
-  return undefined;
+  const saved = await readPrivateTerminalState(path);
+  return typeof saved?.gateway === "string" ? saved : undefined;
 }
 
-export async function connectNode(args, { onConnected } = {}) {
+export async function connectNode(args, { chat } = {}) {
   if (args.includes("--help") || args.includes("-h")) {
     console.log(`Usage: jait node [gateway-url] [--name <name>] [--pair]
 
@@ -87,6 +88,10 @@ Environment:
   const stop = new AbortController();
   const shutdown = () => stop.abort();
   const stopped = new Promise((resolve) => stop.signal.addEventListener("abort", resolve, { once: true }));
+  const removeShutdownHandlers = () => {
+    process.off("SIGINT", shutdown);
+    process.off("SIGTERM", shutdown);
+  };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
   let runner;
@@ -104,6 +109,8 @@ Environment:
     const savedName = saved?.gateway === gateway.href && typeof saved.nodeName === "string" ? saved.nodeName : undefined;
     const nodeName = options.name ?? (process.env.JAIT_NODE_NAME?.trim() || savedName);
     runner = prepareNode({ gateway: gateway.href, nodeName });
+    const base = gatewayHttpUrl(gateway);
+    const chatSignIn = await chat?.signIn(base, stop.signal);
     let token;
     if (options.pair || !runner.hasCredential) {
       token = process.env.JAIT_PRIMARY_TOKEN?.trim();
@@ -118,24 +125,26 @@ Environment:
         throw new Error("Pair this node in an interactive terminal or set JAIT_PRIMARY_TOKEN with an explicit gateway URL.");
       }
       if (!token) {
-        const base = new URL(gateway);
-        base.protocol = gateway.protocol === "wss:" ? "https:" : "http:";
-        base.pathname = gateway.pathname.replace(/\/ws$/u, "/");
-        token = await gatewayAccessToken(base, { signal: stop.signal });
+        token = chatSignIn?.token ?? await gatewayAccessToken(base, { signal: stop.signal });
       }
     }
     if (stop.signal.aborted) return;
     await Promise.race([runner.start(token), stopped]);
     if (stop.signal.aborted) return;
     await writePrivateTerminalState(statePath, { gateway: gateway.href, nodeName });
-    await onConnected?.();
+    if (chat) {
+      // Let terminal chat handle interrupts, including cancellation of an active turn.
+      removeShutdownHandlers();
+      console.error("Jait node connected. Manage its capabilities in Settings → Nodes on your gateway.");
+      await chat.open(base, chatSignIn, runner.nodeId);
+      return;
+    }
     console.log("Jait node connected. Open Settings → Nodes on your gateway to grant capabilities. Press Ctrl+C to stop.");
     await stopped;
   } catch (error) {
     if (!stop.signal.aborted) throw error;
   } finally {
     runner?.stop();
-    process.off("SIGINT", shutdown);
-    process.off("SIGTERM", shutdown);
+    removeShutdownHandlers();
   }
 }

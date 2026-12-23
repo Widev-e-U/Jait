@@ -45,7 +45,7 @@ export function isAccessToken(value) {
   return typeof value === "string" && /^[!-~]+$/u.test(value);
 }
 
-export async function gatewayAccessToken(base, { createUser = false, signal } = {}) {
+export async function gatewayAccessToken(base, { createUser = false, savedUsername, signal } = {}) {
   const method = await choose("How would you like to sign in?", [
     createUser ? "Create the first user account" : "Sign in with username and password",
     "Use a Jait access token",
@@ -58,9 +58,13 @@ export async function gatewayAccessToken(base, { createUser = false, signal } = 
     }
   }
 
+  const defaultUsername = !createUser && typeof savedUsername === "string" &&
+    !/[\p{Cc}\p{Bidi_Control}]/u.test(savedUsername) ? savedUsername.trim() : "";
+  let usernamePrompt = createUser ? "New username: " : "Gateway username: ";
+  if (defaultUsername) usernamePrompt = `Gateway username [${defaultUsername}]: `;
   let username = "";
   while (!username) {
-    username = (await prompt(createUser ? "New username: " : "Gateway username: ", signal)).trim();
+    username = (await prompt(usernamePrompt, signal)).trim() || defaultUsername;
   }
   let password;
   for (;;) {

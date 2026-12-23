@@ -4,10 +4,9 @@
  * Jait Gateway CLI — the single entry point for `npm install -g @jait/gateway`.
  *
  * Usage:
- *   jait                     Set up Jait or open the configured Gateway or Node
+ *   jait                     Set up Jait or open terminal chat
  *   jait setup               Choose how to use this computer
  *   jait node [gateway-url]  Connect this computer as a headless node
- *   jait chat                Chat in the terminal
  *   jait start               Start the gateway in the background
  *   jait stop                Stop the background gateway
  *   jait status              Check if the gateway is running
@@ -76,14 +75,13 @@ function printBanner() {
 
 function printHelp() {
   printBanner();
-  console.log(`Usage: jait                         Set up Jait or launch your configured role
+  console.log(`Usage: jait                         Set up Jait or open terminal chat
        jait [options]
        jait <command> [options]
 
 Commands:
   setup              Choose Gateway or Node in an interactive terminal
   node [gateway-url] Connect this computer as a headless node
-  chat               Chat in the terminal
   start              Start the supervised daemon (Linux systemd)
   stop               Stop the background gateway
   status             Check if the gateway is running
@@ -97,6 +95,10 @@ Options:
   --port <number>    Port to listen on            (default: 8000, env: PORT)
   --host <address>   Address to bind to           (default: 0.0.0.0, env: HOST)
   --env  <path>      Path to .env file            (auto-detected)
+  --gateway-url <url> Choose a gateway for Node mode or piped chat
+  --session <id>     Continue a terminal chat
+  --provider <id>    Choose a provider for terminal chat
+  --model <id>       Choose a model for terminal chat
   --version, -v      Show version number
   --help, -h         Show this help message
 
@@ -959,35 +961,31 @@ function localChatGateway() {
   return new URL(`http://127.0.0.1:${port}`);
 }
 
-async function openTerminalChat(chatArgs, context) {
-  const { createChatCommand } = await import("../dist/terminal-chat.js");
-  await createChatCommand(context).name("jait chat").parseAsync(chatArgs, { from: "user" });
-}
-
-// Cross-platform top-level commands
 // Existing services can invoke the launcher with no flags and without a terminal.
 const interactive = process.stdin.isTTY === true && process.stdout.isTTY === true;
-const interactiveDefault = args.length === 0 && interactive;
-if (interactiveDefault || args[0] === "chat" || args[0] === "setup") {
+const setup = args[0] === "setup";
+const chatOption = ["--gateway-url", "--session", "--provider", "--model"].includes(args[0]?.split("=", 1)[0]);
+if ((args.length === 0 && interactive) || chatOption || setup) {
   try {
-    const setup = args[0] === "setup";
     const help = args.includes("--help") || args.includes("-h");
     if (setup && help) {
       console.log("Usage: jait setup\nChoose Gateway or Node in an interactive terminal.");
     } else if (setup && (args.length > 1 || !interactive)) {
       throw new Error("Run 'jait setup' without options in an interactive terminal.");
-    } else if (setup || (interactive && !help && !process.env.JAIT_ACCESS_TOKEN)) {
-      const { runInteractiveTerminal } = await import("./terminal-setup.mjs");
-      await runInteractiveTerminal({
-        command: args[0],
-        args: args.slice(1),
-        statePath: join(JAIT_DIR, "terminal.json"),
-        localGateway: localChatGateway,
-        startGateway: (port) => startManagedGateway(existsSync(systemdUnitPath()) ? {} : { port, host: "127.0.0.1" }),
-        openChat: openTerminalChat,
-      });
     } else {
-      await openTerminalChat(args.slice(1));
+      const { createChatCommand, runChat } = await import("../dist/terminal-chat.js");
+      const start = interactive ? async (options) => {
+        const { runInteractiveTerminal } = await import("./terminal-setup.mjs");
+        await runInteractiveTerminal({
+          setup,
+          gatewayUrl: options.gatewayUrl,
+          statePath: join(JAIT_DIR, "terminal.json"),
+          localGateway: localChatGateway,
+          startGateway: (port) => startManagedGateway(existsSync(systemdUnitPath()) ? {} : { port, host: "127.0.0.1" }),
+          openChat: (context) => runChat(options, context),
+        });
+      } : undefined;
+      await createChatCommand(undefined, start).parseAsync(setup ? [] : args, { from: "user" });
     }
   } catch (error) {
     if (error instanceof InputCancelled) {

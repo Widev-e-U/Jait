@@ -28,11 +28,15 @@ try {
     code: 1,
     stderr: /Pass a gateway URL/,
   });
-  const { stdout: chatHelp } = await run(process.execPath, [jait, "chat", "--help"], { cwd: stage, timeout: 30_000 });
-  assert.match(chatHelp, /\bUsage:\s+jait chat\b/);
+  const { stdout: help } = await run(process.execPath, [jait, "--help"], { cwd: stage, timeout: 30_000 });
+  assert.doesNotMatch(help, /^\s+chat\s/m);
+  const { stdout: chatHelp } = await run(process.execPath, [jait, "--gateway-url", "http://127.0.0.1:8000", "--help"], {
+    cwd: stage, timeout: 30_000,
+  });
+  assert.match(chatHelp, /\bUsage:\s+jait \[options\]/);
   const chatNotices = await readFile(join(candidate, "bin", "terminal-chat-NOTICES.txt"), "utf8");
   assert.match(chatNotices, /Pi TUI/);
-  console.log(`Packed gateway ${version} links successfully with registry dependencies and exposes jait node and jait chat.`);
+  console.log(`Packed gateway ${version} links successfully with registry dependencies and exposes terminal chat and jait node.`);
   await rm(stage, { recursive: true, force: true });
 } catch (error) {
   console.error(`Gateway package validation failed. Installation retained at ${stage}`);

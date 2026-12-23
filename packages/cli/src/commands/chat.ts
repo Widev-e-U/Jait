@@ -1,7 +1,7 @@
 import { createInterface } from "node:readline";
 import { Command } from "commander";
 import { ChatGateway, chatGatewayUrl, plainTerminalText, validChatSessionId } from "../lib/chat-gateway.js";
-import type { ChatSkill } from "../lib/chat-gateway.js";
+import type { ChatProject, ChatSkill } from "../lib/chat-gateway.js";
 import { readConfig } from "../lib/storage.js";
 import { createDefaultConfig } from "../templates/config.js";
 
@@ -14,7 +14,8 @@ interface ChatOptions {
 
 interface ChatContext {
   gatewayUrl?: string;
-  authenticate?: (origin: URL) => Promise<string>;
+  token?: string;
+  project?: ChatProject;
 }
 
 const commands = [
@@ -33,26 +34,26 @@ const commands = [
 const commandNames: ReadonlySet<string> = new Set(commands.map(([name]) => name));
 const commandHelp = commands.map(([name, args, description]) => `  ${(name + args).padEnd(25)}  ${description}`).join("\n");
 
-export function createChatCommand(context: ChatContext = {}): Command {
-  return new Command("chat")
-    .description("Chat in the terminal")
+export function createChatCommand(
+  program = new Command("jait"),
+  start: (options: ChatOptions) => Promise<void> = runChat,
+): Command {
+  return program
+    .allowExcessArguments(false)
     .option("--session <id>", "Continue an existing Jait session")
-    .option("--gateway-url <origin>", "Override the local gateway origin")
+    .option("--gateway-url <url>", "Override the configured gateway URL")
     .option("--provider <id>", "Use a configured provider")
     .option("--model <id>", "Use a configured model")
-    .action((options: ChatOptions) => runChat(options, context));
+    .action((options: ChatOptions) => start(options));
 }
 
-async function runChat(options: ChatOptions, context: ChatContext): Promise<void> {
-  if (options.session !== undefined && !validChatSessionId(options.session)) throw new Error("Invalid Jait session ID");
-  const envToken = process.env.JAIT_ACCESS_TOKEN;
-  if (!envToken && !context.authenticate) throw new Error("Set JAIT_ACCESS_TOKEN to a Jait access token");
-  const gatewayUrl = options.gatewayUrl ?? context.gatewayUrl ?? `http://127.0.0.1:${process.env.PORT ?? (await readConfig() ?? createDefaultConfig()).gatewayPort}`;
-  const origin = chatGatewayUrl(gatewayUrl);
-  const token = context.authenticate ? await context.authenticate(origin) : envToken;
-  if (!token) throw new Error("A Jait access token is required");
-  const gateway = new ChatGateway(origin, token);
+export async function runChat(options: ChatOptions, context: ChatContext = {}): Promise<void> {
+  const token = context.token ?? process.env.JAIT_ACCESS_TOKEN;
+  if (!token) throw new Error("Set JAIT_ACCESS_TOKEN to a Jait access token");
+  const gatewayUrl = context.gatewayUrl ?? options.gatewayUrl ?? `http://127.0.0.1:${process.env.PORT ?? (await readConfig() ?? createDefaultConfig()).gatewayPort}`;
+  const gateway = new ChatGateway(chatGatewayUrl(gatewayUrl), token, context.project);
   let sessionId = options.session ?? await gateway.createSession();
+  if (options.session !== undefined) await gateway.checkSessionAccess(sessionId);
   let { provider, model } = options;
   let skills: ChatSkill[] = [];
   let pendingSkills: Promise<void> | undefined;

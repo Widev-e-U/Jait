@@ -1,3 +1,4 @@
+import { isIPv4 } from "node:net";
 import { stripVTControlCharacters } from "node:util";
 
 const MAX_STREAM_BYTES = 4 * 1024 * 1024;
@@ -5,6 +6,11 @@ const MAX_FRAME_CHARACTERS = 512 * 1024;
 const MAX_RESPONSE_CHARACTERS = 128 * 1024;
 const MAX_JSON_BYTES = 64 * 1024;
 const MAX_SKILLS_BYTES = 1024 * 1024;
+
+export interface ChatProject {
+  projectPath: string;
+  nodeId: string;
+}
 
 export interface ChatSkill {
   id: string;
@@ -28,11 +34,14 @@ interface SendOptions {
 export function chatGatewayUrl(value: string): URL {
   let url: URL;
   try { url = new URL(value); } catch { throw new Error("Invalid gateway URL"); }
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  const { hostname } = url;
+  const loopback = hostname === "localhost" || hostname === "[::1]" ||
+    (isIPv4(hostname) && hostname.startsWith("127."));
   if ((url.protocol !== "https:" && !(loopback && url.protocol === "http:")) ||
-    url.username || url.password || url.search || url.hash || url.pathname !== "/") {
+    url.username || url.password || url.search || url.hash) {
     throw new Error("Use an HTTPS gateway origin or a loopback HTTP origin");
   }
+  if (!url.pathname.endsWith("/")) url.pathname += "/";
   return url;
 }
 
@@ -41,7 +50,7 @@ export function validChatSessionId(value: unknown): value is string {
 }
 
 export class ChatGateway {
-  constructor(private readonly origin: URL, private readonly token: string) {
+  constructor(private readonly base: URL, private readonly token: string, private readonly project?: ChatProject) {
     if (!/^[!-~]+$/.test(token)) throw new Error("Set JAIT_ACCESS_TOKEN to a Jait access token");
   }
 
@@ -50,7 +59,7 @@ export class ChatGateway {
     if (body !== undefined) headers["Content-Type"] = "application/json";
     let response: Response;
     try {
-      response = await fetch(new URL(path, this.origin), {
+      response = await fetch(new URL(path, this.base), {
         method: body === undefined ? "GET" : "POST",
         headers,
         body: JSON.stringify(body),
@@ -69,25 +78,38 @@ export class ChatGateway {
   }
 
   async createSession(): Promise<string> {
-    const response = await this.request("/api/sessions", AbortSignal.timeout(10_000), { name: "Terminal chat" });
+    const response = await this.request("api/sessions", AbortSignal.timeout(10_000), {
+      name: "Terminal chat", ...this.project,
+    });
     const session = await readSmallJson(response);
     if (!validChatSessionId(session.id)) throw new Error("Jait did not return a valid session ID");
+    await this.checkProjectScope(session);
     return session.id;
   }
 
   async checkSessionAccess(sessionId: string): Promise<void> {
     if (!validChatSessionId(sessionId)) throw new Error("Invalid Jait session ID");
-    const response = await this.request(`/api/sessions/${sessionId}`, AbortSignal.timeout(5_000));
-    await response.body?.cancel();
+    const response = await this.request(`api/sessions/${sessionId}`, AbortSignal.timeout(5_000));
+    if (this.project) await this.checkProjectScope(await readSmallJson(response));
+    else await response.body?.cancel();
+  }
+
+  private async checkProjectScope(session: Record<string, unknown>): Promise<void> {
+    if (!this.project) return;
+    const mismatch = () => new Error("This chat belongs to a different folder or device. Open Jait from that folder or start a new chat.");
+    if (!validChatSessionId(session.projectId)) throw mismatch();
+    const response = await this.request(`api/projects/${session.projectId}`, AbortSignal.timeout(10_000));
+    const project = jsonObject(await readJson(response, 4 * MAX_JSON_BYTES));
+    if (project.rootPath !== this.project.projectPath || project.nodeId !== this.project.nodeId) throw mismatch();
   }
 
   async cancel(sessionId: string): Promise<boolean> {
-    const response = await this.request("/api/chat/cancel", AbortSignal.timeout(5_000), { sessionId });
+    const response = await this.request("api/chat/cancel", AbortSignal.timeout(5_000), { sessionId });
     return (await readSmallJson(response)).cancelled === true;
   }
 
   async availableSkills(): Promise<ChatSkill[]> {
-    const response = await this.request("/api/skills", AbortSignal.timeout(5_000));
+    const response = await this.request("api/skills", AbortSignal.timeout(5_000));
     const skills = await readJson(response, MAX_SKILLS_BYTES);
     if (!Array.isArray(skills)) throw new Error("Jait did not return a skill list");
     const label = (value: string) => plainTerminalText(value).replaceAll(this.token, "[redacted]").replace(/\s+/gu, " ").trim();
@@ -108,7 +130,7 @@ export class ChatGateway {
   }
 
   async send(sessionId: string, content: string, options: SendOptions): Promise<ChatResult> {
-    const response = await this.request("/api/chat", options.signal, {
+    const response = await this.request("api/chat", options.signal, {
       sessionId, content, mode: "agent", runtimeMode: "supervised", provider: options.provider, model: options.model,
     });
     if (!response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream")) {
