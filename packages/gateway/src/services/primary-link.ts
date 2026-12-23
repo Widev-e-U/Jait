@@ -54,6 +54,11 @@ type FsPlatform = "windows" | "macos" | "linux" | "android" | "ios";
 
 interface BrowseEntry { name: string; path: string; type: "dir" | "file" }
 
+export interface PrimaryLinkStatusEvent {
+  state: "connecting" | "connected" | "disconnected" | "error";
+  message: string;
+}
+
 export interface PrimaryLinkOptions {
   /** Primary gateway URL — http(s)://, ws(s)://, or bare host:port. */
   primaryGateway: string;
@@ -67,6 +72,10 @@ export interface PrimaryLinkOptions {
   nodeName?: string;
   /** Optional provider list to advertise (e.g. detected CLIs). */
   providers?: string[];
+  /** Suppress stdout/stderr log lines (used while a fullscreen TUI owns the terminal). */
+  quiet?: boolean;
+  /** Optional callback for connection status transitions. */
+  onStatus?: (event: PrimaryLinkStatusEvent) => void;
 }
 
 // Every tool this headless node can execute remotely. MUST stay in sync with
@@ -346,6 +355,13 @@ export class PrimaryLink {
     this.ws = null;
   }
 
+  private emitStatus(state: PrimaryLinkStatusEvent["state"], message: string, isError = false): void {
+    this.opts.onStatus?.({ state, message });
+    if (this.opts.quiet) return;
+    if (isError) console.error(`[primary-link] ${message}`);
+    else console.log(`[primary-link] ${message}`);
+  }
+
   private connect(): void {
     const paired = this.opts.requirePairing === true;
     const token = paired
@@ -353,7 +369,7 @@ export class PrimaryLink {
       : this.storedCredential() ?? this.opts.primaryToken;
     const url = toWsUrl(this.opts.primaryGateway, paired ? undefined : token);
     const display = url.replace(/token=[^&]+/, "token=***");
-    console.log(`[primary-link] connecting to primary gateway ${display} as node ${this.nodeId}`);
+    this.emitStatus("connecting", `connecting to primary gateway ${display} as node ${this.nodeId}`);
 
     let ws: WebSocket;
     try {
@@ -412,7 +428,7 @@ export class PrimaryLink {
       clearTimeout(this.registrationTimer);
       if (this.startup) this.startup.fail(message);
       else {
-        console.error(`[primary-link] ${message}`);
+        this.emitStatus("error", message, true);
         ws.close();
       }
     };
@@ -452,7 +468,7 @@ export class PrimaryLink {
           try {
             this.saveCredential(credential);
           } catch {
-            console.error("[primary-link] Could not persist paired credential");
+            this.emitStatus("error", "Could not persist paired credential", true);
           }
         }
         return;
@@ -482,7 +498,7 @@ export class PrimaryLink {
             this.bootstrapToken = undefined;
             this.reconnectDelay = 1000;
             this.startup?.ready();
-            console.log("[primary-link] node registered with gateway");
+            this.emitStatus("connected", "node registered with gateway");
           }
         }
         return;
@@ -497,14 +513,14 @@ export class PrimaryLink {
         this.startup.fail("The connection closed before the gateway registered this node.");
         return;
       }
-      console.log(`[primary-link] disconnected from primary — will reconnect`);
+      this.emitStatus("disconnected", "disconnected from primary — will reconnect");
       this.scheduleReconnect();
     });
 
     ws.on("error", () => {
       if (this.stopped || ws !== this.ws) return;
       if (this.startup) this.startup.fail("Could not connect to the gateway. Check the URL and TLS certificate.");
-      else console.error("[primary-link] gateway socket error");
+      else this.emitStatus("error", "gateway socket error", true);
       // 'close' will follow and trigger reconnect.
     });
   }

@@ -1,10 +1,20 @@
-import { PrimaryLink } from "./services/primary-link.js";
+import { PrimaryLink, type PrimaryLinkStatusEvent } from "./services/primary-link.js";
 
 export { getStateDirectory } from "./state-directory.js";
 
 /** CLI entry point. This loads only the outbound runtime and starts no HTTP server. */
-export function prepareNode({ gateway, nodeName }: { gateway: string; nodeName?: string }) {
-  const link = new PrimaryLink({ primaryGateway: gateway, nodeName, requirePairing: true });
+export function prepareNode({
+  gateway,
+  nodeName,
+  quiet,
+  onStatus,
+}: {
+  gateway: string;
+  nodeName?: string;
+  quiet?: boolean;
+  onStatus?: (event: PrimaryLinkStatusEvent) => void;
+}) {
+  const link = new PrimaryLink({ primaryGateway: gateway, nodeName, requirePairing: true, quiet, onStatus });
   return {
     nodeId: link.nodeId,
     hasCredential: link.hasStoredCredential(),

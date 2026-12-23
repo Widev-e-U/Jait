@@ -1,6 +1,6 @@
 import { isIPv4 } from "node:net";
 import { join } from "node:path";
-import { gatewayAccessToken, prompt } from "./terminal-auth.mjs";
+import { gatewayAccessToken, promptText } from "./terminal-auth.mjs";
 import { readPrivateTerminalState, writePrivateTerminalState } from "./terminal-state.mjs";
 
 const CONNECTION_FILE = "node-connection.json";
@@ -58,7 +58,7 @@ async function readSavedConnection(path) {
   return typeof saved?.gateway === "string" ? saved : undefined;
 }
 
-export async function connectNode(args, { chat } = {}) {
+export async function connectNode(args, { chat, prompts, quiet = false } = {}) {
   if (args.includes("--help") || args.includes("-h")) {
     console.log(`Usage: jait node [gateway-url] [--name <name>] [--pair]
 
@@ -101,14 +101,50 @@ Environment:
       if (saved) {
         gateway = gatewayUrl(saved.gateway);
       } else if (interactive) {
-        gateway = gatewayUrl(await prompt("Gateway URL: ", stop.signal));
+        const entered = await promptText(prompts ? "Gateway URL" : "Gateway URL: ", {
+          signal: stop.signal,
+          ui: prompts,
+          subtitle: "Node setup — saved for future launches",
+          placeholder: "https://jait.example.com",
+          hint: "Enter the HTTPS URL of your Jait gateway.",
+          validate: (value) => {
+            try {
+              gatewayUrl(value);
+              return undefined;
+            } catch (error) {
+              return error instanceof Error ? error.message : "Enter a valid gateway URL.";
+            }
+          },
+        });
+        gateway = gatewayUrl(entered);
       } else {
         throw new Error("Pass a gateway URL to 'jait node' or set JAIT_PRIMARY_GATEWAY.");
       }
     }
     const savedName = saved?.gateway === gateway.href && typeof saved.nodeName === "string" ? saved.nodeName : undefined;
     const nodeName = options.name ?? (process.env.JAIT_NODE_NAME?.trim() || savedName);
-    runner = prepareNode({ gateway: gateway.href, nodeName });
+
+    let currentNodeState = "connecting";
+    const statusListeners = new Set();
+    const nodeStatus = {
+      get state() {
+        return currentNodeState;
+      },
+      subscribe(listener) {
+        statusListeners.add(listener);
+        return () => statusListeners.delete(listener);
+      },
+    };
+
+    runner = prepareNode({
+      gateway: gateway.href,
+      nodeName,
+      quiet,
+      onStatus: (event) => {
+        currentNodeState = event.state;
+        for (const listener of statusListeners) listener(event);
+      },
+    });
     const base = gatewayHttpUrl(gateway);
     const chatSignIn = await chat?.signIn(base, stop.signal);
     let token;
@@ -125,7 +161,7 @@ Environment:
         throw new Error("Pair this node in an interactive terminal or set JAIT_PRIMARY_TOKEN with an explicit gateway URL.");
       }
       if (!token) {
-        token = chatSignIn?.token ?? await gatewayAccessToken(base, { signal: stop.signal });
+        token = chatSignIn?.token ?? await gatewayAccessToken(base, { signal: stop.signal, ui: prompts });
       }
     }
     if (stop.signal.aborted) return;
@@ -135,8 +171,10 @@ Environment:
     if (chat) {
       // Let terminal chat handle interrupts, including cancellation of an active turn.
       removeShutdownHandlers();
-      console.error("Jait node connected. Manage its capabilities in Settings → Nodes on your gateway.");
-      await chat.open(base, chatSignIn, runner.nodeId);
+      if (!quiet) {
+        console.error("Jait node connected. Manage its capabilities in Settings → Nodes on your gateway.");
+      }
+      await chat.open(base, chatSignIn, runner.nodeId, nodeStatus);
       return;
     }
     console.log("Jait node connected. Open Settings → Nodes on your gateway to grant capabilities. Press Ctrl+C to stop.");

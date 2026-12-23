@@ -81,6 +81,7 @@ function printHelp() {
 
 Commands:
   setup              Choose Gateway or Node in an interactive terminal
+  logout             Clear the saved terminal sign-in session
   node [gateway-url] Connect this computer as a headless node
   start              Start the supervised daemon (Linux systemd)
   stop               Stop the background gateway
@@ -973,9 +974,10 @@ if ((args.length === 0 && interactive) || chatOption || setup) {
     } else if (setup && (args.length > 1 || !interactive)) {
       throw new Error("Run 'jait setup' without options in an interactive terminal.");
     } else {
-      const { createChatCommand, runChat } = await import("../dist/terminal-chat.js");
+      const { createChatCommand, runChat, canUseTerminalTui, createTerminalPrompts } = await import("../dist/terminal-chat.js");
       const start = interactive ? async (options) => {
         const { runInteractiveTerminal } = await import("./terminal-setup.mjs");
+        const prompts = canUseTerminalTui?.() ? createTerminalPrompts() : undefined;
         await runInteractiveTerminal({
           setup,
           gatewayUrl: options.gatewayUrl,
@@ -983,6 +985,8 @@ if ((args.length === 0 && interactive) || chatOption || setup) {
           localGateway: localChatGateway,
           startGateway: (port) => startManagedGateway(existsSync(systemdUnitPath()) ? {} : { port, host: "127.0.0.1" }),
           openChat: (context) => runChat(options, context),
+          prompts,
+          version: pkg.version,
         });
       } : undefined;
       await createChatCommand(undefined, start).parseAsync(setup ? [] : args, { from: "user" });
@@ -999,6 +1003,13 @@ if ((args.length === 0 && interactive) || chatOption || setup) {
   // Wait for buffered replies and status output before leaving the gateway launcher.
   await Promise.all([process.stdout, process.stderr].map((stream) => new Promise((resolve) => stream.write("", resolve))));
   process.exit();
+}
+
+if (args[0] === "logout") {
+  const { clearSavedTerminalLogin } = await import("./terminal-setup.mjs");
+  const cleared = await clearSavedTerminalLogin(join(JAIT_DIR, "terminal.json"));
+  console.log(cleared ? "Cleared saved terminal sign-in." : "No saved terminal sign-in found.");
+  process.exit(0);
 }
 
 if (args[0] === "node") {

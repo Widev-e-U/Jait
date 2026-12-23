@@ -4,8 +4,12 @@ import { stripVTControlCharacters } from "node:util";
 const MAX_STREAM_BYTES = 4 * 1024 * 1024;
 const MAX_FRAME_CHARACTERS = 512 * 1024;
 const MAX_RESPONSE_CHARACTERS = 128 * 1024;
+const MAX_THINKING_CHARACTERS = 32 * 1024;
 const MAX_JSON_BYTES = 64 * 1024;
-const MAX_SKILLS_BYTES = 1024 * 1024;
+const MAX_CATALOG_BYTES = 2 * 1024 * 1024;
+
+export type ChatMode = "agent" | "ask" | "plan" | "swarm";
+export type ChatRuntimeMode = "supervised" | "full-access";
 
 export interface ChatProject {
   projectPath: string;
@@ -19,6 +23,75 @@ export interface ChatSkill {
   command: string;
 }
 
+export interface ChatProviderEntry {
+  id: string;
+  providerType?: string;
+  name: string;
+  description: string;
+  installed: boolean;
+  available: boolean;
+  unavailableReason?: string;
+  modes: ChatRuntimeMode[];
+  nodeId: string;
+  nodeName: string;
+  recentReplies: number;
+}
+
+export interface ChatReasoningEffortOption {
+  reasoningEffort: string;
+  label: string;
+  description: string;
+}
+
+export interface ChatModelEntry {
+  id: string;
+  name: string;
+  description?: string;
+  isDefault?: boolean;
+  group?: string;
+  reasoningEffortSupported?: boolean;
+  supportedReasoningEfforts?: Array<{
+    reasoningEffort: string;
+    description?: string;
+  }>;
+}
+
+export interface ChatUserSettings {
+  chatProvider?: string;
+  selectedModel?: string | null;
+  reasoningEffort?: string | null;
+  defaultChatRuntimeMode?: ChatRuntimeMode;
+}
+
+export interface ChatSessionSummary {
+  id: string;
+  name: string;
+  updatedAt?: string;
+  projectId?: string | null;
+  projectPath?: string | null;
+}
+
+export interface ChatContextUsage {
+  total: number;
+  limit: number;
+  ratio: number;
+}
+
+export interface ChatToolEvent {
+  callId: string;
+  tool: string;
+  phase: "start" | "result";
+  ok?: boolean;
+  message?: string;
+}
+
+export interface ChatRequestInfo {
+  provider: string;
+  model?: string;
+  mode?: string;
+  runtimeMode?: string;
+}
+
 type ChatStatus = "tool" | "permission" | "question" | "responding";
 type ChatResult = { kind: "answer"; content: string; truncated: boolean } | { kind: "cancelled" | "queued" };
 
@@ -26,9 +99,50 @@ interface SendOptions {
   signal: AbortSignal;
   provider?: string;
   model?: string;
+  mode?: ChatMode;
+  runtimeMode?: ChatRuntimeMode;
+  reasoningEffort?: string;
   onAdmitted: () => void;
   onStatus: (status: ChatStatus) => void;
   onContent?: (content: string) => void;
+  onRequest?: (info: ChatRequestInfo) => void;
+  onThinking?: (thinking: string) => void;
+  onTool?: (event: ChatToolEvent) => void;
+  onContextUsage?: (usage: ChatContextUsage) => void;
+  onNotice?: (message: string) => void;
+}
+
+const DEFAULT_REASONING_EFFORTS: ChatReasoningEffortOption[] = [
+  { reasoningEffort: "minimal", label: "Minimal", description: "Fastest, least thinking" },
+  { reasoningEffort: "low", label: "Low", description: "Brief reasoning" },
+  { reasoningEffort: "medium", label: "Medium", description: "Balanced speed and depth" },
+  { reasoningEffort: "high", label: "High", description: "Deepest reasoning" },
+];
+
+export function formatReasoningEffortLabel(value: string): string {
+  return value
+    .split(/[-_]/u)
+    .map((part) => (part ? `${part.charAt(0).toUpperCase()}${part.slice(1)}` : part))
+    .join(" ");
+}
+
+/**
+ * Effort/mode options for a model, or null when the model takes no reasoning effort option.
+ * Mirrors apps/web/src/lib/reasoning-effort-options.ts.
+ */
+export function resolveReasoningEffortOptions(model: ChatModelEntry | null | undefined): ChatReasoningEffortOption[] | null {
+  if (!model) return null;
+  if (model.supportedReasoningEfforts?.length) {
+    return model.supportedReasoningEfforts.map((effort) => {
+      const label = formatReasoningEffortLabel(effort.reasoningEffort);
+      return {
+        reasoningEffort: effort.reasoningEffort,
+        label,
+        description: effort.description ?? `Use ${label.toLowerCase()} reasoning`,
+      };
+    });
+  }
+  return model.reasoningEffortSupported ? DEFAULT_REASONING_EFFORTS : null;
 }
 
 export function chatGatewayUrl(value: string): URL {
@@ -49,20 +163,33 @@ export function validChatSessionId(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(value);
 }
 
+export function validProviderId(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(value) && value !== "." && value !== "..";
+}
+
 export class ChatGateway {
   constructor(private readonly base: URL, private readonly token: string, private readonly project?: ChatProject) {
     if (!/^[!-~]+$/.test(token)) throw new Error("Set JAIT_ACCESS_TOKEN to a Jait access token");
   }
 
-  private async request(path: string, signal: AbortSignal, body?: object): Promise<Response> {
+  private sanitizeLabel(value: string): string {
+    return plainTerminalText(value).replaceAll(this.token, "[redacted]").replace(/\s+/gu, " ").trim();
+  }
+
+  private async request(
+    path: string,
+    signal: AbortSignal,
+    body?: object,
+    method: "GET" | "POST" | "PATCH" = body === undefined ? "GET" : "POST",
+  ): Promise<Response> {
     const headers: Record<string, string> = { Authorization: `Bearer ${this.token}` };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     let response: Response;
     try {
       response = await fetch(new URL(path, this.base), {
-        method: body === undefined ? "GET" : "POST",
+        method,
         headers,
-        body: JSON.stringify(body),
+        body: body === undefined ? undefined : JSON.stringify(body),
         redirect: "error",
         signal,
       });
@@ -94,6 +221,146 @@ export class ChatGateway {
     else await response.body?.cancel();
   }
 
+  async updateSessionSelection(
+    sessionId: string,
+    selection: { provider?: string | null; model?: string | null; reasoningEffort?: string | null },
+  ): Promise<void> {
+    if (!validChatSessionId(sessionId)) return;
+    const response = await this.request(`api/sessions/${sessionId}`, AbortSignal.timeout(5_000), selection, "PATCH");
+    await response.body?.cancel().catch(() => undefined);
+  }
+
+  async listSessions(limit = 20): Promise<ChatSessionSummary[]> {
+    const clamped = Math.max(1, Math.min(50, Math.floor(limit)));
+    const response = await this.request(`api/sessions?status=active&limit=${clamped}`, AbortSignal.timeout(8_000));
+    const payload = await readJson(response, MAX_CATALOG_BYTES);
+    const list = isJsonObject(payload) && Array.isArray(payload.sessions) ? payload.sessions : [];
+    const results: ChatSessionSummary[] = [];
+    for (const item of list) {
+      if (!isJsonObject(item) || !validChatSessionId(item.id)) continue;
+      if (this.project) {
+        const projectPath = typeof item.projectPath === "string" ? item.projectPath : null;
+        if (projectPath && projectPath !== this.project.projectPath) continue;
+      }
+      results.push({
+        id: item.id,
+        name: typeof item.name === "string" && item.name.trim() ? this.sanitizeLabel(item.name) : "Untitled chat",
+        updatedAt: typeof item.updatedAt === "string" ? item.updatedAt : undefined,
+        projectId: typeof item.projectId === "string" ? item.projectId : null,
+        projectPath: typeof item.projectPath === "string" ? this.sanitizeLabel(item.projectPath) : null,
+      });
+    }
+    return results;
+  }
+
+  async getUserSettings(): Promise<ChatUserSettings> {
+    const response = await this.request("api/auth/settings", AbortSignal.timeout(5_000));
+    const data = jsonObject(await readJson(response, 4 * MAX_JSON_BYTES));
+    const runtime = data.default_chat_runtime_mode === "full-access" || data.default_chat_runtime_mode === "supervised"
+      ? data.default_chat_runtime_mode
+      : undefined;
+    return {
+      chatProvider: typeof data.chat_provider === "string" && data.chat_provider.trim()
+        ? this.sanitizeLabel(data.chat_provider)
+        : undefined,
+      selectedModel: typeof data.selected_model === "string" && data.selected_model.trim()
+        ? this.sanitizeLabel(data.selected_model)
+        : null,
+      reasoningEffort: typeof data.reasoning_effort === "string" && data.reasoning_effort.trim()
+        ? this.sanitizeLabel(data.reasoning_effort)
+        : null,
+      defaultChatRuntimeMode: runtime,
+    };
+  }
+
+  async listProviders(options?: { fresh?: boolean }): Promise<ChatProviderEntry[]> {
+    const path = options?.fresh ? "api/providers?fresh=1" : "api/providers";
+    const response = await this.request(path, AbortSignal.timeout(12_000));
+    const payload = jsonObject(await readJson(response, MAX_CATALOG_BYTES));
+    if (!Array.isArray(payload.providers)) throw new Error("Jait did not return a provider list");
+
+    const scopeNodeId = this.project?.nodeId && this.project.nodeId !== "gateway"
+      ? this.project.nodeId
+      : "gateway";
+
+    const parsed: ChatProviderEntry[] = [];
+    for (const raw of payload.providers as unknown[]) {
+      if (!isJsonObject(raw) || !validProviderId(raw.id)) continue;
+      const nodeId = typeof raw.nodeId === "string" && raw.nodeId.trim() ? raw.nodeId.trim() : "gateway";
+      const installed = raw.installed !== false;
+      const isGatewayNative = raw.id === "jait" || raw.id === "auto";
+      if (!isGatewayNative && !installed) continue;
+      if (scopeNodeId === "gateway") {
+        if (nodeId !== "gateway") continue;
+      } else if (!isGatewayNative && nodeId !== scopeNodeId) {
+        continue;
+      }
+
+      const rawModes = Array.isArray(raw.modes) ? raw.modes : [];
+      const modes = rawModes.filter((m): m is ChatRuntimeMode => m === "supervised" || m === "full-access");
+      parsed.push({
+        id: raw.id,
+        providerType: typeof raw.providerType === "string" ? this.sanitizeLabel(raw.providerType) : undefined,
+        name: typeof raw.name === "string" && raw.name.trim() ? this.sanitizeLabel(raw.name) : raw.id,
+        description: typeof raw.description === "string" ? this.sanitizeLabel(raw.description) : "",
+        installed,
+        available: isGatewayNative ? true : raw.available === true,
+        unavailableReason: typeof raw.unavailableReason === "string" ? this.sanitizeLabel(raw.unavailableReason) : undefined,
+        modes: modes.length > 0 ? modes : ["supervised", "full-access"],
+        nodeId,
+        nodeName: typeof raw.nodeName === "string" && raw.nodeName.trim()
+          ? this.sanitizeLabel(raw.nodeName)
+          : (nodeId === "gateway" ? "Gateway" : nodeId),
+        recentReplies: typeof raw.recentReplies === "number" && Number.isFinite(raw.recentReplies) ? raw.recentReplies : 0,
+      });
+    }
+    return parsed;
+  }
+
+  async listModels(providerId: string, options?: { refresh?: boolean; signal?: AbortSignal }): Promise<ChatModelEntry[]> {
+    if (!validProviderId(providerId)) throw new Error("Invalid provider ID");
+    const timeout = AbortSignal.timeout(15_000);
+    const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+    const query = options?.refresh ? "?refresh=true" : "";
+    const response = await this.request(`api/providers/${encodeURIComponent(providerId)}/models${query}`, signal);
+    const payload = jsonObject(await readJson(response, MAX_CATALOG_BYTES));
+    if (!Array.isArray(payload.models)) return [];
+
+    const models: ChatModelEntry[] = [];
+    for (const raw of payload.models as unknown[]) {
+      if (!isJsonObject(raw) || typeof raw.id !== "string" || !raw.id.trim()) continue;
+      const id = this.sanitizeLabel(raw.id);
+      if (!id) continue;
+      const supportedReasoningEfforts = Array.isArray(raw.supportedReasoningEfforts)
+        ? raw.supportedReasoningEfforts.flatMap((entry) => {
+            if (!isJsonObject(entry) || typeof entry.reasoningEffort !== "string" || !entry.reasoningEffort.trim()) return [];
+            const effort = this.sanitizeLabel(entry.reasoningEffort);
+            if (!effort) return [];
+            return [{
+              reasoningEffort: effort,
+              ...(typeof entry.description === "string" && entry.description.trim()
+                ? { description: this.sanitizeLabel(entry.description) }
+                : {}),
+            }];
+          })
+        : undefined;
+      models.push({
+        id,
+        name: typeof raw.name === "string" && raw.name.trim() ? this.sanitizeLabel(raw.name) : id,
+        ...(typeof raw.description === "string" && raw.description.trim()
+          ? { description: this.sanitizeLabel(raw.description) }
+          : {}),
+        ...(raw.isDefault === true ? { isDefault: true } : {}),
+        ...(typeof raw.group === "string" && raw.group.trim()
+          ? { group: this.sanitizeLabel(raw.group) }
+          : {}),
+        ...(raw.reasoningEffortSupported === true ? { reasoningEffortSupported: true } : {}),
+        ...(supportedReasoningEfforts?.length ? { supportedReasoningEfforts } : {}),
+      });
+    }
+    return models;
+  }
+
   private async checkProjectScope(session: Record<string, unknown>): Promise<void> {
     if (!this.project) return;
     const mismatch = () => new Error("This chat belongs to a different folder or device. Open Jait from that folder or start a new chat.");
@@ -110,9 +377,8 @@ export class ChatGateway {
 
   async availableSkills(): Promise<ChatSkill[]> {
     const response = await this.request("api/skills", AbortSignal.timeout(5_000));
-    const skills = await readJson(response, MAX_SKILLS_BYTES);
+    const skills = await readJson(response, MAX_CATALOG_BYTES);
     if (!Array.isArray(skills)) throw new Error("Jait did not return a skill list");
-    const label = (value: string) => plainTerminalText(value).replaceAll(this.token, "[redacted]").replace(/\s+/gu, " ").trim();
     const available: ChatSkill[] = [];
     for (const skill of skills as unknown[]) {
       if (!isJsonObject(skill) || skill.enabled !== true || typeof skill.id !== "string") continue;
@@ -120,9 +386,9 @@ export class ChatGateway {
       const slug = skill.id.toLowerCase().trim().replace(/[\s_]+/gu, "-").replace(/[^a-z0-9-]/gu, "");
       if (!/^[a-z0-9][a-z0-9-]*$/u.test(slug) || slug.includes(this.token.toLowerCase())) continue;
       available.push({
-        id: label(skill.id),
-        name: (typeof skill.name === "string" && label(skill.name)) || slug,
-        description: typeof skill.description === "string" ? label(skill.description) : "",
+        id: this.sanitizeLabel(skill.id),
+        name: (typeof skill.name === "string" && this.sanitizeLabel(skill.name)) || slug,
+        description: typeof skill.description === "string" ? this.sanitizeLabel(skill.description) : "",
         command: `/${slug}`,
       });
     }
@@ -130,9 +396,18 @@ export class ChatGateway {
   }
 
   async send(sessionId: string, content: string, options: SendOptions): Promise<ChatResult> {
-    const response = await this.request("api/chat", options.signal, {
-      sessionId, content, mode: "agent", runtimeMode: "supervised", provider: options.provider, model: options.model,
-    });
+    const payload: Record<string, unknown> = {
+      sessionId,
+      content,
+      mode: options.mode ?? "agent",
+      runtimeMode: options.runtimeMode ?? "supervised",
+      provider: options.provider,
+      model: options.model,
+    };
+    if (options.reasoningEffort !== undefined) {
+      payload.reasoningEffort = options.reasoningEffort;
+    }
+    const response = await this.request("api/chat", options.signal, payload);
     if (!response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream")) {
       void response.body?.cancel().catch(() => undefined);
       throw new Error("Jait did not return a chat event stream");
@@ -140,12 +415,13 @@ export class ChatGateway {
     if (response.status !== 202) options.onAdmitted();
     let answer = "";
     let answerLength = 0;
+    let thinking = "";
     let queued = false;
     let preview = "";
-    const renderAnswer = () => plainTerminalText(answer).replaceAll(this.token, "[redacted]");
+    const renderSafe = (raw: string) => plainTerminalText(raw).replaceAll(this.token, "[redacted]");
     const reportContent = () => {
       if (!options.onContent) return;
-      const next = withoutPartialToken(renderAnswer(), this.token);
+      const next = withoutPartialToken(renderSafe(answer), this.token);
       if (next === preview) return;
       preview = next;
       options.onContent(preview);
@@ -158,6 +434,25 @@ export class ChatGateway {
     };
     for await (const event of chatEvents(response)) {
       switch (event.type) {
+        case "request":
+          if (options.onRequest && typeof event.provider === "string") {
+            options.onRequest({
+              provider: this.sanitizeLabel(event.provider),
+              model: typeof event.model === "string" && event.model.trim() ? this.sanitizeLabel(event.model) : undefined,
+              mode: typeof event.mode === "string" ? this.sanitizeLabel(event.mode) : undefined,
+              runtimeMode: typeof event.runtimeMode === "string" ? this.sanitizeLabel(event.runtimeMode) : undefined,
+            });
+          }
+          break;
+        case "thinking":
+          if (typeof event.content === "string" && options.onThinking) {
+            const appended = event.content.slice(0, MAX_THINKING_CHARACTERS - thinking.length);
+            if (appended) {
+              thinking += appended;
+              options.onThinking(withoutPartialToken(renderSafe(thinking), this.token));
+            }
+          }
+          break;
         case "token":
           if (typeof event.content === "string") {
             const appended = event.content.slice(0, MAX_RESPONSE_CHARACTERS - answer.length);
@@ -178,7 +473,59 @@ export class ChatGateway {
             }
           }
           break;
-        case "tool_start": report("tool"); break;
+        case "tool_start": {
+          report("tool");
+          if (options.onTool) {
+            const toolName = typeof event.tool === "string"
+              ? this.sanitizeLabel(event.tool)
+              : typeof event.name === "string"
+                ? this.sanitizeLabel(event.name)
+                : "tool";
+            const callId = typeof event.call_id === "string" ? event.call_id : toolName;
+            options.onTool({ callId, tool: toolName || "tool", phase: "start" });
+          }
+          break;
+        }
+        case "tool_result": {
+          if (options.onTool) {
+            const toolName = typeof event.tool === "string" ? this.sanitizeLabel(event.tool) : "tool";
+            const callId = typeof event.call_id === "string" ? event.call_id : toolName;
+            const message = typeof event.message === "string" ? this.sanitizeLabel(event.message) : undefined;
+            options.onTool({
+              callId,
+              tool: toolName || "tool",
+              phase: "result",
+              ok: event.ok !== false,
+              message,
+            });
+          }
+          break;
+        }
+        case "context_usage":
+          if (
+            options.onContextUsage
+            && typeof event.total === "number"
+            && typeof event.limit === "number"
+            && Number.isFinite(event.total)
+            && Number.isFinite(event.limit)
+            && event.limit > 0
+          ) {
+            const ratio = typeof event.ratio === "number" && Number.isFinite(event.ratio)
+              ? event.ratio
+              : event.total / event.limit;
+            options.onContextUsage({ total: event.total, limit: event.limit, ratio });
+          }
+          break;
+        case "provider_retry":
+          if (options.onNotice && typeof event.message === "string") {
+            options.onNotice(this.sanitizeLabel(event.message));
+          }
+          break;
+        case "terminal_notice":
+          if (options.onNotice && typeof event.content === "string") {
+            options.onNotice(this.sanitizeLabel(event.content));
+          }
+          break;
         case "approval_required": report("permission"); break;
         case "user_question": report("question"); break;
         case "queued": queued = true; break;
@@ -186,7 +533,7 @@ export class ChatGateway {
         case "done":
           if (queued) return { kind: "queued" };
           if (event.cancelled === true) return { kind: "cancelled" };
-          return { kind: "answer", content: renderAnswer(), truncated: answerLength > MAX_RESPONSE_CHARACTERS };
+          return { kind: "answer", content: renderSafe(answer), truncated: answerLength > MAX_RESPONSE_CHARACTERS };
       }
     }
     throw new Error("The chat stream closed before the turn finished");

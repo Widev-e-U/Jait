@@ -7,6 +7,13 @@ export class InputCancelled extends Error {
   }
 }
 
+function rethrowIfCancelled(error) {
+  if (error instanceof InputCancelled || error?.cancelled === true) {
+    throw new InputCancelled();
+  }
+  throw error;
+}
+
 export function prompt(label, signal, secret = false) {
   signal?.throwIfAborted();
   // Let readline handle editing and cancellation without echoing secrets.
@@ -29,13 +36,56 @@ export function prompt(label, signal, secret = false) {
   });
 }
 
-export async function choose(label, choices, signal) {
+export async function promptText(label, { signal, secret = false, ui, subtitle, placeholder, defaultValue, hint, validate } = {}) {
+  if (ui) {
+    try {
+      return await ui.input({
+        title: label,
+        subtitle,
+        placeholder,
+        defaultValue,
+        secret,
+        hint,
+        validate,
+        signal,
+      });
+    } catch (error) {
+      rethrowIfCancelled(error);
+    }
+  }
+  for (;;) {
+    const value = await prompt(label, signal, secret);
+    const resolved = value || defaultValue || "";
+    const problem = validate?.(resolved);
+    if (!problem) return resolved;
+    console.error(problem);
+  }
+}
+
+export async function choose(label, choices, signal, { ui, subtitle, note, initialIndex = 0 } = {}) {
+  if (ui) {
+    try {
+      return await ui.choose({
+        title: label,
+        subtitle,
+        note,
+        choices,
+        initialIndex,
+        signal,
+      });
+    } catch (error) {
+      rethrowIfCancelled(error);
+    }
+  }
   console.error(`\n${label}`);
-  choices.forEach((choice, index) => console.error(`  ${index + 1}. ${choice}`));
+  choices.forEach((choice, index) => {
+    const text = typeof choice === "string" ? choice : choice.label;
+    console.error(`  ${index + 1}. ${text}`);
+  });
   for (;;) {
     const answer = (await prompt("Selection [1]: ", signal)).trim();
     if (!answer) return 0;
-    const index = choices.findIndex((_, index) => answer === String(index + 1));
+    const index = choices.findIndex((_, idx) => answer === String(idx + 1));
     if (index >= 0) return index;
     console.error(`Enter a number from 1 to ${choices.length}.`);
   }
@@ -45,37 +95,115 @@ export function isAccessToken(value) {
   return typeof value === "string" && /^[!-~]+$/u.test(value);
 }
 
-export async function gatewayAccessToken(base, { createUser = false, savedUsername, signal } = {}) {
-  const method = await choose("How would you like to sign in?", [
-    createUser ? "Create the first user account" : "Sign in with username and password",
-    "Use a Jait access token",
-  ], signal);
-  if (method === 1) {
+export async function gatewaySignIn(
+  base,
+  { createUser = false, savedUsername, savedMethod, signal, ui, gatewayLabel, notice } = {},
+) {
+  const subtitle = gatewayLabel ? `Gateway ${gatewayLabel}` : undefined;
+  let method;
+  if (!createUser && (savedMethod === "password" || savedMethod === "token")) {
+    method = savedMethod;
+  } else {
+    const selected = await choose(
+      "How would you like to sign in?",
+      [
+        {
+          label: createUser ? "Create the first user account" : "Sign in with username and password",
+          description: createUser
+            ? "Register the gateway owner account and stay signed in"
+            : "Sign in with your gateway account — your session stays saved",
+        },
+        {
+          label: "Use a Jait access token",
+          description: "Authenticate with an existing bearer token",
+        },
+      ],
+      signal,
+      { ui, subtitle, note: notice },
+    );
+    method = selected === 1 ? "token" : "password";
+  }
+
+  if (method === "token") {
+    if (ui) {
+      const token = (await promptText("Enter Jait access token", {
+        signal,
+        secret: true,
+        ui,
+        subtitle,
+        hint: notice ?? "Run 'jait setup' anytime to switch sign-in methods.",
+        placeholder: "Paste access token…",
+        validate: (value) => (isAccessToken(value.trim()) ? undefined : "Enter a Jait access token without spaces."),
+      })).trim();
+      return { token, method };
+    }
     for (;;) {
       const token = (await prompt("Jait access token (hidden): ", signal, true)).trim();
-      if (isAccessToken(token)) return token;
+      if (isAccessToken(token)) return { token, method };
       console.error("Enter a Jait access token without spaces.");
     }
   }
 
   const defaultUsername = !createUser && typeof savedUsername === "string" &&
     !/[\p{Cc}\p{Bidi_Control}]/u.test(savedUsername) ? savedUsername.trim() : "";
-  let usernamePrompt = createUser ? "New username: " : "Gateway username: ";
-  if (defaultUsername) usernamePrompt = `Gateway username [${defaultUsername}]: `;
+
   let username = "";
-  while (!username) {
-    username = (await prompt(usernamePrompt, signal)).trim() || defaultUsername;
+  if (ui) {
+    username = (await promptText(createUser ? "Choose a username" : "Gateway username", {
+      signal,
+      ui,
+      subtitle,
+      defaultValue: defaultUsername || undefined,
+      placeholder: defaultUsername ? undefined : "Username",
+      hint: notice ?? (createUser ? "Create the first administrator account for this gateway." : "Run 'jait setup' anytime to switch gateway or sign-in method."),
+      validate: (value) => (value.trim() ? undefined : "Enter a username."),
+    })).trim();
+  } else {
+    let usernamePrompt = createUser ? "New username: " : "Gateway username: ";
+    if (defaultUsername) usernamePrompt = `Gateway username [${defaultUsername}]: `;
+    while (!username) {
+      username = (await prompt(usernamePrompt, signal)).trim() || defaultUsername;
+    }
   }
+
   let password;
-  for (;;) {
-    password = await prompt("Password (hidden): ", signal, true);
-    if (!createUser && password) break;
-    if (password.length < 8) {
-      console.error(createUser ? "Use at least 8 characters." : "Enter your gateway password.");
-    } else if (password === await prompt("Confirm password (hidden): ", signal, true)) {
-      break;
-    } else {
-      console.error("The passwords did not match. Try again.");
+  if (ui) {
+    for (;;) {
+      password = await promptText(createUser ? "Create a password" : `Password for ${username}`, {
+        signal,
+        secret: true,
+        ui,
+        subtitle,
+        placeholder: "Password",
+        hint: createUser ? "Use at least 8 characters." : "Your session token is saved privately in ~/.jait/terminal.json.",
+        validate: (value) => {
+          if (!value) return "Enter your password.";
+          if (createUser && value.length < 8) return "Use at least 8 characters.";
+          return undefined;
+        },
+      });
+      if (!createUser) break;
+      const confirm = await promptText("Confirm password", {
+        signal,
+        secret: true,
+        ui,
+        subtitle,
+        placeholder: "Confirm password",
+      });
+      if (password === confirm) break;
+      notice = "The passwords did not match. Try again.";
+    }
+  } else {
+    for (;;) {
+      password = await prompt("Password (hidden): ", signal, true);
+      if (!createUser && password) break;
+      if (password.length < 8) {
+        console.error(createUser ? "Use at least 8 characters." : "Enter your gateway password.");
+      } else if (password === await prompt("Confirm password (hidden): ", signal, true)) {
+        break;
+      } else {
+        console.error("The passwords did not match. Try again.");
+      }
     }
   }
 
@@ -107,5 +235,10 @@ export async function gatewayAccessToken(base, { createUser = false, savedUserna
   if (!isAccessToken(result?.access_token)) {
     throw new Error("The gateway sign-in response did not contain a valid access token.");
   }
-  return result.access_token;
+  return { token: result.access_token, method };
+}
+
+export async function gatewayAccessToken(base, options = {}) {
+  const { token } = await gatewaySignIn(base, options);
+  return token;
 }

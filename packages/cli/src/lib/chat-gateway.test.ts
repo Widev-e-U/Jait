@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { ChatGateway, chatGatewayUrl } from "./chat-gateway.js";
+import { ChatGateway, chatGatewayUrl, resolveReasoningEffortOptions } from "./chat-gateway.js";
 
 const origin = "http://127.0.0.1:8000";
 const token = "fixture.access.token";
@@ -147,5 +147,104 @@ describe("terminal chat", () => {
     const gateway = new ChatGateway(chatGatewayUrl(origin), token);
     await expect(gateway.send(sessionId, "Hello", options())).rejects.toThrow("stream closed before the turn finished");
     await expect(gateway.send(sessionId, "Hello", options())).rejects.toThrow("The Jait turn failed. Open the session in Jait for details");
+  });
+
+  test("lists device-scoped providers, models, settings, and sends reasoningEffort with live telemetry events", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({
+        providers: [
+          { id: "jait", name: "Jait", description: "Native", installed: true, available: true, modes: ["supervised", "full-access"], nodeId: "gateway", nodeName: "Gateway", recentReplies: 4 },
+          { id: "codex-remote", name: "Codex: devbox", description: "Remote", installed: true, available: true, modes: ["supervised", "full-access"], nodeId: "node-1", nodeName: "devbox", recentReplies: 2 },
+          { id: "other-node", name: "Other", description: "Wrong device", installed: true, available: true, modes: ["supervised"], nodeId: "node-2", nodeName: "other", recentReplies: 9 },
+        ],
+      }))
+      .mockResolvedValueOnce(Response.json({
+        models: [
+          {
+            id: "gpt-5.4",
+            name: "GPT-5.4",
+            isDefault: true,
+            reasoningEffortSupported: true,
+            supportedReasoningEfforts: [
+              { reasoningEffort: "low", description: "Fast" },
+              { reasoningEffort: "high", description: "Deep" },
+            ],
+          },
+          { id: "gpt-4o", name: "GPT-4o", reasoningEffortSupported: false },
+        ],
+      }))
+      .mockResolvedValueOnce(Response.json({
+        chat_provider: "codex-remote",
+        selected_model: "gpt-5.4",
+        reasoning_effort: "high",
+        default_chat_runtime_mode: "supervised",
+      }))
+      .mockResolvedValueOnce(Response.json({ id: sessionId }))
+      .mockResolvedValueOnce(stream([
+        event({ type: "request", provider: "codex-remote", model: "gpt-5.4", mode: "plan", runtimeMode: "supervised" }),
+        event({ type: "thinking", content: "Checking files" }),
+        event({ type: "tool_start", call_id: "c1", tool: "read" }),
+        event({ type: "tool_result", call_id: "c1", tool: "read", ok: true, message: "Read 12 lines" }),
+        event({ type: "context_usage", total: 12000, limit: 200000, ratio: 0.06 }),
+        event({ type: "token", content: "Done." }),
+        event({ type: "done" }),
+      ].join("")));
+    vi.stubGlobal("fetch", fetch);
+
+    const gateway = new ChatGateway(chatGatewayUrl(origin), token, { projectPath: "/repo", nodeId: "node-1" });
+    const providers = await gateway.listProviders();
+    expect(providers.map((p) => p.id)).toEqual(["jait", "codex-remote"]);
+
+    const models = await gateway.listModels("codex-remote");
+    expect(models).toHaveLength(2);
+    expect(resolveReasoningEffortOptions(models[0])).toEqual([
+      { reasoningEffort: "low", label: "Low", description: "Fast" },
+      { reasoningEffort: "high", label: "High", description: "Deep" },
+    ]);
+    expect(resolveReasoningEffortOptions(models[1])).toBeNull();
+
+    await expect(gateway.getUserSettings()).resolves.toEqual({
+      chatProvider: "codex-remote",
+      selectedModel: "gpt-5.4",
+      reasoningEffort: "high",
+      defaultChatRuntimeMode: "supervised",
+    });
+
+    await gateway.updateSessionSelection(sessionId, { provider: "codex-remote", model: "gpt-5.4", reasoningEffort: "high" });
+    expect(fetch.mock.calls[3]![1]).toMatchObject({ method: "PATCH" });
+
+    const onRequest = vi.fn();
+    const onThinking = vi.fn();
+    const onTool = vi.fn();
+    const onContextUsage = vi.fn();
+    await expect(gateway.send(sessionId, "Check", {
+      ...options(),
+      provider: "codex-remote",
+      model: "gpt-5.4",
+      mode: "plan",
+      runtimeMode: "supervised",
+      reasoningEffort: "high",
+      onRequest,
+      onThinking,
+      onTool,
+      onContextUsage,
+    })).resolves.toEqual({ kind: "answer", content: "Done.", truncated: false });
+
+    assertRequest(fetch.mock.calls[4]![0], fetch.mock.calls[4]![1], "/api/chat", {
+      sessionId,
+      content: "Check",
+      mode: "plan",
+      runtimeMode: "supervised",
+      provider: "codex-remote",
+      model: "gpt-5.4",
+      reasoningEffort: "high",
+    });
+    expect(onRequest).toHaveBeenCalledWith({ provider: "codex-remote", model: "gpt-5.4", mode: "plan", runtimeMode: "supervised" });
+    expect(onThinking).toHaveBeenCalledWith("Checking files");
+    expect(onTool.mock.calls).toEqual([
+      [{ callId: "c1", tool: "read", phase: "start" }],
+      [{ callId: "c1", tool: "read", phase: "result", ok: true, message: "Read 12 lines" }],
+    ]);
+    expect(onContextUsage).toHaveBeenCalledWith({ total: 12000, limit: 200000, ratio: 0.06 });
   });
 });
