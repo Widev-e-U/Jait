@@ -331,61 +331,62 @@
     },
     {
       "path": "packages/gateway/bin/jait.mjs",
-      "fingerprint": "2a71334cc0c60c0e",
+      "fingerprint": "c477d3be99b98686",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
-        "packages/gateway/bin/jait.mjs#bridge:12139",
-        "packages/gateway/bin/jait.mjs#bridge:13381",
-        "packages/gateway/bin/jait.mjs#bridge:13771",
-        "packages/gateway/bin/jait.mjs#bridge:14309",
-        "packages/gateway/bin/jait.mjs#bridge:27556",
-        "packages/gateway/bin/jait.mjs#cli:30494",
-        "packages/gateway/bin/jait.mjs#cli:30568",
-        "packages/gateway/bin/jait.mjs#cli:30642",
-        "packages/gateway/bin/jait.mjs#cli:31588",
-        "packages/gateway/bin/jait.mjs#cli:33371",
-        "packages/gateway/bin/jait.mjs#cli:33769",
-        "packages/gateway/bin/jait.mjs#cli:33877",
-        "packages/gateway/bin/jait.mjs#cli:34442",
-        "packages/gateway/bin/jait.mjs#cli:35000",
-        "packages/gateway/bin/jait.mjs#cli:35061",
-        "packages/gateway/bin/jait.mjs#cli:35204",
-        "packages/gateway/bin/jait.mjs#cli:35228",
-        "packages/gateway/bin/jait.mjs#cli:35466",
-        "packages/gateway/bin/jait.mjs#cli:36096",
-        "packages/gateway/bin/jait.mjs#cli:36193",
-        "packages/gateway/bin/jait.mjs#cli:36313",
-        "packages/gateway/bin/jait.mjs#cli:36471",
-        "packages/gateway/bin/jait.mjs#cli:36532",
-        "packages/gateway/bin/jait.mjs#cli:36592",
-        "packages/gateway/bin/jait.mjs#cli:36644",
-        "packages/gateway/bin/jait.mjs#cli:36694",
-        "packages/gateway/bin/jait.mjs#cli:36750",
-        "packages/gateway/bin/jait.mjs#cli:36804",
-        "packages/gateway/bin/jait.mjs#cli:37138",
-        "packages/gateway/bin/jait.mjs#cli:37158",
-        "packages/gateway/bin/jait.mjs#cli:37222",
-        "packages/gateway/bin/jait.mjs#cli:37245",
-        "packages/gateway/bin/jait.mjs#cli:37322",
-        "packages/gateway/bin/jait.mjs#cli:37398",
-        "packages/gateway/bin/jait.mjs#cli:37474",
-        "packages/gateway/bin/jait.mjs#cli:37746",
-        "packages/gateway/bin/jait.mjs#config:10592",
-        "packages/gateway/bin/jait.mjs#config:14954",
-        "packages/gateway/bin/jait.mjs#config:16181",
-        "packages/gateway/bin/jait.mjs#config:25436",
-        "packages/gateway/bin/jait.mjs#config:29473",
-        "packages/gateway/bin/jait.mjs#config:31155",
-        "packages/gateway/bin/jait.mjs#config:38997",
-        "packages/gateway/bin/jait.mjs#config:39037",
-        "packages/gateway/bin/jait.mjs#config:39676",
-        "packages/gateway/bin/jait.mjs#config:39723",
-        "packages/gateway/bin/jait.mjs#config:39887",
-        "packages/gateway/bin/jait.mjs#config:40034",
-        "packages/gateway/bin/jait.mjs#config:8086",
+        "packages/gateway/bin/jait.mjs#bridge:12201",
+        "packages/gateway/bin/jait.mjs#bridge:13443",
+        "packages/gateway/bin/jait.mjs#bridge:13833",
+        "packages/gateway/bin/jait.mjs#bridge:14371",
+        "packages/gateway/bin/jait.mjs#bridge:27618",
+        "packages/gateway/bin/jait.mjs#cli:30556",
+        "packages/gateway/bin/jait.mjs#cli:30630",
+        "packages/gateway/bin/jait.mjs#cli:30704",
+        "packages/gateway/bin/jait.mjs#cli:31650",
+        "packages/gateway/bin/jait.mjs#cli:33611",
+        "packages/gateway/bin/jait.mjs#cli:33916",
+        "packages/gateway/bin/jait.mjs#cli:34314",
+        "packages/gateway/bin/jait.mjs#cli:34422",
+        "packages/gateway/bin/jait.mjs#cli:34987",
+        "packages/gateway/bin/jait.mjs#cli:35545",
+        "packages/gateway/bin/jait.mjs#cli:35606",
+        "packages/gateway/bin/jait.mjs#cli:35749",
+        "packages/gateway/bin/jait.mjs#cli:35773",
+        "packages/gateway/bin/jait.mjs#cli:36011",
+        "packages/gateway/bin/jait.mjs#cli:36641",
+        "packages/gateway/bin/jait.mjs#cli:36738",
+        "packages/gateway/bin/jait.mjs#cli:36858",
+        "packages/gateway/bin/jait.mjs#cli:37016",
+        "packages/gateway/bin/jait.mjs#cli:37077",
+        "packages/gateway/bin/jait.mjs#cli:37137",
+        "packages/gateway/bin/jait.mjs#cli:37189",
+        "packages/gateway/bin/jait.mjs#cli:37239",
+        "packages/gateway/bin/jait.mjs#cli:37295",
+        "packages/gateway/bin/jait.mjs#cli:37349",
+        "packages/gateway/bin/jait.mjs#cli:37683",
+        "packages/gateway/bin/jait.mjs#cli:37703",
+        "packages/gateway/bin/jait.mjs#cli:37767",
+        "packages/gateway/bin/jait.mjs#cli:37790",
+        "packages/gateway/bin/jait.mjs#cli:37867",
+        "packages/gateway/bin/jait.mjs#cli:37943",
+        "packages/gateway/bin/jait.mjs#cli:38019",
+        "packages/gateway/bin/jait.mjs#cli:38291",
+        "packages/gateway/bin/jait.mjs#config:10654",
+        "packages/gateway/bin/jait.mjs#config:15016",
+        "packages/gateway/bin/jait.mjs#config:16243",
+        "packages/gateway/bin/jait.mjs#config:25498",
+        "packages/gateway/bin/jait.mjs#config:29535",
+        "packages/gateway/bin/jait.mjs#config:31217",
+        "packages/gateway/bin/jait.mjs#config:39542",
+        "packages/gateway/bin/jait.mjs#config:39582",
+        "packages/gateway/bin/jait.mjs#config:40221",
+        "packages/gateway/bin/jait.mjs#config:40268",
+        "packages/gateway/bin/jait.mjs#config:40432",
+        "packages/gateway/bin/jait.mjs#config:40579",
+        "packages/gateway/bin/jait.mjs#config:8148",
         "packages/gateway/bin/jait.mjs#dependency:1231",
         "packages/gateway/bin/jait.mjs#dependency:1362",
         "packages/gateway/bin/jait.mjs#dependency:1414",
@@ -393,24 +394,24 @@
         "packages/gateway/bin/jait.mjs#dependency:1501",
         "packages/gateway/bin/jait.mjs#dependency:1569",
         "packages/gateway/bin/jait.mjs#dependency:1614",
-        "packages/gateway/bin/jait.mjs#platform:13281",
-        "packages/gateway/bin/jait.mjs#platform:13736",
-        "packages/gateway/bin/jait.mjs#platform:14294",
-        "packages/gateway/bin/jait.mjs#platform:16395",
-        "packages/gateway/bin/jait.mjs#platform:16822",
-        "packages/gateway/bin/jait.mjs#platform:20494",
-        "packages/gateway/bin/jait.mjs#platform:23192",
-        "packages/gateway/bin/jait.mjs#platform:23808",
-        "packages/gateway/bin/jait.mjs#platform:27411"
+        "packages/gateway/bin/jait.mjs#platform:13343",
+        "packages/gateway/bin/jait.mjs#platform:13798",
+        "packages/gateway/bin/jait.mjs#platform:14356",
+        "packages/gateway/bin/jait.mjs#platform:16457",
+        "packages/gateway/bin/jait.mjs#platform:16884",
+        "packages/gateway/bin/jait.mjs#platform:20556",
+        "packages/gateway/bin/jait.mjs#platform:23254",
+        "packages/gateway/bin/jait.mjs#platform:23870",
+        "packages/gateway/bin/jait.mjs#platform:27473"
       ],
-      "claims_fingerprint": "50850c8c58302ab9",
+      "claims_fingerprint": "ca0db5a1907c8f94",
       "claims": [
         {
-          "id": "packages/gateway/bin/jait.mjs#bridge:12139",
+          "id": "packages/gateway/bin/jait.mjs#bridge:12201",
           "kind": "bridge",
           "name": "<dynamic executable>",
-          "start": 12139,
-          "end": 12313,
+          "start": 12201,
+          "end": 12375,
           "fingerprint": "9b9584bcbeafd0d5",
           "details": {
             "expression": "process.execPath"
@@ -420,11 +421,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#bridge:13381",
+          "id": "packages/gateway/bin/jait.mjs#bridge:13443",
           "kind": "bridge",
           "name": "<dynamic executable>",
-          "start": 13381,
-          "end": 13561,
+          "start": 13443,
+          "end": 13623,
           "fingerprint": "08a217446a234c0d",
           "details": {
             "expression": "npmCommand()"
@@ -434,11 +435,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#bridge:13771",
+          "id": "packages/gateway/bin/jait.mjs#bridge:13833",
           "kind": "bridge",
           "name": "systemctl",
-          "start": 13771,
-          "end": 13927,
+          "start": 13833,
+          "end": 13989,
           "fingerprint": "06617edf96099b5e",
           "details": {
             "expression": "\"systemctl\""
@@ -448,11 +449,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#bridge:14309",
+          "id": "packages/gateway/bin/jait.mjs#bridge:14371",
           "kind": "bridge",
           "name": "taskkill",
-          "start": 14309,
-          "end": 14433,
+          "start": 14371,
+          "end": 14495,
           "fingerprint": "cf7cbeb3318c7340",
           "details": {
             "expression": "\"taskkill\""
@@ -462,11 +463,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#bridge:27556",
+          "id": "packages/gateway/bin/jait.mjs#bridge:27618",
           "kind": "bridge",
           "name": "systemctl",
-          "start": 27556,
-          "end": 27680,
+          "start": 27618,
+          "end": 27742,
           "fingerprint": "2ec136eda750c207",
           "details": {
             "expression": "\"systemctl\""
@@ -476,11 +477,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:30494",
+          "id": "packages/gateway/bin/jait.mjs#cli:30556",
           "kind": "cli",
           "name": "--port",
-          "start": 30494,
-          "end": 30502,
+          "start": 30556,
+          "end": 30564,
           "fingerprint": "b737f05b76dfbc2e",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -490,11 +491,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:30568",
+          "id": "packages/gateway/bin/jait.mjs#cli:30630",
           "kind": "cli",
           "name": "--host",
-          "start": 30568,
-          "end": 30576,
+          "start": 30630,
+          "end": 30638,
           "fingerprint": "2557bbb6f1aa2541",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -504,11 +505,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:30642",
+          "id": "packages/gateway/bin/jait.mjs#cli:30704",
           "kind": "cli",
           "name": "--env",
-          "start": 30642,
-          "end": 30649,
+          "start": 30704,
+          "end": 30711,
           "fingerprint": "1e1c6cb506d4ccd0",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -518,11 +519,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:31588",
+          "id": "packages/gateway/bin/jait.mjs#cli:31650",
           "kind": "cli",
           "name": "setup",
-          "start": 31588,
-          "end": 31595,
+          "start": 31650,
+          "end": 31657,
           "fingerprint": "a902c04f628d755c",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -532,11 +533,25 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:33371",
+          "id": "packages/gateway/bin/jait.mjs#cli:33611",
+          "kind": "cli",
+          "name": "logout",
+          "start": 33611,
+          "end": 33619,
+          "fingerprint": "8d5e341a6306226b",
+          "details": {
+            "resolution": "dispatch literal; hierarchy/options pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/bin/jait.mjs#cli:33916",
           "kind": "cli",
           "name": "node",
-          "start": 33371,
-          "end": 33377,
+          "start": 33916,
+          "end": 33922,
           "fingerprint": "e02c8b8a11d9673d",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -546,11 +561,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:33769",
+          "id": "packages/gateway/bin/jait.mjs#cli:34314",
           "kind": "cli",
           "name": "status",
-          "start": 33769,
-          "end": 33777,
+          "start": 34314,
+          "end": 34322,
           "fingerprint": "cf8ccd4cfb937057",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -560,11 +575,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:33877",
+          "id": "packages/gateway/bin/jait.mjs#cli:34422",
           "kind": "cli",
           "name": "start",
-          "start": 33877,
-          "end": 33884,
+          "start": 34422,
+          "end": 34429,
           "fingerprint": "e93a68741264b4e7",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -574,11 +589,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:34442",
+          "id": "packages/gateway/bin/jait.mjs#cli:34987",
           "kind": "cli",
           "name": "--foreground",
-          "start": 34442,
-          "end": 34456,
+          "start": 34987,
+          "end": 35001,
           "fingerprint": "e1e556399f295b0c",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -588,11 +603,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:35000",
+          "id": "packages/gateway/bin/jait.mjs#cli:35545",
           "kind": "cli",
           "name": "stop",
-          "start": 35000,
-          "end": 35006,
+          "start": 35545,
+          "end": 35551,
           "fingerprint": "b6ac3d6a63b20ec5",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -602,11 +617,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:35061",
+          "id": "packages/gateway/bin/jait.mjs#cli:35606",
           "kind": "cli",
           "name": "update",
-          "start": 35061,
-          "end": 35069,
+          "start": 35606,
+          "end": 35614,
           "fingerprint": "c4ee4fd0fbe88fc2",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -616,11 +631,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:35204",
+          "id": "packages/gateway/bin/jait.mjs#cli:35749",
           "kind": "cli",
           "name": "--help",
-          "start": 35204,
-          "end": 35212,
+          "start": 35749,
+          "end": 35757,
           "fingerprint": "b6db4a62e8407b3a",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -630,11 +645,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:35228",
+          "id": "packages/gateway/bin/jait.mjs#cli:35773",
           "kind": "cli",
           "name": "-h",
-          "start": 35228,
-          "end": 35232,
+          "start": 35773,
+          "end": 35777,
           "fingerprint": "920a9084f4c6dcf6",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -644,11 +659,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:35466",
+          "id": "packages/gateway/bin/jait.mjs#cli:36011",
           "kind": "cli",
           "name": "--port",
-          "start": 35466,
-          "end": 35474,
+          "start": 36011,
+          "end": 36019,
           "fingerprint": "b737f05b76dfbc2e",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -658,11 +673,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:36096",
+          "id": "packages/gateway/bin/jait.mjs#cli:36641",
           "kind": "cli",
           "name": "reset",
-          "start": 36096,
-          "end": 36103,
+          "start": 36641,
+          "end": 36648,
           "fingerprint": "609915fc3c66b466",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -672,11 +687,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:36193",
+          "id": "packages/gateway/bin/jait.mjs#cli:36738",
           "kind": "cli",
           "name": "doctor",
-          "start": 36193,
-          "end": 36201,
+          "start": 36738,
+          "end": 36746,
           "fingerprint": "bc653cac8b549790",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -686,11 +701,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:36313",
+          "id": "packages/gateway/bin/jait.mjs#cli:36858",
           "kind": "cli",
           "name": "daemon",
-          "start": 36313,
-          "end": 36321,
+          "start": 36858,
+          "end": 36866,
           "fingerprint": "bee87e595a95e9b5",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -700,11 +715,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:36471",
+          "id": "packages/gateway/bin/jait.mjs#cli:37016",
           "kind": "cli",
           "name": "install",
-          "start": 36471,
-          "end": 36480,
+          "start": 37016,
+          "end": 37025,
           "fingerprint": "5bbd39a3874342c6",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -714,11 +729,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:36532",
+          "id": "packages/gateway/bin/jait.mjs#cli:37077",
           "kind": "cli",
           "name": "uninstall",
-          "start": 36532,
-          "end": 36543,
+          "start": 37077,
+          "end": 37088,
           "fingerprint": "889165ff5a413441",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -728,11 +743,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:36592",
+          "id": "packages/gateway/bin/jait.mjs#cli:37137",
           "kind": "cli",
           "name": "start",
-          "start": 36592,
-          "end": 36599,
+          "start": 37137,
+          "end": 37144,
           "fingerprint": "e93a68741264b4e7",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -742,11 +757,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:36644",
+          "id": "packages/gateway/bin/jait.mjs#cli:37189",
           "kind": "cli",
           "name": "stop",
-          "start": 36644,
-          "end": 36650,
+          "start": 37189,
+          "end": 37195,
           "fingerprint": "b6ac3d6a63b20ec5",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -756,11 +771,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:36694",
+          "id": "packages/gateway/bin/jait.mjs#cli:37239",
           "kind": "cli",
           "name": "restart",
-          "start": 36694,
-          "end": 36703,
+          "start": 37239,
+          "end": 37248,
           "fingerprint": "49835ee5e3eb20ca",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -770,11 +785,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:36750",
+          "id": "packages/gateway/bin/jait.mjs#cli:37295",
           "kind": "cli",
           "name": "status",
-          "start": 36750,
-          "end": 36758,
+          "start": 37295,
+          "end": 37303,
           "fingerprint": "cf8ccd4cfb937057",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -784,11 +799,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:36804",
+          "id": "packages/gateway/bin/jait.mjs#cli:37349",
           "kind": "cli",
           "name": "logs",
-          "start": 36804,
-          "end": 36810,
+          "start": 37349,
+          "end": 37355,
           "fingerprint": "1b47ef78b3655f0c",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -798,11 +813,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:37138",
+          "id": "packages/gateway/bin/jait.mjs#cli:37683",
           "kind": "cli",
           "name": "--help",
-          "start": 37138,
-          "end": 37146,
+          "start": 37683,
+          "end": 37691,
           "fingerprint": "b6db4a62e8407b3a",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -812,11 +827,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:37158",
+          "id": "packages/gateway/bin/jait.mjs#cli:37703",
           "kind": "cli",
           "name": "-h",
-          "start": 37158,
-          "end": 37162,
+          "start": 37703,
+          "end": 37707,
           "fingerprint": "920a9084f4c6dcf6",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -826,11 +841,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:37222",
+          "id": "packages/gateway/bin/jait.mjs#cli:37767",
           "kind": "cli",
           "name": "--version",
-          "start": 37222,
-          "end": 37233,
+          "start": 37767,
+          "end": 37778,
           "fingerprint": "12d77bc701f4ffe9",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -840,11 +855,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:37245",
+          "id": "packages/gateway/bin/jait.mjs#cli:37790",
           "kind": "cli",
           "name": "-v",
-          "start": 37245,
-          "end": 37249,
+          "start": 37790,
+          "end": 37794,
           "fingerprint": "92038084f4c0a318",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -854,11 +869,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:37322",
+          "id": "packages/gateway/bin/jait.mjs#cli:37867",
           "kind": "cli",
           "name": "--port",
-          "start": 37322,
-          "end": 37330,
+          "start": 37867,
+          "end": 37875,
           "fingerprint": "b737f05b76dfbc2e",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -868,11 +883,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:37398",
+          "id": "packages/gateway/bin/jait.mjs#cli:37943",
           "kind": "cli",
           "name": "--host",
-          "start": 37398,
-          "end": 37406,
+          "start": 37943,
+          "end": 37951,
           "fingerprint": "2557bbb6f1aa2541",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -882,11 +897,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:37474",
+          "id": "packages/gateway/bin/jait.mjs#cli:38019",
           "kind": "cli",
           "name": "--env",
-          "start": 37474,
-          "end": 37481,
+          "start": 38019,
+          "end": 38026,
           "fingerprint": "1e1c6cb506d4ccd0",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -896,11 +911,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#cli:37746",
+          "id": "packages/gateway/bin/jait.mjs#cli:38291",
           "kind": "cli",
           "name": "doctor",
-          "start": 37746,
-          "end": 37754,
+          "start": 38291,
+          "end": 38299,
           "fingerprint": "bc653cac8b549790",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -910,11 +925,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#config:10592",
+          "id": "packages/gateway/bin/jait.mjs#config:10654",
           "kind": "config",
           "name": "PORT",
-          "start": 10592,
-          "end": 10608,
+          "start": 10654,
+          "end": 10670,
           "fingerprint": "d9300a9a2b1f7b78",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -924,11 +939,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#config:14954",
+          "id": "packages/gateway/bin/jait.mjs#config:15016",
           "kind": "config",
           "name": "PORT",
-          "start": 14954,
-          "end": 14970,
+          "start": 15016,
+          "end": 15032,
           "fingerprint": "d9300a9a2b1f7b78",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -938,11 +953,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#config:16181",
+          "id": "packages/gateway/bin/jait.mjs#config:16243",
           "kind": "config",
           "name": "PORT",
-          "start": 16181,
-          "end": 16197,
+          "start": 16243,
+          "end": 16259,
           "fingerprint": "d9300a9a2b1f7b78",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -952,11 +967,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#config:25436",
+          "id": "packages/gateway/bin/jait.mjs#config:25498",
           "kind": "config",
           "name": "UV_THREADPOOL_SIZE",
-          "start": 25436,
-          "end": 25469,
+          "start": 25498,
+          "end": 25531,
           "fingerprint": "235c11047ea524bd",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -966,11 +981,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#config:29473",
+          "id": "packages/gateway/bin/jait.mjs#config:29535",
           "kind": "config",
           "name": "PORT",
-          "start": 29473,
-          "end": 29489,
+          "start": 29535,
+          "end": 29551,
           "fingerprint": "d9300a9a2b1f7b78",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -980,11 +995,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#config:31155",
+          "id": "packages/gateway/bin/jait.mjs#config:31217",
           "kind": "config",
           "name": "PORT",
-          "start": 31155,
-          "end": 31171,
+          "start": 31217,
+          "end": 31233,
           "fingerprint": "d9300a9a2b1f7b78",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -994,11 +1009,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#config:38997",
+          "id": "packages/gateway/bin/jait.mjs#config:39542",
           "kind": "config",
           "name": "<dynamic>",
-          "start": 38997,
-          "end": 39013,
+          "start": 39542,
+          "end": 39558,
           "fingerprint": "2ba20126e168afa6",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -1008,11 +1023,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#config:39037",
+          "id": "packages/gateway/bin/jait.mjs#config:39582",
           "kind": "config",
           "name": "<dynamic>",
-          "start": 39037,
-          "end": 39053,
+          "start": 39582,
+          "end": 39598,
           "fingerprint": "2ba20126e168afa6",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -1022,11 +1037,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#config:39676",
+          "id": "packages/gateway/bin/jait.mjs#config:40221",
           "kind": "config",
           "name": "PORT",
-          "start": 39676,
-          "end": 39692,
+          "start": 40221,
+          "end": 40237,
           "fingerprint": "d9300a9a2b1f7b78",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -1036,11 +1051,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#config:39723",
+          "id": "packages/gateway/bin/jait.mjs#config:40268",
           "kind": "config",
           "name": "HOST",
-          "start": 39723,
-          "end": 39739,
+          "start": 40268,
+          "end": 40284,
           "fingerprint": "ba4ebfd4d9ad2099",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -1050,11 +1065,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#config:39887",
+          "id": "packages/gateway/bin/jait.mjs#config:40432",
           "kind": "config",
           "name": "NODE_ENV",
-          "start": 39887,
-          "end": 39907,
+          "start": 40432,
+          "end": 40452,
           "fingerprint": "b47d313fcbbed83f",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -1064,11 +1079,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#config:40034",
+          "id": "packages/gateway/bin/jait.mjs#config:40579",
           "kind": "config",
           "name": "__JAIT_CLI",
-          "start": 40034,
-          "end": 40056,
+          "start": 40579,
+          "end": 40601,
           "fingerprint": "13a638cb03738ef4",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -1078,11 +1093,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#config:8086",
+          "id": "packages/gateway/bin/jait.mjs#config:8148",
           "kind": "config",
           "name": "PORT",
-          "start": 8086,
-          "end": 8102,
+          "start": 8148,
+          "end": 8164,
           "fingerprint": "d9300a9a2b1f7b78",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -1190,11 +1205,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#platform:13281",
+          "id": "packages/gateway/bin/jait.mjs#platform:13343",
           "kind": "platform",
           "name": "win32",
-          "start": 13281,
-          "end": 13288,
+          "start": 13343,
+          "end": 13350,
           "fingerprint": "2ff1776a53ead0f2",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
@@ -1204,11 +1219,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#platform:13736",
+          "id": "packages/gateway/bin/jait.mjs#platform:13798",
           "kind": "platform",
           "name": "linux",
-          "start": 13736,
-          "end": 13743,
+          "start": 13798,
+          "end": 13805,
           "fingerprint": "acc6dbc764d4340d",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
@@ -1218,11 +1233,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#platform:14294",
+          "id": "packages/gateway/bin/jait.mjs#platform:14356",
           "kind": "platform",
           "name": "win32",
-          "start": 14294,
-          "end": 14301,
+          "start": 14356,
+          "end": 14363,
           "fingerprint": "2ff1776a53ead0f2",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
@@ -1232,11 +1247,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#platform:16395",
+          "id": "packages/gateway/bin/jait.mjs#platform:16457",
           "kind": "platform",
           "name": "win32",
-          "start": 16395,
-          "end": 16402,
+          "start": 16457,
+          "end": 16464,
           "fingerprint": "2ff1776a53ead0f2",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
@@ -1246,11 +1261,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#platform:16822",
+          "id": "packages/gateway/bin/jait.mjs#platform:16884",
           "kind": "platform",
           "name": "linux",
-          "start": 16822,
-          "end": 16829,
+          "start": 16884,
+          "end": 16891,
           "fingerprint": "acc6dbc764d4340d",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
@@ -1260,11 +1275,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#platform:20494",
+          "id": "packages/gateway/bin/jait.mjs#platform:20556",
           "kind": "platform",
           "name": "darwin",
-          "start": 20494,
-          "end": 20502,
+          "start": 20556,
+          "end": 20564,
           "fingerprint": "df9e0b81d2e8d820",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
@@ -1274,11 +1289,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#platform:23192",
+          "id": "packages/gateway/bin/jait.mjs#platform:23254",
           "kind": "platform",
           "name": "win32",
-          "start": 23192,
-          "end": 23199,
+          "start": 23254,
+          "end": 23261,
           "fingerprint": "2ff1776a53ead0f2",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
@@ -1288,11 +1303,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#platform:23808",
+          "id": "packages/gateway/bin/jait.mjs#platform:23870",
           "kind": "platform",
           "name": "linux",
-          "start": 23808,
-          "end": 23815,
+          "start": 23870,
+          "end": 23877,
           "fingerprint": "acc6dbc764d4340d",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
@@ -1302,11 +1317,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/jait.mjs#platform:27411",
+          "id": "packages/gateway/bin/jait.mjs#platform:27473",
           "kind": "platform",
           "name": "linux",
-          "start": 27411,
-          "end": 27418,
+          "start": 27473,
+          "end": 27480,
           "fingerprint": "acc6dbc764d4340d",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
@@ -1632,30 +1647,30 @@
     },
     {
       "path": "packages/gateway/bin/node-connect.mjs",
-      "fingerprint": "4b40418242672f0d",
+      "fingerprint": "27acb5b8e8eb0567",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
-        "packages/gateway/bin/node-connect.mjs#cli:1711",
-        "packages/gateway/bin/node-connect.mjs#cli:1773",
-        "packages/gateway/bin/node-connect.mjs#config:3248",
-        "packages/gateway/bin/node-connect.mjs#config:4504",
-        "packages/gateway/bin/node-connect.mjs#config:4799",
-        "packages/gateway/bin/node-connect.mjs#config:4994",
-        "packages/gateway/bin/node-connect.mjs#config:5059",
+        "packages/gateway/bin/node-connect.mjs#cli:1715",
+        "packages/gateway/bin/node-connect.mjs#cli:1777",
+        "packages/gateway/bin/node-connect.mjs#config:3276",
+        "packages/gateway/bin/node-connect.mjs#config:5090",
+        "packages/gateway/bin/node-connect.mjs#config:5865",
+        "packages/gateway/bin/node-connect.mjs#config:6060",
+        "packages/gateway/bin/node-connect.mjs#config:6125",
         "packages/gateway/bin/node-connect.mjs#dependency:0",
         "packages/gateway/bin/node-connect.mjs#dependency:35"
       ],
-      "claims_fingerprint": "f26de8a4e00fad53",
+      "claims_fingerprint": "9ff11e0857fc9e58",
       "claims": [
         {
-          "id": "packages/gateway/bin/node-connect.mjs#cli:1711",
+          "id": "packages/gateway/bin/node-connect.mjs#cli:1715",
           "kind": "cli",
           "name": "--pair",
-          "start": 1711,
-          "end": 1719,
+          "start": 1715,
+          "end": 1723,
           "fingerprint": "cae089aebbbe15c7",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -1665,11 +1680,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/node-connect.mjs#cli:1773",
+          "id": "packages/gateway/bin/node-connect.mjs#cli:1777",
           "kind": "cli",
           "name": "--name",
-          "start": 1773,
-          "end": 1781,
+          "start": 1777,
+          "end": 1785,
           "fingerprint": "01a4e0b2bf0d0eaa",
           "details": {
             "resolution": "dispatch literal; hierarchy/options pending"
@@ -1679,11 +1694,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/node-connect.mjs#config:3248",
+          "id": "packages/gateway/bin/node-connect.mjs#config:3276",
           "kind": "config",
           "name": "JAIT_PRIMARY_GATEWAY",
-          "start": 3248,
-          "end": 3280,
+          "start": 3276,
+          "end": 3308,
           "fingerprint": "607d84857ce4362b",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -1693,11 +1708,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/node-connect.mjs#config:4504",
+          "id": "packages/gateway/bin/node-connect.mjs#config:5090",
           "kind": "config",
           "name": "JAIT_NODE_NAME",
-          "start": 4504,
-          "end": 4530,
+          "start": 5090,
+          "end": 5116,
           "fingerprint": "867251f26526e48a",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -1707,11 +1722,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/node-connect.mjs#config:4799",
+          "id": "packages/gateway/bin/node-connect.mjs#config:5865",
           "kind": "config",
           "name": "JAIT_PRIMARY_TOKEN",
-          "start": 4799,
-          "end": 4829,
+          "start": 5865,
+          "end": 5895,
           "fingerprint": "020de8aff9abb5a8",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -1721,11 +1736,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/node-connect.mjs#config:4994",
+          "id": "packages/gateway/bin/node-connect.mjs#config:6060",
           "kind": "config",
           "name": "JAIT_PRIMARY_GATEWAY",
-          "start": 4994,
-          "end": 5026,
+          "start": 6060,
+          "end": 6092,
           "fingerprint": "607d84857ce4362b",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -1735,11 +1750,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/bin/node-connect.mjs#config:5059",
+          "id": "packages/gateway/bin/node-connect.mjs#config:6125",
           "kind": "config",
           "name": "JAIT_PRIMARY_GATEWAY",
-          "start": 5059,
-          "end": 5091,
+          "start": 6125,
+          "end": 6157,
           "fingerprint": "607d84857ce4362b",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -1939,7 +1954,7 @@
     },
     {
       "path": "packages/gateway/bin/terminal-auth.mjs",
-      "fingerprint": "5169fdda10e3a1e6",
+      "fingerprint": "24c9b631ccda58d4",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -2008,7 +2023,7 @@
     },
     {
       "path": "packages/gateway/bin/terminal-setup.mjs",
-      "fingerprint": "b609ed429c052877",
+      "fingerprint": "853c10b31fea24f7",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -2124,7 +2139,7 @@
     },
     {
       "path": "packages/gateway/package.json",
-      "fingerprint": "a9b1d8cda1a97a59",
+      "fingerprint": "21337ee9bfad9a98",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -2175,7 +2190,7 @@
         "packages/gateway/package.json#dependency:yaml",
         "packages/gateway/package.json#dependency:zod"
       ],
-      "claims_fingerprint": "222baa71d6cf8708",
+      "claims_fingerprint": "697e059292d4a040",
       "claims": [
         {
           "id": "packages/gateway/package.json#dependency:@agentclientprotocol/claude-agent-acp",
@@ -2183,7 +2198,7 @@
           "name": "@agentclientprotocol/claude-agent-acp",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "0.107.1"
           },
@@ -2197,7 +2212,7 @@
           "name": "@agentclientprotocol/codex-acp",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "2.6.0"
           },
@@ -2211,7 +2226,7 @@
           "name": "@agentclientprotocol/sdk",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^1.9.0"
           },
@@ -2225,7 +2240,7 @@
           "name": "@browserbasehq/stagehand",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "4.4.0"
           },
@@ -2239,7 +2254,7 @@
           "name": "@fastify/cookie",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^11.1.5"
           },
@@ -2253,7 +2268,7 @@
           "name": "@fastify/cors",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^11.4.3"
           },
@@ -2267,7 +2282,7 @@
           "name": "@fastify/static",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^10.1.12"
           },
@@ -2281,7 +2296,7 @@
           "name": "@fastify/websocket",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^11.3.7"
           },
@@ -2295,7 +2310,7 @@
           "name": "@jait/screen-share",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "workspace:*"
           },
@@ -2309,7 +2324,7 @@
           "name": "@jait/shared",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "workspace:*"
           },
@@ -2323,7 +2338,7 @@
           "name": "@matrix-org/matrix-sdk-crypto-nodejs",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "0.6.1"
           },
@@ -2337,7 +2352,7 @@
           "name": "@matrix-org/matrix-sdk-crypto-wasm",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^18.9.2"
           },
@@ -2351,7 +2366,7 @@
           "name": "@modelcontextprotocol/sdk",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^1.32.2"
           },
@@ -2365,7 +2380,7 @@
           "name": "@utcp/http",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "1.1.14"
           },
@@ -2379,7 +2394,7 @@
           "name": "@utcp/sdk",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "1.2.0"
           },
@@ -2393,7 +2408,7 @@
           "name": "@openai/codex",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "0.177.4"
           },
@@ -2407,7 +2422,7 @@
           "name": "@parcel/watcher",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^2.6.0"
           },
@@ -2421,7 +2436,7 @@
           "name": "@simplewebauthn/server",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^13"
           },
@@ -2435,7 +2450,7 @@
           "name": "baileys",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^7.0.0-rc14"
           },
@@ -2449,7 +2464,7 @@
           "name": "bun-pty",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^0.4.11"
           },
@@ -2463,7 +2478,7 @@
           "name": "dotenv",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^16.6.1"
           },
@@ -2477,7 +2492,7 @@
           "name": "drizzle-orm",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^0.45.4"
           },
@@ -2491,7 +2506,7 @@
           "name": "fast-xml-parser",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^5.12.1"
           },
@@ -2505,7 +2520,7 @@
           "name": "fastify",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^5.12.8"
           },
@@ -2519,7 +2534,7 @@
           "name": "htmlparser2",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^12.0.0"
           },
@@ -2533,7 +2548,7 @@
           "name": "imapflow",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^2.12.2"
           },
@@ -2547,7 +2562,7 @@
           "name": "jose",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^6.2.18"
           },
@@ -2561,7 +2576,7 @@
           "name": "mailparser",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^3.15.0"
           },
@@ -2575,7 +2590,7 @@
           "name": "matrix-bot-sdk",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^0.8.0"
           },
@@ -2589,7 +2604,7 @@
           "name": "matrix-encrypt-attachment",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^1.0.3"
           },
@@ -2603,7 +2618,7 @@
           "name": "nanoid",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^5.1.16"
           },
@@ -2617,7 +2632,7 @@
           "name": "node-pty",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^1.1.0"
           },
@@ -2631,7 +2646,7 @@
           "name": "nodemailer",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^10.6.1"
           },
@@ -2645,7 +2660,7 @@
           "name": "openid-client",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^6"
           },
@@ -2659,7 +2674,7 @@
           "name": "pino",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^9.14.0"
           },
@@ -2673,7 +2688,7 @@
           "name": "playwright",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^1.65.1"
           },
@@ -2687,7 +2702,7 @@
           "name": "qrcode",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^1.5.4"
           },
@@ -2701,7 +2716,7 @@
           "name": "quickjs-wasi",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "3.0.0"
           },
@@ -2715,7 +2730,7 @@
           "name": "sharp",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "0.35.5"
           },
@@ -2729,7 +2744,7 @@
           "name": "ws",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^8.23.0"
           },
@@ -2743,7 +2758,7 @@
           "name": "yaml",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^2.9.1"
           },
@@ -2757,7 +2772,7 @@
           "name": "zod",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "version": "^4.6.7"
           },
@@ -2771,7 +2786,7 @@
           "name": "jait",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "entry": "./bin/jait.mjs"
           },
@@ -2785,7 +2800,7 @@
           "name": "jait-matrix",
           "start": 0,
           "end": 3061,
-          "fingerprint": "a9b1d8cda1a97a59",
+          "fingerprint": "21337ee9bfad9a98",
           "details": {
             "entry": "./bin/matrix-stack.mjs"
           },
@@ -10253,7 +10268,7 @@
     },
     {
       "path": "packages/gateway/src/node-runner.ts",
-      "fingerprint": "a0f442527cbfb601",
+      "fingerprint": "778ae7bfc737b925",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -36776,17 +36791,17 @@
     },
     {
       "path": "packages/gateway/src/services/primary-link.ts",
-      "fingerprint": "a4245350030ebf04",
+      "fingerprint": "d9071f0e5c1066a1",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
-        "packages/gateway/src/services/primary-link.ts#config:14174",
-        "packages/gateway/src/services/primary-link.ts#config:14203",
-        "packages/gateway/src/services/primary-link.ts#config:19384",
-        "packages/gateway/src/services/primary-link.ts#config:19534",
-        "packages/gateway/src/services/primary-link.ts#config:20684",
+        "packages/gateway/src/services/primary-link.ts#config:14830",
+        "packages/gateway/src/services/primary-link.ts#config:14859",
+        "packages/gateway/src/services/primary-link.ts#config:20048",
+        "packages/gateway/src/services/primary-link.ts#config:20198",
+        "packages/gateway/src/services/primary-link.ts#config:21348",
         "packages/gateway/src/services/primary-link.ts#dependency:1038",
         "packages/gateway/src/services/primary-link.ts#dependency:1090",
         "packages/gateway/src/services/primary-link.ts#dependency:1145",
@@ -36799,19 +36814,19 @@
         "packages/gateway/src/services/primary-link.ts#dependency:952",
         "packages/gateway/src/services/primary-link.ts#platform:2419",
         "packages/gateway/src/services/primary-link.ts#platform:2429",
-        "packages/gateway/src/services/primary-link.ts#platform:27225",
-        "packages/gateway/src/services/primary-link.ts#platform:3748",
-        "packages/gateway/src/services/primary-link.ts#platform:3787",
-        "packages/gateway/src/services/primary-link.ts#platform:3822"
+        "packages/gateway/src/services/primary-link.ts#platform:27889",
+        "packages/gateway/src/services/primary-link.ts#platform:4102",
+        "packages/gateway/src/services/primary-link.ts#platform:4141",
+        "packages/gateway/src/services/primary-link.ts#platform:4176"
       ],
-      "claims_fingerprint": "c1a4e7196a8fa764",
+      "claims_fingerprint": "d20a9b48b4070c5a",
       "claims": [
         {
-          "id": "packages/gateway/src/services/primary-link.ts#config:14174",
+          "id": "packages/gateway/src/services/primary-link.ts#config:14830",
           "kind": "config",
           "name": "INVOCATION_ID",
-          "start": 14174,
-          "end": 14199,
+          "start": 14830,
+          "end": 14855,
           "fingerprint": "e953021f3dacf3f3",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -36821,11 +36836,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#config:14203",
+          "id": "packages/gateway/src/services/primary-link.ts#config:14859",
           "kind": "config",
           "name": "JAIT_ALLOW_REMOTE_UPDATE",
-          "start": 14203,
-          "end": 14239,
+          "start": 14859,
+          "end": 14895,
           "fingerprint": "6940480defdcf12c",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -36835,11 +36850,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#config:19384",
+          "id": "packages/gateway/src/services/primary-link.ts#config:20048",
           "kind": "config",
           "name": "JAIT_ALLOW_REMOTE_UPDATE",
-          "start": 19384,
-          "end": 19420,
+          "start": 20048,
+          "end": 20084,
           "fingerprint": "6940480defdcf12c",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -36849,11 +36864,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#config:19534",
+          "id": "packages/gateway/src/services/primary-link.ts#config:20198",
           "kind": "config",
           "name": "INVOCATION_ID",
-          "start": 19534,
-          "end": 19559,
+          "start": 20198,
+          "end": 20223,
           "fingerprint": "e953021f3dacf3f3",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -36863,11 +36878,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#config:20684",
+          "id": "packages/gateway/src/services/primary-link.ts#config:21348",
           "kind": "config",
           "name": "JAIT_UNIT",
-          "start": 20684,
-          "end": 20705,
+          "start": 21348,
+          "end": 21369,
           "fingerprint": "4c5b35fd1a2fdab6",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -37045,11 +37060,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#platform:27225",
+          "id": "packages/gateway/src/services/primary-link.ts#platform:27889",
           "kind": "platform",
           "name": "win32",
-          "start": 27225,
-          "end": 27232,
+          "start": 27889,
+          "end": 27896,
           "fingerprint": "2ff1776a53ead0f2",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
@@ -37059,11 +37074,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#platform:3748",
+          "id": "packages/gateway/src/services/primary-link.ts#platform:4102",
           "kind": "platform",
           "name": "win32",
-          "start": 3748,
-          "end": 3755,
+          "start": 4102,
+          "end": 4109,
           "fingerprint": "2ff1776a53ead0f2",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
@@ -37073,11 +37088,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#platform:3787",
+          "id": "packages/gateway/src/services/primary-link.ts#platform:4141",
           "kind": "platform",
           "name": "darwin",
-          "start": 3787,
-          "end": 3795,
+          "start": 4141,
+          "end": 4149,
           "fingerprint": "df9e0b81d2e8d820",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
@@ -37087,11 +37102,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#platform:3822",
+          "id": "packages/gateway/src/services/primary-link.ts#platform:4176",
           "kind": "platform",
           "name": "linux",
-          "start": 3822,
-          "end": 3829,
+          "start": 4176,
+          "end": 4183,
           "fingerprint": "acc6dbc764d4340d",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
