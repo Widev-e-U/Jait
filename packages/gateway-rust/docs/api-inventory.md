@@ -6,11 +6,11 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 
 ```json
 {
-  "httpTotal": 538,
-  "native-tested": 538,
+  "httpTotal": 537,
+  "native-tested": 537,
   "nativeRouteReferencePct": 100,
-  "nativeTested": 738,
-  "nativeTestedDenominator": 740,
+  "nativeTested": 737,
+  "nativeTestedDenominator": 739,
   "nativeTestedPct": 99.73,
   "wsTotal": 162,
   "wsUpgrades": 6,
@@ -19,14 +19,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "wsWithoutDirectionalRustReference": 1,
   "clientPathCandidates": 287,
   "clientOnlyRoutes": 5,
-  "rustOnlyRoutes": 41,
+  "rustOnlyRoutes": 42,
   "clientRequestCalls": 452,
-  "clientNonLiteralRequestCalls": 120,
+  "clientNonLiteralRequestCalls": 119,
   "clientReviewedRequestSites": 89,
   "backgroundServices": 40,
   "backgroundServicesMissing": 1,
   "httpRustStatus": {
-    "native-tested": 538,
+    "native-tested": 537,
     "native-untested": 0,
     "missing": 0
   },
@@ -166,7 +166,6 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/meeting-recordings/settings` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_settings_and_live_preview_through_the_binary` | routes/meeting-recordings.ts |
 | GET | `/api/meeting-recordings/speaker-profiles` | native-tested | native-tested | `tests/binary_voice_routes.rs::voice_routes_through_the_binary` | routes/meeting-recordings.ts |
 | GET | `/api/meeting-recordings/speaker-profiles/:id/sample` | native-tested | native-tested | `tests/binary_voice_routes.rs::voice_routes_through_the_binary` | routes/meeting-recordings.ts |
-| GET | `/api/meeting-recordings/summary-models` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_settings_and_live_preview_through_the_binary` | routes/meeting-recordings.ts |
 | GET | `/api/messenger` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary` | routes/messenger.ts |
 | GET | `/api/messenger/bridge-reauth/teams` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary` | routes/messenger.ts |
 | GET | `/api/messenger/bridge-status` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary` | routes/messenger.ts |
@@ -1047,7 +1046,7 @@ Each request call (fetch, apiFetch, request, this.request, getJson) whose path i
 - `packages/api-client/src/client.ts|JaitClient` (1) — forwards the API client meeting recording paths to the configured gateway
 - `packages/api-client/src/client.ts|JaitClient.assessmentRequest` (1) — helper; callers pass literal /api/security paths in this file
 - `packages/api-client/src/client.ts|JaitClient.health` (1) — health probe (${baseUrl}/health)
-- `packages/api-client/src/meeting-recordings.ts|createMeetingRecordingApi` (23) — request adds /api/meeting-recordings to speaker profile, settings, preview, recording job, meeting note, ask, and attachment paths
+- `packages/api-client/src/meeting-recordings.ts|createMeetingRecordingApi` (22) — request adds /api/meeting-recordings to speaker profile, settings, preview, recording job, meeting note, ask, and attachment paths
 - `packages/cli/src/commands/resources.ts|runCronList` (1) — GET ${baseUrl}/jobs from the gateway root; the Node gateway serves no /jobs route (see the report)
 - `packages/cli/src/commands/resources.ts|runSurfacesList` (1) — GET ${baseUrl}/surfaces from the gateway root; the Node gateway serves no /surfaces route (see the report)
 - `packages/cli/src/lib/chat-gateway.ts|ChatGateway.request` (1) — request resolves the session, skill list, chat, or cancellation path supplied by callers in this file against the configured gateway origin

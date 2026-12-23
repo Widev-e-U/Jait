@@ -2122,16 +2122,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/meeting-recordings/summary-models",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "meeting_settings_and_live_preview_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/meeting-recordings/test",
       "tests": [

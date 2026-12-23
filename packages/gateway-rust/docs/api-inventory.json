@@ -1,10 +1,10 @@
 {
   "summary": {
-    "httpTotal": 538,
-    "native-tested": 538,
+    "httpTotal": 537,
+    "native-tested": 537,
     "nativeRouteReferencePct": 100,
-    "nativeTested": 738,
-    "nativeTestedDenominator": 740,
+    "nativeTested": 737,
+    "nativeTestedDenominator": 739,
     "nativeTestedPct": 99.73,
     "wsTotal": 162,
     "wsUpgrades": 6,
@@ -13,14 +13,14 @@
     "wsWithoutDirectionalRustReference": 1,
     "clientPathCandidates": 287,
     "clientOnlyRoutes": 5,
-    "rustOnlyRoutes": 41,
+    "rustOnlyRoutes": 42,
     "clientRequestCalls": 452,
-    "clientNonLiteralRequestCalls": 120,
+    "clientNonLiteralRequestCalls": 119,
     "clientReviewedRequestSites": 89,
     "backgroundServices": 40,
     "backgroundServicesMissing": 1,
     "httpRustStatus": {
-      "native-tested": 538,
+      "native-tested": 537,
       "native-untested": 0,
       "missing": 0
     },
@@ -2111,23 +2111,6 @@
         {
           "file": "tests/binary_voice_routes.rs",
           "name": "voice_routes_through_the_binary"
-        }
-      ],
-      "rustStatus": "native-tested"
-    },
-    {
-      "method": "GET",
-      "path": "/api/meeting-recordings/summary-models",
-      "nodeFiles": [
-        "routes/meeting-recordings.ts"
-      ],
-      "status": "native-tested",
-      "testPathReference": false,
-      "rustFile": "routes/meeting_recordings.rs",
-      "binaryTests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "meeting_settings_and_live_preview_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -16299,7 +16282,7 @@
     },
     {
       "key": "packages/api-client/src/meeting-recordings.ts|createMeetingRecordingApi",
-      "count": 23,
+      "count": 22,
       "reason": "request adds /api/meeting-recordings to speaker profile, settings, preview, recording job, meeting note, ask, and attachment paths"
     },
     {
@@ -16346,6 +16329,7 @@
     "GET /api/consent/pending/approve",
     "GET /api/consent/pending/approve-all",
     "GET /api/consent/pending/reject",
+    "GET /api/meeting-recordings/summary-models",
     "GET /api/plugins/scan",
     "GET /api/projects/{}/skill-proposals",
     "GET /stall",

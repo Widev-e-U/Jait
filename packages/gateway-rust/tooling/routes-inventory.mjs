@@ -53,7 +53,7 @@ export const ROUTE_SITES = [
   { key: 'routes/jobs.ts|registerJobRoutes', count: 10 },
   { key: 'routes/maintenance.ts|registerMaintenanceRoutes', count: 3 },
   { key: 'routes/mcp-server.ts|registerMcpRoutes', count: 6 },
-  { key: 'routes/meeting-recordings.ts|registerMeetingRecordingRoutes', count: 24 },
+  { key: 'routes/meeting-recordings.ts|registerMeetingRecordingRoutes', count: 23 },
   { key: 'routes/messenger.ts|registerMessengerRoutes', count: 18 },
   { key: 'routes/mobile.ts|registerMobileRoutes', count: 14 },
   { key: 'routes/network.ts|registerNetworkRoutes', count: 10 },

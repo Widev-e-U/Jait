@@ -979,12 +979,12 @@
   "wsEvidence": "Only literal cases in the main hub dispatch are candidates; outbound events and other sockets are not inventoried. Status requires review.",
   "testEvidence": "Source and test references are review leads only, not proof of mounting, absence, execution, or parity; all route statuses require review.",
   "summary": {
-    "total": 422,
-    "unreviewed": 422,
-    "rustSourceMatches": 385,
+    "total": 421,
+    "unreviewed": 421,
+    "rustSourceMatches": 384,
     "withoutRustSourceMatch": 37,
     "percentNativeTested": null,
-    "rustOnlyRoutes": 100,
+    "rustOnlyRoutes": 101,
     "clientPathsWithoutNodeRoute": 10,
     "catchAllFallbacksExcluded": 3
   },
@@ -4083,7 +4083,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 156
+        "line": 144
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
@@ -4102,7 +4102,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 196
+        "line": 184
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
@@ -4122,7 +4122,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 197
+        "line": 185
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
@@ -4142,7 +4142,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 248
+        "line": 236
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
@@ -4159,7 +4159,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 231
+        "line": 219
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
@@ -4176,7 +4176,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 240
+        "line": 228
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
@@ -4193,7 +4193,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 204
+        "line": 192
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
@@ -4210,7 +4210,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 214
+        "line": 202
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
@@ -4227,7 +4227,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 223
+        "line": 211
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
@@ -4244,7 +4244,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 214
+        "line": 202
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
@@ -4261,7 +4261,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 171
+        "line": 159
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings/notes.rs",
@@ -4280,7 +4280,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 175
+        "line": 163
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings/notes.rs",
@@ -4297,7 +4297,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 188
+        "line": 176
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings/notes.rs",
@@ -4314,7 +4314,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 181
+        "line": 169
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
@@ -4331,7 +4331,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 138
+        "line": 126
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
@@ -4351,7 +4351,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 99
+        "line": 100
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
@@ -4371,7 +4371,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 107
+        "line": 108
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
@@ -4391,7 +4391,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 100
+        "line": 101
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
@@ -4494,31 +4494,12 @@
       "clients": []
     },
     {
-      "method": "GET",
-      "path": "/api/meeting-recordings/summary-models",
-      "status": "unreviewed",
-      "node": {
-        "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 113
-      },
-      "rust": {
-        "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
-        "line": 79
-      },
-      "rustDispatchCandidate": null,
-      "binaryTests": [
-        "packages/gateway-rust/tests/binary_plans_routes.rs"
-      ],
-      "inProcessTests": [],
-      "clients": []
-    },
-    {
       "method": "POST",
       "path": "/api/meeting-recordings/test",
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
-        "line": 122
+        "line": 114
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
@@ -10468,6 +10449,12 @@
       "path": "/api/live-view/{}/websockify",
       "file": "packages/gateway-rust/src/runtime/ws_transport.rs",
       "line": 190
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/summary-models",
+      "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
+      "line": 79
     },
     {
       "method": "POST",
