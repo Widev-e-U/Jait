@@ -1749,6 +1749,18 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
             "Create, update or delete saved agent profiles",
         ),
         permission(
+            "agent.profiles.inspect",
+            ConsentLevel::None,
+            Risk::Low,
+            "Inspect saved agent profiles and reporting lines",
+        ),
+        permission(
+            "agent.profiles",
+            ConsentLevel::Once,
+            Risk::Medium,
+            "Create, update or delete saved agent profiles",
+        ),
+        permission(
             "browser.profiles",
             ConsentLevel::None,
             Risk::High,
@@ -3340,6 +3352,178 @@ mod thread_read_tests {
             .unwrap();
         assert!(!disabled.ok);
         assert_eq!(disabled.message, "Tool is disabled in user settings");
+    }
+
+    #[tokio::test]
+    async fn mounted_profile_tools_enforce_owner_consent_validation_and_lifecycle() {
+        let db = db::open_database(Path::new(":memory:")).unwrap();
+        db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO users (id, username, password_hash, created_at, updated_at)
+               VALUES ('alice', 'alice', 'hash', 't0', 't0'), ('bob', 'bob', 'hash', 't0', 't0');",
+        )
+        .unwrap();
+        let auth = AuthState::new(db, "test-secret".into()).unwrap();
+        let database = auth.worker();
+        let lifecycle = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let seen = lifecycle.clone();
+        let routes = threads::ThreadRoutes::new(auth).with_thread_lifecycle(Arc::new(
+            move |owner, event, _payload| {
+                seen.lock()
+                    .unwrap()
+                    .push((owner.to_owned(), event.to_owned()));
+            },
+        ));
+        let consent = ConsentManager::default();
+        let allowed = HashSet::from([
+            "agent.profiles".to_owned(),
+            "agent.profiles.inspect".to_owned(),
+        ]);
+        let build = |user: &str, session: &str, consent: ConsentManager| {
+            project_tools_with_terminals(
+                user,
+                session,
+                consent,
+                ProjectToolOptions {
+                    thread_read_db: Some(database.clone()),
+                    thread_control: Some(Arc::new(routes.clone())),
+                    allowed_tools: Some(&allowed),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let (tools, executor) = build("alice", "session-a", consent.clone());
+        assert_eq!(tools.len(), 2);
+        let inspect_meta = tools
+            .iter()
+            .find(|tool| tool.name == "agent.profiles.inspect")
+            .unwrap();
+        assert_eq!(inspect_meta.risk, crate::tools::metadata::Risk::Low);
+        let context = ToolExecutionContext {
+            user_id: "alice".into(),
+            session_id: "session-a".into(),
+            action_id: "profiles".into(),
+            project_root: PathBuf::from("/project"),
+            origin: ExecutionOrigin::Agent,
+            runtime_mode: RuntimeMode::Guarded,
+            cancellation: Default::default(),
+            on_output: None,
+            on_nested_event: None,
+        };
+        let run = |name: &'static str, input: Value, dry_run: bool| {
+            let executor = &executor;
+            let context = &context;
+            async move {
+                executor
+                    .execute(
+                        name,
+                        &input,
+                        context,
+                        ExecuteOptions {
+                            dry_run,
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap()
+            }
+        };
+        let create = json!({
+            "action": "create",
+            "profile": {
+                "name": "Helper", "persona": "Helpful", "avatar": "Nova",
+                "providerId": "jait", "reportsToId": null
+            }
+        });
+        let plan = run("agent.profiles", create.clone(), true).await;
+        assert_eq!(plan.data.unwrap()["requiresConsent"], true);
+        let inspect_plan = run("agent.profiles.inspect", json!({"action":"list"}), true).await;
+        assert_eq!(inspect_plan.data.unwrap()["requiresConsent"], false);
+        consent.enable_approve_all_for_session("session-a").unwrap();
+        let created = run("agent.profiles", create, false).await;
+        assert!(created.ok, "{}", created.message);
+        let helper = created.data.unwrap()["data"]["agent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let boss_input = json!({
+            "action": "create",
+            "profile": {
+                "name": "Boss", "persona": "Leads", "avatar": "Nova",
+                "providerId": "jait", "reportsToId": null
+            }
+        });
+        let boss_created = run("agent.profiles", boss_input, false).await;
+        assert!(boss_created.ok, "{}", boss_created.message);
+        let boss = boss_created.data.unwrap()["data"]["agent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let linked = run(
+            "agent.profiles",
+            json!({"action":"update","id":helper,"profile":{"reportsToId":boss}}),
+            false,
+        )
+        .await;
+        assert!(linked.ok, "{}", linked.message);
+        let cycle = run(
+            "agent.profiles",
+            json!({"action":"update","id":boss,"profile":{"reportsToId":helper}}),
+            false,
+        )
+        .await;
+        assert!(!cycle.ok);
+        assert!(
+            cycle.message.contains("reporting"),
+            "{}",
+            cycle.message
+        );
+        db.execute(
+            "INSERT INTO agent_threads (id, user_id, persona_agent_id, title, provider_id, created_at, updated_at) \
+             VALUES ('linked-thread', 'alice', ?1, 'Linked', 'jait', 't0', 't0')",
+            rusqlite::params![helper],
+        )
+        .unwrap();
+        let deleted = run(
+            "agent.profiles",
+            json!({"action":"delete","id":helper}),
+            false,
+        )
+        .await;
+        assert!(deleted.ok, "{}", deleted.message);
+        let detached: Option<String> = db
+            .query_row(
+                "SELECT persona_agent_id FROM agent_threads WHERE id = 'linked-thread'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(detached.is_none());
+        let bob_context = ToolExecutionContext {
+            user_id: "bob".into(),
+            session_id: "session-b".into(),
+            ..context.clone()
+        };
+        let bob_consent = ConsentManager::default();
+        bob_consent.enable_approve_all_for_session("session-b").unwrap();
+        let (_, bob_executor) = build("bob", "session-b", bob_consent);
+        let foreign = bob_executor
+            .execute(
+                "agent.profiles.inspect",
+                &json!({"action":"get","id":boss}),
+                &bob_context,
+                ExecuteOptions::default(),
+            )
+            .await
+            .unwrap();
+        assert!(!foreign.ok);
+        assert_eq!(foreign.message, "Agent profile not found.");
+        let events = lifecycle.lock().unwrap().clone();
+        assert!(events
+            .iter()
+            .any(|(owner, event)| owner == "alice" && event == "agent.profile.changed"));
+        assert!(!events.iter().any(|(owner, _)| owner == "bob"));
     }
 }
 
