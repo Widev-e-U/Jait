@@ -2,6 +2,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { migrateDatabase, openDatabase } from "../db/index.js";
 import type { JaitDB, SqliteDatabase } from "../db/connection.js";
+import { createAgentGithubTools } from "../tools/agent-github-tools.js";
 import { UserSecretService } from "./user-secrets.js";
 import { AgentGithubAppService, buildAppJwt } from "./agent-github-apps.js";
 
@@ -59,6 +60,20 @@ function fakeGithub(): FakeGithub {
     }
     if (url.includes("/installation/repositories")) {
       return json({ total_count: 2, repositories: [{ full_name: "acme/jait" }, { full_name: "acme/site" }] });
+    }
+    if (url.includes("/app/installations?per_page=")) {
+      if (state.appDeleted) return json({ message: "Not Found" }, 404);
+      return json([
+        {
+          id: 777,
+          app_id: state.installationAppId,
+          app_slug: "jait-nova",
+          suspended_at: null,
+          account: { login: "acme", type: "Organization" },
+          repository_selection: "selected",
+          permissions: { contents: "write" },
+        },
+      ]);
     }
     if (url.includes("/app/installations/")) {
       if (state.appDeleted) return json({ message: "Not Found" }, 404);
@@ -248,11 +263,50 @@ describe("AgentGithubAppService", () => {
     expect(JSON.stringify(result)).not.toContain("ghs_token_");
   });
 
+  it("keeps credentials out of the legacy token tool result", async () => {
+    await connect();
+    const tools = createAgentGithubTools({ service: () => service });
+    const tool = tools.find(({ name }) => name === "agent.github.token")!;
+    const result = await tool.execute({ agentId: AGENT }, {
+      sessionId: "fixture-session",
+      actionId: "fixture-action",
+      projectRoot: "/fixture",
+      requestedBy: "agent",
+      userId: USER_A,
+    });
+
+    expect(result).toMatchObject({ ok: true, data: { botLogin: "jait-nova[bot]", repositoryCount: 2 } });
+    expect(JSON.stringify(result)).not.toMatch(/ghs_token_|GH_TOKEN|"token"|"env"/);
+  });
+
   it("marks the connection revoked when GitHub rejects the credentials", async () => {
     await connect();
     github.appDeleted = true;
     await expect(service.verify(USER_A, AGENT)).rejects.toThrow(/rejected the stored credentials|Not Found/);
     expect(service.get(USER_A, AGENT)!.status).toBe("revoked");
+  });
+
+  it("auto-discovers an active installation on verify and self-heals a stale revoked status on test", async () => {
+    await service.beginSetup(USER_A, AGENT, { appName: "Nova" });
+    await service.completeSetup(USER_A, AGENT, "temp-code");
+    expect(service.get(USER_A, AGENT)!.status).toBe("awaiting_installation");
+    expect(service.get(USER_A, AGENT)!.installationId).toBeNull();
+
+    // Missing webhook: testConnection verifies against GitHub and auto-attaches the single active installation.
+    const discovered = await service.testConnection(USER_A, AGENT);
+    expect(discovered.ok).toBe(true);
+    expect(service.get(USER_A, AGENT)!.status).toBe("connected");
+    expect(service.get(USER_A, AGENT)!.installationId).toBe("777");
+
+    // Transient rejection marks the connection revoked, then recovery on GitHub lets testConnection heal it.
+    github.appDeleted = true;
+    await expect(service.verify(USER_A, AGENT)).rejects.toThrow(/rejected the stored credentials|Not Found/);
+    expect(service.get(USER_A, AGENT)!.status).toBe("revoked");
+
+    github.appDeleted = false;
+    const recovered = await service.testConnection(USER_A, AGENT);
+    expect(recovered.ok).toBe(true);
+    expect(service.get(USER_A, AGENT)!.status).toBe("connected");
   });
 
   it("resolves the per-agent environment and never falls back to a personal token", async () => {

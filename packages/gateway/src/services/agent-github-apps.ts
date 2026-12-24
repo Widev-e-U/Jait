@@ -517,25 +517,52 @@ export class AgentGithubAppService {
       appName: app.data.name,
       botLogin: `${app.data.slug}[bot]`,
     };
+    type InstallationRecord = {
+      id: number;
+      suspended_at?: string | null;
+      repository_selection?: string;
+      permissions?: Record<string, string>;
+      account?: { login?: string; type?: string };
+    };
+    const applyInstallation = (base: StoredConnection, found: InstallationRecord): StoredConnection => ({
+      ...base,
+      installationId: String(found.id),
+      accountLogin: found.account?.login ?? base.accountLogin,
+      accountType: found.account?.type ?? base.accountType,
+      repositorySelection: found.repository_selection ?? base.repositorySelection,
+      permissions: found.permissions ?? base.permissions,
+      status: "connected",
+      installedAt: base.installedAt ?? new Date(this.now()).toISOString(),
+    });
+    const discoverSingleInstallation = async (): Promise<InstallationRecord | null> => {
+      const list = await this.appGet<InstallationRecord[]>(userId, agentId, "/app/installations?per_page=10");
+      if (!list.ok || !Array.isArray(list.data)) return null;
+      const active = list.data.filter((item) => item && typeof item.id === "number" && !item.suspended_at);
+      return active.length === 1 ? active[0]! : null;
+    };
     if (stored.installationId) {
-      const check = await this.appGet<{ id: number; repository_selection?: string; permissions?: Record<string, string>; account?: { login?: string; type?: string } }>(
+      const check = await this.appGet<InstallationRecord>(
         userId,
         agentId,
         `/app/installations/${encodeURIComponent(stored.installationId)}`,
       );
       if (!check.ok) {
-        this.write(userId, { ...installation, status: "revoked", lastError: check.message });
-        throw new Error(`Installation is no longer available: ${check.message}`);
+        const discovered = check.status === 404 ? await discoverSingleInstallation() : null;
+        if (!discovered) {
+          this.write(userId, { ...installation, status: "revoked", lastError: check.message });
+          throw new Error(`Installation is no longer available: ${check.message}`);
+        }
+        installation = applyInstallation(installation, discovered);
+        this.tokenCache.delete(this.cacheKey(userId, agentId));
+      } else {
+        installation = applyInstallation(installation, check.data);
       }
-      installation = {
-        ...installation,
-        accountLogin: check.data.account?.login ?? installation.accountLogin,
-        accountType: check.data.account?.type ?? installation.accountType,
-        repositorySelection: check.data.repository_selection ?? installation.repositorySelection,
-        permissions: check.data.permissions ?? installation.permissions,
-        status: "connected",
-        installedAt: installation.installedAt ?? new Date(this.now()).toISOString(),
-      };
+    } else {
+      const discovered = await discoverSingleInstallation();
+      if (discovered) {
+        installation = applyInstallation(installation, discovered);
+        this.tokenCache.delete(this.cacheKey(userId, agentId));
+      }
     }
     this.write(userId, { ...installation, lastVerifiedAt: new Date(this.now()).toISOString(), lastError: null });
     const connection = this.get(userId, agentId)!;
@@ -602,6 +629,10 @@ export class AgentGithubAppService {
     tokenExpiresAt: string;
     tokenPrefix: string;
   }> {
+    const initial = this.requireConnection(userId, agentId);
+    if (initial.status !== "connected" || !initial.installationId) {
+      await this.verify(userId, agentId);
+    }
     const minted = await this.mintInstallationToken(userId, agentId);
     const repos = await this.tokenGet<{ total_count: number; repositories?: Array<{ full_name: string }> }>(
       minted.token,

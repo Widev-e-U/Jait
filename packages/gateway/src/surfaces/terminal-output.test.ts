@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getTerminalOutputSlice } from "./terminal-output.js";
+import { getTerminalOutputSlice, TerminalOutputRedactor } from "./terminal-output.js";
 
 // What a shell with OSC 633 integration emits when the next prompt redraw is
 // bundled into the same PTY read as the previous command's done marker.
@@ -58,5 +58,27 @@ describe("getTerminalOutputSlice", () => {
     // starts at the cursor; there is nothing to reconnect and no prompt to keep.
     expect(getTerminalOutputSlice([], 0, Number.NaN)).toBe("");
     expect(getTerminalOutputSlice([], 0, 3)).toBe("");
+  });
+});
+
+describe("TerminalOutputRedactor", () => {
+  it.each([
+    "ghs_" + "a".repeat(36),
+    "ghs_123456_header-part.payload_part.signature-part",
+    "ghs_123456_header-part.payload_part." + "*".repeat(20),
+  ])("redacts the entire installation credential across any chunk boundary", (token) => {
+    const line = `  - Token: ${token}\r\n${NEXT_PROMPT_WITH_DONE_MARKER}`;
+    const expected = `  - Token: [redacted GitHub App token]\r\n${NEXT_PROMPT_WITH_DONE_MARKER}`;
+    for (let split = 0; split <= line.length; split++) {
+      const filter = new TerminalOutputRedactor();
+      expect(filter.push(line.slice(0, split)) + filter.push(line.slice(split))).toBe(expected);
+    }
+    const filter = new TerminalOutputRedactor();
+    expect([...line].map((character) => filter.push(character)).join("")).toBe(expected);
+  });
+
+  it("preserves ordinary output that nearly matches a credential prefix", () => {
+    const filter = new TerminalOutputRedactor();
+    expect(filter.push("running gh") + filter.push(" pr status\r\n")).toBe("running gh pr status\r\n");
   });
 });

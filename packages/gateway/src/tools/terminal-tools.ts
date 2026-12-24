@@ -785,7 +785,7 @@ function writeCommandScript(command: string, projectRoot: string): string {
   } catch { /* sweeping is best effort */ }
 
   const file = join(dir, `cmd-${uuidv7()}.ps1`);
-  writeFileSync(file, command, "utf-8");
+  writeFileSync(file, command, { encoding: "utf-8", mode: 0o600, flag: "wx" });
   return file;
 }
 

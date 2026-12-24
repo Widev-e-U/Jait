@@ -6,7 +6,7 @@ import type {
   SurfaceState,
   SurfaceStopInput,
 } from "./contracts.js";
-import { getTerminalOutputSlice } from "./terminal-output.js";
+import { getTerminalOutputSlice, TerminalOutputRedactor } from "./terminal-output.js";
 
 export interface RemoteTerminalSurfaceOptions {
   shell?: string;
@@ -28,6 +28,7 @@ export class RemoteTerminalSurface implements Surface {
   private _startedAt: string | null = null;
   private _cwd: string | null = null;
   private _pid: number | null = null;
+  private readonly outputRedactor = new TerminalOutputRedactor();
   private _outputBuffer: string[] = [];
   private _outputChunkCount = 0;
   /**
@@ -201,9 +202,10 @@ export class RemoteTerminalSurface implements Surface {
     if (idx !== -1) this._outputListeners.splice(idx, 1);
   }
 
-  ingestOutput(data: string): void {
-    if (!data) return;
+  ingestOutput(rawData: string): void {
     this._lastActivityAt = Date.now();
+    const data = this.outputRedactor.push(rawData);
+    if (!data) return;
     if (!this._shellIntegrationReady && data.includes("\x1b]633;B")) {
       this._markShellIntegrationReady();
     }

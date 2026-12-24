@@ -60,6 +60,23 @@ describe("RemoteTerminalSurface", () => {
     });
   });
 
+  it("redacts GitHub tokens before broadcasting, notifying listeners, or saving output", () => {
+    const surface = new RemoteTerminalSurface("term-remote", new FakeWs() as unknown as WsControlPlane, "node-1");
+    const liveOutput: string[] = [];
+    const commandOutput: string[] = [];
+    surface.onOutput = (data) => { liveOutput.push(data); };
+    surface.addOutputListener((data) => { commandOutput.push(data); });
+
+    surface.ingestOutput("  - Token: gh");
+    surface.ingestOutput("s_123456_fixture.payload.");
+    surface.ingestOutput("********************\r\n");
+
+    const expected = "  - Token: [redacted GitHub App token]\r\n";
+    expect(liveOutput.join("")).toBe(expected);
+    expect(commandOutput.join("")).toBe(expected);
+    expect(surface.getRecentOutput()).toBe(expected);
+  });
+
   it("replays output from a command-local offset", () => {
     const surface = new RemoteTerminalSurface(
       "term-remote",
