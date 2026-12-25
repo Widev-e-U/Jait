@@ -143,6 +143,9 @@ const COMPOSITION_STARTS = [
 // setInterval sites and self re-arming timers, keyed by file and enclosing function. `services` lists the services of
 // the sites in source order. A key with `reason` instead is a per-request or per-tool timer, reviewed as not a service.
 const TIMER_SITES = [
+  { key: 'routes/team-chat.ts|registerTeamChatRoutes', reason: 'checks role and delivery state during one general assignment and clears the interval when the turn ends' },
+  { key: 'services/agent-runner.ts|AgentRunner.start', services: ['agentResponsibilityRunner'] },
+  { key: 'services/agent-runner.ts|AgentRunner.execute', reason: 'rechecks authorization and lease ownership for one responsibility and clears the interval when the work ends' },
   { key: 'meetings/endpoints.ts|MeetingEndpoints.json', reason: 'per-request response reader with a byte limit and cleanup' },
   { key: 'routes/plan-runs-crash.fixture.ts|(top level)', reason: 'test-only child process stays alive until the restart regression kills it' },
   { key: 'index.ts|main', services: ['previewBrowserUrlRefresh', 'terminalReaper', 'browserReaper'] },
@@ -217,6 +220,7 @@ const LOOP_SITES = [
 
 // Each service: its kind and a lexical hint for Rust source. A hint match is a hint only, never a wired service.
 export const SERVICES = {
+  agentResponsibilityRunner: { kind: 'service', hint: /agent_responsibility_runner/i },
   primaryLink: { kind: 'service', hint: /primary_link/i },
   threadRestartRecovery: { kind: 'boot-task', hint: /recover_interrupted|restart_recovery/i },
   emailInboxRefresh: { kind: 'service', hint: /inbox_refresh|email.*refresh/i },

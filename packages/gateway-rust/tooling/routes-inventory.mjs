@@ -32,6 +32,7 @@ const isFunctionNode = (node) => ts.isArrowFunction(node) || ts.isFunctionExpres
 // is one call. Keys use file paths relative to packages/gateway/src.
 export const ROUTE_SITES = [
   { key: 'routes/agent-control.ts|registerAgentControlRoutes', count: 3 },
+  { key: 'routes/agent-work.ts|registerAgentWork', count: 2 },
   { key: 'routes/agent-github-apps.ts|registerAgentGithubAppRoutes', count: 12 },
   { key: 'routes/floorplan.ts|registerFloorplanRoutes', count: 20 },
   { key: 'routes/assistant-profiles.ts|registerAssistantProfileRoutes', count: 5 },
@@ -77,7 +78,7 @@ export const ROUTE_SITES = [
   { key: 'routes/store.ts|registerStoreRoutes', count: 5 },
   { key: 'routes/team-chat.ts|registerTeamChatRoutes', count: 6 },
   { key: 'routes/terminals.ts|registerTerminalRoutes', count: 11 },
-  { key: 'routes/threads.ts|registerThreadRoutes', count: 20 },
+  { key: 'routes/threads.ts|registerThreadRoutes', count: 22 },
   { key: 'routes/trust.ts|registerTrustRoutes', count: 3 },
   { key: 'routes/update.ts|registerUpdateRoutes', count: 6 },
   { key: 'routes/user-questions.ts|registerUserQuestionRoutes', count: 3 },
@@ -103,6 +104,7 @@ export const PLUGIN_SITES = [
   { key: 'server.ts|createServer|fastifyStatic', count: 1, serves: ['GET /'], reason: 'the built web UI under prefix /; the SPA fallback set on the same instance is not a route row' },
   { key: 'server.ts|createServer|registerAgentControlRoutes', count: 1 },
   { key: 'server.ts|createServer|registerAgentGithubAppRoutes', count: 1 },
+  { key: 'server.ts|createServer|registerAgentWork', count: 1 },
   { key: 'server.ts|createServer|registerAssistantProfileRoutes', count: 1 },
   { key: 'server.ts|createServer|registerAuthRoutes', count: 1 },
   { key: 'server.ts|createServer|registerBrowserAssetRoutes', count: 1 },
