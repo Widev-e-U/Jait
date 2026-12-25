@@ -1435,6 +1435,19 @@ impl SqliteTurnStore {
                     state.set(&session, &[(key, Value::Array(files))].into_iter().collect())?;
                 }
             }
+            if event["type"] == "file_changed" && let Some(path) = event["path"].as_str() {
+                let state = crate::services::json_state::SessionStateService::new(&tx);
+                let key = "changed_files".to_owned();
+                let mut saved = state.get(&session, Some(std::slice::from_ref(&key)))?;
+                let mut files = match saved.remove(&key) {
+                    Some(Value::Array(files)) => files,
+                    _ => Vec::new(),
+                };
+                if !files.iter().any(|file| file["path"].as_str() == Some(path)) {
+                    files.push(json!({"path":path,"name":event["name"],"state":"undecided"}));
+                    state.set(&session, &[(key, Value::Array(files))].into_iter().collect())?;
+                }
+            }
             // A provider frame and its manager-thread activity become visible together.
             let activity = match thread_activity {
                 Some((thread, event_type)) => {

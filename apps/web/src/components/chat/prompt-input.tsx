@@ -3392,6 +3392,18 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
               {matchSelectorSpacing && secondaryStopButton}
               {attachButton}
               {dictateButton}
+              {matchSelectorSpacing && finishDictationButton && (
+                <div className="relative flex shrink-0">
+                  <div
+                    aria-hidden="true"
+                    data-testid="composer-inline-voice-meter"
+                    className="pointer-events-none absolute right-full top-0 z-10 mr-1 w-[116px] origin-top scale-y-[0.4]"
+                  >
+                    <VoiceLevelMeter levels={voiceLevels} compact />
+                  </div>
+                  {finishDictationButton}
+                </div>
+              )}
               {controlsBeforeSend}
             </div>
             {sendRegion}
