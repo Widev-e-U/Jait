@@ -16,6 +16,7 @@ use crate::{
     time::{Clock, default_clock, iso},
 };
 mod progress;
+pub(crate) use progress::ProgressTracker;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

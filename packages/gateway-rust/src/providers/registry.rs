@@ -1,6 +1,6 @@
 //! Provider registration, ownership visibility and MCP endpoint construction.
 //! Adapter process execution is supplied by concrete native adapters.
-use super::contracts::{ProviderAuthStatus, ProviderFuture};
+use super::contracts::{ProviderAuthStatus, ProviderFuture, RuntimeMode};
 use super::jait_mcp::{
     JAIT_CORE_MCP_SERVER_NAME, JAIT_DEFERRED_MCP_SERVER_NAME, OMNIROUTE_MCP_SERVER_NAME,
 };
@@ -18,6 +18,42 @@ pub(crate) struct SupervisedLaunch {
     pub adapter: Arc<dyn ProviderAdapter>,
     pub launch: super::acp_adapter::AcpLaunch,
     pub stamp: [u8; 32],
+}
+pub(crate) fn local_acp_launch(
+    adapter: &dyn ProviderAdapter,
+    owner: &str,
+    mode: RuntimeMode,
+) -> Option<super::acp_adapter::AcpLaunch> {
+    if adapter
+        .owner_user_id()
+        .is_some_and(|user| !user.is_empty() && user != owner)
+        || adapter
+            .execution_node_id()
+            .is_some_and(|n| !n.is_empty() && n != "gateway")
+        || !adapter.info()["modes"]
+            .as_array()?
+            .iter()
+            .any(|m| m == mode.as_str())
+    {
+        return None;
+    }
+    let launch = adapter.acp_launch()?;
+    let config = &launch.config;
+    if config.id != adapter.id()
+        || config
+            .execution_node_id
+            .as_ref()
+            .is_some_and(|n| !n.is_empty() && n != "gateway")
+    {
+        return None;
+    }
+    if let Some(scope) = &launch.account {
+        if !cfg!(target_os = "linux") || adapter.owner_user_id() != Some(owner) {
+            return None;
+        }
+        scope.verify().ok()?;
+    }
+    Some(launch)
 }
 pub(crate) fn supervised_launch(
     registry: &ProviderRegistry,

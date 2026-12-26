@@ -31,7 +31,7 @@ pub(super) fn valid(source: &Value) -> bool {
             _ => false,
         }
 }
-fn read(root: &Path, source: &Value) -> Option<LoopMeasurement> {
+fn progress_path(root: &Path, source: &Value) -> Option<std::path::PathBuf> {
     if !root.is_absolute() || !valid(source) {
         return None;
     }
@@ -42,6 +42,10 @@ fn read(root: &Path, source: &Value) -> Option<LoopMeasurement> {
     if path.canonicalize().ok()? != path {
         return None;
     }
+    Some(path)
+}
+fn read(root: &Path, source: &Value) -> Option<LoopMeasurement> {
+    let path = progress_path(root, source)?;
     let mut opts = std::fs::OpenOptions::new();
     opts.read(true);
     #[cfg(unix)]
@@ -84,6 +88,97 @@ fn read(root: &Path, source: &Value) -> Option<LoopMeasurement> {
     }
     measurement(&result)
 }
+// Keep subscriptions local to the dispatcher. Recheck authorization before each
+// stat, and use the guarded reader again when the file changes.
+#[derive(PartialEq)]
+struct Stamp {
+    path: std::path::PathBuf,
+    modified: std::time::SystemTime,
+    len: u64,
+    #[cfg(unix)]
+    identity: (u64, u64, u64, i64, i64),
+}
+fn stamp(session: &SessionRecord, source: &Value) -> Option<Stamp> {
+    let meta: Value = serde_json::from_str(session.metadata.as_deref()?).ok()?;
+    let root = session.project_path.as_deref()?;
+    let saved = &meta["loop"];
+    if saved["workspaceRoot"] != root
+        || (!saved["executionNodeId"].is_null() && saved["executionNodeId"] != "gateway")
+    {
+        return None;
+    }
+    let path = progress_path(Path::new(root), source)?;
+    let stat = path.symlink_metadata().ok()?;
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    Some(Stamp {
+        path,
+        modified: stat.modified().ok()?,
+        len: stat.len(),
+        #[cfg(unix)]
+        identity: (
+            stat.dev(),
+            stat.ino(),
+            stat.nlink(),
+            stat.ctime(),
+            stat.ctime_nsec(),
+        ),
+    })
+}
+#[derive(Default)]
+pub(crate) struct ProgressTracker {
+    watched: std::collections::HashMap<String, Option<Stamp>>,
+    last_scan: Option<std::time::Instant>,
+}
+impl ProgressTracker {
+    pub(crate) fn wake(&mut self, id: &str) {
+        self.watched.entry(id.to_owned()).or_default();
+    }
+    pub(crate) fn due(&self) -> bool {
+        !self.watched.is_empty() || self.scan_due()
+    }
+    fn scan_due(&self) -> bool {
+        self.last_scan
+            .is_none_or(|last| last.elapsed() >= std::time::Duration::from_secs(5))
+    }
+    pub(crate) fn tick(&mut self, service: &ChatLoopService<'_>) -> Result<(), String> {
+        // Recover subscriptions on startup and retry missing paths every five seconds.
+        let scan = self.scan_due();
+        if scan {
+            let mut stmt = service.db.prepare(r#"SELECT id FROM sessions WHERE status='active' AND instr(metadata,'"progressSource"')>0"#).map_err(|e|e.to_string())?;
+            for id in stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?
+            {
+                self.wake(&id.map_err(|e| e.to_string())?);
+            }
+            self.last_scan = Some(std::time::Instant::now());
+        }
+        let sessions = SessionService::new(service.db);
+        self.watched.retain(|id, previous| {
+            let Ok(Some(session)) = sessions.get(id, None) else {
+                return false;
+            };
+            let Some(state) = read_chat_loop(session.metadata.as_deref()) else {
+                return false;
+            };
+            if session.status.as_deref() != Some("active") || state.status != "running" {
+                return false;
+            }
+            let Some(source) = state.progress_source.as_ref() else {
+                return false;
+            };
+            let current = stamp(&session, source);
+            if (current != *previous || (scan && current.is_none()))
+                && service.save(id, state, None, LoopWrite::Observe).is_ok()
+            {
+                *previous = current;
+            }
+            previous.is_some()
+        });
+        Ok(())
+    }
+}
 impl ChatLoopService<'_> {
     pub fn set_progress(
         &self,
@@ -122,21 +217,7 @@ impl ChatLoopService<'_> {
         self.save(id, state, user, LoopWrite::Configure { workspace_root })
     }
     pub fn refresh_progress(&self) -> Result<(), String> {
-        let mut stmt=self.db.prepare("SELECT id,metadata FROM sessions WHERE status='active' AND instr(metadata,'\"progressSource\"')>0").map_err(|e|e.to_string())?;
-        let rows = stmt
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-            .map_err(|e| e.to_string())?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
-        for (id, raw) in rows {
-            if let Some(state) = read_chat_loop(Some(&raw))
-                && state.status == "running"
-                && state.progress_source.is_some()
-            {
-                let _ = self.save(&id, state, None, LoopWrite::Observe);
-            }
-        }
-        Ok(())
+        ProgressTracker::default().tick(self)
     }
     pub(super) fn observe(
         &self,

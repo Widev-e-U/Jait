@@ -22,6 +22,7 @@ use std::{
     time::Duration,
 };
 
+pub(crate) const SUPERVISED_SELF_CHECK: &str = "thread.supervisedPersonaSelfCheck";
 pub const DEFAULT_INTERVAL_MS: u64 = 30 * 60_000;
 const DECISION_TIMEOUT_MS: u64 = 60_000;
 /// TS `PERSONA_SELF_CHECK_SCOPE`: session-state key for recorded self-check
