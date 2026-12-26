@@ -74,6 +74,7 @@ export interface ChatTraceThread {
 export interface ChatTracesResult {
   chatId: string;
   found: boolean;
+  notFoundHint?: string;
   session: {
     id: string;
     name: string | null;
@@ -122,11 +123,39 @@ export class ChatTracesService {
 
     const session = this.loadSession(options.chatId, options.userId);
 
-    const messages: ChatTraceMessage[] = includeMessages && session
+    if (!session) {
+      const directThread = this.loadThreadById(options.chatId, activityLimit, options.userId);
+      if (directThread) {
+        const threads = includeThreads ? [directThread] : [];
+        const threadActivities = threads.reduce((sum, t) => sum + t.activities.length, 0);
+        return {
+          chatId: options.chatId,
+          found: true,
+          session: null,
+          messages: [],
+          threads,
+          counts: { messages: 0, threads: threads.length, threadActivities },
+        };
+      }
+      const notFoundHint = this.isOwnedTeamRoom(options.chatId, options.userId)
+        ? `'${options.chatId}' is a team room, not a chat session. Use team.chat with action="get" and roomId="${options.chatId}" (with optional limit/beforeId) to read team room messages.`
+        : undefined;
+      return {
+        chatId: options.chatId,
+        found: false,
+        ...(notFoundHint ? { notFoundHint } : {}),
+        session: null,
+        messages: [],
+        threads: [],
+        counts: { messages: 0, threads: 0, threadActivities: 0 },
+      };
+    }
+
+    const messages: ChatTraceMessage[] = includeMessages
       ? this.loadMessages(options.chatId, messageLimit, includeToolCalls, includeContextFlow, includeThinking)
       : [];
 
-    const threads: ChatTraceThread[] = includeThreads && session
+    const threads: ChatTraceThread[] = includeThreads
       ? this.loadThreads(options.chatId, activityLimit, options.userId)
       : [];
 
@@ -134,7 +163,7 @@ export class ChatTracesService {
 
     return {
       chatId: options.chatId,
-      found: Boolean(session),
+      found: true,
       session,
       messages,
       threads,
@@ -255,6 +284,73 @@ export class ChatTracesService {
       completedAt: t.completedAt,
       activities: this.loadActivities(t.id, activityLimit),
     }));
+  }
+
+  private loadThreadById(threadId: string, activityLimit: number, userId?: string): ChatTraceThread | null {
+    const t = this.sqlite.prepare(`
+      SELECT id, user_id AS userId, title, provider_id AS providerId, model,
+        runtime_mode AS runtimeMode, kind, status, error,
+        working_directory AS workingDirectory, branch,
+        pr_url AS prUrl, pr_state AS prState,
+        execution_node_name AS executionNodeName,
+        created_at AS createdAt, updated_at AS updatedAt, completed_at AS completedAt
+      FROM agent_threads
+      WHERE id = ? AND (? IS NULL OR user_id = ?)
+      LIMIT 1
+    `).get(threadId, userId ?? null, userId ?? null) as
+      | {
+          id: string;
+          userId: string | null;
+          title: string;
+          providerId: string;
+          model: string | null;
+          runtimeMode: string;
+          kind: string;
+          status: string;
+          error: string | null;
+          workingDirectory: string | null;
+          branch: string | null;
+          prUrl: string | null;
+          prState: string | null;
+          executionNodeName: string | null;
+          createdAt: string;
+          updatedAt: string;
+          completedAt: string | null;
+        }
+      | undefined;
+    if (!t) return null;
+    return {
+      id: t.id,
+      title: t.title,
+      providerId: t.providerId,
+      model: t.model,
+      runtimeMode: t.runtimeMode,
+      kind: t.kind,
+      status: t.status,
+      error: t.error,
+      workingDirectory: t.workingDirectory,
+      branch: t.branch,
+      prUrl: t.prUrl,
+      prState: t.prState,
+      executionNodeName: t.executionNodeName,
+      createdAt: t.createdAt,
+      updatedAt: t.updatedAt,
+      completedAt: t.completedAt,
+      activities: this.loadActivities(t.id, activityLimit),
+    };
+  }
+
+  private isOwnedTeamRoom(roomId: string, userId?: string): boolean {
+    try {
+      const row = this.sqlite.prepare(`
+        SELECT id FROM team_rooms
+        WHERE id = ? AND (? IS NULL OR user_id = ?)
+        LIMIT 1
+      `).get(roomId, userId ?? null, userId ?? null) as { id: string } | undefined;
+      return Boolean(row);
+    } catch {
+      return false;
+    }
   }
 
   private loadActivities(threadId: string, limit: number): ChatTraceThreadActivity[] {

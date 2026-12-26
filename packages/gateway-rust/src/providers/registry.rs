@@ -88,6 +88,10 @@ pub trait ProviderAdapter: Send + Sync {
     fn get_auth_status(&self) -> Option<ProviderFuture<'_, ProviderAuthStatus>> {
         None
     }
+    /// Picker requests should use cached auth when probing requires a subprocess.
+    fn picker_auth_status(&self) -> Option<ProviderFuture<'_, ProviderAuthStatus>> {
+        self.get_auth_status()
+    }
     /// `user` is the authenticated user that started the login; PTY-backed login
     /// terminals are scoped to it.
     fn auth_login(&self, _user: &str) -> Option<ProviderFuture<'_, AuthResult>> {

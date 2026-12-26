@@ -52,7 +52,8 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
   const [chatMessages, setChatMessages] = useState<MeetingChatMessage[]>([])
   const [chatPending, setChatPending] = useState(false)
   const [chatError, setChatError] = useState('')
-  const [chatOpen, setChatOpen] = useState(false)
+  const [chatDismissed, setChatDismissed] = useState(false)
+  const chatOpen = setup?.configured === true && !chatDismissed
   const [screenshots, setScreenshots] = useState(emptyScreenshots)
   const screenshotItems = screenshots.owner === owner ? screenshots.items : emptyScreenshots.items
   const attachments = useMemo(() => screenshotItems.map(({ id, name, mimeType, size, status }) => (
@@ -95,7 +96,7 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
     live.current = null
     setOpen(false); setTranscript(emptyMeetingTranscript); setSaving(false); setReviewEdit(undefined)
     setChatMessages([]); setChatPending(false); setChatError(''); chatPendingRef.current = false
-    setChatOpen(false); clearScreenshots()
+    setChatDismissed(false); clearScreenshots()
     setSetup(undefined); setSeconds(0); setJob(null); setPending(undefined); setPhase('idle'); setError('')
     if (!owner) return
     let ignore = false
@@ -253,7 +254,7 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
     setError(''); setPhase('starting'); setSeconds(0); setOpen(true)
     setSpeakerMessage(undefined)
     setChatMessages([]); setChatPending(false); setChatError(''); chatPendingRef.current = false
-    setChatOpen(false); clearScreenshots()
+    setChatDismissed(false); clearScreenshots()
     const id = crypto.randomUUID()
     const startedAt = new Date().toISOString()
     const draft = getDraft(id, true)
@@ -345,7 +346,7 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
       live.current?.close(true); live.current = null
       setTranscript(emptyMeetingTranscript); setOpen(false); setReviewEdit(undefined)
       setChatMessages([]); setChatPending(false); setChatError(''); chatPendingRef.current = false
-      setChatOpen(false); clearScreenshots()
+      setChatDismissed(false); clearScreenshots()
       setPending(undefined); setJob(null); setError(''); setPhase('idle')
     } catch (failure) { setError(String((failure as Error).message ?? failure)) }
     finally { operation.current = false }
@@ -367,11 +368,11 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
   }
 
   function toggleChat() {
-    setChatOpen(open => !open)
+    setChatDismissed(dismissed => !dismissed)
   }
 
   function closeChat() {
-    setChatOpen(false)
+    setChatDismissed(true)
   }
 
   function addAttachment(input: MeetingAttachmentInput) {

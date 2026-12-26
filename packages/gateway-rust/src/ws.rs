@@ -1312,6 +1312,7 @@ struct ClientEntry {
     subscriptions: HashSet<String>,
     terminals: HashSet<String>,
     generation: u64,
+    identity_generation: u64,
     outbound: mpsc::Sender<OutboundMessage>,
     disconnect: Option<oneshot::Sender<()>>,
     dropped: u64,
@@ -1438,6 +1439,26 @@ impl WsHub {
             inner.pending_paired_steers.remove(thread_id);
         }
         Some(steer)
+    }
+
+
+    pub(crate) fn clear_paired_session_steers(
+        &self,
+        owner: &str,
+        node: &str,
+        thread_id: &str,
+        provider_session: &str,
+    ) {
+        let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        let Some(queue) = inner.pending_paired_steers.get_mut(thread_id) else {
+            return;
+        };
+        queue.retain(|steer| {
+            steer.owner != owner || steer.node != node || steer.provider_session != provider_session
+        });
+        if queue.is_empty() {
+            inner.pending_paired_steers.remove(thread_id);
+        }
     }
 
     pub(crate) fn clear_paired_steers(&self, thread_id: &str) {
@@ -2731,8 +2752,11 @@ impl WsHub {
                 generation,
                 ..
             } => {
+                // Account-wide events survive chat and resource rebinding.
+                // They still expire when the socket changes authentication.
                 Self::credential_current(client)
-                    && client.generation == *generation
+                    && client.node.is_none()
+                    && (client.identity_generation..=client.generation).contains(generation)
                     && client.user_id.as_ref() == Some(user_id)
             }
             DeliveryScope::ConsentSessions {
@@ -3186,6 +3210,7 @@ impl WsHub {
         let mut inner = self.inner.lock().expect("hub state");
         let client = inner.clients.get_mut(client_id)?;
         client.generation = client.generation.wrapping_add(1);
+        client.identity_generation = client.generation;
         client.node = None;
         client.authenticated = Self::identity_current(&identity);
         client.expires_at = identity.expires_at;
@@ -3215,6 +3240,7 @@ impl WsHub {
                 return false;
             };
             client.generation = client.generation.wrapping_add(1);
+            client.identity_generation = client.generation;
             client.node = None;
             client.authenticated = false;
             client.expires_at = 0;
@@ -3296,6 +3322,7 @@ impl WsHub {
             let mut inner = self.inner.lock().expect("hub state");
             let client = inner.clients.get_mut(client_id)?;
             client.generation = client.generation.wrapping_add(1);
+            client.identity_generation = client.generation;
             client.node = None;
             client.authenticated = false;
             client.expires_at = 0;
@@ -3438,6 +3465,7 @@ impl WsHub {
                 subscriptions: HashSet::new(),
                 terminals: HashSet::new(),
                 generation: 0,
+                identity_generation: 0,
                 outbound,
                 disconnect: Some(disconnect),
                 dropped: 0,
@@ -6150,6 +6178,9 @@ mod tests {
         );
         let event = rx.try_recv().unwrap();
         assert!(hub.may_deliver("client", &event.scope));
+        assert!(hub.bind_session("client", "allowed"));
+        assert!(hub.may_deliver("client", &snapshot.scope));
+        assert!(hub.may_deliver("client", &event.scope));
         authority.0.store(false, Ordering::SeqCst);
         assert!(!hub.may_deliver("client", &snapshot.scope));
         assert!(!hub.may_deliver("client", &event.scope));
@@ -6157,6 +6188,17 @@ mod tests {
             hub.broadcast_to_user_session("alice", "allowed", "user-question.resolved", json!({})),
             0
         );
+        authority.0.store(true, Ordering::SeqCst);
+        hub.authenticate_client(
+            "client",
+            WsIdentity {
+                user_id: "alice".into(),
+                session_id: None,
+                expires_at: u64::MAX,
+            },
+        );
+        assert!(!hub.may_deliver("client", &snapshot.scope));
+        assert!(!hub.may_deliver("client", &event.scope));
     }
 
     #[tokio::test]

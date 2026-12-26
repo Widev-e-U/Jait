@@ -452,6 +452,15 @@ describe('tool call body helpers', () => {
       kind: 'other',
     }
     expect(isCodeModeExecute('execute', args)).toBe(true)
+    expect(isCodeModeExecute('tools.execute', args)).toBe(true)
+    expect(getToolCallBodyKind({
+      tool: 'tools.execute',
+      args,
+      status: 'success',
+      displayOutput: '',
+      snapshotText: null,
+      screenshotPath: null,
+    })).toBe('codeMode')
     expect(isCodeModeExecute('execute', { command: 'bun run deploy:local --plan' })).toBe(false)
     expect(isCodeModeExecute('execute', { ...args, command: 'git status' })).toBe(false)
     expect(isCodeModeExecute('jait.terminal', args)).toBe(false)
@@ -617,6 +626,10 @@ describe('ACP provider built-in tool parity', () => {
     expect(normalizeToolName('search_web')).toBe('web.search')
     expect(normalizeToolName('invoke_subagent')).toBe('agent.spawn')
     expect(normalizeToolName('update_steps')).toBe('todo')
+    expect(normalizeToolName('Run update_steps')).toBe('todo')
+    expect(normalizeToolName('write_todos')).toBe('todo')
+    expect(normalizeToolName('Run invoke_subagent')).toBe('agent.spawn')
+    expect(normalizeToolName('Run read_file')).toBe('file.read')
   })
 
   it('normalizes PascalCase ACP tool arguments for paths, diffs, commands, and queries', () => {
@@ -626,6 +639,14 @@ describe('ACP provider built-in tool parity', () => {
       search: 'old',
       replace: 'new',
     })
+    expect(normalizeToolArgs('edit', {
+      Path: '/repo/b.ts',
+      Edits: [{ Target: 'const a = 1', Replacement: 'const a = 2' }],
+    })).toMatchObject({
+      path: '/repo/b.ts',
+      search: 'const a = 1',
+      replace: 'const a = 2',
+    })
     expect(normalizeToolArgs('search_web', { Query: 'jait acp' })).toMatchObject({ query: 'jait acp' })
     expect(normalizeToolArgs('grep_search', { Pattern: 'providerTypeFromId' })).toMatchObject({ query: 'providerTypeFromId' })
     expect(normalizeToolArgs('execute', {
@@ -634,5 +655,26 @@ describe('ACP provider built-in tool parity', () => {
       Arguments: { command: 'git status -sb' },
       title: 'MCP Tool jait_terminal',
     })).toMatchObject({ command: 'git status -sb' })
+  })
+
+  it('excludes synthetic Antigravity wrapper fields from summaries and routes steps/todos to todoList', () => {
+    expect(summarizeToolArguments({ query: 'usageSummary', toolSummary: 'Inspect usage', kind: 'other' }))
+      .toBe('query: usageSummary')
+    expect(getToolCallBodyKind({
+      tool: 'Run update_steps',
+      args: { steps: [{ title: 'Inspect code', status: 'in_progress' }] },
+      status: 'success',
+      displayOutput: '',
+      snapshotText: null,
+      screenshotPath: null,
+    })).toBe('todoList')
+    expect(getToolCallBodyKind({
+      tool: 'write_todos',
+      args: { todos: [{ text: 'Check Muse', status: 'in_progress' }] },
+      status: 'success',
+      displayOutput: '',
+      snapshotText: null,
+      screenshotPath: null,
+    })).toBe('todoList')
   })
 })

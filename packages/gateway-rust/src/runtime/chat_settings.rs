@@ -51,7 +51,6 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
-    time::Duration,
 };
 
 const PROMPT: &str = "You are Jait, a coding and security workbench assistant. Be concise, distinguish observations from assumptions, and never claim tools ran without evidence.";
@@ -68,11 +67,13 @@ fn checkpoint_interval(setting: Option<&str>, fallback: usize) -> usize {
 }
 
 /// The system prompt for a turn: the base prompt, then the response style the user chose.
-fn system_prompt(response_style: Option<&str>, question_branch: bool) -> String {
+fn system_prompt(response_style: Option<&str>, question_branch: bool, mode: &str) -> String {
     let prompt = if question_branch {
         get_system_prompt_for_mode(&json!("ask"))
-    } else {
+    } else if mode == "agent" {
         PROMPT
+    } else {
+        get_system_prompt_for_mode(&json!(mode))
     };
     match crate::prompts::response_style_block(response_style) {
         Some(block) => format!("{prompt}\n\n{block}"),
@@ -103,6 +104,7 @@ pub struct SettingsChatFactory {
     query_tools: Option<super::query_tools::QueryTools>,
     floorplan: Option<Arc<crate::services::floorplan::FloorplanService>>,
     homeassistant: Option<Arc<super::homeassistant::HomeAssistant>>,
+    thread_control: Option<Arc<crate::routes::threads::ThreadRoutes>>,
     loops: Option<Arc<MonitoredLoopTools>>,
 }
 
@@ -127,11 +129,11 @@ impl TurnTools for MonitoredChatTools {
     }
 }
 
-struct SavedLoopTools {
-    project: Arc<ConsentAwareExecutor>,
-    loops: Arc<MonitoredLoopTools>,
-    api_keys: HashMap<String, String>,
-    questions: Option<crate::services::input_requests::UserQuestionService>,
+pub(super) struct SavedLoopTools {
+    pub(super) project: Arc<ConsentAwareExecutor>,
+    pub(super) loops: Arc<MonitoredLoopTools>,
+    pub(super) api_keys: HashMap<String, String>,
+    pub(super) questions: Option<crate::services::input_requests::UserQuestionService>,
 }
 
 // A turn timeout or cancellation can drop the tool future while the final
@@ -152,15 +154,7 @@ impl TurnTools for SavedLoopTools {
         input: &'a Value,
         context: &'a ToolExecutionContext,
     ) -> BoxFuture<'a, Result<ToolResult, String>> {
-        if !matches!(
-            name,
-            "loop.status"
-                | "loop.check"
-                | "loop.goal"
-                | "loop.pause"
-                | "loop.resume"
-                | "loop.progress"
-        ) {
+        if !loop_tools::is_loop_tool(name) {
             return TurnTools::execute(self.project.as_ref(), name, input, context);
         }
         Box::pin(async move {
@@ -266,6 +260,7 @@ impl SettingsChatFactory {
             query_tools: None,
             floorplan: None,
             homeassistant: None,
+            thread_control: None,
             loops: None,
         }
     }
@@ -278,6 +273,10 @@ impl SettingsChatFactory {
     pub(crate) fn with_acp_sessions(mut self, pool: super::chat_acp::AcpSessionPool) -> Self {
         self.acp_sessions = Some(pool);
         self
+    }
+
+    pub(super) fn saved_loops(&self) -> Option<Arc<MonitoredLoopTools>> {
+        self.loops.clone()
     }
 
     pub(crate) fn with_saved_loops(
@@ -337,6 +336,14 @@ impl SettingsChatFactory {
 
     pub(crate) fn with_team_tools(mut self, tools: super::team_chat_mount::TeamTools) -> Self {
         self.team_tools = Some(tools);
+        self
+    }
+
+    pub(crate) fn with_thread_control(
+        mut self,
+        threads: Arc<crate::routes::threads::ThreadRoutes>,
+    ) -> Self {
+        self.thread_control = Some(threads);
         self
     }
 
@@ -463,6 +470,7 @@ impl SettingsChatFactory {
                 questions: self.questions.clone(),
                 disabled_tools,
                 terminals: self.terminals.clone(),
+                file_backups: Some(self.auth.file_backups.clone()),
                 proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
                 decision_db: Some(self.auth.worker()),
                 attachment_db: Some(self.auth.worker()),
@@ -470,6 +478,10 @@ impl SettingsChatFactory {
                 messenger: self.messenger.clone(),
                 calendar: self.calendar.clone(),
                 team_tools: self.team_tools.clone(),
+                thread_read_db: Some(self.auth.worker()),
+                thread_control: self.thread_control.clone(),
+                memory_db: Some(self.auth.worker()),
+                conversation_db: Some(self.auth.worker()),
                 query_tools: self.query_tools.clone(),
                 browser_tools: self.browser_tools.clone(),
                 floorplan: self.floorplan.clone(),
@@ -504,6 +516,7 @@ impl SettingsChatFactory {
             steering: Some(steering),
             notification_model: None,
             config: TurnConfig {
+                spawn_host: None,
                 initial_tool_names: None,
                 model: "acp-agent".into(),
                 tools: Vec::new(),
@@ -511,7 +524,7 @@ impl SettingsChatFactory {
                 max_tool_calls: 1,
                 max_history_bytes: 1024 * 1024,
                 max_tool_result_bytes: 16 * 1024,
-                timeout: Duration::from_secs(600),
+                timeout: None,
             },
             provider: Arc::new(super::chat_acp::AcpModel {
                 text_only: None,
@@ -571,6 +584,7 @@ impl SettingsChatFactory {
     }
 }
 
+#[derive(Clone)]
 struct Model {
     http: OpenAiHttp,
     cache_route: Value,
@@ -798,12 +812,29 @@ impl ChatFactory for SettingsChatFactory {
     ) -> BoxFuture<'_, Result<PreparedChat, PrepareError>> {
         Box::pin(async move {
             let id = user.id.clone();
-            let settings = self
+            let (settings, is_owner) = match self
                 .auth
-                .worker()
-                .run(move |db| Ok(UserService::new(db).get_settings(&id)?))
+                .with_read_database(move |db| {
+                    let users = UserService::new(db);
+                    let settings = users.get_settings_if_present(&id)?;
+                    let is_owner = users.is_owner(&id)?;
+                    Ok((settings, is_owner))
+                })
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| e.to_string())?
+            {
+                (Some(settings), is_owner) => (settings, is_owner),
+                (None, is_owner) => {
+                    let id = user.id.clone();
+                    let settings = self
+                        .auth
+                        .worker()
+                        .run(move |db| Ok(UserService::new(db).get_settings(&id)?))
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    (settings, is_owner)
+                }
+            };
             let disabled_tools: HashSet<String> = settings.disabled_tools.into_iter().collect();
             let api_keys: HashMap<String, String> = settings.api_keys.into_iter().collect();
             let checkpoint_every = checkpoint_interval(
@@ -1017,16 +1048,19 @@ impl ChatFactory for SettingsChatFactory {
                         })
                         .and_then(|tools| tools.chat_reviewer()),
                     mcp_manager: match &self.external_mcp {
-                        Some(hub) if interactive => hub.manager(&user.id).await,
+                        Some(hub) if interactive => hub.manager_if_owner(is_owner),
                         _ => None,
                     },
                     external: match &self.external_mcp {
-                        Some(hub) if interactive => hub.tools(&user.id).await,
+                        Some(hub) if interactive && is_owner && hub.has_servers() => {
+                            hub.tools(&user.id).await
+                        }
                         _ => Vec::new(),
                     },
                     questions: self.questions.clone(),
                     disabled_tools: disabled_tools.clone(),
                     terminals: self.terminals.clone(),
+                    file_backups: Some(self.auth.file_backups.clone()),
                     proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
                     decision_db: Some(self.auth.worker()),
                     attachment_db: Some(self.auth.worker()),
@@ -1034,6 +1068,10 @@ impl ChatFactory for SettingsChatFactory {
                     messenger: self.messenger.clone(),
                     calendar: self.calendar.clone(),
                     team_tools: self.team_tools.clone(),
+                thread_read_db: Some(self.auth.worker()),
+                thread_control: self.thread_control.clone(),
+                memory_db: Some(self.auth.worker()),
+                conversation_db: Some(self.auth.worker()),
                     query_tools: self.query_tools.clone(),
                     browser_tools: self
                         .browser_tools
@@ -1055,7 +1093,16 @@ impl ChatFactory for SettingsChatFactory {
             );
             // Loop tools are mounted below only for top-level chats without a persona,
             // matching TS; a fresh chat can create its first goal by tool call.
-            let mut system = system_prompt(selection.response_style.as_deref(), read_only);
+            let mode_name = if selection.plan_mode {
+                "plan"
+            } else if selection.swarm_mode {
+                "swarm"
+            } else if selection.ask_mode {
+                "ask"
+            } else {
+                "agent"
+            };
+            let mut system = system_prompt(selection.response_style.as_deref(), question_branch, mode_name);
             if let Some(instructions) = selection.persona.instructions() {
                 system.push_str("\n\n");
                 system.push_str(instructions);
@@ -1081,7 +1128,11 @@ impl ChatFactory for SettingsChatFactory {
             } else {
                 executor
             };
-            let initial_tool_names = if interactive
+            let delegation_eligible = !read_only
+                && allowed_tools.is_none()
+                && !disabled_tools.contains("agent.spawn")
+                && !disabled_tools.contains("agent");
+            let mut initial_tool_names = if interactive
                 && selection.persona.id().is_none()
                 && allowed_tools.is_none()
                 && tools.iter().any(|tool| tool.name == "tools.search")
@@ -1093,6 +1144,12 @@ impl ChatFactory for SettingsChatFactory {
             } else {
                 None
             };
+            if delegation_eligible
+                && let Some(names) = &mut initial_tool_names
+            {
+                names.insert("agent".to_owned());
+                names.insert("agent.spawn".to_owned());
+            }
             // Project chats can reach the provider's limit after adding loop
             // tools. Keep the optional navigation card discoverable in the
             // registry without consuming a provider slot in that case.
@@ -1104,9 +1161,72 @@ impl ChatFactory for SettingsChatFactory {
             {
                 link.compatibility_only = true;
             }
+            let provider_model = Model {
+                context_window,
+                context_identity,
+                cache_route: json!({"backend":resolved.backend,"model":resolved.openai_model,"sessionId":session.id}),
+                cache_budget: crate::services::context_budget::context_budget(
+                    &std::env::var("JAIT_CONTEXT_BUDGET")
+                        .ok()
+                        .and_then(|raw| serde_json::from_str(&raw).ok())
+                        .unwrap_or(Value::Null),
+                ),
+                http: OpenAiHttp::configured_for_backend(
+                    &resolved.openai_base_url,
+                    &resolved.openai_api_key,
+                    &session.id,
+                    Some(resolved.backend),
+                )?,
+                // Ollama's native endpoint rejects this field, so only other backends receive it.
+                reasoning_effort: (resolved.backend != JaitBackend::Ollama)
+                    .then(|| selection.reasoning_effort.clone())
+                    .flatten(),
+                system,
+            };
+            // Delegation is available to interactive agent/swarm turns whose
+            // tool scope is unrestricted; children inherit this turn's
+            // provider and executor, restricted per spawn request.
+            static AGENT_SPAWN_DEFS: std::sync::LazyLock<Option<[Value; 2]>> =
+                std::sync::LazyLock::new(|| {
+                    let definition = crate::tools::agent_tools::definition("agent.spawn")?;
+                    let mut agent = definition.clone();
+                    agent["name"] = json!("agent");
+                    let mut agent_spawn = definition.clone();
+                    agent_spawn["name"] = json!("agent.spawn");
+                    Some([agent, agent_spawn])
+                });
+            let spawn_host: Option<Arc<dyn super::chat_turn::SpawnHost>> =
+                if delegation_eligible
+                    && let Some([agent_def, agent_spawn_def]) = AGENT_SPAWN_DEFS.as_ref()
+                {
+                    let child_definitions = tools.clone();
+                    tools.push(super::chat_tools::borrowed_turn_tool(agent_def, "agent"));
+                    tools.push(super::chat_tools::borrowed_turn_tool(
+                        agent_spawn_def,
+                        "agent.spawn",
+                    ));
+                    let template = provider_model.clone();
+                    let provider_for: super::sub_agent::ChildProviderFactory =
+                        Arc::new(move |child_system, sub_agent_id| {
+                            let mut model = template.clone();
+                            model.system = child_system;
+                            model.cache_route["sessionId"] = json!(sub_agent_id);
+                            Arc::new(model)
+                                as Arc<dyn super::chat_turn::TurnProvider>
+                        });
+                    Some(Arc::new(super::sub_agent::NativeSpawnHost::new(
+                        provider_for,
+                        turn_tools.clone(),
+                        child_definitions,
+                        resolved.openai_model.clone(),
+                    )) as Arc<dyn super::chat_turn::SpawnHost>)
+                } else {
+                    None
+                };
             Ok(PreparedChat {
                 steering: None,
                 config: TurnConfig {
+                    spawn_host,
                     initial_tool_names,
                     model: resolved.openai_model.clone(),
                     tools,
@@ -1114,29 +1234,9 @@ impl ChatFactory for SettingsChatFactory {
                     max_tool_calls: MAX_TOOL_CALLS_PER_ROUND,
                     max_history_bytes: 1024 * 1024,
                     max_tool_result_bytes: 16 * 1024,
-                    timeout: Duration::from_secs(180),
+                    timeout: None,
                 },
-                provider: Arc::new(Model {
-                    context_window,
-                    context_identity,
-                    cache_route: json!({"backend":resolved.backend,"model":resolved.openai_model,"sessionId":session.id}),
-                    cache_budget: crate::services::context_budget::context_budget(
-                        &std::env::var("JAIT_CONTEXT_BUDGET")
-                            .ok()
-                            .and_then(|raw| serde_json::from_str(&raw).ok())
-                            .unwrap_or(Value::Null),
-                    ),
-                    http: OpenAiHttp::configured(
-                        &resolved.openai_base_url,
-                        &resolved.openai_api_key,
-                        &session.id,
-                    )?,
-                    // Ollama's native endpoint rejects this field, so only other backends receive it.
-                    reasoning_effort: (resolved.backend != JaitBackend::Ollama)
-                        .then(|| selection.reasoning_effort.clone())
-                        .flatten(),
-                    system,
-                }),
+                provider: Arc::new(provider_model),
                 tools: if let Some(terminals) = self.terminals.clone() {
                     Arc::new(MonitoredChatTools {
                         tools: turn_tools,
@@ -1155,23 +1255,12 @@ fn mounted_loop_tools(
     allowed_tools: Option<&HashSet<String>>,
     disabled_tools: &HashSet<String>,
 ) -> Vec<super::chat_turn::TurnTool> {
-    loop_tools::metadata()
-        .as_array()
-        .into_iter()
-        .flatten()
+    loop_tools::definitions()
         .filter_map(|definition| {
             let name = definition["name"].as_str()?;
-            (matches!(
-                name,
-                "loop.status"
-                    | "loop.check"
-                    | "loop.goal"
-                    | "loop.pause"
-                    | "loop.resume"
-                    | "loop.progress"
-            ) && allowed_tools.is_none_or(|allowed| allowed.contains(name))
+            (allowed_tools.is_none_or(|allowed| allowed.contains(name))
                 && !is_tool_disabled(name, disabled_tools))
-            .then(|| super::chat_tools::turn_tool(definition, name))
+            .then(|| super::chat_tools::borrowed_turn_tool(definition, name))
         })
         .collect()
 }
@@ -1243,8 +1332,8 @@ mod tests {
 
     #[test]
     fn the_response_style_follows_the_base_prompt() {
-        assert_eq!(system_prompt(None, false), PROMPT);
-        let caveman = system_prompt(Some("caveman"), false);
+        assert_eq!(system_prompt(None, false, "agent"), PROMPT);
+        let caveman = system_prompt(Some("caveman"), false, "agent");
         assert!(
             caveman.starts_with(&format!(
                 "{PROMPT}\n\n<responseStyle>\nWrite in concise caveman style."

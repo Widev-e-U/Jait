@@ -199,19 +199,23 @@ public class AgentOverlayPlugin extends Plugin {
         String link = call.getString("link", "/chat");
         String title = call.getString("title", "Jait");
         String groupSender = call.getString("groupSender", "");
+        String agentId = call.getString("agentId");
+        String agentName = call.getString("agentName");
+        String agentAvatar = call.getString("agentAvatar");
         ChatNotifications.show(getContext(), id, title, call.getString("body", ""), replaceId,
             link, call.getString("scope", NotificationNavigation.scope(getContext())),
             call.getString("sessionId", ""), "completion".equals(call.getString("kind", "")),
             call.getString("markReadLink", null), groupSender, call.getString("groupSenderId"), call.getLong("timestamp", 0L),
-            call.getObject("receipt") != null, call.getString("agentAvatar"));
+            call.getObject("receipt") != null, agentId, agentName, agentAvatar);
         boolean messenger = MessengerNotification.isMessage(cardId, link);
-        if (!messenger && link.startsWith("/messenger?")) {
+        boolean agent = !messenger && AgentConversationNotification.isAgent(agentName, agentAvatar);
+        if (!messenger && !agent && link.startsWith("/messenger?")) {
             ChatNotifications.attachAvatar(getContext(), cardId, id, NotificationAvatar.fallback(title));
         }
         String iconUrl = call.getString("iconUrl", "");
         String roomId = call.getString("roomId", "");
         String eventId = call.getString("eventId", "");
-        if (!iconUrl.isEmpty()) NotificationAvatar.attach(getContext(), cardId, id, iconUrl);
+        if (!iconUrl.isEmpty() && !agent) NotificationAvatar.attach(getContext(), cardId, id, iconUrl);
         else if (messenger) NotificationImage.fetchAvatar(getContext(), cardId, id, roomId, eventId);
         if (Boolean.TRUE.equals(call.getBoolean("imageAvailable", false))) {
             NotificationImage.fetch(getContext(), cardId, id, roomId, eventId);

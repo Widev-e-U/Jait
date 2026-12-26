@@ -20,7 +20,7 @@ import { SessionStateService } from "./services/session-state.js";
 import { ProjectStateService } from "./services/project-state.js";
 import { AuditWriter } from "./services/audit.js";
 import { SurfaceRegistry, TerminalSurfaceFactory, FileSystemSurfaceFactory, RemoteFileSystemSurfaceFactory, BrowserSurfaceFactory, BrowserSurface, RemoteTerminalSurface } from "./surfaces/index.js";
-import { attentionKey, chatNotificationLink, getPersonalChatNodeId, mergeSavedProjectLayout, notificationAgentContext, notificationTitleWithAgent, resolveProjectPanelOpen, type SurfaceRegistrySnapshot } from "@jait/shared";
+import { attentionKey, chatNotificationLink, getPersonalChatNodeId, mergeSavedProjectLayout, notificationAgentContext, resolveProjectPanelOpen, type SurfaceRegistrySnapshot } from "@jait/shared";
 import { threadCompletionNotificationId } from "./tools/user-notify-tool.js";
 import { shouldSyncProjectSurfaceUi } from "./surfaces/project-ui-sync.js";
 import { createToolRegistry, type ToolRegistryDeps } from "./tools/index.js";
@@ -249,9 +249,10 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   for (const acpProvider of acpProviderConfigs) {
     if (acpProvider.auth === false) providerRegistry.register(new AcpProvider(acpProvider, resolveAcpMcpToolName));
   }
-  const loadProviderAccountDefinitions = () => loadAcpRegistryProviderConfigs({
+  const loadProviderAccountDefinitions = (options?: { force?: boolean }) => loadAcpRegistryProviderConfigs({
     fallbackDefinitions: acpProviderConfigs,
     preferFallbackDefinitions: Boolean(process.env.JAIT_ACP_PROVIDERS?.trim()),
+    force: options?.force,
   });
   const providerAccountDefinitions = await loadProviderAccountDefinitions();
   const providerUsageService = new ProviderUsageService(db);
@@ -640,9 +641,10 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       const agent = teamChat.profileForSession(request.userId, request.sessionId);
       if (!agent) return;
       const thread = threadService.getById(request.sessionId);
+      const identity = notificationAgentContext(agent);
       return {
-        ...notificationAgentContext(agent),
-        title: notificationTitleWithAgent(request.title, agent),
+        ...identity,
+        title: identity.agentName ?? "",
         link: thread?.userId === request.userId
           ? `/threads?threadId=${encodeURIComponent(thread.id)}`
           : chatNotificationLink(request.sessionId),
@@ -670,16 +672,23 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       }
       // Send native-surface ownership before the prompt event that triggers the client's alert.
       if (!request.roomId || request.agentNotification || request.requestedBy === "browser.handoff") {
+        const agentIdentity = request.agentNotification ? {
+          ...(request.agentNotification.agentId ? { agentId: request.agentNotification.agentId } : {}),
+          ...(request.agentNotification.agentName ? { agentName: request.agentNotification.agentName } : {}),
+          ...(request.agentNotification.agentRole ? { agentRole: request.agentNotification.agentRole } : {}),
+          ...(request.agentNotification.agentAvatar ? { agentAvatar: request.agentNotification.agentAvatar } : {}),
+        } : {};
         attention.raise({
           kind: "question",
           requestId: request.id,
           sessionId: request.sessionId,
           userId: request.userId,
-          title: request.agentNotification?.title ?? request.title,
+          title: request.agentNotification ? request.agentNotification.title : request.title,
           body: request.questions[0]?.question ?? "Jait needs your input to continue.",
           urgent: request.attention === "urgent",
           actions: attentionActionsForQuestion(request),
           link: request.agentNotification?.link ?? chatNotificationLink(request.sessionId),
+          ...agentIdentity,
           detail: { ...request },
           expiresAt: request.expiresAt,
         });
@@ -755,11 +764,14 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       });
       // Mirror to the originating messaging channel (no-op for web sessions).
       channelConsentRequestBridge?.(request);
+      const ownerUserId = sessionService.getById(request.sessionId)?.userId ?? thread?.userId ?? null;
+      const agent = ownerUserId ? teamChat.profileForSession(ownerUserId, request.sessionId) : null;
+      const agentIdentity = notificationAgentContext(agent);
       attention.raise({
         kind: "consent",
         requestId: request.id,
         sessionId: request.sessionId,
-        title: "Approval needed",
+        title: agentIdentity.agentName ?? "Approval needed",
         body: request.summary || `${request.toolName} wants to run.`,
         // High-risk actions block the agent on a 2-minute timer, so they get
         // heads-up treatment; routine ones stay in the shade.
@@ -767,6 +779,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
         actions: !thread && !request.individualApproval && workflowRunIdOf(request.sessionId) === null ? CONSENT_ATTENTION_ACTIONS : WORKER_CONSENT_ATTENTION_ACTIONS,
         link: thread ? `/threads?threadId=${encodeURIComponent(thread.id)}`
           : `${chatNotificationLink(originSessionId ?? request.sessionId)}&consent=${encodeURIComponent(request.id)}`,
+        ...agentIdentity,
         detail: request as unknown as Record<string, unknown>,
         expiresAt: request.expiresAt,
       });

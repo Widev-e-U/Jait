@@ -36,6 +36,17 @@ node packages/gateway-rust/tooling/api-inventory.mjs --check
 python3 packages/gateway-rust/tooling/validate-frozen.py
 ```
 
+The gateway workspace keeps `jait-gateway` as the entry point. For changes confined
+to an extracted crate, select it explicitly to avoid compiling the gateway:
+
+```bash
+node packages/gateway-rust/run.mjs test -p jait-gateway-db --lib
+node packages/gateway-rust/run.mjs test -p jait-gateway-evaluation --lib
+node packages/gateway-rust/run.mjs test -p jait-gateway-execution --lib
+```
+
+A plain `test --lib` still runs unit tests from all gateway workspace members.
+
 The native preflight lists denominator, component-record count, missing or
 duplicate mappings, unsupported statuses, missing-input, and reference-drift
 issues before the frozen runner copies the checkout or builds dependencies.

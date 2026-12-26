@@ -84,7 +84,7 @@ describe('user question chat scoping', () => {
   const agentQuestion = {
     sessionId: 'thread-1',
     requestedBy: 'user.ask',
-    agentNotification: { title: 'James · Input requested', link: '/threads?threadId=thread-1' },
+    agentNotification: { title: 'James', agentName: 'James', agentAvatar: 'Nova', link: '/threads?threadId=thread-1' },
   }
 
   it('notifies for a saved agent question in a background thread', () => {

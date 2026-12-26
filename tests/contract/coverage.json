@@ -62059,7 +62059,7 @@
         "native_related": [
           "packages/gateway-rust/src/services/live_view_manager.rs",
           "tests/contract/tests/gateway_rust_live_view.rs",
-          "packages/gateway-rust/src/db/schema.rs"
+          "packages/gateway-rust/crates/db/src/db/schema.rs"
         ],
         "verdict": "Node-only Stagehand integration tests: no native equivalent found for real browser accessibility discovery and extraction, consent-gated saved workflow replay, inference cancellation and browser recovery. Rust live-view extension path configuration and workflow schema are infrastructure, not a matching integration. The Node suite itself is opt-in, including a separate opt-in live-model case.",
         "status": "proposed"

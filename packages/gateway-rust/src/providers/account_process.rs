@@ -277,14 +277,53 @@ mod linux {
     const BWRAP: &str = "/usr/bin/bwrap";
     const HOME: &str = "/home/agent";
     const PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+    const BINARY_ROOT_KEY: &str = "JAIT_ACP_BINARY_ROOT";
+    const BINARY_ROOT: &str = "/home/agent/.jait/acp-agents";
+    const PACKAGED_LAUNCHER: &str = "dist/providers/acp-binary-launcher.js";
+    const SANDBOX_PACKAGE: &str = "/opt/jait-provider/gateway";
 
-    fn environment(configured: &[(String, String)]) -> io::Result<File> {
+    // The local switch supervisor supplies the packaged Node launcher in its
+    // operator-defined ACP registry. Its relative import and ESM package marker
+    // must resolve in the namespace, without exposing the release directory.
+    fn bind_registry_launcher(
+        executable: &Path,
+        args: Option<&[String]>,
+        flags: &mut Vec<String>,
+    ) -> io::Result<Option<String>> {
+        let Some(script) = args.and_then(|args| args.first()).map(Path::new) else {
+            return Ok(None);
+        };
+        if executable.file_name() != Some(std::ffi::OsStr::new("node"))
+            || !script.is_absolute()
+            || !script.ends_with(PACKAGED_LAUNCHER)
+        {
+            return Ok(None);
+        }
+        let package = script.ancestors().nth(3).expect("packaged launcher path");
+        for path in [PACKAGED_LAUNCHER, "dist/state-directory.js", "package.json"] {
+            let source = package.join(path);
+            if !source.is_file() {
+                return Err(io::Error::other(UNAVAILABLE));
+            }
+            flags.extend([
+                "--ro-bind".into(),
+                source
+                    .to_str()
+                    .ok_or_else(|| io::Error::other(UNAVAILABLE))?
+                    .into(),
+                format!("{SANDBOX_PACKAGE}/{path}"),
+            ]);
+        }
+        Ok(Some(format!("{SANDBOX_PACKAGE}/{PACKAGED_LAUNCHER}")))
+    }
+
+    fn environment(configured: &[(String, String)], registry_launcher: bool) -> io::Result<File> {
         let mut env = BTreeMap::new();
         for (k, v) in configured {
             if k.is_empty() || k.contains(['=', '\0']) || v.contains('\0') {
                 return Err(io::Error::other(UNAVAILABLE));
             }
-            if k != "JAIT_ACP_PROVIDERS" {
+            if k != "JAIT_ACP_PROVIDERS" && k != "JAIT_ACP_ACCOUNT_DEFINITIONS" {
                 env.insert(k.as_str(), v.as_str());
             }
         }
@@ -301,6 +340,9 @@ mod linux {
             ("PATH", PATH),
         ] {
             env.insert(key, value);
+        }
+        if registry_launcher {
+            env.insert(BINARY_ROOT_KEY, BINARY_ROOT);
         }
         if env.contains_key("CODEX_HOME") {
             env.insert("CODEX_HOME", HOME);
@@ -339,7 +381,6 @@ mod linux {
         let (parent, init) = UnixStream::pair()?;
         parent.set_nonblocking(true)?;
         let lifetime = tokio::net::UnixStream::from_std(parent)?;
-        let options = environment(env)?;
         let mut flags: Vec<String> = [
             "--unshare-user",
             "--unshare-pid",
@@ -404,6 +445,8 @@ mod linux {
         } else if !path.is_absolute() && path.components().count() != 1 {
             return Err(io::Error::other(UNAVAILABLE));
         }
+        let launcher = bind_registry_launcher(path, args, &mut flags)?;
+        let options = environment(env, launcher.is_some())?;
         flags.extend([
             "--bind-fd".into(),
             home.as_raw_fd().to_string(),
@@ -416,7 +459,12 @@ mod linux {
         ]);
         if let Some(args) = args {
             flags.push(program);
-            flags.extend_from_slice(args);
+            if let Some(launcher) = launcher {
+                flags.push(launcher);
+                flags.extend_from_slice(&args[1..]);
+            } else {
+                flags.extend_from_slice(args);
+            }
         } else {
             // Pass paths as positional arguments only. Shell builtins, aliases
             // and directories cannot satisfy an exec-style availability check.
@@ -475,14 +523,18 @@ mod linux {
 
         #[test]
         fn acp_account_environment_rebases_all_credential_paths_and_excludes_registry() {
-            let mut env = environment(&[
-                ("HOME".into(), "/host/owner".into()),
-                ("CODEX_HOME".into(), "/host/codex".into()),
-                ("CLAUDE_CONFIG_DIR".into(), "/host/claude".into()),
-                ("NPM_CONFIG_CACHE".into(), "/host/cache".into()),
-                ("JAIT_ACP_PROVIDERS".into(), "other-provider".into()),
-                ("REQUIRED".into(), "for-agent".into()),
-            ])
+            let mut env = environment(
+                &[
+                    ("HOME".into(), "/host/owner".into()),
+                    ("CODEX_HOME".into(), "/host/codex".into()),
+                    ("CLAUDE_CONFIG_DIR".into(), "/host/claude".into()),
+                    ("NPM_CONFIG_CACHE".into(), "/host/cache".into()),
+                    ("JAIT_ACP_PROVIDERS".into(), "other-provider".into()),
+                    ("REQUIRED".into(), "for-agent".into()),
+                    (BINARY_ROOT_KEY.into(), "/host/binary-cache".into()),
+                ],
+                true,
+            )
             .unwrap();
             let mut data = String::new();
             env.read_to_string(&mut data).unwrap();
@@ -490,7 +542,10 @@ mod linux {
             assert!(data.contains("--setenv\0CODEX_HOME\0/home/agent\0"));
             assert!(data.contains("--setenv\0REQUIRED\0for-agent\0"));
             assert!(!data.contains("/host/") && !data.contains("other-provider"));
-            assert!(environment(&[("BAD".into(), "bad\0--bind".into())]).is_err());
+            assert!(
+                data.contains("--setenv\0JAIT_ACP_BINARY_ROOT\0/home/agent/.jait/acp-agents\0")
+            );
+            assert!(environment(&[("BAD".into(), "bad\0--bind".into())], false).is_err());
         }
 
         #[tokio::test]
@@ -555,8 +610,10 @@ mod linux {
                     let _ = std::fs::remove_dir_all(&self.0);
                 }
             }
-            let path = std::path::PathBuf::from(artifacts)
-                .join(format!("private-account-isolation-{}", uuid::Uuid::new_v4()));
+            let path = std::path::PathBuf::from(artifacts).join(format!(
+                "private-account-isolation-{}",
+                uuid::Uuid::new_v4()
+            ));
             std::fs::create_dir(&path).unwrap();
             let fixture = Fixture(path);
             let home = fixture.0.join("account");

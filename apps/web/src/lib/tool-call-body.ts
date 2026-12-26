@@ -199,7 +199,7 @@ export function summarizeToolArguments(
   args: Record<string, unknown>,
   options?: { excludeKeys?: string[]; maxEntries?: number },
 ): string | null {
-  const exclude = new Set(['arguments', 'Arguments', 'password', 'secret', 'token', 'apiKey', 'api_key', 'passphrase', 'credentials', 'authToken', 'auth_token', 'secretKey', 'secret_key', ...(options?.excludeKeys ?? [])])
+  const exclude = new Set(['arguments', 'Arguments', 'toolSummary', 'kind', 'password', 'secret', 'token', 'apiKey', 'api_key', 'passphrase', 'credentials', 'authToken', 'auth_token', 'secretKey', 'secret_key', ...(options?.excludeKeys ?? [])])
   const maxEntries = options?.maxEntries ?? 3
   const parts = Object.entries(args)
     .filter(([key, value]) => !exclude.has(key) && value !== undefined && value !== null && value !== '')
@@ -411,33 +411,35 @@ export function normalizeToolName(name: string): string {
   const reference = parseJaitMcpToolReference(name)
   if (reference) return decodeLegacyJaitMcpToolName(reference.name)
   const raw = name.replace(/^(?:functions[._]|default_api:)/i, '')
+  const alias = raw.replace(/^run\s+/i, '').toLowerCase()
   if (/^mcp__.+?__diagram_render$/i.test(raw)) return 'diagram.render'
-  if (raw === 'spawn_agent' || raw === 'invoke_subagent' || raw === 'task') return 'agent.spawn'
-  if (raw === 'wait_agent') return 'agent.wait'
-  if (raw === 'close_agent') return 'agent.close'
-  if (raw === 'resume_agent') return 'agent.resume'
-  if (raw === 'send_input') return 'agent.send'
-  if (raw === 'run_subagent') return 'agent.run'
-  if (raw === 'search_subagent') return 'agent.search'
-  if (raw === 'update_steps' || raw === 'todo_write' || raw === 'todowrite') return 'todo'
-  if (raw === 'browser_sandbox_start') return 'browser.sandbox.start'
-  if (raw === 'windows_sandbox_start') return 'windows.sandbox.start'
-  if (raw === 'windows_sandbox_stop') return 'windows.sandbox.stop'
-  if (raw === 'linux_desktop_sandbox_start') return 'linux.desktop.sandbox.start'
-  if (raw === 'linux_desktop_sandbox_stop') return 'linux.desktop.sandbox.stop'
-  if (raw === 'run_ssh') return 'run.ssh'
-  if (raw === 'run_command' || raw === 'execute_command' || raw === 'run_shell_command' || raw === 'bash' || raw === 'shell') return 'execute'
-  if (raw === 'read_file' || raw === 'view_file' || raw === 'read_text_file') return 'file.read'
-  if (raw === 'write_file' || raw === 'write_to_file' || raw === 'write_text_file' || raw === 'create_file') return 'file.write'
-  if (raw === 'patch_file') return 'file.patch'
-  if (raw === 'list_dir' || raw === 'list_directory' || raw === 'ls') return 'file.list'
-  if (raw === 'edit_file' || raw === 'str_replace' || raw === 'str_replace_editor' || raw === 'apply_patch' || raw === 'multi_edit' || raw === 'replace_string_in_file' || raw === 'insert_edit_into_file' || raw === 'multiedit') return 'edit'
-  if (raw === 'grep_search' || raw === 'find_by_name' || raw === 'glob' || raw === 'grep' || raw === 'ripgrep' || raw === 'search_files' || raw === 'codebase_search') return 'search'
-  if (raw === 'search_web' || raw === 'web_search') return 'web.search'
-  if (raw === 'fetch_url' || raw === 'web_fetch') return 'web.fetch'
-  if (raw === 'ssh_session_start') return 'ssh.session.start'
-  if (raw === 'ssh_session_run') return 'ssh.session.run'
-  if (raw === 'ssh_session_close') return 'ssh.session.close'
+  if (alias === 'spawn_agent' || alias === 'invoke_subagent' || alias === 'task') return 'agent.spawn'
+  if (alias === 'wait_agent') return 'agent.wait'
+  if (alias === 'close_agent') return 'agent.close'
+  if (alias === 'resume_agent') return 'agent.resume'
+  if (alias === 'send_input') return 'agent.send'
+  if (alias === 'run_subagent') return 'agent.run'
+  if (alias === 'search_subagent') return 'agent.search'
+  if (alias === 'update_steps' || alias === 'todo_write' || alias === 'todowrite' || alias === 'write_todos') return 'todo'
+  if (alias === 'browser_sandbox_start') return 'browser.sandbox.start'
+  if (alias === 'windows_sandbox_start') return 'windows.sandbox.start'
+  if (alias === 'windows_sandbox_stop') return 'windows.sandbox.stop'
+  if (alias === 'linux_desktop_sandbox_start') return 'linux.desktop.sandbox.start'
+  if (alias === 'linux_desktop_sandbox_stop') return 'linux.desktop.sandbox.stop'
+  if (alias === 'run_ssh') return 'run.ssh'
+  if (alias === 'tools.execute') return 'execute'
+  if (alias === 'run_command' || alias === 'execute_command' || alias === 'run_shell_command' || alias === 'bash' || alias === 'shell') return 'execute'
+  if (alias === 'read_file' || alias === 'view_file' || alias === 'read_text_file') return 'file.read'
+  if (alias === 'write_file' || alias === 'write_to_file' || alias === 'write_text_file' || alias === 'create_file') return 'file.write'
+  if (alias === 'patch_file') return 'file.patch'
+  if (alias === 'list_dir' || alias === 'list_directory' || alias === 'ls') return 'file.list'
+  if (alias === 'edit_file' || alias === 'str_replace' || alias === 'str_replace_editor' || alias === 'apply_patch' || alias === 'multi_edit' || alias === 'replace_string_in_file' || alias === 'insert_edit_into_file' || alias === 'multiedit') return 'edit'
+  if (alias === 'grep_search' || alias === 'find_by_name' || alias === 'glob' || alias === 'grep' || alias === 'ripgrep' || alias === 'search_files' || alias === 'codebase_search') return 'search'
+  if (alias === 'search_web' || alias === 'web_search') return 'web.search'
+  if (alias === 'fetch_url' || alias === 'web_fetch') return 'web.fetch'
+  if (alias === 'ssh_session_start') return 'ssh.session.start'
+  if (alias === 'ssh_session_run') return 'ssh.session.run'
+  if (alias === 'ssh_session_close') return 'ssh.session.close'
   if (raw.startsWith('security_')) return raw.replace(/_/g, '.')
   if (raw.includes('.')) return raw
   const idx = raw.indexOf('_')
@@ -548,6 +550,57 @@ export function normalizeToolArgs(
       nested?.newFileContents,
       nested?.writtenContent,
     ) ?? merged.content
+    if (merged.search == null && merged.replace == null) {
+      const rawEdits = Array.isArray(merged.Edits)
+        ? merged.Edits
+        : Array.isArray(merged.edits)
+          ? merged.edits
+          : Array.isArray(nested?.Edits)
+            ? nested.Edits
+            : Array.isArray(nested?.edits)
+              ? nested.edits
+              : null
+      if (rawEdits && rawEdits.length > 0) {
+        const searchParts: string[] = []
+        const replaceParts: string[] = []
+        for (const entry of rawEdits) {
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+          const editRecord = entry as Record<string, unknown>
+          const target = firstNonEmptyString(
+            editRecord.Target,
+            editRecord.target,
+            editRecord.search,
+            editRecord.old_string,
+            editRecord.oldString,
+            editRecord.old_text,
+            editRecord.oldText,
+          )
+          const replacement = typeof editRecord.Replacement === 'string'
+            ? editRecord.Replacement
+            : typeof editRecord.replacement === 'string'
+              ? editRecord.replacement
+              : typeof editRecord.replace === 'string'
+                ? editRecord.replace
+                : typeof editRecord.new_string === 'string'
+                  ? editRecord.new_string
+                  : typeof editRecord.newString === 'string'
+                    ? editRecord.newString
+                    : typeof editRecord.new_text === 'string'
+                      ? editRecord.new_text
+                      : typeof editRecord.newText === 'string'
+                        ? editRecord.newText
+                        : undefined
+          if (target != null && replacement != null) {
+            searchParts.push(target)
+            replaceParts.push(replacement)
+          }
+        }
+        if (searchParts.length > 0) {
+          merged.search = searchParts.join('\n')
+          merged.replace = replaceParts.join('\n')
+        }
+      }
+    }
   }
 
   if (normalizedTool.startsWith('terminal.') || normalizedTool === 'jait.terminal' || normalizedTool === 'execute'
@@ -820,6 +873,8 @@ export function getToolCallBodyKind(input: ToolCallBodyInput): ToolCallBodyKind 
     && (
       Array.isArray(input.args.todoList)
       || Array.isArray(firstObject(input.args.todoList)?.items)
+      || Array.isArray(input.args.steps)
+      || Array.isArray(input.args.todos)
     )
   ) return 'todoList'
   if ((input.status === 'success' || input.status === 'running') && canRenderEditDiff(normalizedTool, input.args)) return 'editDiff'

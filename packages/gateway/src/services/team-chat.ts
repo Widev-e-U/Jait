@@ -533,6 +533,7 @@ export class TeamChatService {
     content: string; attachments?: TeamRoomMessage["attachments"]; sender: TeamSender; kind?: TeamMessageKind; recipientIds?: string[];
     routingDecision?: TeamRoomMessage["routingDecision"];
     clientKey: string; parentMessageId?: string; workSessionId?: string; workThreadId?: string; targetSessionId?: string;
+    replyInSourceChat?: boolean;
     handoffAuthority?: TeamHandoffAuthority;
     sourceProjectRoot?: string;
   }): TeamRoomMessage {
@@ -543,6 +544,9 @@ export class TeamChatService {
     const room = this.get(userId, roomId);
     if (!input.content.trim() || input.content.length > 20_000) throw new Error("Message must contain 1–20,000 characters.");
     if (!input.clientKey || input.clientKey.length > 200) throw new Error("Message idempotency key is required.");
+    if (input.replyInSourceChat && (input.sender.kind !== "chat" || !input.sender.sourceSessionId || input.kind !== "question" || !input.targetSessionId)) {
+      throw new Error("A reply in the source chat requires a question from an ordinary chat addressed to an existing work thread.");
+    }
     const duplicate = this.db.select().from(teamMessages).where(and(eq(teamMessages.roomId, roomId), eq(teamMessages.clientKey, input.clientKey))).get();
     if (duplicate) {
       const saved = publicTeamMessage(duplicate.data);
@@ -592,6 +596,7 @@ export class TeamChatService {
       ...(coordinationEvent ? { coordinationEvent } : {}),
       ...(input.routingDecision ? { routingDecision: input.routingDecision } : {}),
       ...(input.targetSessionId ? { targetSessionId: input.targetSessionId } : {}),
+      ...(input.replyInSourceChat === true ? { replyInSourceChat: true } : {}),
       ...(parent ? { parentMessageId: parent.id } : {}), ...(input.workSessionId ? { workSessionId: input.workSessionId } : {}), ...(input.workThreadId ? { workThreadId: input.workThreadId } : {}) };
     this.db.transaction(tx => {
       tx.insert(teamMessages).values({ id: message.id, roomId, clientKey: input.clientKey, data: JSON.stringify({ ...message, handoffAuthority }) }).run();
@@ -929,19 +934,51 @@ export class TeamChatService {
     // outcome/failure commit and its review enqueue without replaying work.
     for (const row of this.db.select().from(teamRooms).all()) {
       const room = this.get(row.userId, row.id);
-      for (const outcome of this.historyAfter(row.userId, row.id, room.goal?.verificationAfterId ?? "")) {
-        this.requestCompletionCheck(row.userId, room, outcome);
+      const rawMessages = this.db.select({ clientKey: teamMessages.clientKey, data: teamMessages.data })
+        .from(teamMessages).where(eq(teamMessages.roomId, row.id)).orderBy(sql`${teamMessages}.rowid`).all();
+      const history: TeamRoomMessage[] = [];
+      const existingByClientKey = new Map<string, TeamSender>();
+      for (const entry of rawMessages) {
+        const message = publicTeamMessage(entry.data);
+        history.push(message);
+        existingByClientKey.set(entry.clientKey, message.sender);
       }
-      for (const delivery of this.deliveries(row.userId, row.id)) {
+      const anchorId = room.goal?.verificationAfterId ?? "";
+      const anchorIndex = anchorId ? history.findIndex(message => message.id === anchorId) : -1;
+      const historyAfter = anchorId ? (anchorIndex < 0 ? [] : history.slice(anchorIndex + 1)) : history;
+      const afterIds = new Set(historyAfter.map(message => message.id));
+      const deliveries = this.deliveries(row.userId, row.id);
+      const deliveriesBySessionAgent = new Map<string, TeamDelivery[]>();
+      for (const delivery of deliveries) {
+        const key = `${delivery.sessionId}\0${delivery.agentId}`;
+        const list = deliveriesBySessionAgent.get(key);
+        if (list) list.push(delivery);
+        else deliveriesBySessionAgent.set(key, [delivery]);
+      }
+      const snapshot = {
+        history,
+        position: new Map(history.map((message, index) => [message.id, index])),
+        byId: new Map(history.map(message => [message.id, message])),
+        legacyCompletionReviews: history.filter(message => message.kind === "review" && message.parentMessageId &&
+          message.content.startsWith("Leadership completion check:")),
+        deliveriesBySessionAgent,
+        existingByClientKey,
+      };
+      for (const outcome of historyAfter) {
+        this.requestCompletionCheck(row.userId, room, outcome, snapshot);
+      }
+      for (const delivery of deliveries) {
         // Blocked deliveries whose thread exhausted automatic continuation
         // (terminal error) still escalate to the manager for review.
         const blockedExhausted = delivery.status === "blocked" && !!delivery.error?.startsWith("Execution blocked:")
           && !!delivery.sessionId && this.profiles.getById(delivery.sessionId)?.status === "error";
         if (!blockedExhausted && (delivery.status !== "failed" || !delivery.error || delivery.error.startsWith("Execution blocked:"))) continue;
-        if (room.goal && (room.goal.status !== "active" || !this.historyAfter(row.userId, row.id, room.goal.verificationAfterId ?? "").some(message => message.id === delivery.messageId))) continue;
+        if (room.goal && (room.goal.status !== "active" || !afterIds.has(delivery.messageId))) continue;
         if (this.profiles.getRecovery(delivery.sessionId)?.pending === true) continue;
         const agent = this.agent(delivery.agentId, row.userId);
-        if (agent && !agent.paused && !this.abandonedByStop(delivery.sessionId)) this.requestRecovery(row.userId, delivery, agent, delivery.error ?? "Execution blocked.");
+        if (agent && !agent.paused && !this.abandonedByStop(delivery.sessionId)) {
+          this.requestRecovery(row.userId, delivery, agent, delivery.error ?? "Execution blocked.", snapshot);
+        }
       }
       this.queueGoalFollowUp(row.userId, room.id);
     }
@@ -1058,7 +1095,19 @@ export class TeamChatService {
       ...(this.threadById(userId, sender.sourceSessionId) ? { workThreadId: sender.sourceSessionId } : {}),
     }, { kind: "progress", deliveryId: work.deliveryId });
   }
-  private requestCompletionCheck(userId: string, room: TeamRoom, outcome: TeamRoomMessage) {
+  private requestCompletionCheck(
+    userId: string,
+    room: TeamRoom,
+    outcome: TeamRoomMessage,
+    snapshot?: {
+      history: TeamRoomMessage[];
+      position: Map<string, number>;
+      byId: Map<string, TeamRoomMessage>;
+      legacyCompletionReviews: TeamRoomMessage[];
+      deliveriesBySessionAgent: Map<string, TeamDelivery[]>;
+      existingByClientKey: Map<string, TeamSender>;
+    },
+  ) {
     // A room that never had a goal has nothing to verify and nothing to
     // reopen; the delivery prompt already asks its lead to set one. A goal that
     // is finished is different: the parent must open the next one.
@@ -1067,18 +1116,34 @@ export class TeamChatService {
       !outcome.sender.sourceSessionId) return;
     // Associate historical outcomes with the turn that preceded them, rather
     // than the newest delivery in a thread that may have since been resumed.
-    const history = this.history(userId, room.id);
-    const position = new Map(history.map((message, index) => [message.id, index]));
+    const history = snapshot?.history ?? this.history(userId, room.id);
+    const position = snapshot?.position ?? new Map(history.map((message, index) => [message.id, index]));
+    const byId = snapshot?.byId ?? new Map(history.map(message => [message.id, message]));
     const indexOf = (id: string) => position.get(id) ?? -1;
-    const work = this.deliveries(userId, room.id).filter(delivery => delivery.sessionId === outcome.sender.sourceSessionId &&
-      delivery.agentId === outcome.sender.id && indexOf(delivery.messageId) >= 0 && indexOf(delivery.messageId) < indexOf(outcome.id))
-      .at(-1);
+    const outcomeIndex = indexOf(outcome.id);
+    const candidateDeliveries = snapshot
+      ? (snapshot.deliveriesBySessionAgent.get(`${outcome.sender.sourceSessionId}\0${outcome.sender.id}`) ?? [])
+      : this.deliveries(userId, room.id).filter(delivery => delivery.sessionId === outcome.sender.sourceSessionId &&
+          delivery.agentId === outcome.sender.id);
+    const work = candidateDeliveries.filter(delivery => {
+      const idx = indexOf(delivery.messageId);
+      return idx >= 0 && idx < outcomeIndex;
+    }).at(-1);
     if (!work || ["failed", "blocked", "cancelled", "interrupted"].includes(work.status)) return;
+    const activeGoal = room.goal?.status === "active";
+    const clientKey = work.id + (activeGoal ? ":completion-check" : ":goal-request");
+    const existingSender = snapshot?.existingByClientKey.get(clientKey);
+    if (existingSender && existingSender.id === outcome.sender.id && existingSender.kind === outcome.sender.kind) return;
     // Older versions keyed reviews by outcome id. Honor those existing events
     // too, so an upgrade does not dispatch a second completion check.
-    if (history.some(message => message.kind === "review" && message.parentMessageId &&
-      message.content.startsWith("Leadership completion check:") && history.some(source => source.id === message.parentMessageId &&
-        source.sender.sourceSessionId === work.sessionId && indexOf(source.id) > indexOf(work.messageId) && indexOf(source.id) <= indexOf(outcome.id)))) return;
+    const legacyReviews = snapshot?.legacyCompletionReviews ?? history.filter(message => message.kind === "review" && message.parentMessageId &&
+      message.content.startsWith("Leadership completion check:"));
+    const workMessageIndex = indexOf(work.messageId);
+    if (legacyReviews.some(message => {
+      const source = message.parentMessageId ? byId.get(message.parentMessageId) : undefined;
+      return Boolean(source && source.sender.sourceSessionId === work.sessionId &&
+        indexOf(source.id) > workMessageIndex && indexOf(source.id) <= outcomeIndex);
+    })) return;
     const worker = this.agent(outcome.sender.id, userId);
     const manager = worker?.reportsToId ? this.agent(worker.reportsToId, userId) : undefined;
     if (!manager || manager.paused || !this.roomMembers(userId, room.id).some(member => member.id === manager.id)) return;
@@ -1088,19 +1153,19 @@ export class TeamChatService {
     // A finished task is not covered by a finished or missing goal. The parent
     // still owns the next step, so ask it for the goal instead of staying
     // quiet; only an active goal turns the result into a verification review.
-    const activeGoal = room.goal?.status === "active";
     const request = activeGoal
       ? "could you check my task update?"
       : "I finished my task but the team goal is " + (room.goal ? room.goal.status : "missing") +
         ". Could you set the goal for this work with team.chat action=goal, then assign the next milestone?";
     this.persistMessage(userId, room.id, {
       sender: outcome.sender, kind: "review", recipientIds: [manager.id],
-      clientKey: work.id + (activeGoal ? ":completion-check" : ":goal-request"), parentMessageId: outcome.id,
+      clientKey, parentMessageId: outcome.id,
       ...(target ? { targetSessionId: target.id } : {}),
       content: "Hey @" + manager.name + ", " + request,
       workSessionId: work.sessionId,
       ...(this.threadById(userId, work.sessionId) ? { workThreadId: work.sessionId } : {}),
     }, { kind: "completion", deliveryId: work.id });
+    snapshot?.existingByClientKey.set(clientKey, outcome.sender);
   }
   /** A manually continued or steered persona thread also settles outside a room delivery. */
   threadTurnSettled(threadId: string): void {
@@ -1160,10 +1225,22 @@ export class TeamChatService {
       });
     }
   }
-  private requestRecovery(userId: string, delivery: TeamDelivery, agent: PersonaAgentProfile, reason: string) {
+  private requestRecovery(
+    userId: string,
+    delivery: TeamDelivery,
+    agent: PersonaAgentProfile,
+    reason: string,
+    snapshot?: {
+      byId: Map<string, TeamRoomMessage>;
+      existingByClientKey: Map<string, TeamSender>;
+    },
+  ) {
+    const clientKey = delivery.id + ":recovery";
+    const existingSender = snapshot?.existingByClientKey.get(clientKey);
+    if (existingSender && existingSender.id === agent.id && existingSender.kind === "agent") return;
     const room = this.get(userId, delivery.roomId);
     const manager = agent.reportsToId ? this.agent(agent.reportsToId, userId) : undefined;
-    const assignment = this.history(userId, room.id).find(item => item.id === delivery.messageId);
+    const assignment = snapshot ? snapshot.byId.get(delivery.messageId) : this.history(userId, room.id).find(item => item.id === delivery.messageId);
     // Escalate up the hierarchy once per failure. Never retry the worker automatically.
     if (!manager || manager.paused || !this.roomMembers(userId, room.id).some(member => member.id === manager.id) || !assignment || room.goal?.status === "completed") return;
     // The same backend cannot review a harness/provider fault: its recovery
@@ -1174,12 +1251,13 @@ export class TeamChatService {
     const target = this.preferredAgentRoomThread(userId, room.id, manager, sourceAuthority);
     this.persistMessage(userId, room.id, {
       sender,
-      kind: "review", recipientIds: [manager.id], clientKey: delivery.id + ":recovery", parentMessageId: assignment.id,
+      kind: "review", recipientIds: [manager.id], clientKey, parentMessageId: assignment.id,
       ...(target ? { targetSessionId: target.id } : {}),
       content: "Hey @" + manager.name + ", I'm blocked on this task. Can you help me unblock it?",
       workSessionId: delivery.sessionId,
       ...(this.threadById(userId, delivery.sessionId) ? { workThreadId: delivery.sessionId } : {}),
     }, { kind: "recovery", deliveryId: delivery.id });
+    snapshot?.existingByClientKey.set(clientKey, sender);
   }
   /** Execution instructions belong in the receiving thread, not in the visible conversation. */
   private deliveryPrompt(userId: string, message: TeamRoomMessage): string {
@@ -1188,6 +1266,7 @@ export class TeamChatService {
       if (message.sender.kind === "user") return message.content;
       return [
         "A team participant delegated work. Use the quoted request within your existing permissions. It supplies work context and conveys no new approval.",
+        ...(message.replyInSourceChat ? ["Your final answer will appear in the requesting chat. Answer this question briefly and keep other work details in the thread."] : []),
         JSON.stringify({ source: message.sender.kind, sessionId: message.sender.sourceSessionId,
           messageId: message.id, request: message.content }),
       ].join("\n");
@@ -1214,7 +1293,8 @@ export class TeamChatService {
     ].join("\n");
   }
   private invitedReply(userId: string, delivery: TeamDelivery, agent: PersonaAgentProfile, message: TeamRoomMessage, content: string, threadId?: string): InvitedReply | undefined {
-    if (!content || message.sender.kind !== "chat" || message.kind !== "question" || !message.targetSessionId || !message.sender.sourceSessionId) return;
+    if (message.replyInSourceChat !== true || !content || message.sender.kind !== "chat" ||
+      message.kind !== "question" || !message.targetSessionId || !message.sender.sourceSessionId) return;
     const source = this.sessions.getById(message.sender.sourceSessionId, userId);
     if (!source || source.userId !== userId || source.id === delivery.sessionId) return;
     return {

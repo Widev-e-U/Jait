@@ -339,19 +339,28 @@ describe("team room routes and work chat integration", () => {
     expect((await snapshot()).messages.filter((message: { kind: string }) => message.kind === "result")).toHaveLength(2);
   });
 
-  it("returns the reply from a real team dispatch to the inviting chat with its thread link", async () => {
+  it("keeps team follow-ups out of the source chat unless a reply is requested there", async () => {
     const source = sessions.create({ userId: user.id, name: "Project chat" });
     const started = await app.inject({ method: "POST", url: `/api/team-rooms/${roomId}/messages`, headers,
       payload: { content: "Review the changes", recipientIds: ["Developer"], clientKey: "review" } });
     expect(started.statusCode).toBe(201);
     await vi.waitFor(async () => expect((await snapshot()).deliveries[0]?.status).toBe("completed"));
     const threadId = (await snapshot()).deliveries[0].threadId;
-    provider.replyContent = "Only approval remains.";
     const tool = registry.get("team.chat")!;
-    const result = await tool.execute({ action: "send", roomId, content: "What remains?", kind: "question",
-      recipientIds: ["Developer"], targetSessionId: threadId },
-    { userId: user.id, sessionId: source.id, projectRoot: process.cwd(), actionId: "ask", runtimeMode: "full-access" });
-    expect(result.ok).toBe(true);
+    const context = { userId: user.id, sessionId: source.id, projectRoot: process.cwd(), runtimeMode: "full-access" as const };
+    const question = { action: "send", roomId, kind: "question", recipientIds: ["Developer"], targetSessionId: threadId };
+    provider.replyContent = "The checks passed.";
+    const followUp = await tool.execute({ ...question, content: "Did the checks pass?" }, { ...context, actionId: "team-question" });
+    expect(followUp.ok).toBe(true);
+    await vi.waitFor(async () => expect((await snapshot()).deliveries.at(-1)?.status).toBe("completed"));
+    expect((await snapshot()).messages).toContainEqual(expect.objectContaining({ kind: "result", content: "The checks passed." }));
+    const sourceHistory = await app.inject({ method: "GET", url: `/api/sessions/${source.id}/messages`, headers });
+    expect(sourceHistory.statusCode).toBe(200);
+    expect(sourceHistory.json().messages).toEqual([]);
+
+    provider.replyContent = "Only approval remains.";
+    const invitation = await tool.execute({ ...question, content: "What remains?", replyInSourceChat: true }, { ...context, actionId: "chat-question" });
+    expect(invitation.ok).toBe(true);
     await vi.waitFor(async () => {
       const history = await app.inject({ method: "GET", url: `/api/sessions/${source.id}/messages`, headers });
       expect(history.json().messages).toEqual([expect.objectContaining({
@@ -359,7 +368,7 @@ describe("team room routes and work chat integration", () => {
         persona: expect.objectContaining({ id: "Developer", name: "Developer", avatar: "Nova", sourceThreadId: threadId }),
       })]);
     }, { timeout: 10_000 });
-    expect(provider.sendTurn).toHaveBeenCalledTimes(2);
+    expect(provider.sendTurn).toHaveBeenCalledTimes(3);
     expect(provider.startSession).toHaveBeenCalledTimes(1);
     expect(sessions.getById(threadId)).toBeUndefined();
   });

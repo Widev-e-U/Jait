@@ -25,12 +25,34 @@ export function continuationCheckpoint(checkpoint?: ExecutionCheckpoint): Execut
 }
 
 /**
- * Whether a provider tool event is internal safety/policy telemetry (such as
- * Codex's Guardian Review) that should not consume execution-guard budget.
+ * Whether a provider tool event is internal safety/policy/housekeeping telemetry
+ * (such as Codex's Guardian Review or Muse Code's Context compacted events)
+ * that should not consume execution-guard budget.
  */
 export function isInternalTelemetryTool(tool: string, callId?: string): boolean {
   if (typeof callId === "string" && callId.startsWith("guardian_assessment:")) return true;
-  return /^guardian[_.:]assessment/i.test(tool.trim());
+  const trimmed = tool.trim();
+  return /^guardian[_.:]assessment/i.test(trimmed)
+    || /^context[ _.:-]*compact(?:ed|ing|ion)?$/i.test(trimmed);
+}
+
+function extractCommandOutput(data: Record<string, unknown> | undefined): string {
+  if (!data) return "";
+  const parts: string[] = [];
+  if (typeof data.output === "string" && data.output.length > 0) parts.push(data.output);
+  if (typeof data.stdout === "string" && data.stdout.length > 0) parts.push(data.stdout);
+  if (typeof data.stderr === "string" && data.stderr.length > 0) parts.push(data.stderr);
+  return parts.join("\n");
+}
+
+function extractEvidence(data: Record<string, unknown> | undefined, message: string): string {
+  if (typeof data?.content === "string") return data.content;
+  const commandOutput = extractCommandOutput(data);
+  if (commandOutput) return commandOutput;
+  if (typeof data?.output === "string" || typeof data?.stdout === "string" || typeof data?.stderr === "string") {
+    return "";
+  }
+  return JSON.stringify(data ?? message);
 }
 
 function unwrapMcpPayload(data: unknown): Record<string, unknown> | undefined {
@@ -127,7 +149,8 @@ export class ExecutionGuard {
   record(tool: string, result: ToolResult): string | undefined {
     if (this.stopReason) return this.stopReason;
     const data = result.data as Record<string, unknown> | undefined;
-    const output = `${result.message}\n${typeof data?.output === "string" ? data.output : ""}`;
+    const commandOutput = extractCommandOutput(data);
+    const output = `${result.message}\n${commandOutput}`;
     const canonicalTool = tool
       .replace(/^(?:functions[._]|default_api:)/i, "")
       .replace(/^(?:mcp__.+?__|mcp_(?:jait_core|jait)_|mcp\.(?:jait_core|jait)\.|(?:jait_core|jait)[:/])/i, "")
@@ -141,11 +164,15 @@ export class ExecutionGuard {
     const recoveryTool = commandTool ? "command" : canonicalTool;
     // A pipeline can hide an infrastructure error behind tail's successful exit.
     const hiddenFailure = commandTool && /^(?:(?:bash|sh|zsh|fish|bwrap|\/[^\s:]+): .*?(?:command not found|permission denied|operation not permitted)|Command '[^']+' not found|Error(?: \[ERR_MODULE_NOT_FOUND\])?: Cannot find (?:module|package)|fatal: not a git repository|No test files found)/im.test(output);
-    const failed = !result.ok || (typeof data?.exitCode === "number" && data.exitCode !== 0) || (hiddenFailure && !!family);
+    const exitCode = typeof data?.exitCode === "number" ? data.exitCode
+      : typeof data?.exit_code === "number" ? data.exit_code : undefined;
+    const failed = !result.ok || (exitCode !== undefined && exitCode !== 0) || (hiddenFailure && !!family);
     this.state.lastAction = `${tool}: ${failed ? "failed" : "succeeded"}`;
     if (failed) {
       // Known infrastructure errors are shared across aliases and changed arguments.
-      const key = family ?? createHash("sha256").update(output.slice(0, 4000).replace(/call_[\w-]+|\b\d+\b/g, "#")).digest("hex");
+      // Other failures stay scoped to the failing tool so a successful call on
+      // that tool clears its retry counter instead of accumulating across the turn.
+      const key = family ?? `tool:${recoveryTool}:${createHash("sha256").update(output.slice(0, 4000).replace(/call_[\w-]+|\b\d+\b/g, "#")).digest("hex")}`;
       this.state.failures[key] = (this.state.failures[key] ?? 0) + 1;
       if (family) {
         (this.state.failureByTool ??= {})[recoveryTool] = family;
@@ -160,6 +187,10 @@ export class ExecutionGuard {
         delete this.state.failures[recovered];
         delete this.state.failureByTool![recoveryTool];
       }
+      const toolFailurePrefix = `tool:${recoveryTool}:`;
+      for (const existingKey of Object.keys(this.state.failures)) {
+        if (existingKey.startsWith(toolFailurePrefix)) delete this.state.failures[existingKey];
+      }
     }
     const countsAsProgress = !failed
       && !NON_PROGRESS_TOOLS.test(canonicalTool)
@@ -168,7 +199,7 @@ export class ExecutionGuard {
       // A new observation, successful edit, coordination mutation, or command
       // result is evidence. Repeated reads with different labels/ranges but
       // identical content are not progress.
-      const evidence = typeof data?.content === "string" ? data.content : typeof data?.output === "string" ? data.output : JSON.stringify(data ?? result.message);
+      const evidence = extractEvidence(data, result.message);
       const hash = createHash("sha256").update(evidence.replace(/^\d+\t/gm, "")).digest("hex");
       if (evidence.trim() && !this.seen.has(hash)) {
         this.seen.add(hash);

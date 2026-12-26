@@ -19,7 +19,7 @@ use crate::{
 };
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 /// Secrets are never Debug/Serialize or discovered from disk/user request data.
 #[derive(Clone)]
@@ -155,6 +155,7 @@ impl ChatFactory for ChatConfiguration {
                     num_ctx: None,
                 }),
                 config: TurnConfig {
+                    spawn_host: None,
                     initial_tool_names: None,
                     model: self.model.clone(),
                     tools: vec![],
@@ -162,7 +163,7 @@ impl ChatFactory for ChatConfiguration {
                     max_tool_calls: 4,
                     max_history_bytes: 1024 * 1024,
                     max_tool_result_bytes: 16 * 1024,
-                    timeout: Duration::from_secs(180),
+                    timeout: None,
                 },
                 provider: Arc::new(provider),
                 tools: Arc::new(NoTools),

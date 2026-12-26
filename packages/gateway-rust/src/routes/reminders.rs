@@ -110,10 +110,43 @@ impl ReminderRoutes {
                         None,
                     );
                     match method.as_str() {
-                        "list" => Ok(serde_json::to_value(engine.list(None)?)
-                            .map_err(|_| rusqlite::Error::InvalidQuery)?),
+                        "list" => {
+                            let owner = args.first().and_then(Value::as_str).unwrap_or("");
+                            let mut entries = engine.list(None)?;
+                            entries.retain(|entry| {
+                                if entry.source.surface != "chat" {
+                                    return true;
+                                }
+                                db.query_row(
+                                    "SELECT user_id FROM sessions WHERE id=?1",
+                                    [&entry.source.id],
+                                    |row| row.get::<_, String>(0),
+                                )
+                                .map(|session_owner| session_owner == owner)
+                                .unwrap_or(false)
+                            });
+                            Ok(serde_json::to_value(entries)
+                                .map_err(|_| rusqlite::Error::InvalidQuery)?)
+                        }
                         "forget" => {
                             let id = args.first().and_then(Value::as_str).unwrap_or("");
+                            let owner = args.get(1).and_then(Value::as_str).unwrap_or("");
+                            if !owner.is_empty() {
+                                let owned = engine.list(None)?.iter().any(|entry| {
+                                    entry.id == id
+                                        && entry.source.surface == "chat"
+                                        && db.query_row(
+                                            "SELECT user_id FROM sessions WHERE id=?1",
+                                            [&entry.source.id],
+                                            |row| row.get::<_, String>(0),
+                                        )
+                                        .map(|session_owner| session_owner == owner)
+                                        .unwrap_or(false)
+                                });
+                                if !owned {
+                                    return Ok(json!(false));
+                                }
+                            }
                             Ok(json!(engine.forget(id)?))
                         }
                         _ => Err(rusqlite::Error::InvalidQuery.into()),
@@ -268,7 +301,7 @@ async fn dispatch(
             && session.is_none()
             && let Some(p) = &s.memory
         {
-            let entries = extra(p, "list", vec![]).await?;
+            let entries = extra(p, "list", vec![json!(owner)]).await?;
             let Some(entries) = entries.as_array() else {
                 return Err(Box::new(failure("Invalid engine memory list")));
             };
@@ -438,10 +471,11 @@ async fn dispatch(
         return Ok(response(200, json!({"reminder":row})));
     }
     let key = id.clone();
-    let uid = owner;
+    let uid = owner.clone();
+    let forget_owner = uid.clone();
     let mut removed = s.store(move |store| store.delete(&key, Some(&uid))).await?;
     if !removed && let Some(p) = &s.memory {
-        removed = truthy(&extra(p, "forget", vec![json!(id)]).await?);
+        removed = truthy(&extra(p, "forget", vec![json!(id), json!(forget_owner)]).await?);
     }
     Ok(if removed {
         response(200, json!({"ok":true}))

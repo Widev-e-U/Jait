@@ -286,19 +286,16 @@ impl<'a> UserService<'a> {
     pub fn is_owner(&self, user_id: &str) -> rusqlite::Result<bool> {
         Ok(self
             .db
-            .query_row(
-                "SELECT id FROM users ORDER BY created_at ASC,id ASC LIMIT 1",
-                [],
-                |r| r.get::<_, String>(0),
-            )
+            .prepare_cached("SELECT id FROM users ORDER BY created_at ASC,id ASC LIMIT 1")?
+            .query_row([], |r| r.get::<_, String>(0))
             .optional()?
             .as_deref()
             == Some(user_id))
     }
     pub fn count_users(&self) -> rusqlite::Result<u64> {
-        self.db.query_row("SELECT count(*) FROM users", [], |r| {
-            r.get::<_, i64>(0).map(|n| n as u64)
-        })
+        self.db
+            .prepare_cached("SELECT count(*) FROM users")?
+            .query_row([], |r| r.get::<_, i64>(0).map(|n| n as u64))
     }
     pub fn find_by_id(&self, id: &str) -> rusqlite::Result<Option<UserRecord>> {
         self.db
@@ -540,11 +537,8 @@ impl<'a> UserService<'a> {
     }
     pub fn find_by_username(&self, name: &str) -> rusqlite::Result<Option<UserRecord>> {
         self.db
-            .query_row(
-                "SELECT id,username,created_at,updated_at FROM users WHERE username=?",
-                [normalize_username(name)],
-                row_user,
-            )
+            .prepare_cached("SELECT id,username,created_at,updated_at FROM users WHERE username=?")?
+            .query_row([normalize_username(name)], row_user)
             .optional()
     }
     pub fn create_user(&self, username: &str, password: &str) -> Result<UserRecord, Error> {
@@ -621,23 +615,76 @@ impl<'a> UserService<'a> {
             params![hash, self.now()?],
         )? > 0)
     }
+    pub fn get_disabled_tools(&self, user_id: &str) -> rusqlite::Result<Vec<String>> {
+        let stored = self
+            .db
+            .query_row(
+                "SELECT disabled_tools FROM user_settings WHERE user_id=?",
+                [user_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?;
+        match stored {
+            Some(disabled) => Ok(strings(disabled)),
+            None => Ok(self.get_settings(user_id)?.disabled_tools),
+        }
+    }
+
+    pub(crate) fn get_settings_if_present(
+        &self,
+        user_id: &str,
+    ) -> rusqlite::Result<Option<UserSettings>> {
+        self.db
+            .prepare_cached(
+                "SELECT theme,api_keys,disabled_tools,stt_provider,chat_streaming_action,chat_provider,jait_backend,recent_models,selected_model,reasoning_effort,project_picker_path,project_picker_node_id,updated_at,navigation_order,default_chat_runtime_mode,model_favorites,model_recents,default_agent_sandbox FROM user_settings WHERE user_id=?",
+            )?
+            .query_row([user_id], |r| {
+                let stt: String = r.get(3)?;
+                let action: String = r.get(4)?;
+                let runtime_mode: String = r.get(14)?;
+                let reasoning: Option<String> = r.get(9)?;
+                Ok(UserSettings {
+                    user_id: user_id.into(),
+                    theme: fallback(r.get(0)?, "system"),
+                    api_keys: api_keys(r.get(1)?),
+                    disabled_tools: strings(r.get(2)?),
+                    stt_provider: if ["gpt", "elevenlabs", "wyoming"].contains(&stt.as_str()) {
+                        stt
+                    } else {
+                        "whisper".into()
+                    },
+                    default_chat_runtime_mode: if runtime_mode == "full-access" {
+                        runtime_mode
+                    } else {
+                        "supervised".into()
+                    },
+                    default_agent_sandbox: r.get(17)?,
+                    chat_streaming_action: if ["steer", "queue", "thread"]
+                        .contains(&action.as_str())
+                    {
+                        action
+                    } else {
+                        "steer".into()
+                    },
+                    chat_provider: fallback(r.get(5)?, "jait"),
+                    jait_backend: fallback(r.get(6)?, "openai"),
+                    recent_models: strings(r.get(7)?),
+                    selected_model: r.get(8)?,
+                    reasoning_effort: reasoning
+                        .filter(|s| ["minimal", "low", "medium", "high"].contains(&s.as_str())),
+                    project_picker_path: r.get(10)?,
+                    project_picker_node_id: r.get(11)?,
+                    navigation_order: Some(strings(r.get(13)?)),
+                    model_favorites: Some(model_favorites(r.get(15)?)),
+                    model_recents: Some(model_recents(r.get(16)?)),
+                    updated_at: r.get(12)?,
+                })
+            })
+            .optional()
+    }
+
     pub fn get_settings(&self, user_id: &str) -> rusqlite::Result<UserSettings> {
-        let row=self.db.query_row("SELECT theme,api_keys,disabled_tools,stt_provider,chat_streaming_action,chat_provider,jait_backend,recent_models,selected_model,reasoning_effort,project_picker_path,project_picker_node_id,updated_at,navigation_order,default_chat_runtime_mode,model_favorites,model_recents,default_agent_sandbox FROM user_settings WHERE user_id=?",[user_id],|r|{
-            let stt:String=r.get(3)?;
-            let action:String=r.get(4)?;
-            let runtime_mode:String=r.get(14)?;
-            let reasoning:Option<String>=r.get(9)?;
-            Ok(UserSettings{user_id:user_id.into(),theme:fallback(r.get(0)?,"system"),api_keys:api_keys(r.get(1)?),
-                disabled_tools:strings(r.get(2)?),stt_provider:if ["gpt","elevenlabs","wyoming"].contains(&stt.as_str()){stt}else{"whisper".into()},
-                default_chat_runtime_mode:if runtime_mode == "full-access" {runtime_mode} else {"supervised".into()},
-                default_agent_sandbox:r.get(17)?,
-                chat_streaming_action:if ["steer","queue","thread"].contains(&action.as_str()){action}else{"steer".into()},
-                chat_provider:fallback(r.get(5)?,"jait"),jait_backend:fallback(r.get(6)?,"openai"),recent_models:strings(r.get(7)?),
-                selected_model:r.get(8)?,reasoning_effort:reasoning.filter(|s|["minimal","low","medium","high"].contains(&s.as_str())),
-                project_picker_path:r.get(10)?,project_picker_node_id:r.get(11)?,navigation_order:Some(strings(r.get(13)?)),
-                model_favorites:Some(model_favorites(r.get(15)?)),model_recents:Some(model_recents(r.get(16)?)),updated_at:r.get(12)?})
-        }).optional()?;
-        if let Some(row) = row {
+        if let Some(row) = self.get_settings_if_present(user_id)? {
             return Ok(row);
         }
         let now = self.now()?;

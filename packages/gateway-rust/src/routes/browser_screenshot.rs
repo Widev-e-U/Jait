@@ -11,6 +11,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use rusqlite::OptionalExtension;
 use serde_json::json;
 use std::path::{Component, Path as FsPath, PathBuf};
 
@@ -53,6 +54,56 @@ fn normalize(path: &FsPath) -> PathBuf {
     out
 }
 
+/// The working directory of the thread behind a chat key, when the key is a
+/// thread id or the thread belongs to the session. Outer `None` means no
+/// matching thread exists for this user.
+fn thread_root(
+    db: &rusqlite::Connection,
+    key: &str,
+    user_id: &str,
+) -> rusqlite::Result<Option<Option<String>>> {
+    let found: Option<Option<String>> = db
+        .query_row(
+            "SELECT working_directory FROM agent_threads \
+             WHERE user_id=?2 AND (id=?1 OR session_id=?1) \
+             ORDER BY CASE WHEN id=?1 THEN 0 ELSE 1 END LIMIT 1",
+            rusqlite::params![key, user_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?;
+    Ok(found.map(|dir| dir.filter(|p| !p.is_empty())))
+}
+
+/// Resolve the project root that owns a chat's images. Mirrors the TS route:
+/// session `projectPath`, then the session's project root, then the thread's
+/// working directory. Thread chats pass the thread id as `sessionId` (TS
+/// ControlAccess accepts thread ids), so they must resolve here too instead
+/// of 404ing every image in the chat.
+fn resolve_image_root(
+    db: &rusqlite::Connection,
+    session_id: &str,
+    user_id: &str,
+) -> rusqlite::Result<Option<Option<String>>> {
+    if let Some(session) = SessionService::new(db).get(session_id, Some(user_id))? {
+        if let Some(p) = session.project_path.filter(|p| !p.is_empty()) {
+            return Ok(Some(Some(p)));
+        }
+        if let Some(pid) = &session.project_id {
+            let root = ProjectService::new(db)
+                .list(None, Some(user_id), None)?
+                .into_iter()
+                .find(|p| p.id == *pid)
+                .and_then(|p| p.root_path)
+                .filter(|p| !p.is_empty());
+            if root.is_some() {
+                return Ok(Some(root));
+            }
+        }
+        return Ok(Some(thread_root(db, session_id, user_id)?.flatten()));
+    }
+    thread_root(db, session_id, user_id)
+}
+
 fn image_type(path: &FsPath) -> Option<&'static str> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "png" => Some("image/png"),
@@ -86,23 +137,7 @@ async fn screenshot(
     let sid = session_id.clone();
     let lookup = s
         .auth
-        .with_database(move |db| {
-            let Some(session) = SessionService::new(db).get(&sid, Some(&uid))? else {
-                return Ok(None);
-            };
-            let root = match session.project_path.filter(|p| !p.is_empty()) {
-                Some(p) => Some(p),
-                None => match session.project_id {
-                    Some(pid) => ProjectService::new(db)
-                        .list(None, Some(&uid), None)?
-                        .into_iter()
-                        .find(|p| p.id == pid)
-                        .and_then(|p| p.root_path),
-                    None => None,
-                },
-            };
-            Ok(Some(root))
-        })
+        .with_database(move |db| Ok(resolve_image_root(db, &sid, &uid)?))
         .await;
     let root = match lookup {
         Ok(None) => return err(404, "NOT_FOUND", "Chat not found"),
@@ -159,5 +194,55 @@ async fn screenshot(
             err(404, "NOT_FOUND", "Screenshot file not found")
         }
         Err(_) => auth::internal_error(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_image_root;
+
+    fn test_db() -> rusqlite::Connection {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE sessions(id TEXT,user_id TEXT,project_id TEXT,name TEXT,project_path TEXT,created_at TEXT,last_active_at TEXT,viewed_at TEXT,status TEXT,metadata TEXT,shared_with_project INTEGER);
+             CREATE TABLE projects(id TEXT,user_id TEXT,title TEXT,root_path TEXT,node_id TEXT,created_at TEXT,last_active_at TEXT,status TEXT,metadata TEXT,parent_id TEXT,instructions TEXT,description TEXT,color TEXT,kind TEXT);
+             CREATE TABLE agent_threads(id TEXT,user_id TEXT,session_id TEXT,working_directory TEXT);",
+        )
+        .unwrap();
+        db.execute("INSERT INTO projects VALUES('proj-1','alice','P','/proj/root','gateway','t','t','active',NULL,NULL,NULL,NULL,NULL,'workspace')", []).unwrap();
+        // Session with an explicit project path wins over everything else.
+        db.execute("INSERT INTO sessions VALUES('s-path','alice','proj-1','n','/sess/path','t','t',NULL,'active',NULL,0)", []).unwrap();
+        // Session linked only to a project resolves through the project root.
+        db.execute("INSERT INTO sessions VALUES('s-proj','alice','proj-1','n',NULL,'t','t',NULL,'active',NULL,0)", []).unwrap();
+        // Session with neither falls back to its thread's working directory.
+        db.execute("INSERT INTO sessions VALUES('s-thread','alice',NULL,'n',NULL,'t','t',NULL,'active',NULL,0)", []).unwrap();
+        db.execute("INSERT INTO sessions VALUES('s-bare','alice',NULL,'n',NULL,'t','t',NULL,'active',NULL,0)", []).unwrap();
+        db.execute(
+            "INSERT INTO agent_threads VALUES('thread-1','alice','s-thread','/thread/work')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO agent_threads VALUES('thread-bob','bob',NULL,'/bob/work')",
+            [],
+        )
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn resolves_session_project_thread_and_bare_roots() {
+        let db = test_db();
+        let root = |key: &str| resolve_image_root(&db, key, "alice").unwrap();
+        assert_eq!(root("s-path"), Some(Some("/sess/path".into())));
+        assert_eq!(root("s-proj"), Some(Some("/proj/root".into())));
+        assert_eq!(root("s-thread"), Some(Some("/thread/work".into())));
+        // A thread id passed as the chat key resolves to its working directory.
+        assert_eq!(root("thread-1"), Some(Some("/thread/work".into())));
+        // Known chat without any root, and unknown keys, keep their old errors.
+        assert_eq!(root("s-bare"), Some(None));
+        assert_eq!(root("nosuch"), None);
+        // Another user's thread is not accessible.
+        assert_eq!(root("thread-bob"), None);
     }
 }

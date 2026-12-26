@@ -295,3 +295,46 @@ it("looks up configured provider types and rejects resets for unknown accounts",
     await expect(service.consumeCodexResetCredit("missing", "owner", { idempotencyKey: "one" })).rejects.toThrow("not found");
   } finally { sqlite.close(); }
 });
+
+it("updates existing registered ACP accounts when refreshTypes loads a newer registry version", async () => {
+  const { db, sqlite } = await openDatabase(":memory:");
+  const root = mkdtempSync(join(tmpdir(), "jait-provider-refresh-"));
+  roots.push(root);
+  try {
+    migrateDatabase(sqlite);
+    const registry = new ProviderRegistry();
+    let version = "3.2.8";
+    const makeVibeDef = (ver: string) => ({
+      id: "mistral-vibe",
+      providerType: "mistral-vibe",
+      name: "Mistral Vibe",
+      description: `Mistral Vibe ${ver}`,
+      command: process.execPath,
+      args: ["/launcher.js", `spec-${ver}`],
+      auth: "acp" as const,
+      registry: { id: "mistral-vibe", version: ver, distribution: "binary" as const },
+    });
+    const loader = vi.fn(async () => [makeVibeDef(version)]);
+    const service = new ProviderAccountService(db, registry, [makeVibeDef(version)], root, undefined, loader);
+    const account = service.create("user-1", "mistral-vibe", "Work");
+    const adapter = registry.get(account.id) as unknown as {
+      info: { name: string; description: string };
+      config: { args: string[]; env?: Record<string, string>; registry?: { version?: string } };
+    };
+    expect(adapter.config.args).toEqual(["/launcher.js", "spec-3.2.8"]);
+    expect(adapter.config.registry?.version).toBe("3.2.8");
+    expect(adapter.config.env?.HOME).toBe(join(root, account.id));
+
+    version = "3.2.9";
+    const types = await service.refreshTypes({ force: true });
+    expect(loader).toHaveBeenCalledWith({ force: true });
+    expect(types[0]?.version).toBe("3.2.9");
+    expect(adapter.config.args).toEqual(["/launcher.js", "spec-3.2.9"]);
+    expect(adapter.config.registry?.version).toBe("3.2.9");
+    expect(adapter.config.env?.HOME).toBe(join(root, account.id));
+    expect(adapter.info.name).toBe("Mistral Vibe: Work");
+    expect(adapter.info.description).toBe("Mistral Vibe 3.2.9");
+  } finally {
+    sqlite.close();
+  }
+});

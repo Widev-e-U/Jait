@@ -284,15 +284,35 @@ describe("saved-agent self-checks", () => {
       expect.objectContaining({ reply: expect.objectContaining({ persona: expect.objectContaining({ sourceThreadId: thread.id }) }) }));
   });
 
-  it("reports an execution stop as a blocker even if the thread later completes", async () => {
+  it("stays silent on a transient execution block that recovers and completes", async () => {
     vi.mocked(evaluateDecision).mockResolvedValue(decision("update"));
     await runner.sweep();
     const thread = threads.list(owner)[0]!;
     threads.markError(thread.id, "Execution blocked: 20 tool calls produced no new evidence, edits, or test results.");
     expect(threads.getById(thread.id)?.status).toBe("blocked");
+    expect(threads.getRecovery(thread.id)?.pending).toBe(true);
+    expect(chatMessages()).toEqual([]);
+    expect(publishFailure).not.toHaveBeenCalled();
     threads.markCompleted(thread.id);
-    expect(chatMessages()).toMatchObject([{ role: "assistant",
-      content: "My 30-minute self-check was blocked. 20 tool calls produced no new evidence, edits, or test results." }]);
+    expect(chatMessages()).toEqual([]);
+    expect(publishFailure).not.toHaveBeenCalled();
+  });
+
+  it("reports a blocker alert once automatic continuation is exhausted", async () => {
+    vi.mocked(evaluateDecision).mockResolvedValue(decision("update"));
+    await runner.sweep();
+    const thread = threads.list(owner)[0]!;
+    threads.markError(thread.id, "Execution blocked: 20 tool calls produced no new evidence, edits, or test results.");
+    expect(publishFailure).not.toHaveBeenCalled();
+    threads.markError(
+      thread.id,
+      "Automatic continuation stopped after repeated execution blocks (20 tool calls produced no new evidence, edits, or test results). Resume this thread manually; the blocker evidence is in the activity log.",
+    );
+    expect(threads.getById(thread.id)?.status).toBe("error");
+    expect(chatMessages()).toMatchObject([{
+      role: "assistant",
+      content: expect.stringContaining("My 30-minute self-check was blocked. Automatic continuation stopped after repeated execution blocks"),
+    }]);
     expect(publishFailure).toHaveBeenCalledExactlyOnceWith(owner,
       expect.objectContaining({ reply: expect.objectContaining({ persona: expect.objectContaining({ sourceThreadId: thread.id }) }) }));
   });

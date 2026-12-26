@@ -7,7 +7,8 @@ use super::chat_events::SkillCard;
 use crate::{
     execution::process_runner::ProcessCancellation,
     providers::openai_stream::{
-        EventSink, MAX_TOOL_ARGUMENT_BYTES, OpenAiHttp, OpenAiToolCall, ParsedStream, StreamFailure,
+        ACTIVE_BATCH_SINK, BatchEventSink, EventSink, MAX_TOOL_ARGUMENT_BYTES, OpenAiHttp,
+        OpenAiToolCall, ParsedStream, ScopedBatchSink, StreamFailure,
     },
     providers::provider_retry::{
         MAX_PROVIDER_RETRY_ATTEMPTS, ProviderRetryNotice, provider_retry_delay_ms,
@@ -242,7 +243,19 @@ pub enum TurnRounds {
     Continuous { checkpoint_every: usize },
 }
 
-#[derive(Clone, Debug)]
+/// Runs `agent`/`agent.spawn` delegation for one turn. Implemented by the
+/// chat runtime with the turn's provider, tool executor and swarm mailbox.
+pub trait SpawnHost: Send + Sync {
+    fn spawn<'a>(
+        &'a self,
+        call_id: String,
+        input: Value,
+        context: ToolExecutionContext,
+        sink: EventSink,
+    ) -> BoxFuture<'a, Result<ToolResult, String>>;
+}
+
+#[derive(Clone)]
 pub struct TurnConfig {
     pub model: String,
     pub tools: Vec<TurnTool>,
@@ -254,7 +267,27 @@ pub struct TurnConfig {
     pub max_tool_calls: usize,
     pub max_history_bytes: usize,
     pub max_tool_result_bytes: usize,
-    pub timeout: Duration,
+    /// Optional whole-turn budget, renewed per round for continuous turns.
+    pub timeout: Option<Duration>,
+    /// Delegation host for `agent`/`agent.spawn` calls in this turn.
+    pub spawn_host: Option<Arc<dyn SpawnHost>>,
+}
+
+impl std::fmt::Debug for TurnConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TurnConfig")
+            .field("model", &self.model)
+            .field("tools", &self.tools)
+            .field("initial_tool_names", &self.initial_tool_names)
+            .field("rounds", &self.rounds)
+            .field("max_tool_calls", &self.max_tool_calls)
+            .field("max_history_bytes", &self.max_history_bytes)
+            .field("max_tool_result_bytes", &self.max_tool_result_bytes)
+            .field("timeout", &self.timeout)
+            .field("spawn_host", &self.spawn_host.is_some())
+            .finish()
+    }
 }
 impl TurnConfig {
     pub(crate) fn validate(&self) -> Result<(), TurnError> {
@@ -285,8 +318,9 @@ impl TurnConfig {
             || !(1..=MAX_TOOL_CALLS_PER_ROUND).contains(&self.max_tool_calls)
             || !(1024..=8 * 1024 * 1024).contains(&self.max_history_bytes)
             || !(256..=1024 * 1024).contains(&self.max_tool_result_bytes)
-            || self.timeout.is_zero()
-            || self.timeout > Duration::from_secs(3600)
+            || self
+                .timeout
+                .is_some_and(|timeout| timeout.is_zero() || timeout > Duration::from_secs(3600))
             || advertised_tools > MAX_ADVERTISED_TOOLS
         {
             return Err(TurnError::InvalidConfiguration);
@@ -346,6 +380,7 @@ pub(crate) struct NativeSteeringMessage {
 
 #[derive(Default)]
 pub(super) struct TurnInputs<'a> {
+    pub initial_deadline: Option<Instant>,
     pub skill_card: Option<SkillCard>,
     pub steering: Option<mpsc::Receiver<NativeSteeringMessage>>,
     pub todos: &'a [Value],
@@ -465,7 +500,43 @@ impl crate::tools::code_mode::Invoke for CodeModeInvoke<'_, '_> {
         })
     }
 }
+struct ByteCounter(usize);
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(super) fn json_encoded_len<T: serde::Serialize + ?Sized>(value: &T) -> Result<usize, serde_json::Error> {
+    let mut counter = ByteCounter(0);
+    serde_json::to_writer(&mut counter, value)?;
+    Ok(counter.0)
+}
+
 fn wire_tool_schema(tool: &TurnTool) -> Value {
+    let parameters = match &tool.parameters {
+        std::borrow::Cow::Borrowed(static_params) => {
+            static PRUNED_STATIC: std::sync::LazyLock<std::sync::Mutex<HashMap<usize, Value>>> =
+                std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+            let key = (*static_params as *const Value) as usize;
+            if let Ok(cache) = PRUNED_STATIC.lock()
+                && let Some(cached) = cache.get(&key)
+            {
+                cached.clone()
+            } else {
+                let pruned = tool_schema_depth::prune(static_params);
+                if let Ok(mut cache) = PRUNED_STATIC.lock() {
+                    cache.insert(key, pruned.clone());
+                }
+                pruned
+            }
+        }
+        std::borrow::Cow::Owned(params) => tool_schema_depth::prune(params),
+    };
     let function = serde_json::Map::from_iter([
         (
             "name".to_owned(),
@@ -475,10 +546,7 @@ fn wire_tool_schema(tool: &TurnTool) -> Value {
             "description".to_owned(),
             Value::String(tool.description.clone()),
         ),
-        (
-            "parameters".to_owned(),
-            tool_schema_depth::prune(&tool.parameters),
-        ),
+        ("parameters".to_owned(), parameters),
     ]);
     Value::Object(serde_json::Map::from_iter([
         ("type".to_owned(), Value::String("function".into())),
@@ -551,6 +619,7 @@ impl TurnCoordinator<'_> {
         inputs: TurnInputs<'_>,
     ) -> Result<TurnOutcome, TurnError> {
         let TurnInputs {
+            initial_deadline,
             mut skill_card,
             mut steering,
             todos,
@@ -562,7 +631,8 @@ impl TurnCoordinator<'_> {
         if tools.contains_key("todo") {
             ledger.set_todos(todos);
         }
-        let deadline = Instant::now() + self.config.timeout;
+        let mut deadline = initial_deadline
+            .or_else(|| self.config.timeout.map(|timeout| Instant::now() + timeout));
         check_cancelled(&context.cancellation)?;
         let TurnHistory {
             messages: mut history,
@@ -571,7 +641,8 @@ impl TurnCoordinator<'_> {
             summarized_imported_prompts,
         } = history;
         let mut summarized_prompts = summarized_imported_prompts;
-        let mut ids = validate_turn_history(&history, self.config.max_history_bytes)?;
+        let (mut ids, mut history_bytes) =
+            validate_turn_history_with_bytes(&history, self.config.max_history_bytes)?;
         // Validate the full journal and remember its tool IDs before using a summary for the model.
         if self.provider.uses_saved_history_checkpoints()
             && let Some(ReplayCheckpoint {
@@ -587,6 +658,7 @@ impl TurnCoordinator<'_> {
             if validate_turn_history(&replay, self.config.max_history_bytes).is_ok() {
                 replay.pop();
                 history = replay;
+                history_bytes = json_encoded_len(&history).map_err(|_| TurnError::HistoryLimit)?;
                 prompts.retain_mut(|(index, _)| {
                     if *index < first_retained {
                         return false;
@@ -607,15 +679,20 @@ impl TurnCoordinator<'_> {
         let mut learned_budget = usize::MAX;
         // Preparing immutable schemas can overlap the durable user-message
         // write. Both finish before the first provider request is constructed.
-        let (stored, mut schemas) = tokio::join!(self.persist(&mut history, user, deadline), async {
-            self.config
-                .tools
-                .iter()
-                .filter(|tool| self.config.initially_advertises(tool))
-                .map(wire_tool_schema)
-                .collect::<Vec<_>>()
-        });
+        let (stored, mut schemas) =
+            tokio::join!(
+                self.persist_tracked(&mut history, &mut history_bytes, user, deadline),
+                async {
+                    self.config
+                        .tools
+                        .iter()
+                        .filter(|tool| self.config.initially_advertises(tool))
+                        .map(wire_tool_schema)
+                        .collect::<Vec<_>>()
+                }
+            );
         stored?;
+        let mut schemas_bytes = json_encoded_len(&schemas).map_err(|_| TurnError::HistoryLimit)?;
         let mut unreported_input_budget = f64::INFINITY;
         let mut total_calls = 0;
         let mut steering_head = None;
@@ -626,6 +703,11 @@ impl TurnCoordinator<'_> {
         loop {
             round += 1;
             check_cancelled(&context.cancellation)?;
+            // The previous round finished its provider request and durable tool results.
+            // Give the next round its own deadline while keeping stalled rounds bounded.
+            if round > 1 && matches!(self.config.rounds, TurnRounds::Continuous { .. }) {
+                deadline = self.config.timeout.map(|timeout| Instant::now() + timeout);
+            }
             let final_round = self.config.rounds == TurnRounds::Bounded(round);
             if let TurnRounds::Continuous { checkpoint_every } = self.config.rounds
                 && round > 1
@@ -637,6 +719,7 @@ impl TurnCoordinator<'_> {
                     message["role"] != "system" || message["content"] != AUTONOMOUS_CHECKPOINT
                 });
                 history.push(json!({"role":"system", "content":AUTONOMOUS_CHECKPOINT}));
+                history_bytes = json_encoded_len(&history).map_err(|_| TurnError::HistoryLimit)?;
             }
             if let Some(input) = &mut steering {
                 let mut batch = Vec::new();
@@ -658,8 +741,9 @@ impl TurnCoordinator<'_> {
                         continue;
                     }
                     check_cancelled(&context.cancellation)?;
-                    self.persist(
+                    self.persist_tracked(
                         &mut history,
+                        &mut history_bytes,
                         TurnEvent::Steering {
                             content: message.content,
                             receipt: message.receipt.clone(),
@@ -667,8 +751,10 @@ impl TurnCoordinator<'_> {
                         deadline,
                     )
                     .await?;
-                    emit_tool_event(&sink, message.receipt, &context.cancellation, deadline)
-                        .await?;
+                    if !message.receipt.is_null() {
+                        emit_tool_event(&sink, message.receipt, &context.cancellation, deadline)
+                            .await?;
+                    }
                 }
             }
             let checkpoint = if can_compact {
@@ -712,6 +798,7 @@ impl TurnCoordinator<'_> {
                     )
                     .await?;
                     history = replay;
+                    history_bytes = json_encoded_len(&history).map_err(|_| TurnError::HistoryLimit)?;
                 }
             }
             let live_view = if schedule {
@@ -762,21 +849,25 @@ impl TurnCoordinator<'_> {
                 fit_budget = Some(request_budget);
                 body = fit_body(body, request_budget)?;
             }
-            if serde_json::to_vec(&body)
-                .map_err(|_| TurnError::HistoryLimit)?
-                .len()
-                > self.config.max_history_bytes
+            // Fast upper-bound avoids walking the entire request body on normal turns.
+            let fast_upper = history_bytes
+                .saturating_add(schemas_bytes)
+                .saturating_add(self.config.model.len())
+                .saturating_add(live_view.as_ref().map_or(0, |v| v.len().saturating_mul(6) + 64))
+                .saturating_add(256);
+            if fast_upper > self.config.max_history_bytes
+                && json_encoded_len(&body).map_err(|_| TurnError::HistoryLimit)?
+                    > self.config.max_history_bytes
             {
                 return Err(TurnError::HistoryLimit);
             }
             // Capture only displayable tokens, never arguments or tool deltas.
             // Escaping can expand a byte to six bytes in durable JSON.
-            let snapshot_budget = self.config.max_history_bytes.saturating_sub(
-                serde_json::to_vec(&history)
-                    .map_err(|_| TurnError::HistoryLimit)?
-                    .len()
-                    + 128,
-            ) / 6;
+            let snapshot_budget = self
+                .config
+                .max_history_bytes
+                .saturating_sub(history_bytes + 128)
+                / 6;
             // Worst-case JSON escaping remains below the store's 1 MiB event cap.
             let snapshot_budget = snapshot_budget.min(128 * 1024);
             if let Some(frames) = skill_card
@@ -816,18 +907,53 @@ impl TurnCoordinator<'_> {
                 )
                 .await?
                 .map_err(TurnError::Persistence)?;
-                let result = bounded(
-                    self.provider.stream_for_turn(
-                        body,
-                        current_prompt,
-                        input_budget,
+                let outer_batch = ACTIVE_BATCH_SINK
+                    .try_with(|scoped| {
+                        (scoped.sink_ptr == Arc::as_ptr(&sink) as *const () as usize)
+                            .then(|| scoped.batch.clone())
+                    })
+                    .ok()
+                    .flatten();
+                let result = if let Some(outer_batch) = outer_batch {
+                    let round_sink_ptr = Arc::as_ptr(&round_sink) as *const () as usize;
+                    let round_batch = partial_batch_sink(
+                        outer_batch,
+                        partial.clone(),
+                        snapshot_budget,
+                        attempt_id.clone(),
+                    );
+                    bounded(
+                        ACTIVE_BATCH_SINK.scope(
+                            ScopedBatchSink {
+                                sink_ptr: round_sink_ptr,
+                                batch: round_batch,
+                            },
+                            self.provider.stream_for_turn(
+                                body,
+                                current_prompt,
+                                input_budget,
+                                &context.cancellation,
+                                round_sink,
+                            ),
+                        ),
                         &context.cancellation,
-                        round_sink,
-                    ),
-                    &context.cancellation,
-                    deadline,
-                )
-                .await;
+                        deadline,
+                    )
+                    .await
+                } else {
+                    bounded(
+                        self.provider.stream_for_turn(
+                            body,
+                            current_prompt,
+                            input_budget,
+                            &context.cancellation,
+                            round_sink,
+                        ),
+                        &context.cancellation,
+                        deadline,
+                    )
+                    .await
+                };
                 if let Ok(Err(StreamFailure::ContextRejected {
                     input_budget: smaller,
                     reported_window,
@@ -874,8 +1000,8 @@ impl TurnCoordinator<'_> {
                         }
                         fit_budget = Some(request_budget);
                         body = retry_body(fit_budget)?;
-                        if serde_json::to_vec(&body)
-                            .map_or(true, |b| b.len() > self.config.max_history_bytes)
+                        if json_encoded_len(&body)
+                            .map_or(true, |len| len > self.config.max_history_bytes)
                         {
                             return Err(TurnError::HistoryLimit);
                         }
@@ -942,8 +1068,12 @@ impl TurnCoordinator<'_> {
                         })
                     };
                     if let Some(event) = event {
-                        self.persist(&mut history, event, Instant::now() + Duration::from_secs(5))
-                            .await?;
+                        self.persist(
+                            &mut history,
+                            event,
+                            Some(Instant::now() + Duration::from_secs(5)),
+                        )
+                        .await?;
                     }
                     return Err(match failed {
                         Err(error) => error,
@@ -982,7 +1112,7 @@ impl TurnCoordinator<'_> {
                         thinking: parsed.thinking_text,
                         tool_calls: vec![],
                     },
-                    Instant::now() + Duration::from_secs(5),
+                    Some(Instant::now() + Duration::from_secs(5)),
                 )
                 .await?;
                 return Err(TurnError::Cancelled);
@@ -1012,8 +1142,9 @@ impl TurnCoordinator<'_> {
             committed_segments += partial.lock().unwrap().display_segments;
             if parsed.tool_calls.is_empty() {
                 let content = parsed.content_text.clone();
-                self.persist(
+                self.persist_tracked(
                     &mut history,
+                    &mut history_bytes,
                     TurnEvent::Assistant {
                         content: parsed.content_text,
                         thinking: parsed.thinking_text,
@@ -1127,12 +1258,8 @@ impl TurnCoordinator<'_> {
                     + 2 * self.config.max_tool_result_bytes
                     + 2;
             }
-            let history_bytes = serde_json::to_vec(&history)
-                .map_err(|_| TurnError::HistoryLimit)?
-                .len();
-            let assistant_message_bytes = serde_json::to_vec(&assistant.to_message())
-                .map_err(|_| TurnError::HistoryLimit)?
-                .len();
+            let assistant_message_bytes = json_encoded_len(&assistant.to_message())
+                .map_err(|_| TurnError::HistoryLimit)?;
             if history_bytes + assistant_message_bytes + result_messages_bytes + calls.len() + 1
                 > self.config.max_history_bytes
             {
@@ -1146,10 +1273,42 @@ impl TurnCoordinator<'_> {
             )
             .await?
             .map_err(TurnError::Persistence)?;
-            self.persist(&mut history, assistant, deadline).await?;
+            self.persist_tracked(&mut history, &mut history_bytes, assistant, deadline)
+                .await?;
             let mut stop = None;
             let mut cleanup_deadline = None;
-            for (call, tool, input, steps) in calls {
+            // Agent delegations in one round run concurrently (TS agent-loop
+            // semantics): specialists rendezvous with each other, so a
+            // sequential dispatch would deadlock them. Spawn them all before
+            // the dispatch loop and await each at its own slot, keeping
+            // persistence and result order unchanged.
+            let mut spawn_handles: std::collections::HashMap<
+                usize,
+                tokio::task::JoinHandle<Result<ToolResult, String>>,
+            > = std::collections::HashMap::new();
+            if let Some(host) = &self.config.spawn_host {
+                for (index, (call, tool, input, _)) in calls.iter().enumerate() {
+                    let eligible = tool.is_some_and(|tool| {
+                        matches!(tool.name.as_str(), "agent" | "agent.spawn")
+                    }) && input.is_some();
+                    if eligible {
+                        let mut spawn_context = context.clone();
+                        spawn_context.action_id = uuid::Uuid::new_v4().to_string();
+                        let host = host.clone();
+                        let call_id = call.id.clone();
+                        let input = input.clone().unwrap_or(Value::Null);
+                        let spawn_sink = sink.clone();
+                        spawn_handles.insert(
+                            index,
+                            tokio::spawn(async move {
+                                host.spawn(call_id, input, spawn_context, spawn_sink)
+                                    .await
+                            }),
+                        );
+                    }
+                }
+            }
+            for (call_index, (call, tool, input, steps)) in calls.into_iter().enumerate() {
                 // Authenticated context is copied intact; only the action id is new.
                 let mut execution_context = context.clone();
                 execution_context.action_id = uuid::Uuid::new_v4().to_string();
@@ -1200,7 +1359,14 @@ impl TurnCoordinator<'_> {
                     {
                         skipped
                     } else {
+                        let spawn_handle = spawn_handles.remove(&call_index);
                         let dispatch = async {
+                            if let Some(handle) = spawn_handle {
+                                return match handle.await {
+                                    Ok(inner) => inner,
+                                    Err(_) => Err("Sub-agent task failed".to_owned()),
+                                };
+                            }
                             if tool.name != crate::tools::code_mode::NAME {
                                 return self
                                     .tools
@@ -1261,7 +1427,9 @@ impl TurnCoordinator<'_> {
                     )
                 };
                 if let Some(mut nested_rx) = nested_events {
-                    execution_context.on_nested_event = None;
+                    // Tool consumers can retain a clone of the event sender.
+                    // Drain queued events without waiting for those clones to drop.
+                    nested_rx.close();
                     while let Some(event) = nested_rx.recv().await {
                         if let Err(error) =
                             emit_tool_event(&sink, event, &context.cancellation, deadline).await
@@ -1274,8 +1442,8 @@ impl TurnCoordinator<'_> {
                         }
                     }
                 }
-                let result = if serde_json::to_vec(&result)
-                    .map_or(true, |v| v.len() > self.config.max_tool_result_bytes)
+                let result = if json_encoded_len(&result)
+                    .map_or(true, |len| len > self.config.max_tool_result_bytes)
                 {
                     ToolResult::message(false, "Tool result exceeds size limit; output omitted")
                 } else {
@@ -1294,29 +1462,54 @@ impl TurnCoordinator<'_> {
                     && result.ok
                     && matches!(name.as_str(), "tools.search" | "jait.catalog")
                 {
+                    let before_len = schemas.len();
                     activate_discovered_tools(&mut schemas, &tools, &result);
+                    if schemas.len() != before_len {
+                        schemas_bytes =
+                            json_encoded_len(&schemas).map_err(|_| TurnError::HistoryLimit)?;
+                    }
                 }
                 let todo_frame = (name == "todo" && result.ok)
                     .then(|| result.data.as_ref()?.get("items")?.as_array())
                     .flatten()
                     .map(|items| json!({"type":"todo_list","items":items}));
+                let file_frame =
+                    if result.ok && matches!(name.as_str(), "file.write" | "file.patch" | "edit") {
+                        input
+                            .as_ref()
+                            .and_then(|input| input["path"].as_str())
+                            .filter(|path| !path.is_empty())
+                            .map(|path| {
+                                json!({
+                                    "type": "file_changed",
+                                    "path": path,
+                                    "name": path.rsplit('/').next().unwrap_or(path),
+                                })
+                            })
+                    } else {
+                        None
+                    };
                 let mut result_event = json!({"type":"tool_result","call_id":call.id,"tool":name,"ok":result.ok,"message":result.message});
                 if let Some(data) = &result.data {
                     result_event["data"] = data.clone();
                 }
-                self.persist(
+                self.persist_tracked(
                     &mut history,
+                    &mut history_bytes,
                     TurnEvent::Tool {
                         tool_call_id: call.id,
                         name,
                         result,
                     },
-                    cleanup_deadline.unwrap_or(deadline),
+                    cleanup_deadline.or(deadline),
                 )
                 .await?;
                 // The outcome is already durable. A failed consumer must never
                 // change that outcome or leave later tool ids unanswered.
-                for frame in std::iter::once(result_event).chain(todo_frame) {
+                for frame in std::iter::once(result_event)
+                    .chain(todo_frame)
+                    .chain(file_frame)
+                {
                     if stop.is_none()
                         && let Err(error) =
                             emit_tool_event(&sink, frame, &context.cancellation, deadline).await
@@ -1334,17 +1527,45 @@ impl TurnCoordinator<'_> {
             }
         }
     }
+    async fn persist_tracked(
+        &self,
+        history: &mut Vec<Value>,
+        history_bytes: &mut usize,
+        event: TurnEvent,
+        deadline: Option<Instant>,
+    ) -> Result<(), TurnError> {
+        let message = event.to_message();
+        let msg_bytes = json_encoded_len(&message).map_err(|_| TurnError::HistoryLimit)?;
+        let added = msg_bytes.saturating_add(usize::from(!history.is_empty()));
+        let next_bytes = history_bytes.saturating_add(added);
+        history.push(message);
+        *history_bytes = next_bytes;
+        if next_bytes > self.config.max_history_bytes {
+            return Err(TurnError::HistoryLimit);
+        }
+        let event = match event {
+            TurnEvent::UploadedUser { content, .. } => TurnEvent::User { content },
+            other => other,
+        };
+        // A timed-out write may still commit; the session manager must retain its lease.
+        let write = self.persistence.append(event);
+        let result = match deadline {
+            Some(deadline) => tokio::time::timeout_at(deadline, write)
+                .await
+                .map_err(|_| TurnError::TimedOut)?,
+            None => write.await,
+        };
+        result.map_err(TurnError::Persistence)
+    }
     async fn persist(
         &self,
         history: &mut Vec<Value>,
         event: TurnEvent,
-        deadline: Instant,
+        deadline: Option<Instant>,
     ) -> Result<(), TurnError> {
         let message = event.to_message();
         history.push(message);
-        if serde_json::to_vec(history)
-            .map_err(|_| TurnError::HistoryLimit)?
-            .len()
+        if json_encoded_len(history).map_err(|_| TurnError::HistoryLimit)?
             > self.config.max_history_bytes
         {
             return Err(TurnError::HistoryLimit);
@@ -1354,10 +1575,14 @@ impl TurnCoordinator<'_> {
             other => other,
         };
         // A timed-out write may still commit; the session manager must retain its lease.
-        tokio::time::timeout_at(deadline, self.persistence.append(event))
-            .await
-            .map_err(|_| TurnError::TimedOut)?
-            .map_err(TurnError::Persistence)
+        let write = self.persistence.append(event);
+        let result = match deadline {
+            Some(deadline) => tokio::time::timeout_at(deadline, write)
+                .await
+                .map_err(|_| TurnError::TimedOut)?,
+            None => write.await,
+        };
+        result.map_err(TurnError::Persistence)
     }
 }
 fn check_cancelled(cancellation: &ProcessCancellation) -> Result<(), TurnError> {
@@ -1367,14 +1592,19 @@ fn check_cancelled(cancellation: &ProcessCancellation) -> Result<(), TurnError> 
         Ok(())
     }
 }
-async fn bounded<T>(
+pub(crate) async fn bounded<T>(
     future: impl Future<Output = T>,
     cancellation: &ProcessCancellation,
-    deadline: Instant,
+    deadline: Option<Instant>,
 ) -> Result<T, TurnError> {
     tokio::select! { biased;
         _ = cancellation.wait_cancelled() => Err(TurnError::Cancelled),
-        _ = tokio::time::sleep_until(deadline) => Err(TurnError::TimedOut),
+        _ = async {
+            match deadline {
+                Some(deadline) => tokio::time::sleep_until(deadline).await,
+                None => std::future::pending().await,
+            }
+        } => Err(TurnError::TimedOut),
         value = future => Ok(value),
     }
 }
@@ -1383,7 +1613,7 @@ async fn emit_tool_event(
     sink: &EventSink,
     event: Value,
     cancellation: &ProcessCancellation,
-    deadline: Instant,
+    deadline: Option<Instant>,
 ) -> Result<(), TurnError> {
     bounded(sink(event), cancellation, deadline)
         .await?
@@ -1445,20 +1675,72 @@ fn partial_sink(
     (forwarding, partial)
 }
 
+fn partial_batch_sink(
+    batch_sink: BatchEventSink,
+    capture: Arc<Mutex<PartialResponse>>,
+    limit: usize,
+    attempt_id: String,
+) -> BatchEventSink {
+    Arc::new(move |mut events| {
+        let capture = capture.clone();
+        let batch_sink = batch_sink.clone();
+        let attempt_id = attempt_id.clone();
+        Box::pin(async move {
+            {
+                let mut partial = capture.lock().unwrap();
+                for event in &mut events {
+                    if let (Some(kind @ ("token" | "thinking")), Some(text)) =
+                        (event["type"].as_str(), event["content"].as_str())
+                    {
+                        if text.len() > limit.saturating_sub(partial.bytes) {
+                            return Err("Partial response exceeds persistence limit".into());
+                        }
+                        partial.bytes += text.len();
+                        partial.display_segments += 1;
+                        if kind == "token" {
+                            partial.content.push_str(text);
+                        } else {
+                            partial.thinking.push_str(text);
+                        }
+                    } else if event["type"] == "tool_call_delta"
+                        && let Some(id) = event["call_id"].as_str()
+                    {
+                        if partial.tool_call_ids.is_empty() {
+                            partial.display_segments += 1;
+                        }
+                        partial.tool_call_ids.insert(id.to_owned());
+                    }
+                    if matches!(
+                        event["type"].as_str(),
+                        Some("token" | "thinking" | "tool_call_delta")
+                    ) {
+                        event["providerAttemptId"] = json!(attempt_id);
+                    }
+                }
+            }
+            batch_sink(events).await
+        })
+    })
+}
+
 /// A partial earlier tool batch is not safe to replay. Recovery is explicit;
 /// never infer a tool outcome or re-execute an old id after a restart.
 pub(crate) fn validate_turn_history(
     history: &[Value],
     max_history_bytes: usize,
 ) -> Result<HashSet<String>, TurnError> {
-    if serde_json::to_vec(history)
-        .map_err(|_| TurnError::HistoryLimit)?
-        .len()
-        > max_history_bytes
-    {
+    validate_turn_history_with_bytes(history, max_history_bytes).map(|(ids, _)| ids)
+}
+
+pub(super) fn validate_turn_history_with_bytes(
+    history: &[Value],
+    max_history_bytes: usize,
+) -> Result<(HashSet<String>, usize), TurnError> {
+    let bytes = json_encoded_len(history).map_err(|_| TurnError::HistoryLimit)?;
+    if bytes > max_history_bytes {
         return Err(TurnError::HistoryLimit);
     }
-    validate_history(history)
+    Ok((validate_history(history)?, bytes))
 }
 
 fn validate_history(history: &[Value]) -> Result<HashSet<String>, TurnError> {
@@ -1565,6 +1847,7 @@ mod tests {
     struct Provider {
         replies: Mutex<VecDeque<ParsedStream>>,
         requests: Mutex<Vec<Value>>,
+        delay: Duration,
     }
     impl Provider {
         fn new(replies: Vec<ParsedStream>) -> Self {
@@ -1589,7 +1872,12 @@ mod tests {
             let reply = self.replies.lock().unwrap().pop_front();
             Box::pin(async move {
                 match reply {
-                    Some(reply) => Ok(reply),
+                    Some(reply) => {
+                        if !self.delay.is_zero() {
+                            tokio::time::sleep(self.delay).await;
+                        }
+                        Ok(reply)
+                    }
                     None => std::future::pending().await,
                 }
             })
@@ -1634,6 +1922,7 @@ mod tests {
     }
     fn config() -> TurnConfig {
         TurnConfig {
+            spawn_host: None,
             initial_tool_names: None,
             model: "configured-model".into(),
             tools: vec![TurnTool {
@@ -1646,7 +1935,7 @@ mod tests {
             max_tool_calls: 8,
             max_history_bytes: 16 * 1024,
             max_tool_result_bytes: 256,
-            timeout: Duration::from_secs(20),
+            timeout: Some(Duration::from_secs(20)),
         }
     }
     fn context() -> ToolExecutionContext {
@@ -1721,11 +2010,10 @@ mod tests {
         );
         assert!(tools.calls.lock().unwrap().is_empty());
     }
-    #[cfg(jait_code_mode)]
     #[tokio::test]
     async fn code_mode_nested_calls_keep_owner_and_turn_limits() {
         let mut settings = config();
-        let definition = crate::tools::code_mode::definition().unwrap();
+        let definition = crate::tools::code_mode::definition();
         settings.tools.push(TurnTool {
             compatibility_only: false,
             name: "tools.execute".into(),
@@ -1733,7 +2021,15 @@ mod tests {
             parameters: std::borrow::Cow::Owned(definition["parameters"].clone()),
         });
         settings.max_tool_calls = 2;
-        let args = json!({"code":"await call('file.read',{path:'a'}); return await call('file.read',{path:'b'})"});
+        // Code Mode validates nested arguments against the advertised
+        // schema, unlike direct dispatch, so the stub tool needs its
+        // `path` property declared rather than a bare object schema.
+        settings.tools[0].parameters = std::borrow::Cow::Owned(json!({
+            "type": "object",
+            "properties": {"path": {"type": "string"}},
+            "required": ["path"],
+        }));
+        let args = json!({"code":r#"call("file.read", #{path: "a"}); return call("file.read", #{path: "b"});"#});
         let provider = Provider::new(vec![
             reply(vec![call("nested", "tools_execute", &args.to_string())]),
             reply(vec![]),
@@ -1917,6 +2213,78 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(validate_history(&history).is_ok());
     }
+    #[tokio::test(start_paused = true)]
+    async fn continuous_turns_renew_the_deadline_after_each_completed_round() {
+        let continuous = TurnRounds::Continuous {
+            checkpoint_every: 4,
+        };
+        let bounded = TurnRounds::Bounded(4);
+        for (rounds, expected) in [(continuous, Ok(2)), (bounded, Err(TurnError::TimedOut))] {
+            let provider = Provider {
+                delay: Duration::from_secs(120),
+                ..Provider::new(vec![
+                    reply(vec![call("read", "file_read", "{}")]),
+                    reply(vec![]),
+                ])
+            };
+            let tools = Tools::new(ToolResult::message(true, "read complete"));
+            let store = Store::default();
+            let result = TurnCoordinator {
+                config: TurnConfig {
+                    spawn_host: None,
+                    rounds,
+                    timeout: Some(Duration::from_secs(180)),
+                    ..config()
+                },
+                provider: &provider,
+                tools: &tools,
+                persistence: &store,
+            }
+            .run(vec![], "read".into(), &context(), sink())
+            .await;
+            assert_eq!(result.map(|outcome| outcome.rounds), expected);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn provider_without_deadline_can_finish_or_be_cancelled_after_ten_minutes() {
+        let delay = Duration::from_secs(601);
+        let provider = Provider {
+            delay,
+            ..Provider::new(vec![reply(vec![])])
+        };
+        let tools = Tools::new(ToolResult::message(true, "unused"));
+        let store = Store::default();
+        let coordinator = TurnCoordinator {
+            config: TurnConfig {
+                spawn_host: None,
+                timeout: None,
+                ..config()
+            },
+            provider: &provider,
+            tools: &tools,
+            persistence: &store,
+        };
+
+        assert!(
+            coordinator
+                .run(vec![], "read".into(), &context(), sink())
+                .await
+                .is_ok()
+        );
+
+        let context = context();
+        let (result, ()) = tokio::join!(
+            coordinator.run(vec![], "read again".into(), &context, sink()),
+            async {
+                tokio::time::sleep(delay).await;
+                context.cancellation.cancel();
+            }
+        );
+        assert_eq!(result.unwrap_err(), TurnError::Cancelled);
+        assert_eq!(provider.requests.lock().unwrap().len(), 2);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn hung_provider_is_bounded_and_precancelled_turn_has_no_writes() {
         let provider = Provider::default();

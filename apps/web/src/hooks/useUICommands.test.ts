@@ -119,6 +119,19 @@ it('renders completion identity through the gateway hook despite includeToast:fa
     expect(toast.warning).toHaveBeenCalledWith('Approval needed', expect.objectContaining({
       id: approval.key, description: approval.body, action: expect.objectContaining({ label: 'Open' }),
     }))
+    const agentApproval = {
+      kind: 'consent', key: 'consent:agent-check', title: 'Sir Push-a-Lot', body: 'Push branch?',
+      link: '/threads?threadId=run-1', native: false,
+      agentId: 'agent-sir', agentName: 'Sir Push-a-Lot', agentAvatar: 'Nova',
+    }
+    receive!({ data: JSON.stringify({ type: 'attention.raised', payload: agentApproval }) })
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    const agentApprovalToast = vi.mocked(toast.warning).mock.calls.at(-1)?.[0]
+    expect(isValidElement(agentApprovalToast)).toBe(true)
+    const agentApprovalHtml = renderToStaticMarkup(agentApprovalToast as ReactElement)
+    expect(agentApprovalHtml).toContain('data-agent-avatar="Nova"')
+    expect(agentApprovalHtml).toContain('Sir Push-a-Lot')
+    expect(agentApprovalHtml).toContain('Push branch?')
     receive!({ data: JSON.stringify({ type: 'attention.cleared', payload: approval }) })
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     expect(toast.dismiss).toHaveBeenCalledWith(approval.key)

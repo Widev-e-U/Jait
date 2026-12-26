@@ -109,6 +109,13 @@ fn free_provider_limits_are_actionable_without_echoing_upstream_details() {
         public_error_event(&acp),
         json!({"type":"error","message":FREE_USAGE_LIMIT})
     );
+    let credits = SessionTurnError::Turn(TurnError::Provider(
+        "Your workspace is out of credits. Ask your workspace owner to refill in order to continue. Private details.".into(),
+    ));
+    assert_eq!(
+        public_error_event(&credits),
+        json!({"type":"error","message":"The provider workspace is out of credits."})
+    );
     let unknown = SessionTurnError::Turn(TurnError::Provider("private details".into()));
     assert_eq!(public_error(&unknown), "Chat turn could not complete");
 }
@@ -206,6 +213,7 @@ impl ChatFactory for TestFactory {
                 steering: None,
                 notification_model: None,
                 config: TurnConfig {
+                    spawn_host: None,
                     initial_tool_names: None,
                     model: "configured-model".into(),
                     tools: vec![],
@@ -213,7 +221,7 @@ impl ChatFactory for TestFactory {
                     max_tool_calls: 3,
                     max_history_bytes: 128 * 1024,
                     max_tool_result_bytes: 4096,
-                    timeout: Duration::from_secs(20),
+                    timeout: Some(Duration::from_secs(20)),
                 },
                 provider: self.provider.clone(),
                 tools: Arc::new(NoTools),
@@ -225,6 +233,7 @@ struct Fixture {
     auth: AuthState,
     routes: ChatRoutes,
     factory: Arc<TestFactory>,
+    chat_updates: Arc<Mutex<Vec<Value>>>,
     client: reqwest::Client,
     url: String,
     token: String,
@@ -277,6 +286,13 @@ impl Fixture {
         .unwrap()
         .with_limits(limits)
         .unwrap();
+        let chat_updates = Arc::new(Mutex::new(Vec::new()));
+        let updates = chat_updates.clone();
+        let routes = routes.with_user_events(Arc::new(move |_, kind, payload| {
+            if kind == "chat.updated" {
+                updates.lock().unwrap().push(payload["session"].clone());
+            }
+        }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let (tx, rx) = oneshot::channel();
@@ -290,8 +306,12 @@ impl Fixture {
             control.stop_running = stop;
         }
         let router = routes
-            .router()
+            .router_without_trajectory()
             .merge(control.router())
+            .merge(
+                crate::routes::sessions::SessionRoutes::new(auth.clone(), String::new())
+                    .router_with_chat_trajectory(Some(routes.clone())),
+            )
             .merge(crate::routes::repo_proposals::RepoProposalRoutes::new(auth.clone()).router());
         let server = tokio::spawn(async move {
             axum::serve(listener, router)
@@ -317,6 +337,7 @@ impl Fixture {
             auth,
             routes,
             factory,
+            chat_updates,
             client,
             url: format!("http://{address}"),
             token,
@@ -333,6 +354,17 @@ impl Fixture {
         self.client
             .get(format!("{}{path}", self.url))
             .bearer_auth(&self.token)
+    }
+    async fn unread_count(&self) -> Value {
+        self.get("/api/sessions/unread-count")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
     }
     fn bodies(&self) -> Vec<Value> {
         self.factory.provider.bodies.lock().unwrap().clone()
@@ -425,6 +457,40 @@ async fn authentication_origin_and_active_ownership_gate_factory_and_execution()
     fixture.finish().await;
 }
 #[tokio::test]
+async fn submitted_chat_stays_read_while_streaming() {
+    let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
+    fixture
+        .auth
+        .with_database(|db| {
+            db.execute(
+                "UPDATE sessions SET last_active_at=?1,viewed_at=?1 WHERE id='session'",
+                ["2026-10-21T00:00:00.000Z"],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let stream = fixture
+        .post("/api/chat")
+        .json(&json!({"sessionId":"session","content":"hi"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    // The provider emits frames and stays paused until shutdown.
+    let body = read_until_type(stream, &["token"]).await;
+    assert!(frames(&body).iter().any(|frame| frame["type"] == "token"));
+    let badge = fixture.unread_count().await;
+    let updates = fixture.chat_updates.lock().unwrap().clone();
+    fixture.finish().await;
+    assert_eq!(badge, json!({"count":0}));
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0]["id"], "session");
+    assert_eq!(updates[0]["viewedAt"], updates[0]["lastActiveAt"]);
+}
+#[tokio::test]
 async fn sse_frames_persist_and_messages_endpoint_projects_completed_turn() {
     let fixture = Fixture::new(false, 2, ChatLimits::default()).await;
     let response = fixture
@@ -456,8 +522,26 @@ async fn sse_frames_persist_and_messages_endpoint_projects_completed_turn() {
         .unwrap();
     assert_eq!(projection.status(), 200);
     let projection: Value = projection.json().await.unwrap();
+    let activity = frames.last().unwrap()["last_active_at"].as_str().unwrap();
+    assert_eq!(projection["lastActiveAt"], activity);
     assert_eq!(projection["streaming"], false);
     assert_eq!(projection["messages"].as_array().unwrap().len(), 2);
+
+    // Opening the transcript acknowledges the activity returned by the snapshot.
+    assert_eq!(fixture.unread_count().await, json!({"count":1}));
+    let viewed: Value = fixture
+        .post("/api/sessions/session/viewed")
+        .json(&json!({"lastActiveAt":projection["lastActiveAt"]}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(viewed["session"]["viewedAt"], activity);
+    assert_eq!(fixture.unread_count().await, json!({"count":0}));
     fixture.finish().await;
 }
 #[tokio::test]
@@ -1557,6 +1641,8 @@ async fn a_queued_send_keeps_its_id_and_choices_and_the_drain_replays_them() {
             reasoning_effort: Some("medium".into()),
             response_style: Some("caveman".into()),
             ask_mode: false,
+            swarm_mode: false,
+            plan_mode: false,
             operator_acp: false,
             routed_backend: None,
             routed_label: None,
@@ -3318,6 +3404,8 @@ async fn thread_send_with_new_provider_continues_the_same_thread() {
             reasoning_effort: None,
             response_style: None,
             ask_mode: false,
+            swarm_mode: false,
+            plan_mode: false,
             operator_acp: false,
             routed_backend: None,
             routed_label: None,
@@ -3679,4 +3767,114 @@ fn thread_repository_device_matches_only_owned_paired_repository_subdirectories(
         thread_repository_device(&db, "owner", "/local/project/src").unwrap(),
         None
     );
+}
+
+#[tokio::test]
+async fn oversized_tool_frames_are_bounded_and_persist_without_failing_turn() {
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    let (sender, mut receiver) = mpsc::channel(16);
+    let drain = tokio::spawn(async move { while receiver.recv().await.is_some() {} });
+    let cancellation = ProcessCancellation::default();
+    let flags = StreamFlags::default();
+    let store =
+        SqliteTurnStore::new(fixture.auth.clone(), "owner".into(), "session".into()).unwrap();
+    let sink = event_sink(
+        sender,
+        cancellation.clone(),
+        ChatLimits::default(),
+        store,
+        Arc::new(tokio::sync::Mutex::new(())),
+        flags.clone(),
+        None,
+    );
+    let huge = "a".repeat(chat_store::MAX_STREAM_EVENT_BYTES + 128 * 1024);
+    for event in [
+        json!({
+            "type": "tool.start",
+            "sessionId": "session",
+            "callId": "call-big-start",
+            "tool": "read",
+            "args": {
+                "Path": "/repo/large.rs",
+                "content": [{"type": "content", "content": {"type": "text", "text": huge}}]
+            }
+        }),
+        json!({
+            "type": "tool.output",
+            "sessionId": "session",
+            "callId": "call-big-output",
+            "content": huge
+        }),
+        json!({
+            "type": "tool.result",
+            "sessionId": "session",
+            "callId": "call-big-result",
+            "tool": "read",
+            "ok": true,
+            "message": huge,
+            "data": {"raw": huge}
+        }),
+        json!({
+            "type": "activity",
+            "sessionId": "session",
+            "kind": "plan",
+            "summary": "Large plan update",
+            "payload": {"blob": huge}
+        }),
+    ] {
+        sink(event).await.expect("oversized tool frame should be bounded and persisted");
+    }
+    assert!(!flags.stream_failed.load(Ordering::Acquire));
+    assert!(!cancellation.is_cancelled());
+    let persisted: i64 = fixture
+        .auth
+        .with_database(|db| {
+            Ok(db.query_row(
+                "SELECT count(*) FROM session_events WHERE session_id='session' AND type='rust.chat.stream'",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(persisted, 4);
+    drop(sink);
+    let _ = drain.await;
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn default_chat_limits_sustain_multi_megabyte_tool_turns() {
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    let (sender, mut receiver) = mpsc::channel(32);
+    let drain = tokio::spawn(async move { while receiver.recv().await.is_some() {} });
+    let cancellation = ProcessCancellation::default();
+    let flags = StreamFlags::default();
+    let store =
+        SqliteTurnStore::new(fixture.auth.clone(), "owner".into(), "session".into()).unwrap();
+    let sink = event_sink(
+        sender,
+        cancellation.clone(),
+        ChatLimits::default(),
+        store,
+        Arc::new(tokio::sync::Mutex::new(())),
+        flags.clone(),
+        None,
+    );
+    let chunk = "x".repeat(120 * 1024);
+    for idx in 0..20 {
+        sink(json!({
+            "type": "tool.output",
+            "sessionId": "session",
+            "callId": format!("call-{idx}"),
+            "content": chunk
+        }))
+        .await
+        .expect("multi-megabyte tool turn should not hit the per-turn stream limit");
+    }
+    assert!(!flags.stream_failed.load(Ordering::Acquire));
+    assert!(!cancellation.is_cancelled());
+    drop(sink);
+    let _ = drain.await;
+    fixture.finish().await;
 }

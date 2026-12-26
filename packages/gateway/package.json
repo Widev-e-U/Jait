@@ -45,9 +45,9 @@
     "node": ">=22.18.0"
   },
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.107.1",
-    "@agentclientprotocol/codex-acp": "2.6.0",
-    "@agentclientprotocol/sdk": "^1.9.0",
+    "@agentclientprotocol/claude-agent-acp": "0.119.2",
+    "@agentclientprotocol/codex-acp": "2.18.0",
+    "@agentclientprotocol/sdk": "^2.16.1",
     "@browserbasehq/stagehand": "4.4.0",
     "@fastify/cookie": "^11.1.5",
     "@fastify/cors": "^11.4.3",
@@ -60,7 +60,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@utcp/http": "1.1.14",
     "@utcp/sdk": "1.2.0",
-    "@openai/codex": "0.177.4",
+    "@openai/codex": "0.180.0",
     "@parcel/watcher": "^2.6.0",
     "@simplewebauthn/server": "^13",
     "baileys": "^7.0.0-rc14",

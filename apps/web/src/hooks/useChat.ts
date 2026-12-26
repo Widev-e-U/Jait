@@ -1722,6 +1722,14 @@ export function useChat(
             return
           }
           if (reason === 'not-found') {
+            // A snapshot from this same gateway+session just succeeded, so a
+            // 404 here is contradictory (e.g. the gateway switched mid-open).
+            // Keep the applied transcript instead of blanking it to look like
+            // a new chat; the connection loss is still surfaced.
+            if (snapshotApplied) {
+              setState(prev => ({ ...prev, isLoading: false, isLoadingHistory: false, error: TRANSIENT_CONNECTION_MESSAGE }))
+              return
+            }
             void deleteCachedChatHistory(cacheScope, sessionId)
             setState(prev => ({ ...prev, messages: [], isLoading: false, isLoadingHistory: false, hasMore: false, totalMessages: 0 }))
             return
@@ -1750,7 +1758,7 @@ export function useChat(
         onFatal: (reason) => {
           if (!isCurrent()) return
           if (reason === 'unauthorized') onLoginRequired?.()
-          if (reason === 'not-found') {
+          if (reason === 'not-found' && !snapshotApplied) {
             void deleteCachedChatHistory(cacheScope, sessionId)
             setState(prev => ({ ...prev, messages: [], isLoading: false, isLoadingHistory: false, hasMore: false, totalMessages: 0 }))
           } else if (reason !== 'unauthorized') {
@@ -1773,9 +1781,12 @@ export function useChat(
             return
           }
           if (res.status === 404) {
-            void deleteCachedChatHistory(cacheScope, sessionId)
-            setState(prev => ({ ...prev, messages: [], isLoadingHistory: false, hasMore: false, totalMessages: 0 }))
-            return
+            // A first-open 404 can be transient on the Rust gateway (read-pool
+            // snapshot taken before the session is visible, or a gateway
+            // switch in flight), so ride the same retry ladder as other
+            // failures instead of settling into a blank new-chat view. The
+            // catch below gives this its terminal handling once retries end.
+            throw Object.assign(new Error('HTTP 404'), { status: 404 })
           }
           if (!res.ok) throw new Error(`HTTP ${res.status}`)
           const data = await res.json() as SnapshotResponse
@@ -1790,6 +1801,13 @@ export function useChat(
           void applyCachedFallback()
           const delay = CHAT_RETRY_DELAYS_MS[attempt]
           if (delay === undefined) {
+            if ((error as { status?: unknown } | null)?.status === 404) {
+              // Retries exhausted and the gateway still says the session is
+              // gone: only now settle as an empty chat and drop stale cache.
+              void deleteCachedChatHistory(cacheScope, sessionId)
+              setState(prev => ({ ...prev, messages: [], isLoading: false, isLoadingHistory: false, hasMore: false, totalMessages: 0 }))
+              return
+            }
             setState(prev => ({
               ...prev,
               isLoadingHistory: false,
@@ -1800,7 +1818,10 @@ export function useChat(
             setState(prev => ({ ...prev, isLoading: false, error: 'Unable to recover the chat history. Reload the session to try again.' }))
             return
           }
-          setState(prev => ({ ...prev, isLoadingHistory: false }))
+          // Keep isLoadingHistory set while retries remain (applyCachedFallback
+          // above clears it when cached history can show): dropping it here
+          // rendered the blank new-chat layout for the whole retry ladder,
+          // which on a slow first Rust open looks like creating a new chat.
           await new Promise(resolve => setTimeout(resolve, delay))
         }
       }

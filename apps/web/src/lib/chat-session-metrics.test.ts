@@ -85,16 +85,37 @@ describe('aggregateSessionMetrics', () => {
     expect(metrics.tokensPerSecond).toBe(40)
   })
 
-  it('falls back to the arithmetic mean of reported tokensPerSecond when no duration data exists', () => {
+  it('falls back to implied-duration harmonic average when duration is missing but tokens and rate exist', () => {
     const messages: SessionMetricsMessage[] = [
       assistantMessage({
         contextFlow: {
+          // 10 tokens @ 60 tok/s -> 1/6 s
           rounds: [{ metrics: { durationMs: 0, promptTokens: 5, completionTokens: 10, tokensPerSecond: 60 } }],
         },
       }),
       assistantMessage({
         contextFlow: {
+          // 10 tokens @ 20 tok/s -> 1/2 s
           rounds: [{ metrics: { durationMs: 0, promptTokens: 5, completionTokens: 10, tokensPerSecond: 20 } }],
+        },
+      }),
+    ]
+    const metrics = aggregateSessionMetrics(messages)
+    expect(metrics.totalDurationMs).toBe(0)
+    // 20 tokens / (1/6 + 1/2)s = 20 / (2/3) = 30 tok/s (not arithmetic mean 40)
+    expect(metrics.tokensPerSecond).toBeCloseTo(30, 5)
+  })
+
+  it('falls back to the arithmetic mean of reported tokensPerSecond when neither duration nor token counts exist', () => {
+    const messages: SessionMetricsMessage[] = [
+      assistantMessage({
+        contextFlow: {
+          rounds: [{ metrics: { durationMs: 0, tokensPerSecond: 60 } }],
+        },
+      }),
+      assistantMessage({
+        contextFlow: {
+          rounds: [{ metrics: { durationMs: 0, tokensPerSecond: 20 } }],
         },
       }),
     ]

@@ -77,8 +77,13 @@ public class NotificationNavigationTest {
             "/threads?threadId=run", "https://gateway.test", "", false, null,
             null, null, 0, true, "Nova");
         android.app.Notification notification = manager.getActiveNotifications()[0].getNotification();
-        assertEquals("James", notification.extras.getCharSequence(android.app.Notification.EXTRA_TITLE));
-        assertEquals(body, notification.extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT));
+        androidx.core.app.NotificationCompat.MessagingStyle style =
+            androidx.core.app.NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification);
+        assertNotNull(style);
+        assertEquals(1, style.getMessages().size());
+        assertEquals("James", style.getMessages().get(0).getPerson().getName().toString());
+        assertEquals(body, style.getMessages().get(0).getText().toString());
+        assertNotNull(style.getMessages().get(0).getPerson().getIcon());
         assertNotNull(notification.getLargeIcon());
     }
 

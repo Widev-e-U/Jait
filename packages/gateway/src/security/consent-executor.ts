@@ -335,7 +335,9 @@ export class ConsentAwareExecutor {
       return {
         ok: false,
         message: decision.decidedVia === "timeout"
-          ? `Consent timed out for ${toolName}`
+          ? outgoing
+            ? `Consent timed out for ${toolName}: this outgoing action requires explicit user approval.`
+            : `Consent timed out for ${toolName}`
           : `User rejected ${toolName}: ${decision.reason ?? "no reason given"}`,
         data: { consentRejected: true, decidedVia: decision.decidedVia },
       };

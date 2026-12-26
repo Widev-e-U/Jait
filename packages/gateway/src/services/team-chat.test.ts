@@ -960,7 +960,7 @@ describe("persistent team coordination", () => {
     const work = service.deliveries(owner, room.id)[0]!;
     const input = {
       action: "send" as const, roomId: room.id, content: question, kind: "question" as const,
-      recipientIds: ["Developer"], targetSessionId: work.sessionId, clientKey: "invite",
+      recipientIds: ["Developer"], targetSessionId: work.sessionId, clientKey: "invite", replyInSourceChat: true,
     };
     const context = { sessionId: source.id, userId: owner, requestedBy: "agent", projectRoot: "/tmp/repo", runtimeMode: "full-access" as const };
     expect((await tool.execute(input, context)).ok).toBe(true);

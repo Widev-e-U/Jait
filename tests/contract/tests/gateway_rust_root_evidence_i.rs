@@ -1,7 +1,7 @@
 //! External contract evidence for two components that were previously
 //! unreachable from outside `jait-gateway`:
 //!
-//! * `packages/gateway-rust/src/execution/matrix_stack.rs`
+//! * `packages/gateway-rust/crates/execution/src/execution/matrix_stack.rs`
 //!   (was `pub(crate) mod matrix_stack;`)
 //! * `packages/gateway-rust/src/embed_shell_integration.rs`
 //!   (was not declared in `lib.rs` at all)

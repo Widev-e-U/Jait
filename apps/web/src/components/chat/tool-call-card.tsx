@@ -1,5 +1,5 @@
 import { subscribeGatewayRefresh } from '@/lib/gateway-events'
-import { decodeLegacyJaitMcpToolName, parseJaitMcpToolReference, readJaitMcpToolWrapper } from '@jait/shared'
+import { decodeLegacyJaitMcpToolName, parseJaitMcpToolReference, readJaitMcpToolWrapper, stripJaitInternalResultMetadata, unwrapJaitMcpToolResult } from '@jait/shared'
 import { coalesceQuestionCalls } from './user-question-calls'
 import { UserQuestionResult } from './user-question-result'
 import { EmailToolView } from '@/components/email/email-tool-view'
@@ -15,6 +15,8 @@ import { Tooltip, TooltipContent, TooltipTrigger , TooltipHint } from '@/compone
 import { JaitLinkResult, ToolDestinationLinks } from '@/components/chat/jait-link-result'
 import { CatalogToolResult } from '@/components/chat/catalog-tool-result'
 import { SecurityToolResult } from '@/components/chat/security-tool-result'
+import { StructuredDataView, StructuredJsonCard, humanizeStructuredKey } from '@/components/chat/structured-json-view'
+import { parseToolJsonOutput } from '@/lib/tool-json-output'
 import { SECURITY_TOOL_LABELS, getSecurityResultSummary, isSecurityToolName } from '@/lib/security-tool-results'
 import { BrowserActivityView } from '@/components/chat/browser-activity-view'
 import { EditDiffView } from '@/components/chat/edit-diff-view'
@@ -576,15 +578,52 @@ function getMemoryResultCount(value: unknown, depth = 0): number | null {
   return null
 }
 
+/**
+ * Normalize any provider's Jait MCP tool result (Antigravity plain JSON strings
+ * with optional `Duration:` prefix, Codex/OpenCode/Muse `{ result: { content } }`
+ * envelopes, Claude `[{ type: "text", text }]` arrays, etc.) into Jait's
+ * canonical `{ ok, message, data }` shape so every provider renders identically.
+ */
+export function normalizeToolCallResult(
+  result: ToolCallInfo['result'],
+  tool?: string,
+): ToolCallInfo['result'] {
+  if (!result) return result
+  const normalizedTool = tool ? normalizeTool(tool) : ''
+  // Native `read` returns raw file contents as a string; never treat a read file
+  // whose body happens to look like JSON as a Jait MCP result envelope.
+  const allowStringUnwrap = normalizedTool !== 'read'
+  const fromData = (allowStringUnwrap || typeof result.data !== 'string')
+    ? unwrapJaitMcpToolResult(result.data)
+    : undefined
+  const fromMessage = !fromData && allowStringUnwrap
+    ? unwrapJaitMcpToolResult(result.message)
+    : undefined
+  const unwrapped = fromData ?? fromMessage
+  if (!unwrapped) return result
+  return {
+    ok: result.ok && unwrapped.ok,
+    message: unwrapped.message,
+    ...(unwrapped.data === undefined ? {} : { data: unwrapped.data }),
+  }
+}
+
 export function shouldRenderToolCall(call: ToolCallInfo): boolean {
   if (call.callId.startsWith('guardian_assessment:')) return false
 
   const normalizedTool = normalizeTool(call.tool)
-  const resultData = call.result?.data && typeof call.result.data === 'object' && !Array.isArray(call.result.data)
-    ? call.result.data as Record<string, unknown>
+  const initialResult = normalizeToolCallResult(call.result, normalizedTool)
+  const initialResultData = initialResult?.data && typeof initialResult.data === 'object' && !Array.isArray(initialResult.data)
+    ? initialResult.data as Record<string, unknown>
     : undefined
-  const mcpLabel = isMcpToolName(normalizedTool) ? getMcpToolLabel(call.args, resultData) : null
+  const mcpLabel = isMcpToolName(normalizedTool) ? getMcpToolLabel(call.args, initialResultData) : null
   const displayTool = getJaitMcpToolName(normalizedTool, mcpLabel?.title, call.args) ?? normalizedTool
+  const normalizedResult = displayTool !== normalizedTool
+    ? normalizeToolCallResult(call.result, displayTool)
+    : initialResult
+  const resultData = normalizedResult?.data && typeof normalizedResult.data === 'object' && !Array.isArray(normalizedResult.data)
+    ? normalizedResult.data as Record<string, unknown>
+    : undefined
 
   const toolArgs = getJaitMcpToolArgs(call.args)
   if (displayTool === 'terminal.execution' && toolArgs.action === 'inspect') return false
@@ -596,9 +635,9 @@ export function shouldRenderToolCall(call: ToolCallInfo): boolean {
   }
 
   if (displayTool !== 'memory.search' || call.status === 'running' || call.status === 'pending') return true
-  const retrievedCount = getMemoryResultCount(call.result?.data)
+  const retrievedCount = getMemoryResultCount(normalizedResult?.data)
   if (retrievedCount != null) return retrievedCount > 0
-  return !/no relevant memories found|0 relevant memories/i.test(call.result?.message ?? '')
+  return !/no relevant memories found|0 relevant memories/i.test(normalizedResult?.message ?? '')
 }
 
 /**
@@ -708,13 +747,21 @@ export function getTodoToolListItems(
     ? args.todoList
     : Array.isArray(argsTodoRecord?.items)
       ? argsTodoRecord.items
-      : Array.isArray(resultData?.items)
-        ? resultData.items
-        : Array.isArray(resultData?.todoList)
-          ? resultData.todoList
-          : Array.isArray(resultTodoRecord?.items)
-            ? resultTodoRecord.items
-            : []
+      : Array.isArray(args.steps)
+        ? args.steps
+        : Array.isArray(args.todos)
+          ? args.todos
+          : Array.isArray(resultData?.items)
+            ? resultData.items
+            : Array.isArray(resultData?.todoList)
+              ? resultData.todoList
+              : Array.isArray(resultTodoRecord?.items)
+                ? resultTodoRecord.items
+                : Array.isArray(resultData?.steps)
+                  ? resultData.steps
+                  : Array.isArray(resultData?.todos)
+                    ? resultData.todos
+                    : []
 
   const items: TodoToolListItem[] = []
   rawItems.forEach((entry, index) => {
@@ -730,6 +777,8 @@ function todoItemFromRecord(record: Record<string, unknown>, index: number): Tod
   const title = getThreadListString(record.title)
     ?? getThreadListString(record.step)
     ?? getThreadListString(record.task)
+    ?? getThreadListString(record.text)
+    ?? getThreadListString(record.content)
   if (!title) return null
   return {
     id: typeof record.id === 'number' ? record.id : index + 1,
@@ -1030,8 +1079,8 @@ function getReadLineRange(
   const resultEnd = toNum(resultData?.endLine)
   if (resultStart != null && resultEnd != null) return { start: resultStart, end: resultEnd }
 
-  const start = toNum(args.startLine ?? args.start_line ?? args.offset ?? args.line)
-  const explicitEnd = toNum(args.endLine ?? args.end_line)
+  const start = toNum(args.startLine ?? args.StartLine ?? args.start_line ?? args.offset ?? args.line)
+  const explicitEnd = toNum(args.endLine ?? args.EndLine ?? args.end_line)
   if (start != null && explicitEnd != null) return { start, end: explicitEnd }
   const limit = toNum(args.limit ?? args.lineCount ?? args.line_count)
   if (start != null && limit != null && limit > 0) return { start, end: start + limit - 1 }
@@ -1213,7 +1262,7 @@ export function getCallSummary(
   }
   if (normalized === 'execute' || normalized === 'jait.terminal') return displayStr(normalizedArgs.command ?? args.command)
   if (normalized === 'search') {
-    const pattern = displayStr(normalizedArgs.pattern ?? args.pattern)
+    const pattern = displayStr(normalizedArgs.pattern ?? args.pattern ?? normalizedArgs.query ?? args.query)
     const mode = displayStr(normalizedArgs.mode ?? args.mode, 'content')
     return mode === 'files' ? `Find: ${pattern}` : pattern
   }
@@ -1250,7 +1299,7 @@ export function getCallSummary(
     // Persisted or half-streamed args are not trustworthy: todo items may be
     // missing a `title` (e.g. a call recovered mid-stream), so route through
     // the validating extractor instead of the raw cast list.
-    const rawList = normalizedArgs.todoList ?? args.todoList
+    const rawList = normalizedArgs.todoList ?? args.todoList ?? normalizedArgs.steps ?? args.steps ?? normalizedArgs.todos ?? args.todos
     const list = Array.isArray(rawList)
       ? rawList as Array<{ title?: unknown; status?: unknown }>
       : Array.isArray((rawList as { items?: unknown })?.items)
@@ -1853,7 +1902,7 @@ function formatCommandPayloadResult(result: ToolCallInfo['result']): string | nu
   return null
 }
 
-function formatTerminalResult(result: ToolCallInfo['result']): string | null {
+function formatTerminalResult(result: ToolCallInfo['result'], allowTruncatedPreview = true): string | null {
   if (!result) return null
   const commandPayload = formatCommandPayloadResult(result)
   if (commandPayload) return commandPayload
@@ -1871,7 +1920,7 @@ function formatTerminalResult(result: ToolCallInfo['result']): string | null {
     payload.output,
     payload.stdout,
     payload.content,
-    payload.truncated === true ? payload.preview : undefined,
+    allowTruncatedPreview && payload.truncated === true ? payload.preview : undefined,
   )
   const stderr = firstStructuredText(payload.stderr, payload.error)
   const output = [stdout, stderr].filter((part): part is string => Boolean(part?.trim())).join(stdout && stderr ? '\n' : '').trim()
@@ -1891,7 +1940,9 @@ function isGenericCompletion(value: string): boolean {
 
 /** Format the output data from a tool result */
 export function formatOutput(result: ToolCallInfo['result'], tool?: string): string {
-  if (!result) return ''
+  const normalizedResult = normalizeToolCallResult(result, tool)
+  if (!normalizedResult) return ''
+  result = normalizedResult
   const data = result.data && typeof result.data === 'object' && !Array.isArray(result.data)
     ? result.data as Record<string, unknown>
     : undefined
@@ -1900,7 +1951,11 @@ export function formatOutput(result: ToolCallInfo['result'], tool?: string): str
     const toolsOutput = formatToolSearchResults(result.data, result.message)
     if (toolsOutput) return toolsOutput
   }
-  const rawDataOutput = formatStructuredValue(result.data)
+  const visibleData = data ? stripJaitInternalResultMetadata(data) : result.data
+  const visibleDataRecord = visibleData && typeof visibleData === 'object' && !Array.isArray(visibleData)
+    ? visibleData as Record<string, unknown>
+    : undefined
+  const rawDataOutput = formatStructuredValue(visibleData)
   const envelope = data ?? parseStructuredRecord(result.message)
   const mcpOutput = formatMcpResultEnvelope(envelope?.result) ?? formatMcpResultEnvelope(envelope)
     ?? (data && formatMcpResultEnvelope(parseStructuredRecord(result.message)))
@@ -1908,7 +1963,7 @@ export function formatOutput(result: ToolCallInfo['result'], tool?: string): str
   if (rawDataOutput && Array.isArray(result.data)) return rawDataOutput
 
   if (normalizedTool === 'execute' || normalizedTool === 'jait.terminal' || normalizedTool.startsWith('terminal.')) {
-    const terminalOutput = formatTerminalResult(result)
+    const terminalOutput = formatTerminalResult(result, true)
     if (terminalOutput !== null) return terminalOutput
   }
 
@@ -1947,7 +2002,11 @@ export function formatOutput(result: ToolCallInfo['result'], tool?: string): str
   if (commandPayload) return commandPayload
 
   if (data?.output != null) return formatStructuredValue(data.output) ?? ''
-  if (data?.content != null) return formatStructuredValue(data.content) ?? ''
+  if (data?.content != null) {
+    if (!(typeof data.content === 'string' && data.content.length === 0 && result.message && !isGenericCompletion(result.message))) {
+      return formatStructuredValue(data.content) ?? ''
+    }
+  }
   if (data?.entries != null) {
     const raw = data.entries as Array<string | { name: string; isDirectory?: boolean }>
     return raw
@@ -1964,12 +2023,16 @@ export function formatOutput(result: ToolCallInfo['result'], tool?: string): str
   // Generic extraction: pull meaningful text out of structured result data
   // instead of dumping raw JSON with keys like formatted_output, exit_code
   if (data) {
-    const extracted = formatTerminalResult(result)
+    const extracted = formatTerminalResult(result, false)
     if (extracted) return extracted
   }
 
+  if (result.message && result.message.trim() === '{}' && visibleDataRecord && Object.keys(visibleDataRecord).length === 0) {
+    return ''
+  }
   if (result.message && !isGenericCompletion(result.message) && result.message !== 'Command executed successfully') return result.message
-  if (rawDataOutput && (!data || Object.keys(data).some(key => !['status', 'ok', 'success'].includes(key)))) return rawDataOutput
+  if (data?.truncated === true && typeof data.preview === 'string' && data.preview.trim()) return data.preview
+  if (rawDataOutput && (!visibleDataRecord || Object.keys(visibleDataRecord).some(key => !['status', 'ok', 'success'].includes(key)))) return rawDataOutput
   return result.message
 }
 
@@ -2008,9 +2071,13 @@ function getCommandFromToolArgs(args: Record<string, unknown>): string {
   const nested = getNestedToolArgs(args)
   return displayStr(
     args.command ??
+    args.CommandLine ??
+    args.Command ??
     args.cmd ??
     args.shellCommand ??
     nested?.command ??
+    nested?.CommandLine ??
+    nested?.Command ??
     nested?.cmd ??
     nested?.shellCommand,
   ).trim()
@@ -2101,16 +2168,7 @@ export function getTerminalOutcomeBadge(call: ToolCallInfo): { label: string; cl
   return null
 }
 
-function parseJsonOutput(output: string): unknown | null {
-  const trimmed = output.trim()
-  if (!trimmed) return null
-  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return null
-  try {
-    return JSON.parse(trimmed) as unknown
-  } catch {
-    return null
-  }
-}
+export { StructuredDataView, humanizeStructuredKey }
 
 function getStructuredOutputMeta(tool: string): { label: string; accent: string } {
   const normalized = normalizeTool(tool)
@@ -2121,85 +2179,6 @@ function getStructuredOutputMeta(tool: string): { label: string; accent: string 
   if (normalized.startsWith('surfaces.')) return { label: 'Surface details', accent: 'bg-purple-500' }
   if (isMcpToolName(normalized)) return { label: 'Details', accent: 'bg-purple-500' }
   return { label: `${getToolMeta(normalized).label} details`, accent: 'bg-primary' }
-}
-
-export function humanizeStructuredKey(key: string): string {
-  return key
-    .replace(/[_-]+/g, ' ')
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/\b\w/g, (character) => character.toUpperCase())
-    .trim()
-}
-
-function StructuredScalar({ value }: { value: unknown }) {
-  if (value === null) return <span className="text-muted-foreground/70">Not set</span>
-  if (typeof value === 'string') {
-    const trimmed = value.trim()
-    const isUrl = /^https?:\/\/\S+$/i.test(trimmed)
-    if (isUrl) {
-      return (
-        <a href={trimmed} target="_blank" rel="noopener noreferrer" className="break-all text-sky-500 hover:underline">
-          {trimmed}
-        </a>
-      )
-    }
-    return <span className="whitespace-pre-wrap break-words text-foreground/90">{value || 'Empty'}</span>
-  }
-  if (typeof value === 'number') return <span className="font-medium tabular-nums text-foreground">{value}</span>
-  if (typeof value === 'boolean') {
-    return (
-      <span className={cn(
-        'inline-flex rounded-full px-2 py-0.5 text-2xs font-medium',
-        value ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-muted text-muted-foreground',
-      )}>
-        {value ? 'Yes' : 'No'}
-      </span>
-    )
-  }
-  return <span>{safeStringify(value)}</span>
-}
-
-export function StructuredDataView({ value, depth = 0 }: { value: unknown; depth?: number }) {
-  if (value == null || typeof value !== 'object') return <StructuredScalar value={value} />
-
-  if (Array.isArray(value)) {
-    if (value.length === 0) return <span className="text-muted-foreground">No items</span>
-    return (
-      <div className="space-y-1.5">
-        {value.slice(0, 40).map((entry, index) => (
-          <div key={index} className="flex items-start gap-2">
-            <span className="mt-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1 text-[9px] font-medium tabular-nums text-muted-foreground">
-              {index + 1}
-            </span>
-            <div className={cn('min-w-0 flex-1', depth < 3 && 'rounded-md border border-border/40 bg-background/45 px-2.5 py-1.5')}>
-              <StructuredDataView value={entry} depth={depth + 1} />
-            </div>
-          </div>
-        ))}
-        {value.length > 40 && <div className="pl-6 text-muted-foreground">{value.length - 40} more items</div>}
-      </div>
-    )
-  }
-
-  const entries = Object.entries(value as Record<string, unknown>)
-  if (entries.length === 0) return <span className="text-muted-foreground">No details</span>
-  return (
-    <div className="divide-y divide-border/35">
-      {entries.slice(0, 60).map(([key, entry]) => (
-        <div key={key} className="grid grid-cols-[minmax(88px,0.34fr)_minmax(0,1fr)] gap-3 py-1.5 first:pt-0 last:pb-0">
-          <TooltipHint content={humanizeStructuredKey(key)}>
-          <span className="truncate text-2xs font-medium text-muted-foreground">
-            {humanizeStructuredKey(key)}
-          </span>
-          </TooltipHint>
-          <div className="min-w-0 break-words">
-            <StructuredDataView value={key === 'tool_name' && (value as Record<string, unknown>).type === 'tool_reference' && typeof entry === 'string' ? humanizeToolName(getJaitMcpToolName(entry) ?? entry) : entry} depth={depth + 1} />
-          </div>
-        </div>
-      ))}
-      {entries.length > 60 && <div className="pt-1.5 text-muted-foreground">{entries.length - 60} more fields</div>}
-    </div>
-  )
 }
 
 export function ToolSearchResultsView({ items }: { items: ToolSearchListItem[] }) {
@@ -2291,7 +2270,12 @@ export function SearchResultsView({ entries, message }: { entries: ProjectSearch
 }
 
 function ToolOutputView({ output, tool, isError, isRunning }: { output: string; tool: string; isError?: boolean; isRunning?: boolean }) {
-  const parsed = useMemo(() => parseJsonOutput(output), [output])
+  const parsed = useMemo(() => {
+    const raw = parseToolJsonOutput(output)
+    if (!raw) return null
+    const stripped = stripJaitInternalResultMetadata(raw.value)
+    return stripped === raw.value ? raw : { ...raw, value: stripped }
+  }, [output])
   const meta = getStructuredOutputMeta(tool)
 
   if (parsed == null) {
@@ -2310,19 +2294,13 @@ function ToolOutputView({ output, tool, isError, isRunning }: { output: string; 
   }
 
   return (
-    <div className={cn(
-      'overflow-hidden rounded-md bg-muted/35 text-xs text-foreground',
-      isError && 'text-red-500 dark:text-red-400',
-    )}>
-      <div className="flex items-center gap-2 bg-background/45 px-3 py-2">
-        <span className={cn('h-2 w-2 rounded-full', meta.accent)} />
-        <span className="font-medium">{meta.label}</span>
-        {isRunning && <span className="ml-auto h-3 w-1.5 animate-pulse rounded-sm bg-foreground/70" />}
-      </div>
-      <div className="max-h-72 overflow-auto px-3 py-2.5 leading-5">
-        <StructuredDataView value={parsed} />
-      </div>
-    </div>
+    <StructuredJsonCard
+      parsed={parsed}
+      label={meta.label}
+      accent={meta.accent}
+      isError={isError}
+      isRunning={isRunning}
+    />
   )
 }
 
@@ -3568,8 +3546,17 @@ function PendingToolBody({ tool, streamingArgs, scrollRef, bodyScrollRef }: { to
     )
   }
 
-  // Non-terminal with streaming args — show abbreviated JSON preview
+  // Non-terminal with streaming args — render parsed fields cleanly once available
   if (streamingArgs) {
+    const parsedStreaming = parseToolJsonOutput(streamingArgs)
+    if (parsedStreaming) {
+      return (
+        <div className="max-h-40 overflow-auto rounded-md border border-border/50 bg-muted/30 px-3 py-2 text-xs leading-5 text-foreground">
+          <StructuredDataView value={parsedStreaming.value} />
+          <span className="mt-1 inline-block h-3 w-1.5 animate-pulse rounded-sm bg-blue-400" />
+        </div>
+      )
+    }
     return (
       <pre ref={scrollRef} className={cn(
         'text-xs font-mono leading-5 rounded-md px-3 py-2 overflow-x-auto max-h-36 overflow-y-auto whitespace-pre-wrap break-all',
@@ -3686,19 +3673,20 @@ function isInlineToolBodyKind(bodyKind: ReturnType<typeof getToolCallBodyKind>):
 
 export function isInlineToolCall(call: ToolCallInfo): boolean {
   const normalizedTool = normalizeTool(call.tool)
-  const resultData = call.result?.data && typeof call.result.data === 'object'
-    ? call.result.data as Record<string, unknown>
-    : undefined
   const displayTool = getJaitMcpToolName(normalizedTool, undefined, call.args) ?? normalizedTool
+  const normalizedResult = normalizeToolCallResult(call.result, displayTool)
+  const resultData = normalizedResult?.data && typeof normalizedResult.data === 'object' && !Array.isArray(normalizedResult.data)
+    ? normalizedResult.data as Record<string, unknown>
+    : undefined
   const normalizedArgs = normalizeToolArgs(displayTool, getJaitMcpToolArgs(call.args), resultData)
-  const screenshotPath = getToolImagePath(displayTool, normalizedArgs, resultData, call.result?.message)
+  const screenshotPath = getToolImagePath(displayTool, normalizedArgs, resultData, normalizedResult?.message)
   const imageDataUri = getToolImageDataUri(displayTool, normalizedArgs, resultData)
 
   return isInlineToolBodyKind(getToolCallBodyKind({
     tool: displayTool,
     args: normalizedArgs,
-    status: call.status,
-    displayOutput: formatOutput(call.result, displayTool) || call.streamingOutput || '',
+    status: call.status === 'success' && normalizedResult?.ok === false ? 'error' : call.status,
+    displayOutput: formatOutput(normalizedResult, displayTool) || call.streamingOutput || '',
     snapshotText: typeof resultData?.snapshot === 'string' ? resultData.snapshot : null,
     screenshotPath,
     imageDataUri,
@@ -4166,7 +4154,13 @@ function canonicalizeExecuteCall(call: ToolCallInfo): ToolCallInfo {
   if (call.tool === 'execute') return call
   const args = call.args
   if (!args || typeof args !== 'object' || args.kind !== 'execute') return call
-  const command = typeof args.command === 'string' ? args.command : typeof args.title === 'string' ? args.title : null
+  const command = typeof args.command === 'string'
+    ? args.command
+    : typeof args.CommandLine === 'string'
+      ? args.CommandLine
+      : typeof args.title === 'string'
+        ? args.title
+        : null
   if (command === null || call.tool !== command) return call
   return { ...call, tool: 'execute' }
 }
@@ -4195,7 +4189,15 @@ function ToolCallCardInner({
   const awaitingDetail = deferred && !currentDetail?.call
   const invocation = canonicalizeExecuteCall(coalesceQuestionCalls([currentDetail?.call ?? sourceCall])[0])
   const provider = providerTool(invocation.tool, invocation.args)
-  const call = provider ? { ...invocation, tool: 'mcp-tool' } : invocation
+  const rawCall = provider ? { ...invocation, tool: 'mcp-tool' } : invocation
+  const rawNormalizedTool = normalizeTool(rawCall.tool)
+  const rawDisplayTool = getJaitMcpToolName(rawNormalizedTool, undefined, rawCall.args) ?? rawNormalizedTool
+  const normalizedResult = normalizeToolCallResult(rawCall.result, rawDisplayTool)
+  const normalizedStatus: ToolCallInfo['status'] =
+    rawCall.status === 'success' && normalizedResult?.ok === false ? 'error' : rawCall.status
+  const call: ToolCallInfo = (normalizedResult !== rawCall.result || normalizedStatus !== rawCall.status)
+    ? { ...rawCall, status: normalizedStatus, result: normalizedResult }
+    : rawCall
   const initialInline = isInlineToolCall(call)
   const isCodexAgentCall = isCodexCollaboration(call.args)
   const codexSubAgent = codexSubAgentDetails?.agent
@@ -4218,7 +4220,7 @@ function ToolCallCardInner({
   // bottom edge in the lower half (content above moves up).
   const { cardRef, anchorToggle } = useToolCardToggleAnchor<HTMLDivElement>()
   const normalizedTool = normalizeTool(call.tool)
-  const resultData = call.result?.data && typeof call.result.data === 'object'
+  const resultData = call.result?.data && typeof call.result.data === 'object' && !Array.isArray(call.result.data)
     ? call.result.data as Record<string, unknown>
     : undefined
   const initialNormalizedArgs = normalizeToolArgs(normalizedTool, call.args, resultData)
@@ -4649,8 +4651,10 @@ function ToolCallCardInner({
               <span>{invocationLabel}: <span className="text-xs text-muted-foreground">{mcpLabel.details}</span></span>
             )}
           </span>
-        ) : (
+        ) : summary ? (
           <span>{invocationLabel}: <code className="text-[11px] font-mono">{summary}</code></span>
+        ) : (
+          <span>{invocationLabel}</span>
         )}
       </span>
       {!waitingForApproval && (

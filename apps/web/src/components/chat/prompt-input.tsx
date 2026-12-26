@@ -945,12 +945,21 @@ export interface PromptInputHandle {
 const attachmentDraftStore = new Map<string, ChatAttachment[]>()
 const COMPACT_FOOTER_CONTROLS_WIDTH = 560
 
-export function VoiceLevelMeter({ levels = [], compact = false }: { levels?: number[]; compact?: boolean }) {
+export function VoiceLevelMeter({
+  levels = [],
+  compact = false,
+  testId,
+}: {
+  levels?: number[]
+  compact?: boolean
+  testId?: string
+}) {
   const bars = levels.length > 0 ? levels : Array.from({ length: 28 }, () => 0.05)
   const meterHeight = compact ? 24 : 30
 
   return (
     <span
+      data-testid={testId}
       className={cn(
         'relative flex min-w-0 shrink items-center justify-end gap-0.5 overflow-hidden',
         compact ? 'h-8 w-[116px] max-w-full' : 'h-10 w-[156px] max-w-full',
@@ -2832,23 +2841,30 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     </Popover>
   )
 
-  const dictateButton = onVoiceInput && !voiceRecording && !voiceTranscribing ? (
+  const compactToolbar = hasFooterLeftContent && (variant === 'meeting' || (isMobile && compactFooterControls))
+  const compactToolbarGap = 'gap-px'
+  const matchSelectorSpacing = !compactLayout && compactToolbar && variant !== 'meeting'
+  const canFinishDictation = voiceRecording && onVoiceStop
+  const showDictate = onVoiceInput && !voiceRecording && !voiceTranscribing
+  const alignMobileIdleIcons = matchSelectorSpacing && showDictate
+
+  const dictateButton = showDictate ? (
     <TooltipHint side="bottom" content={compactLayout || variant === 'meeting' ? 'Dictate with your configured speech-to-text provider' : 'Voice input'}>
       <Button
         type="button"
         size="icon"
         variant="ghost"
-        className={cn('shrink-0 rounded-lg', compactLayout && 'h-9 w-9 rounded-full text-muted-foreground hover:text-foreground [&_svg]:size-[22px]')}
+        className={cn('shrink-0 rounded-lg', compactLayout && 'h-9 w-9 rounded-full text-muted-foreground hover:text-foreground [&_svg]:size-[22px] [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11')}
         disabled={composerDisabled || voiceInputDisabled}
         onClick={() => onVoiceInput()}
         aria-label={compactLayout ? 'Dictate' : 'Voice input'}
       >
-        <Mic aria-hidden="true" />
+        <Mic className={alignMobileIdleIcons ? '-translate-x-1' : undefined} aria-hidden="true" />
       </Button>
     </TooltipHint>
   ) : null
 
-  const sendButtonClass = cn('shrink-0', compactLayout ? 'h-9 w-9 rounded-full' : 'rounded-lg')
+  const sendButtonClass = cn('shrink-0', compactLayout ? 'h-9 w-9 rounded-full [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11' : 'rounded-lg')
 
   const sending = isLoading && sendTarget !== 'thread'
   const stopGenerating = sending ? onStop : undefined
@@ -2862,21 +2878,22 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const alignMicAndSend = Boolean(dictateButton) && !showStreamingSend && !footerTrailingContent
   const alignAttachmentAndSend = !dictateButton && !(voiceRecording && onVoiceStop)
     && !showVoiceSend && !showStreamingSend && !footerTrailingContent
-  const compactToolbar = hasFooterLeftContent && (variant === 'meeting' || (isMobile && compactFooterControls))
-
   const attachButton = (variant !== 'meeting' || onFilesSelected) && (
     <TooltipHint side="bottom" content={attachmentLabel}>
       <Button
         type="button"
         size="icon"
         variant="ghost"
-        className={cn('shrink-0 rounded-lg', compactLayout && 'h-9 w-9 rounded-full text-muted-foreground hover:text-foreground [&_svg]:size-[22px]')}
+        className={cn('shrink-0 rounded-lg', compactLayout && 'h-9 w-9 rounded-full text-muted-foreground hover:text-foreground [&_svg]:size-[22px] [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11')}
         disabled={composerDisabled}
         onClick={() => fileInputRef.current?.click()}
         aria-label={attachmentLabel}
       >
-        {/* The paperclip glyph extends farther right than the microphone. */}
-        <Paperclip className={!compactLayout && alignAttachmentAndSend ? '-translate-x-0.5' : undefined} aria-hidden="true" />
+        {/* Balance the visible gaps while keeping the full button hit areas. */}
+        <Paperclip className={cn(
+          alignMobileIdleIcons && 'translate-x-1.5',
+          !compactLayout && alignAttachmentAndSend && (matchSelectorSpacing ? '-translate-x-1.5' : '-translate-x-0.5'),
+        )} aria-hidden="true" />
       </Button>
     </TooltipHint>
   )
@@ -2950,31 +2967,43 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const showComposerMic = compactLayout && Boolean(onVoiceInput) && !voiceRecording && !voiceTranscribing && !isLoading
   const showComposerSend = submitLoading || !(showComposerMic && submitEmpty)
 
+  const finishDictationButton = canFinishDictation && (
+    <TooltipHint side="bottom" content="Finish dictation">
+      <Button
+        type="button"
+        size="icon"
+        variant="ghost"
+        className={sendButtonClass}
+        onClick={handleVoiceFinish}
+        aria-label="Finish dictation"
+      >
+        <MicOff className={cn(
+          // The slash reaches 3 units farther right than Mic in the 24-unit viewBox.
+          matchSelectorSpacing && '-translate-x-1.5',
+          !matchSelectorSpacing && alignDictationMicAndSend && '-translate-x-[12.5%]',
+        )} aria-hidden="true" />
+      </Button>
+    </TooltipHint>
+  )
+  const secondaryStopButton = !stopTranscription && (showVoiceSend || showStreamingSend) && stopButton
+
   const controlsBeforeSend = (
     <>
-      {voiceRecording && onVoiceStop && (
+      {finishDictationButton && (
         <div className="flex min-w-0 items-center gap-2">
-          <VoiceLevelMeter levels={voiceLevels} compact={isMobile || compactLayout} />
-          <TooltipHint side="bottom" content="Finish dictation">
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              className={sendButtonClass}
-              onClick={handleVoiceFinish}
-              aria-label="Finish dictation"
-            >
-              {/* The slash reaches 3 units farther right than Mic in the 24-unit viewBox. */}
-              <MicOff className={alignDictationMicAndSend ? '-translate-x-[12.5%]' : undefined} aria-hidden="true" />
-            </Button>
-          </TooltipHint>
+          <VoiceLevelMeter
+            levels={voiceLevels}
+            compact={isMobile || compactLayout}
+            testId="composer-inline-voice-meter"
+          />
+          {finishDictationButton}
         </div>
       )}
       <div role="status" className="sr-only">
         {voiceTranscribing && 'Transcribing...'}
       </div>
       {!compactLayout && footerTrailingContent}
-      {!stopTranscription && (showVoiceSend || showStreamingSend) && stopButton}
+      {!matchSelectorSpacing && secondaryStopButton}
       {compactLayout && attachButton}
       {showComposerMic && dictateButton}
     </>
@@ -3277,9 +3306,10 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
                 <div className="min-w-0">
                   <div className="-mx-1 -my-1 min-w-0 overflow-x-auto px-1 py-1 scrollbar-none">
                     <div className={cn('flex min-w-max items-center',
-                      // Share the remaining width after the fixed actions. Extra selectors scroll as a group.
-                      compactToolbar ? 'composer-mobile-selectors max-w-60 justify-between gap-px' : 'gap-1 pr-1',
-                      variant === 'meeting' && 'max-w-52',
+                      // Fixed gap, left-aligned: spreading to fill the row would
+                      // change every gap whenever a selector appears or goes away.
+                      // Extra selectors scroll as a group.
+                      compactToolbar ? cn('composer-mobile-selectors', compactToolbarGap) : 'gap-1 pr-1',
                     )}>
                       {footerLeadingContent}
                       {showResponseStyleSelector && (
@@ -3350,14 +3380,16 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
           )}
           <div className={cn(
             'flex min-w-0 items-center',
-            // Measure from the ghost icons to the filled send button, whose edge extends past its icon.
-            alignMicAndSend || alignDictationMicAndSend || alignAttachmentAndSend
-              ? 'gap-[15px] sm:[@media(pointer:fine)]:gap-[11px]' : 'gap-1.5',
-            compactToolbar && 'shrink-0',
+            matchSelectorSpacing
+              ? compactToolbarGap
+              : alignMicAndSend || alignDictationMicAndSend || alignAttachmentAndSend
+                ? 'gap-[15px] sm:[@media(pointer:fine)]:gap-[11px]' : 'gap-1.5',
+            compactToolbar && 'max-w-full shrink-0',
             variant === 'meeting' && '[@media(pointer:fine)]:[&_button]:size-9',
             hasFooterLeftContent && !compactToolbar ? 'pl-1' : 'ml-auto',
           )}>
-            <div className={cn('flex min-w-0 items-center', !alignMicAndSend && 'gap-1.5')}>
+            <div className={cn('flex min-w-0 items-center', matchSelectorSpacing ? compactToolbarGap : !alignMicAndSend && 'gap-1.5')}>
+              {matchSelectorSpacing && secondaryStopButton}
               {attachButton}
               {dictateButton}
               {controlsBeforeSend}

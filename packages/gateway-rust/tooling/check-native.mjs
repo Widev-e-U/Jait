@@ -66,7 +66,7 @@ function fingerprint(known, credited) {
   const paths = [...new Set([
     ...known, ...gatewaySourcePaths(root), ...validationRuntimePaths(root), 'packages/gateway-rust/run.mjs', 'packages/gateway/package.json',
     coveragePath, inventoryPath, 'packages/gateway-rust/Cargo.toml', 'packages/gateway-rust/Cargo.lock',
-    'packages/gateway-rust/build.rs', 'packages/gateway-rust/tooling/validate-frozen.py',
+    'packages/gateway-rust/tooling/validate-frozen.py',
     'packages/gateway-rust/tooling/check-native.mjs', 'packages/gateway-rust/tooling/run-evidence.mjs',
     'packages/gateway-rust/tooling/rust-build-queue.mjs', 'packages/gateway-rust/tooling/rust-build-queue.test.mjs',
     'packages/gateway-rust/tooling/rust-build-resources.mjs',

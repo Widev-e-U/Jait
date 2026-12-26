@@ -225,6 +225,7 @@ interface UseUICommandsOptions {
   onMessageStarted?: () => void
   /** Called when the gateway broadcasts that an assistant message has completed. */
   onMessageComplete?: () => void
+  onSystemNotice?: () => void
   /** Called when any of the user's sessions starts/stops streaming a response, regardless of which session is currently open. */
   onSessionStreamingChange?: (sessionId: string, streaming: boolean) => void
   /** Called with the authoritative running-session set after every WebSocket connection. */
@@ -272,6 +273,7 @@ export function useUICommands(opts: UseUICommandsOptions) {
     onFullState,
     onMessageStarted,
     onMessageComplete,
+    onSystemNotice,
     onSessionStreamingChange,
     onSessionStreamingSnapshot,
     onConsentEvent,
@@ -292,6 +294,8 @@ export function useUICommands(opts: UseUICommandsOptions) {
   onMessageStartedRef.current = onMessageStarted
   const onMessageCompleteRef = useRef(onMessageComplete)
   onMessageCompleteRef.current = onMessageComplete
+  const onSystemNoticeRef = useRef(onSystemNotice)
+  onSystemNoticeRef.current = onSystemNotice
   const onSessionStreamingChangeRef = useRef(onSessionStreamingChange)
   onSessionStreamingChangeRef.current = onSessionStreamingChange
   const onSessionStreamingSnapshotRef = useRef(onSessionStreamingSnapshot)
@@ -418,6 +422,10 @@ export function useUICommands(opts: UseUICommandsOptions) {
         if (shouldApplySessionScopedWsEvent(msg.sessionId, sessionIdRef.current)) {
           onMessageCompleteRef.current?.()
         }
+      } else if (msg.type === 'message.system-notice') {
+        if (shouldApplySessionScopedWsEvent(msg.sessionId, sessionIdRef.current)) {
+          onSystemNoticeRef.current?.()
+        }
       } else if (['consent.required', 'consent.resolved', 'consent.pending-snapshot'].includes(msg.type)) {
         onConsentEventRef.current?.(msg)
       } else if (['user-question.requested', 'user-question.resolved', 'user-question.pending-snapshot'].includes(msg.type)) {
@@ -512,6 +520,7 @@ export function useUICommands(opts: UseUICommandsOptions) {
         // shows the in-app prompt only, so one request never pops twice.
         const attention = msg.payload as {
           native?: boolean; kind?: string; key?: string; title?: string; body?: string; link?: string
+          agentId?: string; agentName?: string; agentRole?: string; agentAvatar?: string
         }
         setNativeNotificationsEnabled(attention.native !== false)
         if (attention.kind === 'consent' && attention.key && attention.title) {
@@ -522,6 +531,10 @@ export function useUICommands(opts: UseUICommandsOptions) {
             id: attention.key, synchronized: true, level: 'warning',
             title: attention.title, body: attention.body ?? '',
             link: legacySession ? chatNotificationLink(legacySession) : attention.link,
+            ...(attention.agentId ? { agentId: attention.agentId } : {}),
+            ...(attention.agentName ? { agentName: attention.agentName } : {}),
+            ...(attention.agentRole ? { agentRole: attention.agentRole } : {}),
+            ...(attention.agentAvatar ? { agentAvatar: attention.agentAvatar } : {}),
           })
         }
       } else if (msg.type === 'attention.cleared') {

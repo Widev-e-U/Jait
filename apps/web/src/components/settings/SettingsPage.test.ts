@@ -137,6 +137,16 @@ describe('shouldShowProviderLoginAction', () => {
       authenticated: false,
     })).toBe(true)
   })
+
+  it('hides login while a provider refresh is running so it cannot flash on load', () => {
+    const signedOut = { login: true, logout: false, deviceCode: false, authenticated: false }
+    expect(shouldShowProviderLoginAction(signedOut, true)).toBe(false)
+    expect(shouldShowProviderLoginAction(
+      { login: true, logout: false, deviceCode: false, authenticated: null },
+      true,
+    )).toBe(false)
+    expect(shouldShowProviderLoginAction(signedOut, false)).toBe(true)
+  })
 })
 
 describe('settings input password-manager safeguards', () => {

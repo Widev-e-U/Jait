@@ -70,7 +70,7 @@
       "reference_sha256": "eb0f939f5b4f8326572a0c0c4e9c62ea2e86df2e37f2e90e4f30b09bbd3aa363",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/execution/matrix_stack.rs"
+        "packages/gateway-rust/crates/execution/src/execution/matrix_stack.rs"
       ],
       "contracts": [],
       "targets": [],
@@ -213,7 +213,7 @@
       "reference_sha256": "3a7902faf303e2170af4cc31c317323f9aca174828745119122226c4fe953752",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/execution/smoke_process.rs"
+        "packages/gateway-rust/crates/execution/src/execution/smoke_process.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_root_evidence_d.rs"
@@ -231,7 +231,7 @@
       "reference_sha256": "bbea0014c890390e458fe77a1342baafbeeefb70b56d8a5973a3e80233fef820",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/execution/smoke_process.rs"
+        "packages/gateway-rust/crates/execution/src/execution/smoke_process.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_root_evidence_d.rs"
@@ -796,7 +796,7 @@
         "packages/gateway-rust/src/integrations/channel-assistant-metadata.json",
         "packages/gateway-rust/src/scheduler/minute.rs",
         "packages/gateway-rust/src/scheduler/tzdata_2025b.rs",
-        "packages/gateway-rust/src/time.rs"
+        "packages/gateway-rust/crates/core/src/time.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_channel_assistant.rs",
@@ -876,7 +876,7 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/integrations/channel_contracts.rs",
-        "packages/gateway-rust/src/contracts/js_number.rs"
+        "packages/gateway-rust/crates/core/src/contracts/js_number.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_channel_contracts.rs",
@@ -951,7 +951,7 @@
       "reference_sha256": "ff20c8e445e2308397d591f49e409fa628ffc017c4863b0c8fc5d3053ef7a583",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/app_config.rs"
+        "packages/gateway-rust/crates/core/src/app_config.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_root_evidence.rs"
@@ -981,10 +981,10 @@
       "reference_sha256": "f5f227422e0d9e23f05afcced86f15581b6fc8611b021d007540b3f0b5563ea5",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/db/mod.rs",
-        "packages/gateway-rust/src/db/migrations.rs",
-        "packages/gateway-rust/src/state_directory.rs",
-        "packages/gateway-rust/src/db/migrations.json"
+        "packages/gateway-rust/crates/db/src/db/mod.rs",
+        "packages/gateway-rust/crates/db/src/db/migrations.rs",
+        "packages/gateway-rust/crates/core/src/state_directory.rs",
+        "packages/gateway-rust/crates/db/src/db/migrations.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_storage.rs",
@@ -1003,8 +1003,8 @@
       "reference_sha256": "a6ce0ba6b9b8259b1bcd6abd61f4204b529982217d7d3459164046a7f04ecdd6",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/db/index.rs",
-        "packages/gateway-rust/src/db/mod.rs"
+        "packages/gateway-rust/crates/db/src/db/index.rs",
+        "packages/gateway-rust/crates/db/src/db/mod.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_data_evidence_c.rs"
@@ -1022,10 +1022,10 @@
       "reference_sha256": "2df9dd7a2c92843419d0f7afe66b925f95882a60187139da811721fd248c84e6",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/db/migrations.rs",
-        "packages/gateway-rust/src/db/migrations.json",
-        "packages/gateway-rust/src/db/identifiers.rs",
-        "packages/gateway-rust/src/text.rs"
+        "packages/gateway-rust/crates/db/src/db/migrations.rs",
+        "packages/gateway-rust/crates/db/src/db/migrations.json",
+        "packages/gateway-rust/crates/db/src/db/identifiers.rs",
+        "packages/gateway-rust/crates/core/src/text.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_storage.rs",
@@ -1044,7 +1044,7 @@
       "reference_sha256": "f274b3257815cafebd4951b6dd65ec6c75f7029087bdaeb331a99bbed8f60afe",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/db/schema.rs"
+        "packages/gateway-rust/crates/db/src/db/schema.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_data_evidence_c.rs"
@@ -1062,7 +1062,7 @@
       "reference_sha256": "910cc9a8d0448693e9a5e147f3af3e0fb61f65db1e0f175709147320cad44ba3",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/db/sqlite_shim.rs"
+        "packages/gateway-rust/crates/db/src/db/sqlite_shim.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_data_evidence_c.rs"
@@ -1080,7 +1080,7 @@
       "reference_sha256": "9fa69660a40374efbac155ed6a12e9d8e784dd197e71438ea80c094df1c9c807",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/db/identifiers.rs"
+        "packages/gateway-rust/crates/db/src/db/identifiers.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_storage.rs",
@@ -1099,7 +1099,7 @@
       "reference_sha256": "e8c7b8455463e3eba6f402a465fd7260f7b53e19b555a85dddf12a3ca6f2a973",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/evaluation/agent_eval.rs"
+        "packages/gateway-rust/crates/evaluation/src/evaluation/agent_eval.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_platform_evidence.rs"
@@ -1143,7 +1143,7 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/evaluation/mod.rs",
-        "packages/gateway-rust/src/evaluation/isolated_gateway.rs"
+        "packages/gateway-rust/crates/evaluation/src/evaluation/isolated_gateway.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_platform_evidence_b.rs"
@@ -1214,7 +1214,7 @@
       "reference_sha256": "236bd21482d68beee5861c8bc9cd7a485aa2850abe657fe02e6cc70ded9e80eb",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/contracts/bounded_json.rs"
+        "packages/gateway-rust/crates/core/src/contracts/bounded_json.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_audit.rs",
@@ -1233,7 +1233,7 @@
       "reference_sha256": "287f5b38f6d75cdcdde5572e1e941fc455358587c15633f9ec169d06076467e4",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/execution/command_syntax.rs"
+        "packages/gateway-rust/crates/execution/src/execution/command_syntax.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_command_helpers.rs",
@@ -1253,7 +1253,7 @@
       "reference_sha256": "4c9f2bdfe16eb51cd90bdd9e87d65bc6d2e0f7a680b03221acb58017941bea74",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/execution/command_timeout.rs"
+        "packages/gateway-rust/crates/execution/src/execution/command_timeout.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_timeout.rs",
@@ -1272,7 +1272,7 @@
       "reference_sha256": "1dd51ad35d5cd4ce7ccff9c994414afce8667093ed65cd21f06ed75a229753f5",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/execution/command_wait.rs"
+        "packages/gateway-rust/crates/execution/src/execution/command_wait.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_command_helpers.rs",
@@ -1314,7 +1314,7 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/services/persisted_tool_calls.rs",
-        "packages/gateway-rust/src/contracts/bounded_json.rs"
+        "packages/gateway-rust/crates/core/src/contracts/bounded_json.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_persisted.rs",
@@ -1412,7 +1412,7 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/services/sub_agent_history.rs",
-        "packages/gateway-rust/src/contracts/ecmascript_json.rs"
+        "packages/gateway-rust/crates/core/src/contracts/ecmascript_json.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_sub_agent_history.rs",
@@ -1432,8 +1432,8 @@
       "reference_sha256": "5ef097fc0a11ff88ab37f7a25461e1d13204df5bab3bc764ddf93da2a8b2d313",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/identifiers.rs",
-        "packages/gateway-rust/src/db/identifiers.rs"
+        "packages/gateway-rust/crates/db/src/identifiers.rs",
+        "packages/gateway-rust/crates/db/src/db/identifiers.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_helpers.rs",
@@ -1734,7 +1734,7 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/integrations/os_control/contracts.rs",
-        "packages/gateway-rust/src/contracts/js_number.rs"
+        "packages/gateway-rust/crates/core/src/contracts/js_number.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_mail_os_contracts.rs",
@@ -1894,8 +1894,8 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/providers/acp_registry.rs",
-        "packages/gateway-rust/src/state_directory.rs",
-        "packages/gateway-rust/src/text.rs"
+        "packages/gateway-rust/crates/core/src/state_directory.rs",
+        "packages/gateway-rust/crates/core/src/text.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_acp_registry.rs",
@@ -1916,7 +1916,7 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/providers/acp_terminal.rs",
-        "packages/gateway-rust/src/execution/completion_output.rs"
+        "packages/gateway-rust/crates/execution/src/execution/completion_output.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_acp_terminal.rs",
@@ -2076,7 +2076,7 @@
         "packages/gateway-rust/src/providers/model_fetchers.rs",
         "packages/gateway-rust/src/providers/acp_registry.rs",
         "packages/gateway-rust/src/services/jait_models.rs",
-        "packages/gateway-rust/src/contracts/bounded_json.rs"
+        "packages/gateway-rust/crates/core/src/contracts/bounded_json.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_model_fetchers.rs",
@@ -2539,7 +2539,7 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/routes/auth.rs",
-        "packages/gateway-rust/src/db/worker.rs",
+        "packages/gateway-rust/crates/db/src/db/worker.rs",
         "packages/gateway-rust/src/runtime/blocking.rs"
       ],
       "contracts": [
@@ -2627,7 +2627,7 @@
         "packages/gateway-rust/src/routes/channels.rs",
         "packages/gateway-rust/src/routes/mod.rs",
         "packages/gateway-rust/src/integrations/channel_contracts.rs",
-        "packages/gateway-rust/src/contracts/bounded_json.rs"
+        "packages/gateway-rust/crates/core/src/contracts/bounded_json.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_channels_http.rs",
@@ -2739,7 +2739,7 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/routes/environment.rs",
-        "packages/gateway-rust/src/contracts/json_diagnostic.rs",
+        "packages/gateway-rust/crates/core/src/contracts/json_diagnostic.rs",
         "packages/gateway-rust/src/runtime/server.rs"
       ],
       "contracts": [
@@ -2800,7 +2800,7 @@
       "reference_sha256": "e6ae24689fcd03820e8b69104ff8a59d0510e972c73cc9fab5d4c81e0d0270de",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/nodes/git_routing.rs"
+        "packages/gateway-rust/crates/core/src/nodes/git_routing.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_terminal.rs",
@@ -2837,7 +2837,7 @@
       "reference_sha256": "3dd84cafc344f3ce971a82c1f594b1525f26d7513f578a40feb61350c5d942ad",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/health.rs",
+        "packages/gateway-rust/crates/core/src/health.rs",
         "packages/gateway-rust/src/runtime/server.rs",
         "packages/gateway-rust/src/lib.rs"
       ],
@@ -3723,7 +3723,7 @@
       "reference_sha256": "1bf32633551384d8f1b7bfa0146775a600453621a7aed061beac51c5f3199737",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/security/agent_sandbox_owner.rs"
+        "packages/gateway-rust/crates/security/src/agent_sandbox_owner.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_owner.rs",
@@ -3743,7 +3743,7 @@
       "reference_sha256": "00cc6f8d59c8f822c510f3ea58af55c37ad420a53accd7f4f46e9782ee6026ca",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/security/assessment_lease.rs"
+        "packages/gateway-rust/crates/security/src/assessment_lease.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_ephemeral.rs",
@@ -3855,7 +3855,7 @@
       "reference_sha256": "e81f6745a2d19804f9b1fc99af0515bb06c3fb0e9503e2dec2449a2b55cb3ba4",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/security/contracts.rs",
+        "packages/gateway-rust/crates/security/src/contracts.rs",
         "packages/gateway-rust/src/security/mod.rs"
       ],
       "contracts": [
@@ -3896,8 +3896,8 @@
       "reference_sha256": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/security/http_auth.rs",
-        "packages/gateway-rust/src/text.rs"
+        "packages/gateway-rust/crates/security/src/http_auth.rs",
+        "packages/gateway-rust/crates/core/src/text.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_auth.rs",
@@ -3957,8 +3957,8 @@
       "reference_sha256": "9f2999fea4032faabc55fbf2ad2a12b2d15c61037aa76bc61af607d51a85e463",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/security/ownership.rs",
-        "packages/gateway-rust/src/text.rs"
+        "packages/gateway-rust/crates/security/src/ownership.rs",
+        "packages/gateway-rust/crates/core/src/text.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_auth.rs",
@@ -3977,7 +3977,7 @@
       "reference_sha256": "3a0c26de772b9ffb48a69f0d524b39d466ecf2d0a2c63800c979072b3d077715",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/security/path_guard.rs"
+        "packages/gateway-rust/crates/security/src/path_guard.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_diagrams.rs",
@@ -3997,8 +3997,8 @@
       "reference_sha256": "a25ad80ecfd2f05cef66a3414dfc6378f4c8fb8706b2dcabee0f43a9a477ad16",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/security/preview_token.rs",
-        "packages/gateway-rust/src/security/http_auth.rs"
+        "packages/gateway-rust/crates/security/src/preview_token.rs",
+        "packages/gateway-rust/crates/security/src/http_auth.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_security.rs",
@@ -4034,7 +4034,7 @@
       "reference_sha256": "c32f2759a78a0d3a14714e8eb635788836221ef08150f550f092b69f8c363973",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/security/request_origin.rs"
+        "packages/gateway-rust/crates/security/src/request_origin.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_http.rs",
@@ -4090,7 +4090,7 @@
       "reference_sha256": "499b41da0b48973d28c73c4121bae7250085a9b2cf15b7e9d32b0380a3c415d6",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/security/ssrf_guard.rs"
+        "packages/gateway-rust/crates/security/src/ssrf_guard.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_security.rs",
@@ -4196,7 +4196,7 @@
       "reference_sha256": "1cc8caa9ecf71ffae95bc28272e5749b69e719e76852c47190e00e8ea8dac8ae",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/security/worktree_sandbox.rs"
+        "packages/gateway-rust/crates/security/src/worktree_sandbox.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_control.rs",
@@ -4257,7 +4257,7 @@
         "packages/gateway-rust/src/services/agent_github_apps.rs",
         "packages/gateway-rust/src/services/agent_github_port.rs",
         "packages/gateway-rust/src/services/agent_github_challenge.rs",
-        "packages/gateway-rust/src/db/worker.rs"
+        "packages/gateway-rust/crates/db/src/db/worker.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_github_store.rs",
@@ -4348,7 +4348,7 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/services/audit.rs",
-        "packages/gateway-rust/src/contracts/bounded_json.rs"
+        "packages/gateway-rust/crates/core/src/contracts/bounded_json.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_audit.rs",
@@ -4437,8 +4437,8 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/services/background_command_monitor.rs",
-        "packages/gateway-rust/src/execution/completion_output.rs",
-        "packages/gateway-rust/src/execution/command_wait.rs"
+        "packages/gateway-rust/crates/execution/src/execution/completion_output.rs",
+        "packages/gateway-rust/crates/execution/src/execution/command_wait.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_bg_monitor.rs",
@@ -4554,8 +4554,8 @@
       "reference_sha256": "f6a81abe0505bce5cde4d8df58fa6464af9772d968c82dab93dccc3a8de93201",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/db/schema.rs",
-        "packages/gateway-rust/src/db/migrations.json",
+        "packages/gateway-rust/crates/db/src/db/schema.rs",
+        "packages/gateway-rust/crates/db/src/db/migrations.json",
         "packages/gateway-rust/src/runtime/browser_workflows.rs",
         "packages/gateway-rust/src/runtime/browser_workflows/definition.rs",
         "packages/gateway-rust/src/runtime/browser_workflows/store.rs",
@@ -4863,7 +4863,7 @@
       "native": [
         "packages/gateway-rust/src/services/chat_usage_history.rs",
         "packages/gateway-rust/src/runtime/application.rs",
-        "packages/gateway-rust/src/db/migrations.json"
+        "packages/gateway-rust/crates/db/src/db/migrations.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_application.rs"
@@ -5370,7 +5370,7 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/services/email/contracts.rs",
-        "packages/gateway-rust/src/contracts/js_number.rs",
+        "packages/gateway-rust/crates/core/src/contracts/js_number.rs",
         "packages/gateway-rust/src/services/email/mod.rs",
         "packages/gateway-rust/src/services/email/service.rs",
         "packages/gateway-rust/src/services/email/connection.rs"
@@ -5849,7 +5849,7 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/services/network_resources.rs",
-        "packages/gateway-rust/src/contracts/bounded_json.rs"
+        "packages/gateway-rust/crates/core/src/contracts/bounded_json.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_network_resources.rs",
@@ -5934,7 +5934,7 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/services/notifications.rs",
-        "packages/gateway-rust/src/time.rs"
+        "packages/gateway-rust/crates/core/src/time.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_feedback.rs",
@@ -6529,7 +6529,7 @@
         "packages/gateway-rust/src/ws/remote_ops/terminal.rs",
         "packages/gateway-rust/src/runtime/primary_link/files.rs",
         "packages/gateway-rust/src/runtime/primary_link/commands.rs",
-        "packages/gateway-rust/src/execution/process_runner.rs",
+        "packages/gateway-rust/crates/execution/src/execution/process_runner.rs",
         "packages/gateway-rust/src/security/scoped_file.rs",
         "packages/gateway-rust/src/services/project_search/primary_bridge.rs"
       ],
@@ -6653,7 +6653,7 @@
       "native": [
         "packages/gateway-rust/src/services/projects.rs",
         "packages/gateway-rust/src/services/sessions.rs",
-        "packages/gateway-rust/src/contracts/bounded_json.rs"
+        "packages/gateway-rust/crates/core/src/contracts/bounded_json.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_projects.rs",
@@ -7142,7 +7142,7 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/services/thread_history.rs",
-        "packages/gateway-rust/src/contracts/bounded_json.rs",
+        "packages/gateway-rust/crates/core/src/contracts/bounded_json.rs",
         "packages/gateway-rust/src/services/storage.rs"
       ],
       "contracts": [
@@ -7237,7 +7237,7 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/services/usage_refresh_cache.rs",
-        "packages/gateway-rust/src/time.rs"
+        "packages/gateway-rust/crates/core/src/time.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_feedback.rs",
@@ -7259,7 +7259,7 @@
       "status": "partial",
       "native": [
         "packages/gateway-rust/src/services/usage_summary.rs",
-        "packages/gateway-rust/src/time.rs"
+        "packages/gateway-rust/crates/core/src/time.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_feedback.rs",
@@ -7342,9 +7342,9 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/services/users.rs",
-        "packages/gateway-rust/src/db/mod.rs",
-        "packages/gateway-rust/src/db/identifiers.rs",
-        "packages/gateway-rust/src/text.rs"
+        "packages/gateway-rust/crates/db/src/db/mod.rs",
+        "packages/gateway-rust/crates/db/src/db/identifiers.rs",
+        "packages/gateway-rust/crates/core/src/text.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_users.rs",
@@ -7364,8 +7364,8 @@
       "reference_sha256": "0e0f8111f2b36413c08a189b009d88d91879037bed23e0e9baf49be327f089ca",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/sessions/contracts.rs",
-        "packages/gateway-rust/src/sessions/mod.rs"
+        "packages/gateway-rust/crates/core/src/sessions/contracts.rs",
+        "packages/gateway-rust/crates/core/src/sessions/mod.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_public_contracts.rs",
@@ -7421,8 +7421,8 @@
       "reference_sha256": "4db8594365f86f95eb31c8acd68abecff6a76288e1368614f1774cf74a5f4944",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/state_directory.rs",
-        "packages/gateway-rust/src/text.rs"
+        "packages/gateway-rust/crates/core/src/state_directory.rs",
+        "packages/gateway-rust/crates/core/src/text.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_storage.rs",
@@ -7532,7 +7532,7 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/surfaces/filesystem.rs",
-        "packages/gateway-rust/src/security/path_guard.rs",
+        "packages/gateway-rust/crates/security/src/path_guard.rs",
         "packages/gateway-rust/src/runtime/blocking.rs"
       ],
       "contracts": [
@@ -7627,7 +7627,7 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/surfaces/remote_filesystem.rs",
-        "packages/gateway-rust/src/contracts/lenient_base64.rs",
+        "packages/gateway-rust/crates/core/src/contracts/lenient_base64.rs",
         "packages/gateway-rust/src/surfaces/filesystem.rs"
       ],
       "contracts": [
@@ -7907,8 +7907,8 @@
       "reference_sha256": "6fcff9112444aa45a136e2b5b5459998ef985fa46bcf8207be7a85c6dceb11f2",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/db/schema.rs",
-        "packages/gateway-rust/src/db/migrations.json",
+        "packages/gateway-rust/crates/db/src/db/schema.rs",
+        "packages/gateway-rust/crates/db/src/db/migrations.json",
         "packages/gateway-rust/src/runtime/browser_workflows.rs",
         "packages/gateway-rust/src/runtime/browser_workflows/definition.rs",
         "packages/gateway-rust/src/runtime/browser_workflows/store.rs",
@@ -8109,15 +8109,15 @@
       "reference_sha256": "b62cefbdb96d751bf272b3183bf9a29d83fb67bb6ac8f10e3f155f30d606b198",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/tools/code_mode/guest.rs",
+        "packages/gateway-rust/crates/code-mode/src/lib.rs",
         "packages/gateway-rust/src/tools/code_mode.rs"
       ],
       "contracts": [],
       "targets": [],
-      "review": "The build pins the quickjs-wasi WebAssembly reactor by SHA-256 and accepts both gateway-local and workspace-hoisted installs. A Wasmtime store bounds guest memory and fuel, enforces a wall-clock deadline and yields for cancellation. Host imports exclude files, network access and module loading.",
+      "review": "The Rust gateway uses a separate Rune worker process with bounded allocations, instructions, messages and wall-clock runtime. Only search and call are exposed as gateway bindings. The Rust script language differs from the TypeScript gateway.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "The installed reactor matches the pinned SHA-256. Run the focused sandbox interruption, allocation-limit and isolation tests through packages/gateway-rust/run.mjs. Builds without the reactor omit this tool."
+      "remaining": "Run focused runtime, scope and cancellation tests through packages/gateway-rust/run.mjs. Script language parity is intentionally out of scope."
     },
     {
       "reference": "packages/gateway/src/tools/code-mode.ts",
@@ -8915,7 +8915,7 @@
       "native": [
         "packages/gateway-rust/src/tools/model_result.rs",
         "packages/gateway-rust/src/context_overhead.rs",
-        "packages/gateway-rust/src/contracts/bounded_json.rs"
+        "packages/gateway-rust/crates/core/src/contracts/bounded_json.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_model_result.rs",
@@ -9196,8 +9196,8 @@
       "reference_sha256": "79f500b9ffe2d83f8ad4434cd5e1a47bc977bd8d4a827c29f27027b30d03102e",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/prompts/mod.rs",
-        "packages/gateway-rust/src/prompts/assets.json"
+        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
+        "packages/gateway-rust/crates/core/src/prompts/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9218,8 +9218,8 @@
       "reference_sha256": "8d7340afe952f589f90b22beec22fd2681a27f0a1dc9cc8020731498122ff1e9",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/prompts/mod.rs",
-        "packages/gateway-rust/src/prompts/assets.json"
+        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
+        "packages/gateway-rust/crates/core/src/prompts/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9240,8 +9240,8 @@
       "reference_sha256": "3ce2870691528e7ced39e22b55af773828a0816128054e57fcb96dd6a8b228d0",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/prompts/mod.rs",
-        "packages/gateway-rust/src/prompts/assets.json"
+        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
+        "packages/gateway-rust/crates/core/src/prompts/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9262,8 +9262,8 @@
       "reference_sha256": "e02bc1f54b767a1993dc316ee4f36877259608b7591e7b527ec6a36ad65a23bc",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/prompts/mod.rs",
-        "packages/gateway-rust/src/prompts/assets.json"
+        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
+        "packages/gateway-rust/crates/core/src/prompts/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9284,8 +9284,8 @@
       "reference_sha256": "1133f886f94d4376d35ed08495506ca5e158578f9fd66fbc58ef8efb404bf596",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/prompts/mod.rs",
-        "packages/gateway-rust/src/prompts/assets.json"
+        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
+        "packages/gateway-rust/crates/core/src/prompts/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9306,8 +9306,8 @@
       "reference_sha256": "c83a6e9fe8e2e7c3e5854b1eb65b977f86ede2df798b4796863ec4a59ce99772",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/prompts/mod.rs",
-        "packages/gateway-rust/src/prompts/assets.json"
+        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
+        "packages/gateway-rust/crates/core/src/prompts/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9328,8 +9328,8 @@
       "reference_sha256": "2136781288a96dd2dd9cd482cbda273e651448c3fbd97194613b29f753072d1b",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/prompts/mod.rs",
-        "packages/gateway-rust/src/prompts/assets.json"
+        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
+        "packages/gateway-rust/crates/core/src/prompts/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9350,8 +9350,8 @@
       "reference_sha256": "02f122fdbaf3b0f013cc3d889c97f13edd4267690d1c83c50445a549eed366d6",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/prompts/mod.rs",
-        "packages/gateway-rust/src/prompts/assets.json"
+        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
+        "packages/gateway-rust/crates/core/src/prompts/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9372,8 +9372,8 @@
       "reference_sha256": "55aec1154dbeb3acce90cebc4a35a34a78b4a432fafc13adefc60aaaeb20e446",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/prompts/mod.rs",
-        "packages/gateway-rust/src/prompts/assets.json"
+        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
+        "packages/gateway-rust/crates/core/src/prompts/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9394,8 +9394,8 @@
       "reference_sha256": "eddbf450322119227f50a1d5fbd5ad146e47afe88d20332f97b4a55d3437dc88",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/prompts/mod.rs",
-        "packages/gateway-rust/src/prompts/assets.json"
+        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
+        "packages/gateway-rust/crates/core/src/prompts/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9416,8 +9416,8 @@
       "reference_sha256": "a6f953b88756720da5e78217403412ddf63aa59311c1b9629241e47b3da40495",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/prompts/mod.rs",
-        "packages/gateway-rust/src/prompts/assets.json"
+        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
+        "packages/gateway-rust/crates/core/src/prompts/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9439,8 +9439,8 @@
       "reference_sha256": "b68a0aa9a00b9e1626cb7bf882764d815841d9dbbfef740c6b8be9da85f1d22c",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/prompts/mod.rs",
-        "packages/gateway-rust/src/prompts/assets.json"
+        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
+        "packages/gateway-rust/crates/core/src/prompts/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9461,8 +9461,8 @@
       "reference_sha256": "b46550cff34ba2ce1b6b08f4fd01bd901d85b722c5b96a164e1b4963b0de8f7b",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/prompts/mod.rs",
-        "packages/gateway-rust/src/prompts/assets.json"
+        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
+        "packages/gateway-rust/crates/core/src/prompts/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9483,8 +9483,8 @@
       "reference_sha256": "492bb1120c725a2cfa0c1aa425abd3cbbfe1b1c94c25c8795f038b7567e5e30a",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/prompts/mod.rs",
-        "packages/gateway-rust/src/prompts/assets.json"
+        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
+        "packages/gateway-rust/crates/core/src/prompts/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9505,8 +9505,8 @@
       "reference_sha256": "55202f4ccc13b6be997081aa06e921ba975a365c7b99d2a6042677b90b809277",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/prompts/mod.rs",
-        "packages/gateway-rust/src/prompts/assets.json"
+        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
+        "packages/gateway-rust/crates/core/src/prompts/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9531,8 +9531,8 @@
       "reference_sha256": "26a218f2a4ea9ea4ea3ade2a687355e1cf3cfb7268b582c56c9c3c2290746d57",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/prompts/mod.rs",
-        "packages/gateway-rust/src/prompts/assets.json"
+        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
+        "packages/gateway-rust/crates/core/src/prompts/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9593,7 +9593,7 @@
       "native": [
         "packages/gateway-rust/src/tools/remote_executor.rs",
         "packages/gateway-rust/src/tools/filesystem_resolver.rs",
-        "packages/gateway-rust/src/execution/command_timeout.rs",
+        "packages/gateway-rust/crates/execution/src/execution/command_timeout.rs",
         "packages/gateway-rust/src/runtime/tools_mount.rs",
         "packages/gateway-rust/src/ws/remote_ops.rs",
         "packages/gateway-rust/src/ws/remote_ops/terminal.rs",
@@ -9900,7 +9900,7 @@
       "reference_sha256": "0a435556329bc1b3bff76356802697244e0cbfc14df25819e074d4e1f6f66d1f",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/execution/shell_prompt.rs"
+        "packages/gateway-rust/crates/execution/src/execution/shell_prompt.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_terminal.rs",
@@ -10069,12 +10069,12 @@
         "packages/gateway-rust/src/runtime/chat_terminal/device.rs",
         "packages/gateway-rust/src/runtime/chat_tools.rs",
         "packages/gateway-rust/src/security/consent_executor.rs",
-        "packages/gateway-rust/src/execution/command_wait.rs",
-        "packages/gateway-rust/src/execution/process_runner.rs",
+        "packages/gateway-rust/crates/execution/src/execution/command_wait.rs",
+        "packages/gateway-rust/crates/execution/src/execution/process_runner.rs",
         "packages/gateway-rust/src/surfaces/local_terminal.rs",
         "packages/gateway-rust/src/surfaces/remote_terminal.rs",
         "packages/gateway-rust/src/surfaces/remote_terminal/handle.rs",
-        "packages/gateway-rust/src/execution/shell_prompt.rs",
+        "packages/gateway-rust/crates/execution/src/execution/shell_prompt.rs",
         "packages/gateway-rust/src/tools/elevated_tools.rs",
         "packages/gateway-rust/src/security/sandbox_host.rs"
       ],

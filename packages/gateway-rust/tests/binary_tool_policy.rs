@@ -1727,6 +1727,18 @@ async fn detached_acp_question_does_not_resume_after_project_move() {
     run_acp_question(AcpQuestion::Moved).await;
 }
 
+#[tokio::test]
+#[cfg(unix)]
+async fn configured_acp_chat_gets_project_tools_without_terminal_opt_in() {
+    run_acp_question(AcpQuestion::ProjectTools).await;
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn full_access_acp_chat_runs_project_terminal_without_prompting() {
+    run_acp_question(AcpQuestion::FullAccessProjectTools).await;
+}
+
 #[cfg(unix)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AcpQuestion {
@@ -1734,10 +1746,14 @@ enum AcpQuestion {
     Answered,
     Cancelled,
     Moved,
+    ProjectTools,
+    FullAccessProjectTools,
 }
 
 #[cfg(unix)]
 async fn run_acp_question(scenario: AcpQuestion) {
+    let full_access = scenario == AcpQuestion::FullAccessProjectTools;
+    let project_tools = full_access || scenario == AcpQuestion::ProjectTools;
     // The test agent exposes its own test-only MCP references to the harness and
     // stays in the prompt until the harness verifies what they authorize.
     let gateway = Gateway::start_with(|command, directory| {
@@ -1768,7 +1784,10 @@ pathlib.Path("mcp-refs.partial").write_text(json.dumps({
     "servers": new["params"]["mcpServers"], "model": model["params"]["value"], "prompt": prompt["params"]["prompt"],
 }))
 pathlib.Path("mcp-refs.partial").rename(f"mcp-refs-{turn}.json")
+deadline = time.monotonic() + 75
 while not pathlib.Path(f"finish-acp-{turn}").exists():
+    if time.monotonic() >= deadline:
+        sys.exit("ACP fixture timed out waiting for the test to finish the turn")
     time.sleep(0.02)
 respond(prompt, {"stopReason": "end_turn"})
 sys.stdin.readline()
@@ -1778,11 +1797,14 @@ sys.stdin.readline()
         command
             .env("JAIT_ACP_COMMAND", "/usr/bin/python3")
             .env("JAIT_ACP_ARGS", json!([script]).to_string());
-        // An operator opt-in alone cannot grant shell access outside a project.
-        // The Moved scenario exercises the converse (project without opt-in).
-        if scenario == AcpQuestion::Attached {
-            command.env("JAIT_ACP_TERMINAL", "1");
+        if project_tools {
+            command.env("JAIT_ACP_PROVIDERS", json!([{
+                "id":"project-acp", "auth":false, "command":"/usr/bin/python3", "args":[script]
+            }]).to_string());
         }
+        // No terminal opt-in env anywhere: every provider (operator ACP
+        // included) gets the same catalog and terminal as TS. The Moved
+        // scenario additionally moves the session after the turn.
         if scenario == AcpQuestion::Moved {
             command.stderr(std::fs::File::create(directory.join("gateway.stderr")).unwrap());
         }
@@ -1813,7 +1835,7 @@ sys.stdin.readline()
         .unwrap()
         .error_for_status()
         .unwrap();
-    let session_body = if scenario == AcpQuestion::Moved {
+    let session_body = if project_tools || scenario == AcpQuestion::Moved {
         let project: Value = client
             .post(url("/api/projects"))
             .bearer_auth(token)
@@ -1853,10 +1875,18 @@ sys.stdin.readline()
     }
     let sibling = create_session(json!({})).await;
     let chat_request = |content: &str| {
+        let mut body = json!({"sessionId":session["id"], "content":content, "model":"original-model"});
+        if project_tools {
+            body["provider"] = json!("project-acp");
+        }
+        if full_access {
+            body["runtimeMode"] = json!("full-access");
+        }
         client
             .post(url("/api/chat"))
+            .timeout(Duration::from_secs(60))
             .bearer_auth(token)
-            .json(&json!({"sessionId":session["id"], "content":content, "model":"original-model"}))
+            .json(&body)
     };
     let chat = chat_request("Use the question tool");
     let turn = tokio::spawn(async move {
@@ -1873,6 +1903,129 @@ sys.stdin.readline()
     assert_eq!(first["model"], "original-model");
     let refs = first["servers"].as_array().unwrap();
     assert_eq!(refs.len(), 2);
+    if project_tools {
+        let server = refs
+            .iter()
+            .find(|server| server["name"] == "jait_core")
+            .unwrap();
+        let request = |body: Value| {
+            client
+                .post(server["url"].as_str().unwrap())
+                .header(
+                    "Authorization",
+                    server["headers"][0]["value"].as_str().unwrap(),
+                )
+                .json(&body)
+        };
+        let listing = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"});
+        let tools: Value = request(listing.clone())
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let tools = tools["result"]["tools"].as_array().unwrap();
+        for name in [
+            "file_list",
+            "browser_open",
+            "jait_terminal",
+            "terminal_execution",
+        ] {
+            assert!(
+                tools.iter().any(|tool| tool["name"] == name),
+                "missing {name}"
+            );
+        }
+        assert!(
+            tools
+                .iter()
+                .find(|tool| tool["name"] == "jait_terminal")
+                .unwrap()["inputSchema"]["properties"]["yieldTimeMs"]
+                .is_object()
+        );
+        let listed: Value = request(
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+                "name":"file_list","arguments":{"path":"."}
+            }}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(listed["result"]["isError"], false, "{listed}");
+        assert!(listed["result"]["content"].to_string().contains("agent.py"));
+
+        let terminal = request(
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+                "name":"jait_terminal","arguments":{"command":"touch approved-acp-command"}
+            }}),
+        );
+        let terminal = tokio::spawn(async move {
+            terminal
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        });
+        let marker = gateway.directory.join("approved-acp-command");
+        if !full_access {
+            let approval = tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let pending: Value = client
+                        .get(url("/api/consent/pending"))
+                        .bearer_auth(token)
+                        .send()
+                        .await
+                        .unwrap()
+                        .json()
+                        .await
+                        .unwrap();
+                    if let Some(id) = pending["requests"][0]["id"].as_str() {
+                        break id.to_owned();
+                    }
+                    assert!(
+                        !terminal.is_finished(),
+                        "terminal call returned before approval"
+                    );
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            })
+            .await
+            .expect("ACP terminal must ask for approval");
+            assert!(!marker.exists());
+            client
+                .post(url(&format!("/api/consent/{approval}/approve")))
+                .bearer_auth(token)
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+        }
+        let result = tokio::time::timeout(Duration::from_secs(10), terminal)
+            .await
+            .expect("project terminal should finish after receiving authority")
+            .unwrap();
+        assert_eq!(result["result"]["isError"], false, "{result}");
+        assert!(marker.exists());
+
+        std::fs::write(gateway.directory.join("finish-acp-1"), b"").unwrap();
+        turn.await.unwrap();
+        assert!(!request(listing).send().await.unwrap().status().is_success());
+        return;
+    }
     if scenario == AcpQuestion::Attached {
         mcp_settings::check(
             &client,
@@ -1884,6 +2037,7 @@ sys.stdin.readline()
         .await;
     }
     let mut callable = None;
+    let mut terminal_advertised = false;
     for server in refs {
         assert_eq!(server["type"], "http");
         let endpoint = server["url"].as_str().unwrap();
@@ -1901,33 +2055,64 @@ sys.stdin.readline()
             .json()
             .await
             .unwrap();
-        // Check dispatch on both tool sets, even when discovery hides terminal.run.
-        let denied: Value = client
-            .post(endpoint)
-            .header("Authorization", authorization)
-            .json(
-                &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
-                    "name":"terminal_run","arguments":{"command":"echo unreachable"}
-                }}),
-            )
-            .send()
-            .await
+        // Every provider gets the full catalog on both tool sets, terminal
+        // included (dispatch is consent-gated at execution, exercised by the
+        // project-terminal scenarios above — never dispatched blind here).
+        let names: Vec<&str> = tools["result"]["tools"]
+            .as_array()
             .unwrap()
-            .error_for_status()
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(denied["result"]["isError"], true);
-        assert_eq!(
-            denied["result"]["content"][0]["text"],
-            "Unknown tool: terminal.run"
-        );
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        terminal_advertised |= names
+            .iter()
+            .any(|name| matches!(*name, "terminal_run" | "jait_terminal"));
         for tool in tools["result"]["tools"].as_array().unwrap() {
-            assert_eq!(tool["name"], "user_ask");
-            assert!(callable.replace((endpoint, authorization)).is_none());
+            if tool["name"] == "user_ask" {
+                assert!(callable.replace((endpoint, authorization)).is_none())
+            }
+        }
+        {
+            let response: Value = client.post(endpoint)
+                .header("Authorization", authorization)
+                .json(&json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{
+                    "name":"tools_execute","arguments":{"code":r#"let status = call("loop.status", #{}); let check = call("loop.check", #{revision: 1, outcome: "continue", summary: "Fixture checkpoint"}); let execution = call("terminal.execution", #{action: "inspect", terminalId: "missing", executionId: "missing"}); return #{status: status, check: check, execution: execution};"#}
+                }}))
+                .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+            assert_eq!(response["result"]["isError"], false, "{response}");
+            let content: Value =
+                serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            assert_eq!(content["data"]["status"]["ok"], true, "{response}");
+            assert_eq!(content["data"]["check"]["ok"], false, "{response}");
+            assert_eq!(content["data"]["execution"]["ok"], false, "{response}");
+            assert!(
+                content["data"]["execution"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Tracked execution not found"),
+                "{response}"
+            );
+            assert!(
+                content["data"]["check"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Loop changed or is stopped"),
+                "{response}"
+            );
+            assert!(
+                content["data"]["status"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("No loop goal"),
+                "{response}"
+            );
         }
     }
+    assert!(
+        terminal_advertised,
+        "terminal must be advertised to every ACP provider"
+    );
     let (endpoint, authorization) = callable.expect("ACP must be offered user.ask");
     let call = |method: &str, params: Value| {
         client
@@ -1966,9 +2151,11 @@ sys.stdin.readline()
             .status(),
         401
     );
+    // Settings tools stay signature-gated: the core endpoint (no settings
+    // signature header) must refuse them even though the catalog is full.
     let forbidden: Value = call(
         "tools/call",
-        json!({"name":"file_read","arguments":{"path":"notes.txt"}}),
+        json!({"name":"settings_get","arguments":{}}),
     )
     .send()
     .await
@@ -2072,6 +2259,23 @@ sys.stdin.readline()
             .unwrap();
     }
 
+    let unread_count = || async {
+        client
+            .get(url("/api/sessions/unread-count"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    if scenario == AcpQuestion::Answered {
+        assert_eq!(unread_count().await, json!({"count":1}));
+    }
+
     let settle = || {
         if scenario == AcpQuestion::Cancelled {
             client
@@ -2133,6 +2337,9 @@ sys.stdin.readline()
     }
 
     let resumed = read_acp_question_turn(&gateway, 2).await;
+    if scenario == AcpQuestion::Answered {
+        assert_eq!(unread_count().await, json!({"count":0}));
+    }
     assert_eq!(resumed["model"], "original-model");
     let prompt = resumed["prompt"].to_string();
     assert!(prompt.contains("pending question resolved"));

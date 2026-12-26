@@ -904,6 +904,24 @@ async fn configured_acp_agent_managed_auth_status_through_the_binary() {
         .await
         .unwrap();
     let token = registration["access_token"].as_str().unwrap();
+    let snapshot = client
+        .get(format!("{}/api/providers", gateway.base))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let providers = snapshot["providers"].as_array().unwrap();
+    for (id, authenticated) in [("codex-account", true), ("claude-account", false)] {
+        let row = providers.iter().find(|row| row["id"] == id).unwrap();
+        assert_eq!(row["auth"]["authenticated"], authenticated, "{row}");
+        assert_eq!(row["installed"], true, "{row}");
+        assert_eq!(row["available"], authenticated, "{row}");
+    }
     for (provider, expected_status, expected_body) in [
         (
             "agent-auth",

@@ -15,10 +15,12 @@ const params = new URLSearchParams(location.search)
 const mobile = params.has('mobile')
 const personal = params.has('personal')
 const loading = mobile && !params.has('idle')
+const testDictation = params.has('dictation')
 const noop = () => {}
 
 function Harness() {
   const [value, setValue] = useState('')
+  const [recording, setRecording] = useState(false)
   const [voiceEnabled, setVoiceEnabled] = useState(mobile && !params.has('no-voice'))
   const [provider, setProvider] = useState(params.get('provider') ?? 'codex-1')
   const [model, setModel] = useState<string | null>('first')
@@ -27,7 +29,11 @@ function Harness() {
     <div data-testid="composer"><PromptInput value={value} onChange={setValue} onSubmit={() => {}} placeholder="Message Jait"
       responseStyle={mobile ? 'normal' : undefined} onResponseStyleChange={noop}
       providerRuntimeMode={mobile ? 'full-access' : undefined} onProviderRuntimeModeChange={noop}
-      onVoiceInput={voiceEnabled ? noop : undefined} isLoading={loading} onStop={noop}
+      onVoiceInput={voiceEnabled ? () => { if (testDictation) setRecording(true) } : undefined}
+      voiceRecording={recording} onVoiceStop={testDictation ? () => setRecording(false) : undefined}
+      onVoiceSend={testDictation ? () => setRecording(false) : undefined}
+      voiceLevels={testDictation ? [0.1, 0.3, 0.55, 0.8, 0.6, 0.24, 0.5, 0.62, 0.3, 0.13] : undefined}
+      isLoading={loading} onStop={noop}
       provider={provider} onProviderChange={setProvider} cliModel={model} onCliModelChange={setModel}
       reasoningEffort={effort} onReasoningEffortChange={setEffort} allowPersonalChatNode={personal} onDraftChatNodeChange={personal ? noop : undefined} /></div>
     {params.has('toggle-voice') && (

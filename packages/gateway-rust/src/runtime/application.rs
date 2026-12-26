@@ -1033,22 +1033,44 @@ impl Application {
         }
         let (state_dir, desktop_hook) = match desktop_state {
             Some((state_dir, hook_secret)) => (state_dir, Some(hook_secret)),
-            None => (
-                config
+            None => {
+                let default_state_dir = config
                     .database_path
                     .parent()
                     .map(std::path::Path::to_path_buf)
-                    .ok_or("database path must have a parent directory")?,
-                None,
-            ),
+                    .ok_or("database path must have a parent directory")?;
+                let resolved = std::env::var("JAIT_STATE_DIR")
+                    .ok()
+                    .map(|value| crate::text::js_trim(&value).to_owned())
+                    .filter(|value| !value.is_empty())
+                    .map(PathBuf::from)
+                    .filter(|candidate| {
+                        candidate.is_absolute() && config.database_path.starts_with(candidate)
+                    })
+                    .unwrap_or(default_state_dir);
+                (resolved, None)
+            }
         };
+        let preview_state_dir = state_dir.clone();
         let database_path = config.database_path;
         let jwt_secret = config.jwt_secret;
         let secrets_key = jwt_secret.clone();
         let provider_registry = crate::providers::registry::ProviderRegistry::default();
-        let acp_definitions = crate::providers::acp_adapter::definitions_from_env(
-            std::env::var("JAIT_ACP_PROVIDERS").ok().as_deref(),
-        );
+        let explicit_acp_providers = std::env::var("JAIT_ACP_PROVIDERS")
+            .ok()
+            .filter(|raw| !raw.trim().is_empty());
+        let acp_definitions =
+            crate::providers::acp_adapter::definitions_from_env(explicit_acp_providers.as_deref());
+        let account_definitions = if explicit_acp_providers.is_some() {
+            acp_definitions.clone()
+        } else {
+            crate::providers::acp_adapter::account_definitions_from_env(
+                std::env::var("JAIT_ACP_ACCOUNT_DEFINITIONS")
+                    .ok()
+                    .as_deref(),
+                &acp_definitions,
+            )
+        };
         // Bounded capacity for provider CLI auth-status commands (`codex login status`, ...).
         let auth_commands = crate::providers::provider_auth::AuthCommandPool::new(
             NonZeroU16::new(4).unwrap(),
@@ -1057,11 +1079,22 @@ impl Application {
                 .map(std::path::PathBuf::from)
                 .unwrap_or_default(),
         );
-        crate::providers::acp_adapter::register_all(
-            &provider_registry,
-            acp_definitions.clone(),
-            Some(&auth_commands),
-        );
+        if explicit_acp_providers.is_some() {
+            crate::providers::acp_adapter::register_all(
+                &provider_registry,
+                acp_definitions,
+                Some(&auth_commands),
+            );
+        } else {
+            // Match the Node gateway (`if (acpProvider.auth === false)`): only
+            // auth-disabled built-in adapters register globally. Auth-required
+            // providers appear only after a user connects their own account.
+            crate::providers::acp_adapter::register_authless(
+                &provider_registry,
+                acp_definitions,
+                Some(&auth_commands),
+            );
+        }
         // The native agent loop is always available, as in the Node gateway.
         provider_registry.register(Arc::new(
             crate::providers::jait_provider::JaitProvider::new(NonZeroU16::new(8).unwrap(), 1024)?,
@@ -1075,7 +1108,7 @@ impl Application {
                     std::env::var_os("JAIT_RUST_PREVIEW_DOCKER_SOCKET"),
                 ) {
                     (Some(executable), Some(socket)) => Some(super::preview_mount::ManagedPreviewConfig::new(
-                        database_path.parent().ok_or("Preview state requires a database parent")?,
+                        &preview_state_dir,
                         std::path::Path::new(&executable),
                         std::path::Path::new(&socket),
                     ).map_err(|error| format!("Invalid managed preview configuration: {error:?}"))?),
@@ -1091,6 +1124,13 @@ impl Application {
             ensure_node_orchestration_stopped(&database_path)?;
             let mut database = db::open_database(&database_path)?;
             db::migrate_database(&database)?;
+            // Runtime-private read/stream indexes and cache tables; preserves migration schema version and TS compatibility.
+            database.execute_batch(
+                "DROP INDEX IF EXISTS idx_rust_session_events_session_type_log;
+                 CREATE INDEX IF NOT EXISTS idx_session_events_session_type_log ON session_events(session_id, type, log_id);
+                 CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status);",
+            )?;
+            super::chat_projection::ensure_cache_schema(&database)?;
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             crate::services::thread_recovery::queue_restart_recovery(&mut database, &now)
                 .map_err(|error| format!("Thread startup recovery failed: {error}"))?;
@@ -1103,12 +1143,26 @@ impl Application {
             crate::services::plan_runs::PlanRunStore(&database)
                 .recover_interrupted(&now)
                 .map_err(|error| format!("Plan run startup recovery failed: {error}"))?;
-            let worker = db::worker::DatabaseWorker::new_owned(
+            let reader_count = std::thread::available_parallelism()
+                .map(|n| n.get().clamp(2, 6))
+                .unwrap_or(4);
+            let mut readers = Vec::with_capacity(reader_count);
+            for _ in 0..reader_count {
+                if let Ok(read_conn) = db::open_read_database(&database_path) {
+                    readers.push(OwnedDatabase {
+                        connection: read_conn,
+                        _owner: owner.clone(),
+                    });
+                }
+            }
+            let worker = db::worker::DatabaseWorker::new_owned_with_readers(
                 OwnedDatabase {
                     connection: database,
                     _owner: owner.clone(),
                 },
-                NonZeroU16::new(64).unwrap(),
+                readers,
+                NonZeroU16::new(512).unwrap(),
+                NonZeroU16::new(256).unwrap(),
             )?;
             Ok::<_, ApplicationError>((AuthState::from_worker(worker, jwt_secret)?, owner, managed_preview))
         })
@@ -1130,7 +1184,7 @@ impl Application {
             .map(|origin| origin.trim_end_matches('/').to_owned());
         auth.configure_oidc(config.auth_oidc);
         // The settings page lists the tools this gateway can really run, the same set `/api/tools` offers.
-        auth.tools = Some(
+        auth.tools = Some(Arc::new(
             super::chat_tools::project_tool_definitions()
                 .map_err(ApplicationError::from)?
                 .iter()
@@ -1147,11 +1201,11 @@ impl Application {
                     }
                 })
                 .collect(),
-        );
+        ));
         let provider_directory = Arc::new(crate::providers::db_accounts::DbProviderDirectory::new(
             &auth,
             provider_registry.clone(),
-            acp_definitions,
+            account_definitions,
             auth_commands.clone(),
             &state_dir,
         )?);
@@ -1310,6 +1364,7 @@ impl Application {
         );
         let chat_terminals = cfg!(unix).then(|| {
             super::chat_terminal::ChatTerminals::new(
+                auth.clone(),
                 terminals.clone(),
                 ws_hub.clone(),
                 terminal_monitor.clone(),
@@ -1321,6 +1376,33 @@ impl Application {
             .with_secrets(secret_input.clone())
         });
         let homeassistant = Arc::new(super::homeassistant::HomeAssistant::new(&auth).await);
+        let paired_mcp = std::env::var("JAIT_PUBLIC_URL")
+            .ok()
+            .and_then(|url| crate::providers::paired_mcp::Grants::from_public_url(url.trim()));
+        let thread_routes = ThreadRoutes::with_provider_check(auth.clone(), {
+                    let registry = provider_registry.clone();
+                    Arc::new(move |user: &str, provider: &str| {
+                        registry.is_visible_to(provider, user)
+                    })
+                })
+                .with_consent(consent.clone())
+                .with_paired_mcp(paired_mcp.clone())
+                .with_persona_node_provider_check({
+                    let nodes = nodes.clone();
+                    Arc::new(move |owner, provider| {
+                        let nodes = nodes.clone();
+                        Box::pin(async move {
+                            nodes.filesystem_nodes(owner).await.is_ok_and(|nodes| {
+                                nodes.iter().any(|node| {
+                                    node["providers"].as_array().is_some_and(|providers| {
+                                        providers.iter().any(|id| id.as_str() == Some(&provider))
+                                    })
+                                })
+                            })
+                        })
+                    })
+                });
+        let thread_control = Arc::new(thread_routes.clone());
         let scheduler_stop = crate::execution::process_runner::ProcessCancellation::default();
         // Reconcile scheduler state before starting services that retain database ownership.
         let mut scheduler_options = crate::scheduler::service::SchedulerOptions::new(
@@ -1335,6 +1417,7 @@ impl Application {
                 Some(calendar_tools.clone()),
                 Some(homeassistant.clone()),
                 chat_terminals.clone(),
+                Some(thread_control.clone()),
             ),
         );
         scheduler_options.on_executed = Some({
@@ -1536,13 +1619,10 @@ impl Application {
                 config.project_root.clone(),
             ),
         };
-        let paired_mcp = std::env::var("JAIT_PUBLIC_URL")
-            .ok()
-            .and_then(|url| crate::providers::paired_mcp::Grants::from_public_url(url.trim()));
-        let factory = match (factory, settings_chat) {
-            (Some(factory), _) => Some(factory),
-            (None, true) => Some(Arc::new(
-                super::chat_settings::SettingsChatFactory::new(
+        let (factory, saved_loops) = match (factory, settings_chat) {
+            (Some(factory), _) => (Some(factory), None),
+            (None, true) => {
+                let factory = super::chat_settings::SettingsChatFactory::new(
                     auth.clone(),
                     consent.clone(),
                     config.project_root.clone(),
@@ -1565,6 +1645,7 @@ impl Application {
                 .with_query_tools(query_tools.clone())
                 .with_floorplan(floorplan.clone())
                 .with_team_tools(team_tools.clone())
+                .with_thread_control(thread_control.clone())
                 .with_homeassistant(homeassistant.clone())
                 .with_saved_loops(
                     repository_events.clone(),
@@ -1580,9 +1661,11 @@ impl Application {
                     Some(session_waits.clone()),
                 )
                 // Only Unix builds attach a local terminal runtime to the routes.
-                .with_terminals(chat_terminals.clone()),
-            ) as Arc<dyn ChatFactory>),
-            (None, false) => None,
+                .with_terminals(chat_terminals.clone());
+                let saved_loops = factory.saved_loops();
+                (Some(Arc::new(factory) as Arc<dyn ChatFactory>), saved_loops)
+            }
+            (None, false) => (None, None),
         };
         let thread_events: crate::routes::threads::ThreadEventSink = {
             let hub = ws_hub.clone();
@@ -1635,10 +1718,12 @@ impl Application {
                 ChatRoutes::new(
                     auth.clone(),
                     factory,
-                    super::chat_sessions::SessionTurnManager::new(NonZeroU16::new(8).unwrap()),
+                    super::chat_sessions::SessionTurnManager::new(NonZeroU16::new(64).unwrap()),
                     config.project_root.clone(),
                 )
                 .map(|mut chat| {
+                    chat.limits.max_active = NonZeroU16::new(64).unwrap();
+                    chat.limits.channel_capacity = 32;
                     #[cfg(target_os = "linux")]
                     {
                         chat.loop_guards = Some(super::chat_loop_guard::LoopGuardStore::new(
@@ -1862,6 +1947,7 @@ impl Application {
             calendar: calendar_tools.clone(),
             browser_tools: browser_tools.clone(),
             team_tools: team_tools.clone(),
+            thread_control: thread_control.clone(),
             chat_terminals: chat_terminals.clone(),
         };
         let router = Router::new()
@@ -1881,31 +1967,75 @@ impl Application {
             .merge(project_collection.router())
             .merge(crate::routes::node_credentials::NodeCredentialRoutes { auth: auth.clone(), hub: ws_hub.clone() }.router())
             .merge(
-                ThreadRoutes::with_provider_check(auth.clone(), {
-                    let registry = provider_registry.clone();
-                    Arc::new(move |user: &str, provider: &str| {
-                        registry.is_visible_to(provider, user)
-                    })
-                })
-                .with_consent(consent.clone())
-                .with_paired_mcp(paired_mcp.clone())
-                .with_persona_node_provider_check({
-                    let nodes = nodes.clone();
-                    Arc::new(move |owner, provider| {
-                        let nodes = nodes.clone();
+                thread_routes
+                .with_thread_lifecycle(owner_events.clone())
+                .with_turn_cancel(turn_cancel.clone())
+                .with_thread_turn_starter({
+                    let chat = chat.clone();
+                    // Tool execution runs on the chat-tools thread's
+                    // current-thread runtime; turns admitted there can be
+                    // dropped when that execution context moves on. Admit on
+                    // the main runtime so detached turns outlive the call.
+                    let main_handle = tokio::runtime::Handle::try_current().ok();
+                    Arc::new(move |owner, thread_id, kind, payload| {
+                        let chat = chat.clone();
+                        let main_handle = main_handle.clone();
                         Box::pin(async move {
-                            nodes.filesystem_nodes(owner).await.is_ok_and(|nodes| {
-                                nodes.iter().any(|node| {
-                                    node["providers"].as_array().is_some_and(|providers| {
-                                        providers.iter().any(|id| id.as_str() == Some(&provider))
+                            let Some(chat) = chat else {
+                                return Err("Thread runner is unavailable on this gateway.".into());
+                            };
+                            match main_handle {
+                                Some(handle) => handle
+                                    .spawn(async move {
+                                        chat.mounted_admit_thread_turn(&owner, &thread_id, &kind, payload)
+                                            .await
                                     })
-                                })
-                            })
+                                    .await
+                                    .map_err(|error| error.to_string())?,
+                                None => {
+                                    chat.mounted_admit_thread_turn(&owner, &thread_id, &kind, payload)
+                                        .await
+                                }
+                            }
                         })
                     })
                 })
-                .with_thread_lifecycle(owner_events.clone())
-                .with_turn_cancel(turn_cancel.clone())
+                .with_git_runner({
+                    let git_routes = git_routes.clone();
+                    Arc::new(move |owner, cwd, action, commit_message, feature_branch, base_branch, github_token| {
+                        let git_routes = git_routes.clone();
+                        Box::pin(async move {
+                            if action == "commit" {
+                                // Local-only commit inside the git routes'
+                                // scoped worker (no network authority).
+                                git_routes
+                                    .execute_commit_action(
+                                        &owner,
+                                        &cwd,
+                                        commit_message,
+                                        feature_branch,
+                                        base_branch,
+                                    )
+                                    .await
+                                    .map_err(|(_status, message)| message)
+                            } else {
+                                // Push/PR go through the git routes so network
+                                // authority and consent checks apply.
+                                git_routes
+                                    .execute_stacked_pr(
+                                        &owner,
+                                        &cwd,
+                                        commit_message,
+                                        base_branch,
+                                        None,
+                                        github_token,
+                                    )
+                                    .await
+                                    .map_err(|(_status, message)| message)
+                            }
+                        })
+                    })
+                })
                 .with_ws_hub(ws_hub.clone())
                 .with_pr_runner({
                     let git_routes = git_routes.clone();
@@ -1919,6 +2049,7 @@ impl Application {
                                     commit_message,
                                     base_branch,
                                     expected_branch,
+                                    None,
                                 )
                                 .await
                         })
@@ -2231,6 +2362,7 @@ impl Application {
                         acp: acp_mcp.clone(),
                         paired: paired_mcp.clone(),
                         ws_hub: ws_hub.clone(),
+                        saved_loops,
                     },
                 )
                 .map_err(std::io::Error::other)?,
@@ -2866,9 +2998,17 @@ impl Application {
         let mut private_work = crate::services::agent_work::enabled().then(|| {
             let db = self.auth.worker();
             let stop = private_stop.clone();
-            let sources = crate::services::agent_work::sources::Sources::new(self.calendar.clone(), self.email.clone(), self.messenger.clone());
+            let sources = crate::services::agent_work::sources::Sources::new(
+                self.calendar.clone(),
+                self.email.clone(),
+                self.messenger.clone(),
+            );
             PeriodicSweepOwner::start_now(2000, move || {
-                Box::pin(crate::services::agent_work::sweep(db.clone(), stop.clone(), sources.clone()))
+                Box::pin(crate::services::agent_work::sweep(
+                    db.clone(),
+                    stop.clone(),
+                    sources.clone(),
+                ))
             })
         });
         let private_shutdown = private_stop.clone();
@@ -3123,20 +3263,18 @@ async fn application_health(
     State((auth, mut health)): State<(AuthState, HealthState)>,
 ) -> axum::response::Response {
     let snapshot = auth
-        .with_database(|database| {
-            let schema_version = u64::from(db::schema_version(database));
-            let sessions = database.query_row(
-                "SELECT count(*) FROM sessions WHERE status=\'active\'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )? as u64;
-            let user_count = database
-                .query_row("SELECT count(*) FROM users", [], |row| row.get::<_, i64>(0))?
-                as u64;
+        .with_read_database(|database| {
+            let (schema_version, sessions, user_count): (i64, i64, i64) = database
+                .prepare_cached(
+                    "SELECT COALESCE((SELECT MAX(id) FROM _migrations), 0),
+                            (SELECT count(*) FROM sessions WHERE status='active'),
+                            (SELECT count(*) FROM users)",
+                )?
+                .query_row([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
             Ok(HealthSnapshot {
-                schema_version,
-                sessions,
-                user_count,
+                schema_version: schema_version.max(0) as u64,
+                sessions: sessions.max(0) as u64,
+                user_count: user_count.max(0) as u64,
                 ..HealthSnapshot::default()
             })
         })

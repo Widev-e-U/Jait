@@ -297,8 +297,13 @@ export function registerThreadRoutes(
         return false;
       }
       if (exhausted) {
+        const priorBlock = thread.status === "blocked" && thread.error?.startsWith("Execution blocked:")
+          ? thread.error.slice("Execution blocked:".length).trim().replace(/\.+$/, "")
+          : undefined;
         const error = thread.status === "blocked"
-          ? "Automatic continuation stopped after repeated execution blocks. Resume this thread manually; the blocker evidence is in the activity log."
+          ? priorBlock
+            ? `Automatic continuation stopped after repeated execution blocks (${priorBlock}). Resume this thread manually; the blocker evidence is in the activity log.`
+            : "Automatic continuation stopped after repeated execution blocks. Resume this thread manually; the blocker evidence is in the activity log."
           : "Automatic recovery stopped after repeated gateway failures. Resume this thread manually.";
         threadService.markError(thread.id, error);
         threadService.addActivity(thread.id, "error", error);

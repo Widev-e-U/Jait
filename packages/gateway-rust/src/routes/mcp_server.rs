@@ -32,6 +32,7 @@
 //! Nothing here logs request bodies, bearer tokens or session secrets: reject
 //! paths carry fixed strings only.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -161,13 +162,14 @@ impl McpToolDescriptor {
         } else {
             json!({"type": "object", "properties": {}})
         };
-        json!({
+        let mut row = json!({
             "name": self.mcp_name(),
             "title": self.display_name,
             "description": self.description,
-            "inputSchema": input_schema,
-            "annotations": Value::Object(annotations),
-        })
+        });
+        row["inputSchema"] = input_schema;
+        row["annotations"] = Value::Object(annotations);
+        row
     }
 }
 
@@ -212,8 +214,10 @@ pub struct McpToolContext {
     /// Established exclusively by bearer authentication and the owned-session
     /// check. ACP additionally requires a live grant and the deferred signature.
     pub(crate) settings_access: bool,
+    pub(crate) acp_project_tools: bool,
     pub(crate) acp_terminal: bool,
     pub(crate) acp_attachments: bool,
+    pub(crate) acp_loops: bool,
     pub(crate) acp_revoked: Option<crate::execution::process_runner::ProcessCancellation>,
     pub(crate) paired_grant: Option<crate::providers::paired_mcp::Grant>,
     pub(crate) question_resume: Option<crate::services::input_requests::QuestionResume>,
@@ -234,8 +238,10 @@ impl Default for McpToolContext {
             action_id: uuid::Uuid::new_v4().to_string(),
             progress: None,
             settings_access: false,
+            acp_project_tools: false,
             acp_terminal: false,
             acp_attachments: false,
+            acp_loops: false,
             acp_revoked: None,
             paired_grant: None,
             question_resume: None,
@@ -279,8 +285,8 @@ pub trait McpToolSource: Send + Sync {
     fn list_for_context<'a>(
         &'a self,
         _ctx: &'a McpToolContext,
-    ) -> futures_util::future::BoxFuture<'a, Result<Vec<McpToolDescriptor>, String>> {
-        Box::pin(async move { Ok(self.list()) })
+    ) -> futures_util::future::BoxFuture<'a, Result<Vec<Cow<'a, McpToolDescriptor>>, String>> {
+        Box::pin(async move { Ok(self.list().into_iter().map(Cow::Owned).collect()) })
     }
     /// Exact-name lookup using the internal dotted name.
     fn get(&self, name: &str) -> Option<McpToolDescriptor>;
@@ -522,7 +528,9 @@ pub async fn handle_request(
                 .filter(|t| tool_set.admits(t))
                 .map(|t| t.to_mcp_tool())
                 .collect();
-            json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": tools } })
+            let mut response = json!({ "jsonrpc": "2.0", "id": id, "result": {} });
+            response["result"]["tools"] = Value::Array(tools);
+            response
         }
         "tools/call" => tools_call(id, source, ctx, tool_set, params).await,
         "resources/list" => {
@@ -587,8 +595,7 @@ async fn tools_call(
     let direct = descriptors
         .iter()
         .find(|tool| tool.name == dotted)
-        .or_else(|| descriptors.iter().find(|tool| tool.name == mcp_name))
-        .cloned();
+        .or_else(|| descriptors.iter().find(|tool| tool.name == mcp_name));
     let resolved = resolve_mcp_tool(
         mcp_name,
         direct,
@@ -596,7 +603,6 @@ async fn tools_call(
             descriptors
                 .iter()
                 .filter(|tool| tool_set.admits(tool))
-                .cloned()
                 .collect()
         },
         |tool| &tool.name,
@@ -636,16 +642,29 @@ x-jait-session-id.",
     }
 
     if tool.name == crate::tools::code_mode::NAME {
-        // Scope discovery and every nested invocation to this exact server.
+        // ACP scripts share the turn's scripted tools across both Jait names.
+        // Other connections keep the catalog of the server they called.
         // The source rechecks identity, revocation and tool policy on dispatch.
         let catalog = descriptors
             .iter()
-            .filter(|d| tool_set.admits(d))
-            // ACP gives terminal and settings tools dedicated execution paths.
-            // Leave them directly callable under their existing turn grants.
+            .filter(|d| ctx.acp_revoked.is_some() || tool_set.admits(d))
+            // Keep private prompts and settings on the direct path. Restricted
+            // ACP turns retain their smaller scripted catalog.
             .filter(|d| {
                 ctx.acp_revoked.is_none()
-                    || crate::runtime::acp_mcp::session_tool(&d.name, false, ctx.acp_attachments)
+                    || (ctx.acp_project_tools
+                        && !matches!(
+                            d.name.as_str(),
+                            "user.ask"
+                                | crate::runtime::account_tools::GET
+                                | crate::runtime::account_tools::UPDATE
+                        ))
+                    || crate::runtime::acp_mcp::scripted_tool(
+                        &d.name,
+                        ctx.acp_terminal,
+                        ctx.acp_attachments,
+                        ctx.acp_loops,
+                    )
             })
             .filter(|d| {
                 !ctx.session_id_inferred || (d.category != "browser" && d.name != "surfaces.start")
@@ -1269,6 +1288,7 @@ mod tests {
         calls: StdMutex<Vec<(String, Value)>>,
         fail: bool,
         fail_list: bool,
+        structured_results: bool,
         cancel_on_call: Option<crate::execution::process_runner::ProcessCancellation>,
     }
 
@@ -1280,6 +1300,7 @@ mod tests {
                 calls: StdMutex::new(Vec::new()),
                 fail: false,
                 fail_list: false,
+                structured_results: false,
                 cancel_on_call: None,
             }
         }
@@ -1297,7 +1318,7 @@ mod tests {
         fn list_for_context<'a>(
             &'a self,
             _ctx: &'a McpToolContext,
-        ) -> BoxFuture<'a, Result<Vec<McpToolDescriptor>, String>> {
+        ) -> BoxFuture<'a, Result<Vec<Cow<'a, McpToolDescriptor>>, String>> {
             Box::pin(async move {
                 if self.fail_list {
                     Err("private settings error".into())
@@ -1306,7 +1327,7 @@ mod tests {
                         .tools
                         .iter()
                         .filter(|tool| !self.hidden_in_context.contains(&tool.name))
-                        .cloned()
+                        .map(Cow::Borrowed)
                         .collect())
                 }
             })
@@ -1327,6 +1348,8 @@ mod tests {
                 }
                 if let Some(token) = &self.cancel_on_call {
                     token.cancel();
+                }
+                if self.structured_results || self.cancel_on_call.is_some() {
                     let result =
                         crate::security::consent_executor::ToolResult::message(true, "done");
                     return Ok(McpToolOutcome::text(
@@ -1637,7 +1660,6 @@ mod tests {
         assert!(fake.calls.lock().unwrap().is_empty());
     }
 
-    #[cfg(jait_code_mode)]
     #[tokio::test]
     async fn code_mode_acp_grant_blocks_direct_only_tools_and_expires() {
         let fake = FakeTools::with(vec![
@@ -1670,12 +1692,12 @@ mod tests {
                 .await
             }
         };
-        let result = execute("return (await search({query:'attachment'})).map(t => t.name)").await;
+        let result = execute(r#"let hits = search("attachment", 5); let names = []; for hit in hits { names.push(hit.name); } return names;"#).await;
         let content: Value =
             serde_json::from_str(result["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(content["data"], json!(["chat.attachment.list"]));
         for name in ["user.ask", "terminal.run", "file.read"] {
-            let response = execute(&format!("return await call({name:?})")).await;
+            let response = execute(&format!("return call({name:?}, #{{}});")).await;
             assert_eq!(response["result"]["isError"], true);
             assert!(
                 response["result"]["content"][0]["text"]
@@ -1693,31 +1715,64 @@ mod tests {
         assert!(fake.calls.lock().unwrap().is_empty());
     }
 
-    #[cfg(jait_code_mode)]
     #[tokio::test]
-    async fn code_mode_acp_cancellation_stops_before_next_nested_call() {
-        let revoked = crate::execution::process_runner::ProcessCancellation::default();
+    async fn code_mode_acp_project_chat_dispatches_project_tools() {
         let mut fake = FakeTools::with(vec![
             McpToolDescriptor::new("tools.execute"),
-            McpToolDescriptor::new("chat.attachment.list"),
-            McpToolDescriptor::new("chat.attachment.read"),
+            McpToolDescriptor::new("file.read"),
+            McpToolDescriptor::new("browser.workflow.list"),
+            McpToolDescriptor::new("user.ask"),
         ]);
-        fake.cancel_on_call = Some(revoked.clone());
+        fake.structured_results = true;
         let ctx = McpToolContext {
-            acp_attachments: true,
-            acp_revoked: Some(revoked),
+            acp_project_tools: true,
+            acp_revoked: Some(Default::default()),
             ..session_ctx()
         };
         let mut request = call_request("tools_execute");
         request["params"]["arguments"] = json!({
-            "code": "await call('chat.attachment.list');\nreturn await call('chat.attachment.read')"
+            "code": r#"call("file.read", #{path: "README.md"}); return call("browser.workflow.list", #{});"#
         });
         let response = handle_request(
             &request,
             Some(&fake),
             DEFAULT_PROTOCOL_VERSION,
             &ctx,
-            ToolSet::All,
+            ToolSet::Deferred,
+        )
+        .await;
+        assert_eq!(response["result"]["isError"], false, "{response}");
+        let calls = fake.calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].0, "file.read");
+        assert_eq!(calls[1].0, "browser.workflow.list");
+    }
+
+    #[tokio::test]
+    async fn code_mode_acp_cancellation_stops_before_next_nested_call() {
+        let revoked = crate::execution::process_runner::ProcessCancellation::default();
+        let mut fake = FakeTools::with(vec![
+            McpToolDescriptor::new("tools.execute"),
+            McpToolDescriptor::new("terminal.execution"),
+            McpToolDescriptor::new("chat.attachment.read"),
+        ]);
+        fake.cancel_on_call = Some(revoked.clone());
+        let ctx = McpToolContext {
+            acp_terminal: true,
+            acp_attachments: true,
+            acp_revoked: Some(revoked),
+            ..session_ctx()
+        };
+        let mut request = call_request("tools_execute");
+        request["params"]["arguments"] = json!({
+            "code": r#"call("terminal.execution", #{}); return call("chat.attachment.read", #{});"#
+        });
+        let response = handle_request(
+            &request,
+            Some(&fake),
+            DEFAULT_PROTOCOL_VERSION,
+            &ctx,
+            ToolSet::Deferred,
         )
         .await;
         assert!(
@@ -1730,7 +1785,7 @@ mod tests {
             1,
             "next nested tool call must not be dispatched"
         );
-        assert_eq!(calls[0].0, "chat.attachment.list");
+        assert_eq!(calls[0].0, "terminal.execution");
     }
 
     #[tokio::test]

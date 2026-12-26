@@ -312,8 +312,8 @@
     color: hsl(var(--accent-foreground)) !important;
   }
 
-  /* The inbox must stay above any overlapping alerts. */
-  body:has([data-notification-inbox]) .quiet-inbox-alerts {
+  /* The inbox and gateway switcher must stay above any overlapping alerts. */
+  body:has([data-notification-inbox], [data-gateway-switch-menu]) .quiet-inbox-alerts {
     z-index: 100;
   }
 

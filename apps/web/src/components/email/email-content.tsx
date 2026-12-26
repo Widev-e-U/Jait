@@ -54,7 +54,7 @@ export function EmailContent({ bodyHtml, bodyText, accountId, expanded = false }
   const [images, setImages] = useState<{ html: string; values: Record<string, string> }>({ html: '', values: {} })
   const [loading, setLoading] = useState(false)
   const [imageError, setImageError] = useState('')
-  const prepared = useMemo(() => prepareEmailHtml(bodyHtml, images.html === bodyHtml ? images.values : {}), [bodyHtml, images])
+  const prepared = useMemo(() => (bodyHtml ? prepareEmailHtml(bodyHtml, images.html === bodyHtml ? images.values : {}) : { urls: [], srcDoc: '' }), [bodyHtml, images])
   async function loadImages() {
     if (!accountId) return
     setLoading(true); setImageError('')

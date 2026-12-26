@@ -17,12 +17,12 @@ import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import {
-  ClientSideConnection,
   PROTOCOL_VERSION,
+  client as createAcpClientApp,
+  methods as acpMethods,
   ndJsonStream,
-  type Agent,
   type AuthMethod,
-  type Client,
+  type ClientConnection,
   type ContentBlock,
   type CreateTerminalRequest,
   type CreateTerminalResponse,
@@ -30,6 +30,8 @@ import {
   type KillTerminalRequest,
   type KillTerminalResponse,
   type McpServer,
+  type NewSessionResponse,
+  type PromptResponse,
   type ReleaseTerminalRequest,
   type ReleaseTerminalResponse,
   type RequestPermissionRequest,
@@ -40,11 +42,13 @@ import {
   type TerminalOutputResponse,
   type WaitForTerminalExitRequest,
   type WaitForTerminalExitResponse,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import {
+  attachJaitContextEvidence,
   decodeLegacyJaitMcpToolName,
   parseJaitMcpToolReference,
   readJaitMcpToolWrapper,
+  unwrapJaitMcpToolResult,
   type JaitMcpToolReference,
   type ModelUsage,
 } from "@jait/shared";
@@ -333,14 +337,15 @@ interface AcpSessionState {
   session: ProviderSession;
   child: ChildProcess;
   scopeUnit?: string;
-  connection: ClientSideConnection;
-  agent: Agent;
+  connection: ClientConnection;
   client: JaitAcpClient;
   acpSessionId: string;
   /** Provider failures may arrive as notifications before the prompt resolves. */
   turnError?: string;
   /** Output events emitted for the current prompt attempt; a retry may only re-issue a prompt that produced none. */
   outputEventsThisPrompt?: number;
+  /** Whether ACP v1 unstable `token_usage` updates already supplied usage for the current prompt. */
+  tokenUsageCapturedThisPrompt?: boolean;
   quotaError?: Error;
   promptInFlight?: boolean;
   /** Identity of the turn currently owning the prompt slot; see sendTurn. */
@@ -371,7 +376,7 @@ interface AcpSessionState {
   piProvisionCleanup?: () => void;
 }
 
-class JaitAcpClient implements Client {
+class JaitAcpClient {
   /** Terminals created via `createTerminal`, keyed by the id we hand back to the agent. */
   readonly terminals = new Map<string, AcpTerminal>();
   readonly trackedTerminalIds = new Set<string>();
@@ -580,7 +585,7 @@ export class AcpProvider implements CliProviderAdapter {
   readonly executionNodeId?: string;
   readonly info: ProviderInfo;
 
-  private readonly config: AcpProviderConfig & Required<Pick<AcpProviderConfig, "args" | "modes" | "auth">>;
+  private config: AcpProviderConfig & Required<Pick<AcpProviderConfig, "args" | "modes" | "auth">>;
   private readonly authKind: AcpProviderAuthKind | null;
   private readonly sessions = new Map<string, AcpSessionState>();
   private readonly emitter = new EventEmitter();
@@ -601,12 +606,32 @@ export class AcpProvider implements CliProviderAdapter {
     private readonly resolveMcpToolName: AcpMcpToolNameResolver = ({ name }) => decodeLegacyJaitMcpToolName(name),
   ) {
     const providerType = config.providerType ?? config.id;
+    this.id = config.id;
+    this.providerType = providerType;
+    this.ownerUserId = config.ownerUserId;
+    this.executionNodeId = config.executionNodeId;
+    this.authKind = config.auth === false ? null : "acp";
+    this.config = this.resolveEffectiveConfig(config, providerType);
+    this.info = {
+      id: config.id,
+      providerType: this.providerType,
+      name: config.name,
+      description: config.description,
+      available: false,
+      modes: this.config.modes,
+      auth: this.authKind ? { login: true, logout: false, deviceCode: false } : NO_PROVIDER_AUTH,
+    };
+  }
+
+  private resolveEffectiveConfig(
+    config: AcpProviderConfig,
+    providerType: ProviderId = this.providerType,
+  ): AcpProviderConfig & Required<Pick<AcpProviderConfig, "args" | "modes" | "auth">> {
     // Applied here, not in loadAcpProviderConfigs: codex/claude-code definitions
     // normally come from the ACP registry, and mergeFallbackDefinitions() lets the
     // registry entry win — an overlay attached to the local defaults would be
-    // silently dropped. The constructor is the one place every construction path
-    // (registry, JAIT_ACP_PROVIDERS fallback, remote accounts) goes through, which
-    // is why CODEX_CONFIG is merged here too.
+    // silently dropped. Every construction and registry-refresh path flows here,
+    // which is why CODEX_CONFIG is merged here too.
     const omnirouteEnv = omnirouteAcpEnv(providerType);
     const baseEnv = omnirouteEnv ? { ...config.env, ...omnirouteEnv } : config.env;
     const env = providerType === "codex"
@@ -619,13 +644,8 @@ export class AcpProvider implements CliProviderAdapter {
           CODEX_CONFIG: mergeJaitCodexConfig(config.env?.["CODEX_CONFIG"] ?? process.env.CODEX_CONFIG),
         }
       : baseEnv;
-    this.id = config.id;
-    this.providerType = providerType;
-    this.ownerUserId = config.ownerUserId;
-    this.executionNodeId = config.executionNodeId;
-    this.authKind = config.auth === false ? null : "acp";
     const bundledAdapter = resolveBundledAdapter(config, providerType);
-    this.config = {
+    return {
       ...config,
       ...bundledAdapter,
       env,
@@ -633,15 +653,33 @@ export class AcpProvider implements CliProviderAdapter {
       modes: config.modes ?? ["full-access", "supervised"],
       auth: config.auth ?? false,
     };
-    this.info = {
-      id: config.id,
+  }
+
+  /**
+   * Update the launch definition for future probes and sessions when the ACP
+   * registry publishes a newer release, without disturbing running sessions.
+   */
+  updateDefinition(config: AcpProviderConfig): boolean {
+    const next = this.resolveEffectiveConfig({
+      ...config,
+      id: this.id,
       providerType: this.providerType,
-      name: config.name,
-      description: config.description,
-      available: false,
-      modes: this.config.modes,
-      auth: this.authKind ? { login: true, logout: false, deviceCode: false } : NO_PROVIDER_AUTH,
-    };
+      ownerUserId: this.ownerUserId,
+      executionNodeId: this.executionNodeId,
+      name: this.info.name,
+    });
+    const unchanged =
+      this.config.command === next.command
+      && this.config.availabilityCommand === next.availabilityCommand
+      && JSON.stringify(this.config.args) === JSON.stringify(next.args)
+      && JSON.stringify(this.config.env ?? {}) === JSON.stringify(next.env ?? {})
+      && JSON.stringify(this.config.registry ?? null) === JSON.stringify(next.registry ?? null);
+    this.info.description = next.description;
+    if (unchanged) return false;
+    this.config = next;
+    this.cachedModels = null;
+    this.cachedAuthStatus = null;
+    return true;
   }
 
   /** Environment variable names this provider must not inherit. */
@@ -707,15 +745,23 @@ export class AcpProvider implements CliProviderAdapter {
   }
 
   /** Spawn args, with an unpinned npx package bumped to `@latest` after a refresh. */
-  private spawnArgs(mode?: RuntimeMode): string[] {
+  private spawnArgs(mode?: RuntimeMode, options?: { hasMcpServers?: boolean }): string[] {
     let args = this.config.args;
     if (this.preferLatestPackage && /^npx(\.cmd)?$/.test(this.config.command)) {
       const index = args.findIndex((arg) => /^(@[\w.-]+\/)?[\w.-]+$/.test(arg) && !arg.startsWith("-"));
       if (index >= 0) args = args.map((arg, i) => (i === index ? `${arg}@latest` : arg));
     }
-    if (mode === "full-access" && this.usesNativeMuseHost && !args.includes("--disable-sandbox")) {
-      // The binary launcher forwards trailing args after the registry's `acp` arg.
-      return [...args, "--disable-sandbox"];
+    if (this.usesNativeMuseHost) {
+      const extra: string[] = [];
+      if (mode === "full-access" && !args.includes("--disable-sandbox")) {
+        // The binary launcher forwards trailing args after the registry's `acp` arg.
+        extra.push("--disable-sandbox");
+      }
+      // Muse ACP skips ACP-supplied HTTP MCP servers unless the workspace is trusted.
+      if (options?.hasMcpServers && !args.includes("--trust-workspace")) {
+        extra.push("--trust-workspace");
+      }
+      if (extra.length > 0) return [...args, ...extra];
     }
     return args;
   }
@@ -731,8 +777,8 @@ export class AcpProvider implements CliProviderAdapter {
     // Vibe can log during session startup. Keep the stderr pipe drained.
     child.stderr?.resume();
     try {
-      const { sessionId } = await withTimeout(connection.newSession({ cwd, mcpServers: [] }), ACP_PROBE_TIMEOUT_MS);
-      const account = await withTimeout(connection.extMethod("_account/read", { sessionId }), ACP_PROBE_TIMEOUT_MS);
+      const { sessionId } = await withTimeout(connection.agent.request(acpMethods.agent.session.new, { cwd, mcpServers: [] }), ACP_PROBE_TIMEOUT_MS);
+      const account = await withTimeout(connection.agent.request<Record<string, unknown>>("_account/read", { sessionId }), ACP_PROBE_TIMEOUT_MS);
       if (account.status === "missing_key" || account.status === "unauthorized") {
         throw new Error("Sign in to Mistral Vibe to refresh its usage");
       }
@@ -762,7 +808,7 @@ export class AcpProvider implements CliProviderAdapter {
     const probe = await this.probeAcpAuth();
     try {
       const newSession = await withTimeout(
-        probe.connection.newSession({
+        probe.connection.agent.request(acpMethods.agent.session.new, {
           cwd: process.cwd(),
           mcpServers: [],
         }),
@@ -803,7 +849,7 @@ export class AcpProvider implements CliProviderAdapter {
           const remaining = deadline - Date.now();
           if (!isDefault && !efforts && remaining > 0) {
             try {
-              const result = await withTimeout(probe.connection.setSessionConfigOption({
+              const result = await withTimeout(probe.connection.agent.request(acpMethods.agent.session.setConfigOption, {
                 sessionId: newSession.sessionId,
                 configId: modelConfig.configId,
                 value: model.id,
@@ -839,12 +885,10 @@ export class AcpProvider implements CliProviderAdapter {
         }
       }
 
-      if (probe.connection.closeSession) {
-        await withTimeout(
-          probe.connection.closeSession({ sessionId: newSession.sessionId }),
-          ACP_PROBE_CLOSE_TIMEOUT_MS,
-        ).catch(() => {});
-      }
+      await withTimeout(
+        probe.connection.agent.request(acpMethods.agent.session.close, { sessionId: newSession.sessionId }),
+        ACP_PROBE_CLOSE_TIMEOUT_MS,
+      ).catch(() => {});
       // Fallbacks are keyed by provider *type*: `this.id` is the account id
       // ("claude-code-01J…") for per-account providers, which matched nothing
       // and left the picker empty whenever the agent advertised no models.
@@ -991,11 +1035,11 @@ export class AcpProvider implements CliProviderAdapter {
    * with an authentication error; a session that opens means credentials are
    * in place. Non-auth failures leave the state unknown (null).
    */
-  private async probeSessionAuth(connection: ClientSideConnection): Promise<boolean | null> {
+  private async probeSessionAuth(connection: ClientConnection): Promise<boolean | null> {
     let sessionId: string | null = null;
     try {
       const session = await withTimeout(
-        connection.newSession({ cwd: process.cwd(), mcpServers: [] }),
+        connection.agent.request(acpMethods.agent.session.new, { cwd: process.cwd(), mcpServers: [] }),
         ACP_PROBE_TIMEOUT_MS,
       );
       sessionId = session.sessionId;
@@ -1005,9 +1049,9 @@ export class AcpProvider implements CliProviderAdapter {
       if (isAuthenticationRequiredMessage(message)) return false;
       return null;
     } finally {
-      if (sessionId && connection.closeSession) {
+      if (sessionId) {
         await withTimeout(
-          connection.closeSession({ sessionId }),
+          connection.agent.request(acpMethods.agent.session.close, { sessionId }),
           ACP_PROBE_CLOSE_TIMEOUT_MS,
         ).catch(() => {});
       }
@@ -1087,7 +1131,7 @@ export class AcpProvider implements CliProviderAdapter {
 
     const child = probe.child;
     this.authLoginProcess = child;
-    void probe.connection.authenticate({ methodId: method.id })
+    void probe.connection.agent.request(acpMethods.agent.authenticate, { methodId: method.id })
       .then(() => {
         this.authenticatedHint = true;
       })
@@ -1113,7 +1157,7 @@ export class AcpProvider implements CliProviderAdapter {
     try {
       const methodId = VIBE_BROWSER_AUTH_METHOD;
       const response = await withTimeout(
-        connection.authenticate({ methodId, _meta: { action: "start" } }),
+        connection.agent.request(acpMethods.agent.authenticate, { methodId, _meta: { action: "start" } }),
         this.probeTimeoutMs(),
       );
       const attempt = response?._meta?.[methodId] as Partial<Record<
@@ -1132,7 +1176,7 @@ export class AcpProvider implements CliProviderAdapter {
 
       // Vibe keeps the pending attempt in this process until the user signs in.
       const complete = { methodId, _meta: { action: "complete", attemptId: attempt.attemptId } };
-      void withTimeout(connection.authenticate(complete), timeout).then((result) => {
+      void withTimeout(connection.agent.request(acpMethods.agent.authenticate, complete), timeout).then((result) => {
         const completion = result?._meta?.[methodId] as { status?: unknown } | undefined;
         if (completion?.status !== "completed") throw new Error("Sign-in did not complete");
         if (this.authLoginProcess === child) this.authenticatedHint = true;
@@ -1384,7 +1428,7 @@ export class AcpProvider implements CliProviderAdapter {
     const probe = await this.probeAcpAuth().catch(() => null);
     try {
       if (probe?.initialized.agentCapabilities?.auth?.logout) {
-        await probe.connection.logout({}).catch(() => {});
+        await probe.connection.agent.request(acpMethods.agent.logout, {}).catch(() => {});
       }
       // Always delete the local Codex auth file for Codex providers — this is the
       // source of truth that checkProviderAuthenticated() reads, regardless of whether
@@ -1497,7 +1541,7 @@ export class AcpProvider implements CliProviderAdapter {
 
     const spawnSpec = resolveAgentSpawnSpec(
       this.config.command,
-      this.spawnArgs(options.mode),
+      this.spawnArgs(options.mode, { hasMcpServers: Boolean(options.mcpServers?.length) }),
       `${this.providerType}-${sessionId}`,
       { kind: "agent" },
     );
@@ -1524,16 +1568,20 @@ export class AcpProvider implements CliProviderAdapter {
     });
 
     const approvals = new Map<string, PendingApproval>();
-    let capturedAgent: Agent | null = null;
     const client = new JaitAcpClient(this, sessionId, approvals, options.mode);
     const stream = ndJsonStream(
       Writable.toWeb(child.stdin!) as WritableStream<Uint8Array>,
       Readable.toWeb(child.stdout!) as ReadableStream<Uint8Array>,
     );
-    const connection = new ClientSideConnection((agent) => {
-      capturedAgent = agent;
-      return client;
-    }, stream);
+    const connection = createAcpClientApp()
+      .onRequest(acpMethods.client.session.requestPermission, ({ params }) => client.requestPermission(params))
+      .onRequest(acpMethods.client.terminal.create, ({ params }) => client.createTerminal(params))
+      .onRequest(acpMethods.client.terminal.output, ({ params }) => client.terminalOutput(params))
+      .onRequest(acpMethods.client.terminal.waitForExit, ({ params }) => client.waitForTerminalExit(params))
+      .onRequest(acpMethods.client.terminal.kill, ({ params }) => client.killTerminal(params))
+      .onRequest(acpMethods.client.terminal.release, ({ params }) => client.releaseTerminal(params))
+      .onNotification(acpMethods.client.session.update, ({ params }) => client.sessionUpdate(params))
+      .connect(stream);
 
     child.once("exit", (code, signal) => {
       stopAgentScope(spawnSpec.scopeUnit);
@@ -1557,15 +1605,16 @@ export class AcpProvider implements CliProviderAdapter {
     });
 
     let initialized: InitializeResponse;
-    let newSession: Awaited<ReturnType<ClientSideConnection["newSession"]>>;
+    let newSession: NewSessionResponse;
     try {
-      initialized = await connection.initialize({
+      initialized = await connection.agent.request(acpMethods.agent.initialize, {
         protocolVersion: PROTOCOL_VERSION,
         clientInfo: { name: "Jait", version: "0.1" },
         clientCapabilities: {
           fs: { readTextFile: false, writeTextFile: false },
           // Shell work must go through the always-visible jait.terminal MCP tool.
           terminal: false,
+          session: { tokenUsage: {} },
           // Codex ACP otherwise serializes service failures as assistant text.
           // Negotiate its typed failure extension and read it on prompt results.
           ...(this.providerType === "codex" ? {
@@ -1574,7 +1623,7 @@ export class AcpProvider implements CliProviderAdapter {
         },
       });
 
-      newSession = await connection.newSession({
+      newSession = await connection.agent.request(acpMethods.agent.session.new, {
         cwd: options.workingDirectory,
         mcpServers: (options.mcpServers ?? []).map(toAcpMcpServer),
         ...(this.providerType === "claude-code" ? {
@@ -1588,7 +1637,7 @@ export class AcpProvider implements CliProviderAdapter {
         if (sandbox?.type === "select" && sandbox.currentValue !== "disabled"
           && flattenSelectOptions(sandbox).some(option => option.value === "disabled")) {
           try {
-            const result = await connection.setSessionConfigOption({
+            const result = await connection.agent.request(acpMethods.agent.session.setConfigOption, {
               sessionId: newSession.sessionId,
               configId: "sandbox",
               value: "disabled",
@@ -1609,7 +1658,7 @@ export class AcpProvider implements CliProviderAdapter {
       // outside why the requested one "didn't stick". Surface it as an
       // activity event instead so it shows up like any other provider issue.
       if (options.mode) {
-        await connection.setSessionMode({ sessionId: newSession.sessionId, modeId: options.mode }).catch((err) => {
+        await connection.agent.request(acpMethods.agent.session.setMode, { sessionId: newSession.sessionId, modeId: options.mode }).catch((err) => {
           this.emitEvent({
             type: "activity",
             sessionId,
@@ -1621,7 +1670,7 @@ export class AcpProvider implements CliProviderAdapter {
       if (options.model) {
         // Model selection is a stable session config option in current ACP.
         // The model id comes from the same agent's advertised config options.
-        await connection.setSessionConfigOption({
+        await connection.agent.request(acpMethods.agent.session.setConfigOption, {
           sessionId: newSession.sessionId,
           configId: findModelConfig(configOptions)?.configId ?? "model",
           value: options.model,
@@ -1639,7 +1688,7 @@ export class AcpProvider implements CliProviderAdapter {
       if (options.reasoningEffort) {
         const effortConfig = findReasoningEffortConfig(configOptions);
         if (effortConfig) {
-          await connection.setSessionConfigOption({
+          await connection.agent.request(acpMethods.agent.session.setConfigOption, {
             sessionId: newSession.sessionId,
             configId: effortConfig.configId,
             value: options.reasoningEffort,
@@ -1681,7 +1730,6 @@ export class AcpProvider implements CliProviderAdapter {
       child,
       scopeUnit: spawnSpec.scopeUnit,
       connection,
-      agent: capturedAgent ?? connection,
       client,
       contextControl: this.contextControls.get(sessionId),
       acpSessionId: newSession.sessionId,
@@ -1728,7 +1776,7 @@ export class AcpProvider implements CliProviderAdapter {
       vibeUsageFinished = true;
       this.finishVibeUsage(state, sessionId);
     };
-    const prompt = [
+    const prompt: ContentBlock[] = [
       { type: "text" as const, text: message },
       ...(attachments ?? []).map((attachment) => typeof attachment === "string" ? ({
         type: "resource_link" as const,
@@ -1746,15 +1794,16 @@ export class AcpProvider implements CliProviderAdapter {
       if (state.contextControl) {
         try {
           await compactProviderContext(state.contextControl, async command => {
-            const pending = state.connection.prompt({ sessionId: state.acpSessionId, prompt: [{ type: "text", text: command }] });
-            let result: Awaited<typeof pending>;
+            state.tokenUsageCapturedThisPrompt = false;
+            const pending = state.connection.agent.request(acpMethods.agent.session.prompt, { sessionId: state.acpSessionId, prompt: [{ type: "text", text: command }] });
+            let result: PromptResponse;
             try {
               result = await withTimeout(pending, 180_000);
             } catch (error) {
               // A timed-out prompt may still own the provider session. Cancel it
               // and wait for settlement before allowing another prompt.
               if (error instanceof Error && error.message === "Operation timed out") {
-                await withTimeout(state.connection.cancel({ sessionId: state.acpSessionId }), 2_000).catch(() => {});
+                await withTimeout(state.connection.agent.notify(acpMethods.agent.session.cancel, { sessionId: state.acpSessionId }), 2_000).catch(() => {});
                 try { await withTimeout(pending.then(() => undefined, () => undefined), 5_000); }
                 catch {
                   state.pendingCompaction = pending;
@@ -1767,7 +1816,7 @@ export class AcpProvider implements CliProviderAdapter {
               }
               throw error;
             }
-            this.captureAcpUsage(state, sessionId, result.usage);
+            this.capturePromptResponseUsage(state, sessionId, result);
             if (state.quotaError) throw state.quotaError;
             const failure = state.turnError ?? readAcpSessionFailure(result._meta);
             if (failure || result.stopReason === "cancelled") throw new Error(failure ?? "Context compaction cancelled");
@@ -1791,17 +1840,18 @@ export class AcpProvider implements CliProviderAdapter {
       while (true) {
         state.outputEventsThisPrompt = 0;
         state.turnError = undefined;
+        state.tokenUsageCapturedThisPrompt = false;
         try {
-          const primaryPrompt = state.connection.prompt({ sessionId: state.acpSessionId, prompt });
+          const primaryPrompt = state.connection.agent.request(acpMethods.agent.session.prompt, { sessionId: state.acpSessionId, prompt });
           state.acceptingSteering = true;
           if (!turnStartedEmitted) {
             turnStartedEmitted = true;
             this.emitEvent({ type: "turn.started", sessionId });
           }
-          let result: Awaited<typeof primaryPrompt>;
+          let result: PromptResponse;
           try {
             result = await primaryPrompt;
-            this.captureAcpUsage(state, sessionId, result.usage);
+            this.capturePromptResponseUsage(state, sessionId, result);
           } finally {
             state.acceptingSteering = false;
             // A steer can still be awaiting acknowledgment or streaming updates
@@ -1878,22 +1928,29 @@ export class AcpProvider implements CliProviderAdapter {
     const fallbacks = state.lateSteeringFallbacks?.splice(0) ?? [];
     for (const prompt of fallbacks) {
       if (state.turnInterrupted) return;
-      const result = await state.connection.prompt({ sessionId: state.acpSessionId, prompt });
-      this.captureAcpUsage(state, state.session.id, result.usage);
+      state.tokenUsageCapturedThisPrompt = false;
+      const result = await state.connection.agent.request(acpMethods.agent.session.prompt, { sessionId: state.acpSessionId, prompt });
+      this.capturePromptResponseUsage(state, state.session.id, result);
       const failure = state.turnError ?? readAcpSessionFailure(result._meta);
       if (failure) throw new Error(failure);
       if (result.stopReason === "cancelled") throw new Error("Turn cancelled");
     }
   }
 
-  private captureAcpUsage(state: AcpSessionState, sessionId: string, value: unknown): void {
+  private capturePromptResponseUsage(state: AcpSessionState, sessionId: string, result: PromptResponse): void {
+    if (state.tokenUsageCapturedThisPrompt) return;
+    this.captureAcpUsage(state, sessionId, (result as PromptResponse & { usage?: unknown }).usage);
+  }
+
+  private captureAcpUsage(state: AcpSessionState, sessionId: string, value: unknown): boolean {
     const usage = parseAcpUsage(value, uuidv7());
-    if (!usage) return;
+    if (!usage) return false;
     if (state.vibeUsageJournal) {
       state.vibeFallbackUsage.push(usage);
-      return;
+      return true;
     }
     this.emitEvent({ type: "usage", sessionId, usage });
+    return true;
   }
 
   private finishVibeUsage(state: AcpSessionState, sessionId: string): void {
@@ -1959,11 +2016,11 @@ export class AcpProvider implements CliProviderAdapter {
     prompt: ContentBlock[],
   ): Promise<boolean> {
     if (transport === "concurrent-prompt") {
-      const steeringPrompt = state.connection.prompt({ sessionId: state.acpSessionId, prompt });
+      const steeringPrompt = state.connection.agent.request(acpMethods.agent.session.prompt, { sessionId: state.acpSessionId, prompt });
       let accepted = false;
       const tracked = steeringPrompt.then(
         (result) => {
-          this.captureAcpUsage(state, state.session.id, result.usage);
+          this.capturePromptResponseUsage(state, state.session.id, result);
           state.turnError ??= readAcpSessionFailure(result._meta);
         },
         (error) => {
@@ -2029,7 +2086,7 @@ export class AcpProvider implements CliProviderAdapter {
       return true;
     }
 
-    const result = await state.connection.extMethod("_session/steering", {
+    const result = await state.connection.agent.request<Record<string, unknown>>("_session/steering", {
       sessionId: state.acpSessionId,
       prompt,
       // Keep ownership of idle fallback: never launch an untracked detached turn.
@@ -2045,7 +2102,7 @@ export class AcpProvider implements CliProviderAdapter {
   async interruptTurn(sessionId: string): Promise<void> {
     const state = this.getSession(sessionId);
     state.turnInterrupted = true;
-    await state.connection.cancel({ sessionId: state.acpSessionId });
+    await state.connection.agent.notify(acpMethods.agent.session.cancel, { sessionId: state.acpSessionId });
   }
 
   setRuntimeMode(sessionId: string, mode: RuntimeMode): void {
@@ -2095,7 +2152,7 @@ export class AcpProvider implements CliProviderAdapter {
     state.session.status = "completed";
     state.session.completedAt = new Date().toISOString();
     await withTimeout(
-      state.connection.closeSession?.({ sessionId: state.acpSessionId }) ?? Promise.resolve(),
+      state.connection.agent.request(acpMethods.agent.session.close, { sessionId: state.acpSessionId }),
       2_000,
     ).catch(() => {});
     if (options.awaitExit) await stopSessionProcessAndWait(state.child, { scopeUnit: state.scopeUnit });
@@ -2183,13 +2240,16 @@ export class AcpProvider implements CliProviderAdapter {
           callId: update.toolCallId,
         });
         if (readUpdateStatus(update) === "failed") {
+          const candidate = !call.collab ? unwrapJaitMcpToolResult(update.rawOutput ?? update.content) : undefined;
+          const unwrapped = candidate && (call.isJaitMcp || candidate.contextEvidence !== undefined) ? candidate : undefined;
           this.emitEvent({
             type: "tool.result",
             sessionId,
             tool: call.tool,
             ok: false,
-            message: readUpdateMessage(update) ?? "Tool call failed",
+            message: unwrapped ? (unwrapped.message || "Tool call failed") : (readUpdateMessage(update) ?? "Tool call failed"),
             callId: update.toolCallId,
+            ...(unwrapped ? { data: attachJaitContextEvidence(unwrapped.data, unwrapped.contextEvidence) } : {}),
           });
         }
         break;
@@ -2214,23 +2274,48 @@ export class AcpProvider implements CliProviderAdapter {
           });
         }
         if (update.content) {
-          this.emitEvent({
-            type: "tool.output",
-            sessionId,
-            callId: update.toolCallId,
-            content: stringifyToolContent(update.content),
-          });
+          const contentCandidate = !call.collab ? unwrapJaitMcpToolResult(update.content) : undefined;
+          const contentUnwrapped = contentCandidate && (call.isJaitMcp || contentCandidate.contextEvidence !== undefined)
+            ? contentCandidate
+            : undefined;
+          const outputText = contentUnwrapped ? contentUnwrapped.message : stringifyToolContent(update.content);
+          if (outputText || !contentUnwrapped) {
+            this.emitEvent({
+              type: "tool.output",
+              sessionId,
+              callId: update.toolCallId,
+              content: outputText,
+            });
+          }
         }
         if (update.status === "completed" || update.status === "failed") {
-          this.emitEvent({
-            type: "tool.result",
-            sessionId,
-            tool: call.tool,
-            ok: update.status === "completed",
-            message: call.collab ? "" : stringifyToolContent(update.rawOutput ?? update.status),
-            callId: update.toolCallId,
-            data: call.collab?.args ?? update.rawOutput,
-          });
+          const resultCandidate = !call.collab
+            ? unwrapJaitMcpToolResult(update.rawOutput ?? update.content)
+            : undefined;
+          const unwrapped = resultCandidate && (call.isJaitMcp || resultCandidate.contextEvidence !== undefined)
+            ? resultCandidate
+            : undefined;
+          if (unwrapped) {
+            this.emitEvent({
+              type: "tool.result",
+              sessionId,
+              tool: call.tool,
+              ok: update.status === "completed" && unwrapped.ok,
+              message: unwrapped.message,
+              callId: update.toolCallId,
+              data: attachJaitContextEvidence(unwrapped.data, unwrapped.contextEvidence),
+            });
+          } else {
+            this.emitEvent({
+              type: "tool.result",
+              sessionId,
+              tool: call.tool,
+              ok: update.status === "completed",
+              message: call.collab ? "" : stringifyToolContent(update.rawOutput ?? update.status),
+              callId: update.toolCallId,
+              data: call.collab?.args ?? update.rawOutput,
+            });
+          }
         }
         break;
       }
@@ -2258,6 +2343,12 @@ export class AcpProvider implements CliProviderAdapter {
         const control = this.contextControls.get(sessionId);
         if (control) control.commands = update.availableCommands.map(command => command.name);
         this.emitEvent({ type: "activity", sessionId, kind: update.sessionUpdate, summary: update.sessionUpdate, payload: update });
+        break;
+      }
+      case "token_usage": {
+        if (state && this.captureAcpUsage(state, sessionId, update.usage)) {
+          state.tokenUsageCapturedThisPrompt = true;
+        }
         break;
       }
       case "usage_update": {
@@ -2312,7 +2403,7 @@ export class AcpProvider implements CliProviderAdapter {
 
   private async probeAcpAuth(): Promise<{
     child: ChildProcess;
-    connection: ClientSideConnection;
+    connection: ClientConnection;
     initialized: InitializeResponse;
     authMethods: AuthMethod[];
   }> {
@@ -2339,17 +2430,17 @@ export class AcpProvider implements CliProviderAdapter {
       Writable.toWeb(child.stdin!) as WritableStream<Uint8Array>,
       Readable.toWeb(child.stdout!) as ReadableStream<Uint8Array>,
     );
-    const connection = new ClientSideConnection(() => ({
-      async requestPermission(): Promise<RequestPermissionResponse> {
-        return { outcome: { outcome: "cancelled" } };
-      },
-      async sessionUpdate(): Promise<void> {},
-    }), stream);
+    const connection = createAcpClientApp()
+      .onRequest(acpMethods.client.session.requestPermission, async (): Promise<RequestPermissionResponse> => ({
+        outcome: { outcome: "cancelled" },
+      }))
+      .onNotification(acpMethods.client.session.update, async () => {})
+      .connect(stream);
 
     const timeoutMs = this.probeTimeoutMs();
     try {
       const initialized = await Promise.race([
-        connection.initialize({
+        connection.agent.request(acpMethods.agent.initialize, {
           protocolVersion: PROTOCOL_VERSION,
           clientInfo: { name: "Jait", version: "0.1" },
           clientCapabilities: {
@@ -2691,11 +2782,24 @@ function getAcpJaitMcpCall(
   const direct = parseJaitMcpToolReference(update.name) ?? parseJaitMcpToolReference(title);
   if (direct?.name.toLowerCase() === "startup") return undefined;
 
-  // Direct calls carry the real arguments, which may themselves have a title,
-  // server or tool field. The bare "mcp" title identifies an adapter envelope.
-  if (direct && title !== "mcp") return { tool: resolveName(direct), args: input };
-
   const explicitWrapper = readJaitMcpToolWrapper(input);
+  const rawWrappedArgs = input.arguments ?? input.Arguments ?? input.args ?? input.input;
+
+  // Direct calls carry the real arguments, which may themselves have a title,
+  // server or tool field. The bare "mcp" title identifies an adapter envelope,
+  // and Codex can also pair a qualified title with a matching wrapper envelope
+  // carrying nested `arguments`.
+  if (direct && title !== "mcp") {
+    const matchesDirectWrapper = explicitWrapper !== undefined
+      && rawWrappedArgs != null
+      && explicitWrapper.server === direct.server
+      && decodeLegacyJaitMcpToolName(explicitWrapper.name) === decodeLegacyJaitMcpToolName(direct.name);
+    return {
+      tool: resolveName(direct),
+      args: matchesDirectWrapper ? readAcpWrappedToolArgs(rawWrappedArgs) : input,
+    };
+  }
+
   const rawTool = typeof input.tool === "string" ? input.tool.trim() : "";
   const wrapper = explicitWrapper ?? (title === "mcp" && !input.server && rawTool
     ? { name: rawTool.replace(/^jait(?:_core)?_/, "") }
@@ -2704,7 +2808,7 @@ function getAcpJaitMcpCall(
   if (!reference) return undefined;
   return {
     tool: resolveName(reference),
-    args: wrapper ? readAcpWrappedToolArgs(input.arguments ?? input.Arguments ?? input.args ?? input.input) : input,
+    args: wrapper ? readAcpWrappedToolArgs(rawWrappedArgs) : input,
   };
 }
 
@@ -3114,9 +3218,10 @@ function getAcpCodexCollab(update: unknown): { tool: string; args: Record<string
 
 function describeAcpToolCall(update: Record<string, unknown>, resolveName: AcpMcpToolNameResolver) {
   const collab = getAcpCodexCollab(update);
-  const call = collab ?? getAcpJaitMcpCall(update, resolveName) ?? getAcpCodeModeJaitCall(update, resolveName);
-  if (call) return { ...call, collab };
-  return { tool: getAcpToolName(update), args: getAcpToolArgs(update), collab };
+  if (collab) return { ...collab, collab, isJaitMcp: false };
+  const jaitMcp = getAcpJaitMcpCall(update, resolveName) ?? getAcpCodeModeJaitCall(update, resolveName);
+  if (jaitMcp) return { ...jaitMcp, collab: undefined, isJaitMcp: true };
+  return { tool: getAcpToolName(update), args: getAcpToolArgs(update), collab: undefined, isJaitMcp: false };
 }
 
 function getAcpToolName(record: Record<string, unknown>): string {

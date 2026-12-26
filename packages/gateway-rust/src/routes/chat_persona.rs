@@ -162,12 +162,36 @@ fn non_skill_profile_hash(mut profile: Value, bound_session: Option<&str>) -> [u
         .into()
 }
 
+pub(super) fn resolve_on_db(
+    db: &Connection,
+    owner: &str,
+    row: &SessionRecord,
+    choice: &Choice,
+) -> rusqlite::Result<Result<Choice, Refusal>> {
+    resolve(db, owner, row, choice)
+}
+
 fn resolve(
     db: &Connection,
     owner: &str,
     row: &SessionRecord,
     choice: &Choice,
 ) -> rusqlite::Result<Result<Choice, Refusal>> {
+    // Fast path for personal chats with no metadata and omitted persona choice:
+    // if the owner has no persona agents at all, nothing can be bound.
+    if choice.omitted()
+        && row
+            .metadata
+            .as_deref()
+            .is_none_or(|raw| !raw.contains("teamWork") && !raw.contains("chatPersonaAgentId"))
+    {
+        let has_any: bool = db
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM persona_agents WHERE user_id=?1)")?
+            .query_row([owner], |r| r.get(0))?;
+        if !has_any {
+            return Ok(Ok(Choice::Inherit));
+        }
+    }
     let metadata = row
         .metadata
         .as_deref()
@@ -270,21 +294,11 @@ fn resolve(
     }))
 }
 
-pub(super) async fn apply(
-    state: &ChatRoutes,
-    owner: &str,
-    row: &SessionRecord,
+pub(super) fn apply_resolved(
+    session_id: &str,
+    resolved: Choice,
     selection: &mut TurnSelection,
-) -> Result<(), Box<Response>> {
-    let owner = owner.to_owned();
-    let session = row.clone();
-    let choice = selection.persona.clone();
-    let resolved = state
-        .auth
-        .with_database(move |db| Ok(resolve(db, &owner, &session, &choice)?))
-        .await
-        .map_err(|_| Box::new(auth::internal_error()))?
-        .map_err(|(status, body)| Box::new(response(status, body)))?;
+) {
     if let Some(persona) = resolved.details() {
         selection.provider = Some(persona.provider.clone());
         selection.operator_acp = false;
@@ -304,13 +318,31 @@ pub(super) async fn apply(
             grant = Some(ThreadHandoff::relay(
                 false,
                 Some(tools.clone()),
-                &row.id,
+                session_id,
                 grant,
             ));
         }
         selection.handoff = grant;
     }
     selection.persona = resolved;
+}
+
+pub(super) async fn apply(
+    state: &ChatRoutes,
+    owner: &str,
+    row: &SessionRecord,
+    selection: &mut TurnSelection,
+) -> Result<(), Box<Response>> {
+    let owner = owner.to_owned();
+    let session = row.clone();
+    let choice = selection.persona.clone();
+    let resolved = state
+        .auth
+        .with_read_database(move |db| Ok(resolve(db, &owner, &session, &choice)?))
+        .await
+        .map_err(|_| Box::new(auth::internal_error()))?
+        .map_err(|(status, body)| Box::new(response(status, body)))?;
+    apply_resolved(&row.id, resolved, selection);
     Ok(())
 }
 

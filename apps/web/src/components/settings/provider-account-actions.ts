@@ -1,8 +1,11 @@
 import type { ProviderAuthInfo } from '@jait/shared'
 import type { ProviderAccount, ProviderAccountType, ProviderInfo } from '@/lib/agents-api'
 
-export function shouldShowProviderLoginAction(auth?: ProviderAuthInfo): boolean {
-  return Boolean(auth?.login) && auth?.authenticated !== true
+export function shouldShowProviderLoginAction(auth?: ProviderAuthInfo, loading = false): boolean {
+  // While a probe/refresh is running the auth state is not settled yet
+  // (unknown/null can flip to authenticated when it lands), so the login
+  // button must stay hidden instead of flashing for signed-in providers.
+  return Boolean(auth?.login) && auth?.authenticated !== true && !loading
 }
 
 /** Match a remote status to its account without letting an earlier same-type row win. */

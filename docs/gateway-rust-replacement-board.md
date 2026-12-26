@@ -1346,7 +1346,7 @@ and use the thread and plan-run services for execution.
    preserves completed effects. Each result is bounded, and `statusOnly`
    omits data where only the outcome is needed. A general script runtime would
    need separately verified isolation and dispatch before it could use tools.
-5. **Messaging, terminal UI and execution backends.** `jait chat` creates or
+5. **Messaging, terminal UI and execution backends.** The terminal chat opened by `jait` creates or
    resumes an authenticated session and supports cancellation. Use
    `JAIT_ACCESS_TOKEN` for credentials and `--session <id>` to resume. The CLI
    points to the local gateway by default. It leaves approvals and questions to

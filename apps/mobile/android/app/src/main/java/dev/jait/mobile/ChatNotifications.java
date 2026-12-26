@@ -36,7 +36,8 @@ final class ChatNotifications {
 
     private static void applyContent(Context context, String cardId, NotificationCompat.Builder builder,
                                      ArrayList<String> ids, ArrayList<String> lines,
-                                     MessengerNotification conversation, boolean updateShortcut) {
+                                     MessengerNotification conversation, AgentConversationNotification agent,
+                                     boolean updateShortcut) {
         Bundle extras = new Bundle();
         extras.putStringArrayList(IDS, ids);
         extras.putStringArrayList(LINES, lines);
@@ -44,6 +45,10 @@ final class ChatNotifications {
         builder.addExtras(extras).setContentText(lines.get(lines.size() - 1));
         if (conversation != null) {
             conversation.apply(context, builder, ids, lines, updateShortcut);
+            return;
+        }
+        if (agent != null) {
+            agent.apply(context, builder, ids, lines, updateShortcut);
             return;
         }
         if (lines.size() == 1) {
@@ -91,6 +96,8 @@ final class ChatNotifications {
         ArrayList<String> lines = values(posted.getNotification().extras, LINES);
         if (ids.isEmpty() || ids.size() != lines.size()) return;
         MessengerNotification conversation = MessengerNotification.restore(posted.getNotification());
+        AgentConversationNotification agent = conversation == null
+            ? AgentConversationNotification.restore(posted.getNotification()) : null;
         if (conversation != null) {
             if (!ids.contains(eventId) || conversation.hasImage(eventId)) return;
             android.net.Uri preview = NotificationPreviewProvider.store(context, image);
@@ -98,8 +105,8 @@ final class ChatNotifications {
             conversation.setImage(eventId, preview);
         } else if (!eventId.equals(ids.get(ids.size() - 1))) return;
         NotificationCompat.Builder builder = rebuild(context, posted.getNotification());
-        applyContent(context, cardId, builder, ids, lines, conversation, false);
-        if (conversation == null) {
+        applyContent(context, cardId, builder, ids, lines, conversation, agent, false);
+        if (conversation == null && agent == null) {
             builder.setStyle(new NotificationCompat.BigPictureStyle().bigPicture(image)
                 .setSummaryText(lines.size() > 1 ? lines.size() + " messages" : lines.get(0)));
         }
@@ -116,12 +123,17 @@ final class ChatNotifications {
         if (ids.isEmpty() || ids.size() != lines.size() || !ids.contains(eventId)) return;
         NotificationCompat.Builder builder = rebuild(context, posted.getNotification());
         MessengerNotification conversation = MessengerNotification.restore(posted.getNotification());
+        AgentConversationNotification agent = conversation == null
+            ? AgentConversationNotification.restore(posted.getNotification()) : null;
         boolean latest = eventId.equals(ids.get(ids.size() - 1));
         if (conversation != null) {
             conversation.setAvatar(eventId, avatar);
+        } else if (agent != null) {
+            if (!latest) return;
+            agent.setAvatar(avatar);
         } else if (!latest) return;
-        applyContent(context, cardId, builder, ids, lines, conversation, true);
-        if (conversation == null) {
+        applyContent(context, cardId, builder, ids, lines, conversation, agent, true);
+        if (conversation == null && agent == null) {
             android.os.Parcelable picture = posted.getNotification().extras.getParcelable(Notification.EXTRA_PICTURE);
             if (picture instanceof android.graphics.Bitmap) builder.setStyle(new NotificationCompat.BigPictureStyle().bigPicture((android.graphics.Bitmap) picture)
                 .setSummaryText(lines.size() > 1 ? lines.size() + " messages" : lines.get(0)));
@@ -183,8 +195,11 @@ final class ChatNotifications {
                     NotificationCompat.Builder builder = rebuild(context, posted.getNotification());
                     if (removedLatest) builder.setLargeIcon((android.graphics.Bitmap) null);
                     MessengerNotification conversation = MessengerNotification.restore(posted.getNotification());
+                    AgentConversationNotification agent = conversation == null
+                        ? AgentConversationNotification.restore(posted.getNotification()) : null;
                     if (conversation != null) conversation.remove(eventId);
-                    applyContent(context, cardId, builder, ids, lines, conversation, removedLatest);
+                    if (agent != null) agent.remove(eventId);
+                    applyContent(context, cardId, builder, ids, lines, conversation, agent, removedLatest);
                     builder.setOnlyAlertOnce(true);
                     manager.notify(cardId, 0, builder.build());
                 }
@@ -217,20 +232,18 @@ final class ChatNotifications {
             groupSender, groupSenderId, timestamp, synchronizedDelivery, null);
     }
 
-    private static android.graphics.Bitmap loadAgentAvatar(Context context, String avatar) {
-        if (avatar == null || !avatar.matches("[A-Za-z]{3,5}")) return null;
-        String asset = "agent-avatars/" + avatar.toLowerCase(java.util.Locale.ROOT) + ".png";
-        try (java.io.InputStream stream = context.getAssets().open(asset)) {
-            return android.graphics.BitmapFactory.decodeStream(stream);
-        } catch (java.io.IOException ignored) {
-            return null;
-        }
+    static void show(Context context, String id, String title, String body, String replaceId,
+                     String link, String scope, String sessionId, boolean completion, String markReadLink,
+                     String groupSender, String groupSenderId, long timestamp, boolean synchronizedDelivery,
+                     String agentAvatar) {
+        show(context, id, title, body, replaceId, link, scope, sessionId, completion, markReadLink,
+            groupSender, groupSenderId, timestamp, synchronizedDelivery, null, null, agentAvatar);
     }
 
     static synchronized void show(Context context, String id, String title, String body, String replaceId,
                      String link, String scope, String sessionId, boolean completion, String markReadLink,
                      String groupSender, String groupSenderId, long timestamp, boolean synchronizedDelivery,
-                     String agentAvatar) {
+                     String agentId, String agentName, String agentAvatar) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         NotificationChannel channel = new NotificationChannel(CHANNEL, "Chat completions", NotificationManager.IMPORTANCE_HIGH);
         channel.enableVibration(true);
@@ -257,17 +270,27 @@ final class ChatNotifications {
         Notification previousNotification = previous == null ? null : previous.getNotification();
         MessengerNotification conversation = MessengerNotification.isMessage(cardId, link)
             ? MessengerNotification.start(previousNotification, cardId, link, scope, title) : null;
+        AgentConversationNotification agent = conversation == null && AgentConversationNotification.isAgent(agentName, agentAvatar)
+            ? AgentConversationNotification.start(previousNotification, cardId, link, scope, agentId, agentName, agentAvatar, title)
+            : null;
         ArrayList<String> ids = previousNotification == null ? new ArrayList<>() : values(previousNotification.extras, IDS);
         ArrayList<String> lines = previousNotification == null ? new ArrayList<>() : values(previousNotification.extras, LINES);
         // Legacy notifications have no history. Start a fresh bounded list in that case.
         if (ids.size() != lines.size()) { ids.clear(); lines.clear(); }
         ids.add(id);
-        lines.add(body == null ? "" : body);
+        String line = body == null ? "" : body;
+        if (agent != null && line.trim().isEmpty() && title != null && !title.trim().isEmpty()
+            && !title.trim().equals(agentName == null ? "" : agentName.trim())) {
+            line = title.trim();
+        }
+        lines.add(line);
         if (conversation != null) conversation.append(id, groupSender, groupSenderId, timestamp);
+        if (agent != null) agent.append(id, timestamp);
         while (ids.size() > MAX_LINES) {
             String expired = ids.remove(0);
             lines.remove(0);
             if (conversation != null) conversation.remove(expired);
+            if (agent != null) agent.remove(expired);
         }
         boolean acknowledge = synchronizedDelivery || (completion && !sessionId.isEmpty());
         Intent intent = NotificationNavigation.intent(context, cardId, link, scope);
@@ -279,7 +302,8 @@ final class ChatNotifications {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_jait_notification)
-            .setContentTitle(title).setContentText(body)
+            .setContentTitle(agent != null && agentName != null && !agentName.trim().isEmpty() ? agentName.trim() : title)
+            .setContentText(line)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -288,10 +312,6 @@ final class ChatNotifications {
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .addAction(R.drawable.ic_jait_notification, "Open chat", open)
             .setLocalOnly(false);
-        if (conversation == null) {
-            android.graphics.Bitmap avatar = loadAgentAvatar(context, agentAvatar);
-            if (avatar != null) builder.setLargeIcon(avatar);
-        }
         if (markReadLink != null && markReadLink.startsWith("/messenger?") && !markReadLink.contains("\\")) {
             Intent readIntent = NotificationNavigation.intent(context, cardId, markReadLink, scope);
             readIntent.setData(android.net.Uri.parse("jait-notification://mark-read/" + android.net.Uri.encode(cardId)));
@@ -308,7 +328,7 @@ final class ChatNotifications {
         }
         builder.setDeleteIntent(PendingIntent.getBroadcast(context, 0, dismissed,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
-        applyContent(context, cardId, builder, ids, lines, conversation, true);
+        applyContent(context, cardId, builder, ids, lines, conversation, agent, true);
         manager.notify(cardId, 0, builder.build());
         updateSummary(context);
         PhoneWearListenerService.pushSnapshot(context);

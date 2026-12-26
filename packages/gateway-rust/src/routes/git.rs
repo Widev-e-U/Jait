@@ -926,11 +926,25 @@ async fn pr_checks(State(state): State<GitRoutes>, request: Request) -> Response
 // ---------------------------------------------------------------------------
 
 fn git_exec(cwd: &str, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
+    git_exec_env(cwd, args, &[])
+}
+
+/// Git subprocess with extra environment (used to pass a minted App token
+/// to network commands without touching the user's git configuration).
+fn git_exec_env(
+    cwd: &str,
+    args: &[&str],
+    env: &[(String, String)],
+) -> Result<String, String> {
+    let mut command = Command::new("git");
+    command
         .current_dir(cwd)
         .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
+        .env("GIT_TERMINAL_PROMPT", "0");
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    let output = command.output()
         .map_err(|err| err.to_string())?;
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).to_string());
@@ -948,6 +962,37 @@ fn git_exec(cwd: &str, args: &[&str]) -> Result<String, String> {
         args.join(" "),
         output.status.code().unwrap_or(-1)
     ))
+}
+
+/// Scoped credential environment for one network git command under a
+/// minted App token, mirroring the TypeScript git service: the token rides
+/// in an `http.<url>.extraHeader` config entry instead of any stored or
+/// interactive credential helper.
+fn git_token_env(cwd: &str, remote: &str, token: &str) -> Vec<(String, String)> {
+    use base64::Engine;
+    let url = remote_url(cwd, remote).unwrap_or_default();
+    let basic = base64::engine::general_purpose::STANDARD
+        .encode(format!("x-access-token:{token}"));
+    let pair = |index: usize, key: String, value: &str| {
+        vec![
+            (format!("GIT_CONFIG_KEY_{index}"), key),
+            (format!("GIT_CONFIG_VALUE_{index}"), value.to_owned()),
+        ]
+    };
+    let mut env = vec![
+        ("GIT_ALLOW_PROTOCOL".to_owned(), "https".to_owned()),
+        ("GIT_CONFIG_COUNT".to_owned(), "5".to_owned()),
+    ];
+    env.extend(pair(
+        0,
+        format!("http.{url}.extraHeader"),
+        &format!("Authorization: Basic {basic}"),
+    ));
+    env.extend(pair(1, "credential.helper".to_owned(), ""));
+    env.extend(pair(2, "core.askPass".to_owned(), ""));
+    env.extend(pair(3, format!("http.{url}.followRedirects"), "false"));
+    env.extend(pair(4, format!("http.{url}.sslVerify"), "true"));
+    env
 }
 
 /// Port of `GitService.generatePrBody` (services/git.ts): collect the commit log
@@ -2008,13 +2053,24 @@ fn create_pr_url(raw: &str, branch: &str, base: &str) -> Option<String> {
 /// `commit` and `commit_push` actions. Network commands go through the same
 /// request authority as every other command, so a root without network
 /// authority gets the denial instead of a push.
-fn run_stacked_action(
+pub(crate) fn run_stacked_action(
     cwd: &str,
     action: &str,
     commit_message: Option<&str>,
     feature_branch: bool,
     base_branch: Option<&str>,
+    github_token: Option<&str>,
 ) -> Result<Value, String> {
+    // Network commands carry the minted App token in scoped config env when
+    // one was supplied; local commands never see it.
+    let net = |cwd: &str, remote: &str, args: &[&str]| -> Result<String, String> {
+        match github_token {
+            Some(token) if !token.trim().is_empty() => {
+                git_exec_env(cwd, args, &git_token_env(cwd, remote, token))
+            }
+            _ => git_exec(cwd, args),
+        }
+    };
     let pushing = action == "commit_push" || action == "commit_push_pr";
     let mut branch_result = json!({ "status": "skipped_not_requested" });
     let mut commit_result = json!({ "status": "skipped_no_changes" });
@@ -2045,11 +2101,11 @@ fn run_stacked_action(
         if pre_branch.as_deref() == Some(target.as_str()) {
             let _ = (|| -> Result<(), String> {
                 let remote = preferred_remote(cwd, pre_branch.as_deref()).ok_or("no remote")?;
-                git_exec(cwd, &["fetch", &remote, &target])?;
+                net(cwd, &remote, &["fetch", &remote, &target])?;
                 let range = format!("{remote}/{target}..HEAD");
                 let ahead = git_exec(cwd, &["rev-list", "--count", &range])?;
                 if ahead.trim().parse::<u64>().unwrap_or(0) > 0 {
-                    git_exec(cwd, &["push", "--no-verify", &remote, &target])?;
+                    net(cwd, &remote, &["push", "--no-verify", &remote, &target])?;
                 }
                 Ok(())
             })();
@@ -2112,7 +2168,7 @@ fn run_stacked_action(
         // Rebase onto the latest remote base so the pushed branch is not rooted on a stale commit.
         let rebase_target = resolve_base(Some(branch));
         if let Some(remote) = preferred_remote(cwd, Some(branch)) {
-            let rebased = git_exec(cwd, &["fetch", &remote, &rebase_target])
+            let rebased = net(cwd, &remote, &["fetch", &remote, &rebase_target])
                 .and_then(|_| git_exec(cwd, &["rebase", &format!("{remote}/{rebase_target}")]));
             if rebased.is_err() {
                 let _ = git_exec(cwd, &["rebase", "--abort"]);
@@ -2127,8 +2183,9 @@ fn run_stacked_action(
                 .map(str::to_string)
                 .or_else(|| preferred_remote(cwd, Some(branch)));
             push_result = match remote {
-                Some(remote) => match git_exec(
+                Some(remote) => match net(
                     cwd,
+                    &remote,
                     &["push", "--no-verify", "--force-with-lease", &remote, branch],
                 ) {
                     Ok(_) => {
@@ -2144,8 +2201,9 @@ fn run_stacked_action(
             match preferred_remote(cwd, Some(branch)) {
                 None => push_result = json!({ "status": "skipped_no_remote", "branch": branch }),
                 Some(remote) => {
-                    match git_exec(
+                    match net(
                         cwd,
+                        &remote,
                         &["push", "--no-verify", "--set-upstream", &remote, branch],
                     ) {
                         Ok(_) => {
@@ -2246,6 +2304,7 @@ async fn finish_stacked_pr(
     mut payload: Value,
     commit_message: Option<&str>,
     base_branch: Option<&str>,
+    github_token: Option<String>,
 ) -> Result<Value, (u16, String)> {
     use crate::execution::process_runner::ProcessCancellation;
     if payload["push"]["status"] == "failed" {
@@ -2291,15 +2350,20 @@ async fn finish_stacked_pr(
     let Some(target) = info["remoteUrl"].as_str().and_then(github_auth_repository) else {
         return Ok(payload);
     };
-    let token = stored_github_token(state, owner)
-        .await
-        .map_err(|_| (500, "Secret storage failed".to_owned()))?
-        .ok_or_else(|| {
-            (
-                401,
-                "Connect GitHub before creating pull requests".to_owned(),
-            )
-        })?;
+    // A saved agent publishes under its minted App installation token;
+    // everyone else falls back to their stored personal token (TS parity).
+    let token = match github_token.filter(|token| !token.trim().is_empty()) {
+        Some(token) => token,
+        None => stored_github_token(state, owner)
+            .await
+            .map_err(|_| (500, "Secret storage failed".to_owned()))?
+            .ok_or_else(|| {
+                (
+                    401,
+                    "Connect GitHub before creating pull requests".to_owned(),
+                )
+            })?,
+    };
     let repo_target = target.target();
     let session = execution::forge_auth_session(target, token).map_err(|e| (502, e.to_string()))?;
 
@@ -2426,6 +2490,7 @@ impl GitRoutes {
         commit_message: Option<String>,
         base_branch: Option<String>,
         expected_branch: Option<String>,
+        github_token: Option<String>,
     ) -> Result<Value, (u16, String)> {
         let state = self.clone();
         let owner_owned = owner.to_owned();
@@ -2460,6 +2525,7 @@ impl GitRoutes {
             let cwd_task = cwd_owned.clone();
             let msg_task = commit_message.clone();
             let base_task = base_branch.clone();
+            let token_task = github_token.clone();
             let stacked = git_task(move || {
                 run_stacked_action(
                     &cwd_task,
@@ -2467,6 +2533,7 @@ impl GitRoutes {
                     msg_task.as_deref(),
                     false,
                     base_task.as_deref(),
+                    token_task.as_deref(),
                 )
             })
             .await
@@ -2478,8 +2545,42 @@ impl GitRoutes {
                 stacked,
                 commit_message.as_deref(),
                 base_branch.as_deref(),
+                github_token,
             )
             .await
+        })
+        .await
+    }
+
+    /// Local-only commit action for the mounted `thread.control` tool: runs
+    /// the stacked action's commit step inside the same scoped worker and
+    /// cwd authority as the HTTP git routes, without network authority.
+    pub async fn execute_commit_action(
+        &self,
+        owner: &str,
+        cwd: &str,
+        commit_message: Option<String>,
+        feature_branch: bool,
+        base_branch: Option<String>,
+    ) -> Result<Value, (u16, String)> {
+        let cwd_owned = cwd.to_owned();
+        execution::cwd_scope(self, owner, cwd, "thread-commit", async move {
+            let cwd_task = cwd_owned.clone();
+            let msg_task = commit_message.clone();
+            let base_task = base_branch.clone();
+            let committed = git_task(move || {
+                run_stacked_action(
+                    &cwd_task,
+                    "commit",
+                    msg_task.as_deref(),
+                    feature_branch,
+                    base_task.as_deref(),
+                    None,
+                )
+            })
+            .await
+            .map_err(|_| (500, "Stacked git action failed".to_owned()))?;
+            Ok(committed)
         })
         .await
     }
@@ -2544,6 +2645,7 @@ async fn run_stacked_action_route(State(state): State<GitRoutes>, request: Reque
             msg_task.as_deref(),
             feature_branch,
             base_task.as_deref(),
+            None,
         )
     })
     .await;
@@ -2559,6 +2661,7 @@ async fn run_stacked_action_route(State(state): State<GitRoutes>, request: Reque
             payload,
             message.as_deref(),
             base_branch.as_deref(),
+            None,
         )
         .await
         {
@@ -2654,7 +2757,7 @@ async fn run_commit_flow_route(State(state): State<GitRoutes>, request: Request)
         let version = bump_project_package_versions(&cwd)?;
         let next_version = version["nextVersion"].as_str().unwrap_or("0.0.1");
         let commit_message = format!("chore: bump version to v{next_version}");
-        let mut git = run_stacked_action(&cwd, "commit_push", Some(&commit_message), false, None)?;
+        let mut git = run_stacked_action(&cwd, "commit_push", Some(&commit_message), false, None, None)?;
 
         if git["push"]["status"] == "failed" {
             let err_text = git["push"]["error"].as_str().unwrap_or("Push failed").to_owned();

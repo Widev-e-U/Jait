@@ -646,3 +646,40 @@ describe('editing queued uploads', () => {
     expect(cleared.attachments).toEqual(edited.attachments)
   })
 })
+
+describe('first-open snapshot recovery (Rust gateway)', () => {
+  const source = () => readFileSync(new URL('./useChat.ts', import.meta.url), 'utf8')
+
+  it('rides the retry ladder on a snapshot 404 and only settles empty after retries end', () => {
+    const src = source()
+    const notFoundThrow = src.indexOf("throw Object.assign(new Error('HTTP 404'), { status: 404 })")
+    expect(notFoundThrow).toBeGreaterThan(-1)
+    const terminal404 = src.indexOf('?.status === 404', notFoundThrow)
+    expect(terminal404).toBeGreaterThan(notFoundThrow)
+    const terminalBlock = src.slice(terminal404, src.indexOf('setState(prev => ({', terminal404))
+    expect(terminalBlock).toContain('deleteCachedChatHistory')
+  })
+
+  it('keeps the history-loading state while snapshot retries remain', () => {
+    const src = source()
+    const delayIndex = src.indexOf('const delay = CHAT_RETRY_DELAYS_MS[attempt]')
+    expect(delayIndex).toBeGreaterThan(-1)
+    const retryWait = src.indexOf('await new Promise(resolve => setTimeout(resolve, delay))', delayIndex)
+    expect(retryWait).toBeGreaterThan(delayIndex)
+    // Between the retry decision and the wait there must be no premature
+    // isLoadingHistory:false — that rendered the blank new-chat layout for
+    // the whole ladder on a slow first Rust open.
+    expect(src.slice(delayIndex, retryWait)).not.toContain("setState(prev => ({ ...prev, isLoadingHistory: false }))")
+  })
+
+  it('does not blank an applied snapshot when the events subscription then reports not-found', () => {
+    const src = source()
+    const onFatalIndex = src.indexOf("if (reason === 'not-found') {")
+    expect(onFatalIndex).toBeGreaterThan(-1)
+    const guardIndex = src.indexOf('if (snapshotApplied) {', onFatalIndex)
+    expect(guardIndex).toBeGreaterThan(onFatalIndex)
+    expect(guardIndex).toBeLessThan(src.indexOf('void deleteCachedChatHistory', onFatalIndex))
+    // The shared-stream variant gates its cache deletion on the same guard.
+    expect(src).toContain("if (reason === 'not-found' && !snapshotApplied) {")
+  })
+})

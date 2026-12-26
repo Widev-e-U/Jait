@@ -13,6 +13,8 @@
 use super::chat_turn::TurnTool;
 use crate::{
     contracts::bounded_json::Utf16Text,
+    db::worker::DatabaseWorker,
+    routes::threads,
     security::{
         consent_executor::{
             ConsentAwareExecutor, ConsentExecutorOptions, ToolDelegate, ToolExecutionContext,
@@ -47,6 +49,7 @@ use crate::{
         registry_authority::RegistryAuthority,
         registry_owner::{RegistryOwner, consent_delegate},
         terminal_tools::TerminalTools,
+        thread_tools,
     },
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -190,8 +193,9 @@ fn configure_core_read(
     }
 }
 
-fn host_port() -> HostPort<Ctx> {
-    Arc::new(|op, args, ctx| {
+fn host_port(backups: Option<crate::routes::project::Backups>) -> HostPort<Ctx> {
+    Arc::new(move |op, args, ctx| {
+        let backups = backups.clone();
         Box::pin(async move {
             match op {
                 "resolve" => Ok(Value::Null),
@@ -213,10 +217,25 @@ fn host_port() -> HostPort<Ctx> {
                     let root = ctx.capabilities.execution().project_root.clone();
                     let path = relative(&root, args["path"].as_str().unwrap_or_default())?;
                     let content = args["content"].as_str().unwrap_or_default().to_owned();
+                    let owner = ctx.capabilities.execution().user_id.clone();
                     tokio::task::spawn_blocking(move || {
-                        crate::security::scoped_file::ScopedFileRoot::open(&root)
-                            .and_then(|r| r.write_file(&path, content.as_bytes()))
-                            .map_err(|e| HostError::Error(format!("Cannot write file: {e}")))?;
+                        let write = || -> std::io::Result<()> {
+                            let scoped = ScopedFileRoot::open(&root)?;
+                            let write = || scoped.write_file(&path, content.as_bytes());
+                            match backups {
+                                Some(backups) => backups.write(
+                                    &owner,
+                                    &root.canonicalize()?.join(&path),
+                                    || {
+                                        String::from_utf8(scoped.read(&path)?)
+                                            .map_err(std::io::Error::other)
+                                    },
+                                    write,
+                                ),
+                                None => write(),
+                            }
+                        };
+                        write().map_err(|e| HostError::Error(format!("Cannot write file: {e}")))?;
                         Ok(Value::Null)
                     })
                     .await
@@ -263,21 +282,34 @@ fn host_port() -> HostPort<Ctx> {
                     let path = relative(&root, args["path"].as_str().unwrap_or_default())?;
                     let search = args["search"].as_str().unwrap_or_default().to_owned();
                     let replace = args["replace"].as_str().unwrap_or_default().to_owned();
+                    let owner = ctx.capabilities.execution().user_id.clone();
                     tokio::task::spawn_blocking(move || {
                         let scoped = crate::security::scoped_file::ScopedFileRoot::open(&root)
                             .map_err(|e| HostError::Error(format!("Cannot patch file: {e}")))?;
-                        let text = String::from_utf8(
-                            scoped
-                                .read(&path)
-                                .map_err(|e| HostError::Error(format!("Cannot read file: {e}")))?,
-                        )
-                        .map_err(|_| HostError::Error("File is not valid UTF-8".into()))?;
+                        let read = || {
+                            String::from_utf8(scoped.read(&path)?).map_err(std::io::Error::other)
+                        };
+                        let text = read()
+                            .map_err(|e| HostError::Error(format!("Cannot read file: {e}")))?;
                         if search.is_empty() || !text.contains(&search) {
                             return Ok(json!({"matched": false}));
                         }
-                        scoped
-                            .write_existing(&path, text.replacen(&search, &replace, 1).as_bytes())
-                            .map_err(|e| HostError::Error(format!("Cannot write file: {e}")))?;
+                        let replacement = text.replacen(&search, &replace, 1);
+                        let write = || {
+                            if read()? != text {
+                                return Err(std::io::Error::other(
+                                    "File changed while preparing patch",
+                                ));
+                            }
+                            scoped.write_existing(&path, replacement.as_bytes())
+                        };
+                        let result = match backups {
+                            Some(backups) => root.canonicalize().and_then(|root| {
+                                backups.write(&owner, &root.join(&path), || Ok(text.clone()), write)
+                            }),
+                            None => write(),
+                        };
+                        result.map_err(|e| HostError::Error(format!("Cannot write file: {e}")))?;
                         Ok(json!({"matched": true}))
                     })
                     .await
@@ -413,20 +445,21 @@ pub(super) async fn terminal_spec(
         }
         return Ok(Some(result["data"].clone()));
     }
-    let maximum =
-        if execution.origin == crate::security::consent_executor::ExecutionOrigin::Workflow {
-            crate::tools::terminal_tools::MAX_COMMAND_TIMEOUT_MS as u64
-        } else {
-            120_000
-        };
-    let timeout =
-        std::time::Duration::from_millis(spec["timeoutMs"].as_u64().unwrap_or(60_000).min(maximum));
     use crate::security::consent_executor::ExecutionOrigin;
     let can_yield = terminals.is_some()
         && matches!(
             execution.origin,
             ExecutionOrigin::Agent | ExecutionOrigin::User | ExecutionOrigin::Mcp
         );
+    // A tracked command can outlive the tool call and retains an execution watcher.
+    let maximum =
+        if (can_yield && !sandbox && !elevated) || execution.origin == ExecutionOrigin::Workflow {
+            crate::tools::terminal_tools::MAX_COMMAND_TIMEOUT_MS as u64
+        } else {
+            120_000
+        };
+    let timeout =
+        std::time::Duration::from_millis(spec["timeoutMs"].as_u64().unwrap_or(60_000).min(maximum));
     let background = spec["background"] == true;
     if background && !can_yield {
         return Err(HostError::Error(
@@ -579,8 +612,12 @@ pub(super) fn turn_tool(definition: &Value, fallback: &str) -> TurnTool {
     )
 }
 
-fn borrowed_turn_tool(definition: &'static Value, fallback: &str) -> TurnTool {
-    turn_tool_with_parameters(definition, fallback, Cow::Borrowed(&definition["parameters"]))
+pub(super) fn borrowed_turn_tool(definition: &'static Value, fallback: &str) -> TurnTool {
+    turn_tool_with_parameters(
+        definition,
+        fallback,
+        Cow::Borrowed(&definition["parameters"]),
+    )
 }
 
 fn turn_tool_with_parameters(
@@ -615,6 +652,681 @@ fn execute_port(tool: Rc<FileTool<Ctx>>) -> ExecutePort<RegistryAuthority> {
     })
 }
 
+fn thread_port(
+    database: DatabaseWorker,
+    control: Option<Arc<threads::ThreadRoutes>>,
+) -> ExecutePort<RegistryAuthority> {
+    // Provider port: resolution/visibility through the thread routes'
+    // provider check, live-session sends and retirements through the chat
+    // routes' turn admission.
+    let providers_control = control.clone();
+    let providers: Option<crate::tools::core_jait::JaitPort<String>> =
+        control.as_ref().map(|_| -> crate::tools::core_jait::JaitPort<String> {
+            Arc::new(move |method: &str, args: Vec<Value>, owner: &String| {
+                let owner = owner.clone();
+                let method = method.to_owned();
+                let control = providers_control.clone();
+                Box::pin(async move {
+                    let Some(control) = control else {
+                        return Ok(Some(json!({"error": "Provider service unavailable on this gateway."})));
+                    };
+                    match method.as_str() {
+                        "resolve" => {
+                            let provider_id = args.first().and_then(|arg| arg["providerId"].as_str());
+                            let session_id = args
+                                .first()
+                                .and_then(|arg| arg["context"]["sessionId"].as_str());
+                            match control
+                                .resolve_owned_provider(&owner, provider_id, session_id)
+                                .await
+                            {
+                                Ok(id) => Ok(Some(json!({"providerId": id}))),
+                                Err(message) => Ok(Some(json!({"error": message}))),
+                            }
+                        }
+                        "get" => {
+                            let id = args.first().and_then(Value::as_str).unwrap_or_default();
+                            Ok(control
+                                .provider_visible(&owner, id)
+                                .then(|| json!({"providerId": id})))
+                        }
+                        "checkAvailability" => {
+                            let id = args.first().and_then(Value::as_str).unwrap_or_default();
+                            Ok(Some(json!(control.provider_visible(&owner, id))))
+                        }
+                        "sendTurn" => {
+                            let prompt = args.get(1).and_then(Value::as_str).unwrap_or_default();
+                            let thread_id = args
+                                .get(3)
+                                .and_then(|arg| arg["threadId"].as_str())
+                                .unwrap_or_default()
+                                .to_owned();
+                            let mut payload = json!({"message": prompt});
+                            if let Some(attachments) = args.get(2).filter(|v| !v.is_null()) {
+                                payload["attachments"] = attachments.clone();
+                            }
+                            match control
+                                .start_owned_thread_turn(&owner, &thread_id, "send", payload)
+                                .await
+                            {
+                                Ok(_) => Ok(Some(json!({"ok": true}))),
+                                Err(message) => Ok(Some(json!({"ok": false, "message": message}))),
+                            }
+                        }
+                        // Retiring a provider session on a selection switch is
+                        // best-effort; admission clears the stored session.
+                        "stopSession" => Ok(Some(Value::Null)),
+                        "preflightScheduled" => Ok(Some(json!({"ok": true}))),
+                        // Auto routing beyond the recorded session default is
+                        // owned by the chat Auto provider; thread creation
+                        // treats a missing route as unavailable.
+                        "autoThread" => Ok(None),
+                        _ => Ok(None),
+                    }
+                })
+            })
+        });
+    // Runner port: start admissions through the chat routes; attached
+    // starts wait for the stored terminal status.
+    let runner_control = control.clone();
+    let runner_database = database.clone();
+    let runner: Option<crate::tools::core_jait::JaitPort<String>> = control.as_ref().map(|_| -> crate::tools::core_jait::JaitPort<String> {
+        Arc::new(move |method, args, owner| {
+            let owner = owner.clone();
+            let method = method.to_owned();
+            let control = runner_control.clone();
+            let database = runner_database.clone();
+            Box::pin(async move {
+                let Some(control) = control else {
+                    return Ok(Some(json!({"ok": false, "message": "Thread runner is unavailable on this gateway."})));
+                };
+                match method.as_str() {
+                    "startThread" => {
+                        let Some(arg) = args.first() else {
+                            return Ok(Some(json!({"ok": false, "message": "Invalid start request."})));
+                        };
+                        let thread = arg["thread"].clone();
+                        let thread_id = thread["id"].as_str().unwrap_or_default().to_owned();
+                        let mut payload = json!({"message": arg["message"]});
+                        if !arg["attachments"].is_null() {
+                            payload["attachments"] = arg["attachments"].clone();
+                        }
+                        match control
+                            .start_owned_thread_turn(&owner, &thread_id, "start", payload)
+                            .await
+                        {
+                            Err(message) => Ok(Some(json!({"ok": false, "message": message}))),
+                            Ok(_) => {
+                                let detach = arg["detach"].as_bool().unwrap_or(false);
+                                if detach {
+                                    let (owner_db, id_db) = (owner.clone(), thread_id.clone());
+                                    let fresh = database
+                                        .run(move |db| -> Result<Option<Value>, Box<dyn std::error::Error + Send + Sync>> {
+                                            Ok(threads::select_owned_thread(db, &id_db, &owner_db)?)
+                                        })
+                                        .await
+                                        .ok()
+                                        .flatten()
+                                        .unwrap_or(thread);
+                                    Ok(Some(json!({"ok": true, "thread": fresh})))
+                                } else {
+                                    let finished = control
+                                        .wait_owned_thread_terminal(
+                                            &owner,
+                                            &thread_id,
+                                            arg["timeoutMinutes"].as_f64(),
+                                        )
+                                        .await;
+                                    match finished {
+                                        Ok(thread) => {
+                                            let done = matches!(
+                                                thread["status"].as_str(),
+                                                Some("completed" | "complete")
+                                            );
+                                            Ok(Some(json!({
+                                                "ok": done,
+                                                "message": if done {
+                                                    "Thread turn completed"
+                                                } else {
+                                                    thread["error"].as_str().unwrap_or("Thread turn did not complete")
+                                                },
+                                                "thread": thread,
+                                            })))
+                                        }
+                                        Err(message) => {
+                                            Ok(Some(json!({"ok": false, "message": message})))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "waitForTerminal" => {
+                        let Some(arg) = args.first() else {
+                            return Ok(Some(json!({"ok": false})));
+                        };
+                        let thread_id = arg["threadId"].as_str().unwrap_or_default();
+                        match control
+                            .wait_owned_thread_terminal(
+                                &owner,
+                                thread_id,
+                                arg["timeoutMinutes"].as_f64(),
+                            )
+                            .await
+                        {
+                            Ok(thread) => {
+                                let done = matches!(
+                                    thread["status"].as_str(),
+                                    Some("completed" | "complete")
+                                );
+                                Ok(Some(json!({"ok": done, "thread": thread})))
+                            }
+                            Err(message) => Ok(Some(json!({"ok": false, "message": message}))),
+                        }
+                    }
+                    _ => Ok(None),
+                }
+            })
+        })
+    });
+    // Git port: stacked actions through the routes-wired git runner.
+    let git_control = control.clone();
+    let git: Option<crate::tools::core_jait::JaitPort<String>> = control.as_ref().map(|_| -> crate::tools::core_jait::JaitPort<String> {
+        Arc::new(move |method, args, owner| {
+            let owner = owner.clone();
+            let method = method.to_owned();
+            let control = git_control.clone();
+            Box::pin(async move {
+                let Some(control) = control else {
+                    return Ok(None);
+                };
+                if method != "runStackedAction" {
+                    return Ok(None);
+                }
+                let Some(arg) = args.first() else {
+                    return Err(HostError::Error("Invalid git action.".into()));
+                };
+                let text = |key: &str| {
+                    arg[key]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_owned)
+                };
+                match control
+                    .run_owned_git_action(
+                        &owner,
+                        arg["cwd"].as_str().unwrap_or_default(),
+                        arg["action"].as_str().unwrap_or("commit_push_pr"),
+                        text("commitMessage"),
+                        crate::services::calendar::truthy(&arg["featureBranch"]),
+                        text("baseBranch"),
+                        text("githubToken"),
+                    )
+                    .await
+                {
+                    Ok(result) => Ok(Some(result)),
+                    Err(message) => Err(HostError::Error(message)),
+                }
+            })
+        })
+    });
+    let send_database = database.clone();
+    // Saved-agent publishing mints under the agent's own GitHub App identity
+    // (TS parity). One process-wide port mirrors the routes' singleton
+    // service so its installation-token cache survives per-turn tool rebuilds.
+    let agent_github: Option<crate::tools::core_jait::JaitPort<String>> = {
+        static GITHUB_PORT: std::sync::OnceLock<Option<crate::services::agent_github_port::GithubPort>> =
+            std::sync::OnceLock::new();
+        let shared = GITHUB_PORT.get_or_init(|| {
+            let jwt = std::env::var("JWT_SECRET")
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())?;
+            let api_base = std::env::var("GITHUB_API_URL")
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty());
+            let public_url = std::env::var("JAIT_PUBLIC_URL")
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty());
+            let effective = api_base
+                .clone()
+                .unwrap_or_else(|| "https://api.github.com".to_owned());
+            let effect = super::channels_mount::github_api_effect(effective).ok()?;
+            let service = std::sync::Arc::new(
+                crate::services::agent_github_apps::AgentGithubAppService::new(
+                    Some(crate::services::user_secrets::UserSecretService::new(&jwt)),
+                    Some(format!("github-app-state:{jwt}")),
+                    crate::time::default_clock(),
+                )
+                .with_api_base(api_base.as_deref())
+                .with_public_url(None, public_url),
+            );
+            let port = crate::services::agent_github_port::NativeGithubPort::new(
+                service,
+                database.clone(),
+                crate::services::agent_github_port::GithubHost {
+                    initialize: std::sync::Arc::new(|| Box::pin(async { Ok(()) })),
+                    current_agent: std::sync::Arc::new(|_, _| {
+                        Box::pin(async { Ok(serde_json::Value::Null) })
+                    }),
+                    effect,
+                },
+                std::num::NonZeroU16::new(16).expect("non-zero github port capacity"),
+            );
+            Some(port.port())
+        });
+        shared.as_ref().map(|github_port| {
+            let github_port = github_port.clone();
+            let port: crate::tools::core_jait::JaitPort<String> =
+                std::sync::Arc::new(move |method: &str, args: Vec<Value>, owner: &String| {
+                    let method = method.to_owned();
+                    let owner = owner.clone();
+                    let call = github_port.clone();
+                    Box::pin(async move {
+                        if method != "mintInstallationToken" {
+                            return Ok(None);
+                        }
+                        let user = args
+                            .first()
+                            .and_then(Value::as_str)
+                            .filter(|value| !value.trim().is_empty())
+                            .map(str::to_owned)
+                            .unwrap_or(owner);
+                        let agent = args
+                            .get(1)
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                        if agent.is_empty() {
+                            return Ok(Some(Value::Null));
+                        }
+                        let env = call(
+                            crate::services::agent_github_port::GithubOperation::ResolveEnv(
+                                user, agent,
+                            ),
+                        )
+                        .await?;
+                        let token = env["GH_TOKEN"].as_str().unwrap_or_default();
+                        Ok(Some(if token.is_empty() {
+                            Value::Null
+                        } else {
+                            json!(token)
+                        }))
+                    })
+                });
+            port
+        })
+    };
+    let tools = Rc::new(thread_tools::ThreadTools::<String> {
+        threads: Arc::new(move |method, args, owner| {
+            let database = database.clone();
+            let owner = owner.clone();
+            let method = method.to_owned();
+            Box::pin(async move {
+                database
+                    .run(move |db| {
+                        use rusqlite::Error::InvalidQuery;
+
+                        let arg = args.first().ok_or(InvalidQuery)?;
+                        match method.as_str() {
+                            "list" => {
+                                let session = arg["sessionId"].as_str().filter(|id| !id.is_empty());
+                                let rows =
+                                    threads::select_owned_threads(db, &owner, session, None)?;
+                                Ok(Some(json!(rows)))
+                            }
+                            "getById" => {
+                                let id = arg.as_str().ok_or(InvalidQuery)?;
+                                Ok(threads::select_owned_thread(db, id, &owner)?)
+                            }
+                            "getActivities" => {
+                                let id = arg.as_str().ok_or(InvalidQuery)?;
+                                let limit = args
+                                    .get(1)
+                                    .and_then(Value::as_f64)
+                                    .filter(|limit| {
+                                        (1.0..=500.0).contains(limit) && limit.fract() == 0.0
+                                    })
+                                    .ok_or(InvalidQuery)?;
+                                let rows = threads::select_owned_thread_activities(
+                                    db,
+                                    id,
+                                    &owner,
+                                    Some(limit as i64),
+                                    false,
+                                )?;
+                                Ok(rows.map(|rows| json!(rows)))
+                            }
+                            "defaults" => {
+                                let session = arg["sessionId"].as_str().filter(|id| !id.is_empty());
+                                Ok(Some(threads::thread_defaults_json(db, &owner, session)?))
+                            }
+                            // Title generation is a model call in TS; the
+                            // mounted tool falls back to "New Thread".
+                            "generateTitle" => Ok(None),
+                            "create" => {
+                                let thread = threads::insert_owned_thread(db, &owner, arg)?;
+                                Ok(Some(thread))
+                            }
+                            "addActivity" => {
+                                let id = arg.as_str().ok_or(InvalidQuery)?;
+                                let kind = args.get(1).and_then(Value::as_str).unwrap_or("activity");
+                                let summary =
+                                    args.get(2).and_then(Value::as_str).unwrap_or_default();
+                                let payload = args.get(3).filter(|value| !value.is_null()).cloned();
+                                let added = threads::add_owned_activity(
+                                    db, id, &owner, kind, summary, payload,
+                                )?;
+                                Ok(Some(json!(added)))
+                            }
+                            "getPersonaAgent" => {
+                                let id = arg.as_str().ok_or(InvalidQuery)?;
+                                let user = args
+                                    .get(1)
+                                    .and_then(Value::as_str)
+                                    .unwrap_or(owner.as_str());
+                                Ok(threads::select_persona_agent(db, id, user)?
+                                    .map(|row| json!(row)))
+                            }
+                            "update" => {
+                                let id = arg.as_str().ok_or(InvalidQuery)?;
+                                let patch = args.get(1).ok_or(InvalidQuery)?;
+                                Ok(threads::update_owned_thread(db, id, &owner, patch)?)
+                            }
+                            "delete" => {
+                                let id = arg.as_str().ok_or(InvalidQuery)?;
+                                let deleted = threads::delete_owned_thread(db, id, &owner)?;
+                                Ok(Some(json!(deleted)))
+                            }
+                            "markInterrupted" => {
+                                let id = arg.as_str().ok_or(InvalidQuery)?;
+                                let now = threads::now_iso();
+                                crate::services::thread_recovery::mark_interrupted(db, id, &now)?;
+                                Ok(threads::select_owned_thread(db, id, &owner)?)
+                            }
+                            _ => Err(InvalidQuery.into()),
+                        }
+                    })
+                    .await
+                    .map_err(|error| HostError::Error(error.to_string()))
+            })
+        }),
+        providers,
+        agent_control: None,
+        runner,
+        git,
+        agent_github,
+    });
+    Rc::new(move |_, input, ctx| {
+        let tools = tools.clone();
+        let input = input.value();
+        let execution = ctx.capabilities.execution().clone();
+        let control = control.clone();
+        let database = send_database.clone();
+        Box::pin(async move {
+            let owner = &execution.user_id;
+            if owner.trim().is_empty() {
+                return Ok(rendered_result(json!({
+                    "ok": false, "message": "Thread tools require an authenticated owner."
+                })));
+            }
+            let action = input["action"].as_str().unwrap_or_default();
+            if action == "approve"
+                && let Some(control) = control.as_ref()
+            {
+                let thread_id = input["threadId"].as_str().unwrap_or_default().trim();
+                let request_id = input["requestId"].as_str().unwrap_or_default().trim();
+                let result = if thread_id.is_empty() {
+                    json!({"ok":false,"message":"approve requires `threadId`."})
+                } else if request_id.is_empty() {
+                    json!({"ok":false,"message":"approve requires `requestId`."})
+                } else {
+                    let approve = input["approve"].as_bool().unwrap_or(false);
+                    match control
+                        .respond_owned_thread_approval(
+                            owner,
+                            thread_id,
+                            request_id,
+                            approve,
+                        )
+                        .await
+                    {
+                        Ok(()) => json!({"ok":true,"message":"Approval response sent","data":{"threadId":thread_id}}),
+                        Err(error) => json!({"ok":false,"message":error.message()}),
+                    }
+                };
+                return Ok(rendered_result(result));
+            }
+            // A same-selection send goes straight through turn admission:
+            // the tool's generic path marks the thread running before
+            // calling the provider port, which admission would refuse as
+            // already running. Selection switches keep the tool path.
+            if action == "send"
+                && let Some(control) = control.as_ref()
+            {
+                let thread_id = input["threadId"].as_str().unwrap_or_default().trim().to_owned();
+                let prompt = input["prompt"]
+                    .as_str()
+                    .filter(|value| !value.trim().is_empty())
+                    .or_else(|| input["message"].as_str().filter(|value| !value.trim().is_empty()))
+                    .unwrap_or_default()
+                    .to_owned();
+                if !thread_id.is_empty() && !prompt.is_empty() {
+                    let (owner_db, id_db) = (owner.to_owned(), thread_id.clone());
+                    let stored = database
+                        .run(move |db| -> Result<Option<Value>, Box<dyn std::error::Error + Send + Sync>> {
+                            Ok(threads::select_owned_thread(db, &id_db, &owner_db)?)
+                        })
+                        .await
+                        .ok()
+                        .flatten();
+                    if let Some(thread) = stored {
+                        let wanted_provider = input["providerId"].as_str().map(str::trim).filter(|value| !value.is_empty());
+                        let wanted_model = input["model"].as_str().map(str::trim).filter(|value| !value.is_empty());
+                        let selection_differs = wanted_provider.is_some_and(|value| thread["providerId"].as_str() != Some(value))
+                            || wanted_model.is_some_and(|value| thread["model"].as_str() != Some(value))
+                            || (input.as_object().is_some_and(|object| object.contains_key("reasoningEffort"))
+                                && !input["reasoningEffort"].is_null()
+                                && thread["reasoningEffort"].as_str() != input["reasoningEffort"].as_str());
+                        if !selection_differs {
+                            let kind = if thread["providerSessionId"].as_str().unwrap_or_default().trim().is_empty() {
+                                "start"
+                            } else {
+                                "send"
+                            };
+                            let mut payload = json!({"message": prompt});
+                            if !input["attachments"].is_null() {
+                                payload["attachments"] = input["attachments"].clone();
+                            }
+                            if let Some(provider) = wanted_provider {
+                                payload["providerId"] = json!(provider);
+                            }
+                            if let Some(model) = wanted_model {
+                                payload["model"] = json!(model);
+                            }
+                            let admitted = control
+                                .start_owned_thread_turn(owner, &thread_id, kind, payload)
+                                .await;
+                            let result = match admitted {
+                                Ok(_) => {
+                                    // Attached sends stream to completion
+                                    // (TS sendTurn semantics); detached sends
+                                    // return as soon as the turn is admitted.
+                                    if input["detach"] != json!(true) {
+                                        match control
+                                            .wait_owned_thread_terminal(
+                                                owner,
+                                                &thread_id,
+                                                input["timeoutMinutes"].as_f64(),
+                                            )
+                                            .await
+                                        {
+                                            Ok(thread) if matches!(thread["status"].as_str(), Some("completed" | "complete")) => {
+                                                json!({"ok":true,"message":"Turn sent","data":{"threadId":thread_id}})
+                                            }
+                                            Ok(thread) => json!({"ok":false,"message":thread["error"].as_str().unwrap_or("Thread turn did not complete"),"data":{"threadId":thread_id}}),
+                                            Err(message) => json!({"ok":false,"message":message,"data":{"threadId":thread_id}}),
+                                        }
+                                    } else {
+                                        json!({"ok":true,"message":"Turn sent","data":{"threadId":thread_id}})
+                                    }
+                                }
+                                Err(message) => json!({"ok":false,"message":message,"data":{"threadId":thread_id}}),
+                            };
+                            return Ok(rendered_result(result));
+                        }
+                    }
+                }
+            }
+            if matches!(action, "stop" | "interrupt")
+                && let Some(control) = control
+            {
+                let thread_id = input["threadId"].as_str().unwrap_or_default().trim();
+                let result = if thread_id.is_empty() {
+                    json!({"ok":false,"message":format!("{action} requires `threadId`.")})
+                } else if action == "stop" {
+                    match control
+                        .stop_owned_thread(thread_id, owner, Some(&execution))
+                        .await
+                    {
+                        Ok(thread) => {
+                            json!({"ok":true,"message":"Thread stopped","data":{"thread":thread}})
+                        }
+                        Err(threads::StopThreadError::NotFound) => {
+                            json!({"ok":false,"message":"Thread not found."})
+                        }
+                        Err(error) => json!({"ok":false,"message":error.message()}),
+                    }
+                } else {
+                    match control
+                        .interrupt_owned_thread_turn(thread_id, owner, &execution.cancellation)
+                        .await
+                    {
+                        Ok(()) => {
+                            json!({"ok":true,"message":"Thread turn interrupted","data":{"threadId":thread_id}})
+                        }
+                        Err(threads::InterruptThreadError::NotFound) => {
+                            json!({"ok":false,"message":"Thread not found."})
+                        }
+                        Err(threads::InterruptThreadError::NoSession) => {
+                            json!({"ok":false,"message":"Thread has no active session."})
+                        }
+                        Err(error) => json!({"ok":false,"message":error.message()}),
+                    }
+                };
+                return Ok(rendered_result(result));
+            }
+            let context = json!({"userId":owner});
+            Ok(rendered_result(
+                tools.execute(&input, &context, owner).await,
+            ))
+        })
+    })
+}
+
+fn memory_port(database: DatabaseWorker) -> HostPort<Value> {
+    Arc::new(move |op, args, ctx| {
+        let database = database.clone();
+        let op = op.to_owned();
+        let args = args.clone();
+        let ctx = ctx.clone();
+        Box::pin(async move {
+            database
+                .run(move |db| {
+                    use crate::memory::engine::{MemoryEngine, SaveMemoryInput};
+                    use crate::memory::sqlite_backend::SqliteMemoryBackend;
+                    let engine = MemoryEngine::new(SqliteMemoryBackend::new(db), None);
+                    let fail = |message: String| -> Box<dyn std::error::Error + Send + Sync> {
+                        message.into()
+                    };
+                    match op.as_str() {
+                        "memory.save" => {
+                            let scope = match args["scope"].as_str().unwrap_or("contact") {
+                                "project" => crate::memory::entries::MemoryScope::Project,
+                                "contact" => crate::memory::entries::MemoryScope::Contact,
+                                other => crate::memory::entries::MemoryScope::Other(other.into()),
+                            };
+                            let source = &args["source"];
+                            let entry = engine
+                                .save(SaveMemoryInput {
+                                    scope,
+                                    content: args["content"].as_str().unwrap_or_default().into(),
+                                    source: crate::memory::entries::MemorySource {
+                                        kind: source["type"].as_str().unwrap_or("agent").into(),
+                                        id: source["id"].as_str().unwrap_or_default().into(),
+                                        surface: source["surface"].as_str().unwrap_or("chat").into(),
+                                    },
+                                    expires_at: args["expiresAt"].as_str().map(str::to_owned),
+                                })
+                                .map_err(|e| {
+                                fail(match e {
+                                    crate::memory::engine::MemoryError::Backend(err) => {
+                                        err.to_string()
+                                    }
+                                    crate::memory::engine::MemoryError::Log(err) => {
+                                        err.to_string()
+                                    }
+                                    crate::memory::engine::MemoryError::Entropy(err) => {
+                                        err.to_string()
+                                    }
+                                })
+                            })?;
+                            serde_json::to_value(entry).map_err(|e| fail(e.to_string()))
+                        }
+                        "memory.search" => {
+                            let scope = match args["scope"].as_str() {
+                                Some("project") => Some(crate::memory::entries::MemoryScope::Project),
+                                Some("contact") => Some(crate::memory::entries::MemoryScope::Contact),
+                                Some(other) => Some(crate::memory::entries::MemoryScope::Other(other.into())),
+                                None => None,
+                            };
+                            let query = args["query"].as_str().unwrap_or_default();
+                            let mut entries = engine
+                                .search(query, args["limit"].as_f64(), scope.as_ref())
+                                .map_err(|e| fail(e.to_string()))?;
+                            let session_project = |sid: &str| -> Option<String> {
+                                db.query_row(
+                                    "SELECT project_id FROM sessions WHERE id=?1",
+                                    [sid],
+                                    |row| row.get::<_, Option<String>>(0),
+                                )
+                                .ok()
+                                .flatten()
+                            };
+                            let my_project = session_project(ctx["sessionId"].as_str().unwrap_or_default());
+                            entries.retain(|entry| {
+                                if entry.scope != crate::memory::entries::MemoryScope::Project {
+                                    return true;
+                                }
+                                match (&my_project, session_project(&entry.source.id)) {
+                                    (Some(mine), Some(theirs)) => *mine == theirs,
+                                    (None, None) => true,
+                                    _ => false,
+                                }
+                            });
+                            Ok(json!(
+                                entries
+                                    .iter()
+                                    .map(|e| serde_json::to_value(e).unwrap_or(Value::Null))
+                                    .collect::<Vec<_>>()
+                            ))
+                        }
+                        "memory.forget" => {
+                            let id = args["id"].as_str().unwrap_or_default();
+                            Ok(json!(engine.forget(id).map_err(|e| fail(e.to_string()))?))
+                        }
+                        other => Err(fail(format!("Unknown memory operation: {other}"))),
+                    }
+                })
+                .await
+                .map_err(|e| HostError::Error(e.to_string()))
+        })
+    })
+}
+
 fn calendar_definitions() -> &'static [Value] {
     crate::tools::calendar::metadata()
         .as_array()
@@ -630,62 +1342,77 @@ pub(super) fn rendered_result(out: Value) -> RegistryResult {
     }
 }
 
+/// Cached static definitions of the tools the gateway can execute today.
+pub(crate) fn project_tool_definitions_cached() -> Result<&'static [Value], String> {
+    static DEFS: std::sync::LazyLock<Result<Vec<Value>, String>> = std::sync::LazyLock::new(|| {
+        let read = metadata("read")
+            .ok_or("file.read definition missing")?
+            .clone();
+        let write = metadata("write")
+            .ok_or("file.write definition missing")?
+            .clone();
+        let terminal = TerminalTools::<Ctx>::metadata()
+            .as_array()
+            .and_then(|a| a.iter().find(|e| e["name"] == "terminal.run"))
+            .ok_or("terminal.run definition missing")?
+            .clone();
+        let list = metadata("list")
+            .ok_or("file.list definition missing")?
+            .clone();
+        let patch = metadata("patch")
+            .ok_or("file.patch definition missing")?
+            .clone();
+        let stat = metadata("stat")
+            .ok_or("file.stat definition missing")?
+            .clone();
+        Ok([
+            read,
+            core_read_definition().clone(),
+            write,
+            terminal,
+            list,
+            patch,
+            stat,
+            links::metadata().clone(),
+            crate::tools::session_todos::metadata().clone(),
+            catalog::metadata().clone(),
+            meta_tools::list_metadata().clone(),
+            meta_tools::search_metadata().clone(),
+            project_tool_batch::definition(),
+            project_skill_proposals::definition(),
+            decision::metadata().clone(),
+            super::team_chat_mount::notify_definition(),
+            crate::tools::team_chat::metadata().clone(),
+        ]
+        .into_iter()
+        .chain(cfg!(unix).then(|| crate::tools::terminal_execution::metadata().clone()))
+        .chain(messenger_definitions().cloned())
+        .chain(calendar_definitions().iter().cloned())
+        .chain(super::query_tools::definitions())
+        .chain(cfg!(unix).then(|| crate::tools::core_search::metadata().clone()))
+        .chain(super::floorplan_tools::definitions())
+        .chain(
+            crate::tools::homeassistant_tools::definitions()
+                .iter()
+                .cloned(),
+        )
+        .chain(super::browser_tools::public_definitions())
+        .chain(super::chat_attachments::definitions())
+        .chain(
+            ["save", "search", "forget"]
+                .into_iter()
+                .filter_map(crate::tools::memory_tools::metadata)
+                .cloned(),
+        )
+        .chain(crate::tools::conversation::definitions().into_iter().cloned())
+        .collect())
+    });
+    DEFS.as_deref().map_err(Clone::clone)
+}
+
 /// Full definitions of the tools the gateway can execute today (the same set `project_tools` mounts).
 pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
-    let read = metadata("read")
-        .ok_or("file.read definition missing")?
-        .clone();
-    let write = metadata("write")
-        .ok_or("file.write definition missing")?
-        .clone();
-    let terminal = TerminalTools::<Ctx>::metadata()
-        .as_array()
-        .and_then(|a| a.iter().find(|e| e["name"] == "terminal.run"))
-        .ok_or("terminal.run definition missing")?
-        .clone();
-    let list = metadata("list")
-        .ok_or("file.list definition missing")?
-        .clone();
-    let patch = metadata("patch")
-        .ok_or("file.patch definition missing")?
-        .clone();
-    let stat = metadata("stat")
-        .ok_or("file.stat definition missing")?
-        .clone();
-    Ok([
-        read,
-        core_read_definition().clone(),
-        write,
-        terminal,
-        list,
-        patch,
-        stat,
-        links::metadata().clone(),
-        crate::tools::session_todos::metadata().clone(),
-        catalog::metadata().clone(),
-        meta_tools::list_metadata().clone(),
-        meta_tools::search_metadata().clone(),
-        project_tool_batch::definition(),
-        project_skill_proposals::definition(),
-        decision::metadata().clone(),
-        super::team_chat_mount::notify_definition(),
-        crate::tools::team_chat::metadata().clone(),
-    ]
-    .into_iter()
-    .chain(cfg!(unix).then(|| crate::tools::terminal_execution::metadata().clone()))
-    .chain(messenger_definitions().cloned())
-    .chain(calendar_definitions().iter().cloned())
-    .chain(super::query_tools::definitions())
-    .chain(cfg!(unix).then(|| crate::tools::core_search::metadata().clone()))
-    .chain(super::floorplan_tools::definitions())
-    .chain(
-        crate::tools::homeassistant_tools::definitions()
-            .iter()
-            .cloned(),
-    )
-    .chain(super::browser_tools::public_definitions())
-    .chain(super::chat_attachments::definitions())
-    .collect())
+    Ok(project_tool_definitions_cached()?.to_vec())
 }
 
 /// Start with the shared core taxonomy and the common local chat controls.
@@ -923,6 +1650,7 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub question_resume: Option<crate::services::input_requests::QuestionResume>,
     pub disabled_tools: HashSet<String>,
     pub terminals: Option<super::chat_terminal::ChatTerminals>,
+    pub file_backups: Option<crate::routes::project::Backups>,
     pub proposal_db: Option<crate::db::worker::DatabaseWorker>,
     pub decision_db: Option<crate::db::worker::DatabaseWorker>,
     pub attachment_db: Option<crate::db::worker::DatabaseWorker>,
@@ -930,6 +1658,10 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub messenger: Option<Arc<MessengerBridge>>,
     pub calendar: Option<Arc<CalendarTools>>,
     pub team_tools: Option<super::team_chat_mount::TeamTools>,
+    pub thread_read_db: Option<crate::db::worker::DatabaseWorker>,
+    pub thread_control: Option<Arc<crate::routes::threads::ThreadRoutes>>,
+    pub memory_db: Option<DatabaseWorker>,
+    pub conversation_db: Option<DatabaseWorker>,
     pub homeassistant: Option<Arc<super::homeassistant::HomeAssistant>>,
     pub browser_tools: Option<super::browser_tools::BrowserTools>,
     pub query_tools: Option<super::query_tools::QueryTools>,
@@ -996,6 +1728,24 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
             ConsentLevel::Once,
             Risk::Medium,
             "Read or update a persistent team room and send work to saved agents",
+        ),
+        permission(
+            thread_tools::NAME,
+            ConsentLevel::Once,
+            Risk::Medium,
+            "List, create, start or drive your threads; stop or interrupt running turns; publish completed work as a pull request.",
+        ),
+        permission(
+            "agent.profiles.inspect",
+            ConsentLevel::None,
+            Risk::Low,
+            "Inspect saved agent profiles and reporting lines",
+        ),
+        permission(
+            "agent.profiles",
+            ConsentLevel::Once,
+            Risk::Medium,
+            "Create, update or delete saved agent profiles",
         ),
         permission(
             "browser.profiles",
@@ -1242,6 +1992,14 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
                 )
             }),
     );
+    permissions.extend(crate::tools::conversation::definitions().map(|definition| {
+        permission(
+            definition["name"].as_str().expect("conversation tool name"),
+            ConsentLevel::None,
+            Risk::Low,
+            definition["description"].as_str().unwrap_or_default(),
+        )
+    }));
     let profile =
         crate::security::tool_profiles::get_profile("coding").expect("reviewed coding profile");
     permissions.extend(
@@ -1387,15 +2145,17 @@ pub(crate) fn project_tools_with_terminals(
     build_project_tools(user_id, session_id, consent, options, false)
 }
 
-pub(super) fn project_tools_for_http_call(
+pub(super) fn project_tools_for_call(
     user_id: &str,
     session_id: &str,
     consent: ConsentManager,
     options: ProjectToolOptions<'_>,
     tool: &str,
 ) -> Result<Arc<ConsentAwareExecutor>, String> {
+    let direct_file_tool = matches!(tool, "file.read" | "file.stat" | "file.list")
+        && !options.external.iter().any(|entry| entry.definition["name"] == tool);
     let (_, executor) =
-        build_project_tools(user_id, session_id, consent, options, tool == "file.read")?;
+        build_project_tools(user_id, session_id, consent, options, direct_file_tool)?;
     Ok(executor)
 }
 
@@ -1404,7 +2164,7 @@ fn build_project_tools(
     session_id: &str,
     consent: ConsentManager,
     options: ProjectToolOptions<'_>,
-    direct_file_read: bool,
+    direct_file_tool: bool,
 ) -> Result<(Vec<TurnTool>, Arc<ConsentAwareExecutor>), String> {
     let ProjectToolOptions {
         #[cfg(target_os = "linux")]
@@ -1417,6 +2177,7 @@ fn build_project_tools(
         question_resume,
         mut disabled_tools,
         terminals,
+        file_backups,
         proposal_db,
         decision_db,
         attachment_db,
@@ -1427,29 +2188,53 @@ fn build_project_tools(
         query_tools,
         floorplan,
         team_tools,
+        thread_read_db,
+        thread_control,
+        memory_db,
+        conversation_db,
         homeassistant,
         allowed_tools,
         consent_session_id,
         supervised_team_handoff,
         persona_read,
     } = options;
-    // An external definition can replace the built-in in the full registry.
-    let direct_file_read = direct_file_read
-        && !external.iter().any(|tool| tool.definition["name"] == "file.read");
-    let read_definition = metadata("read")
-        .ok_or("file.read definition missing")?;
-    let write_definition = metadata("write")
-        .ok_or("file.write definition missing")?;
+    static BATCH_DEF: std::sync::LazyLock<Value> =
+        std::sync::LazyLock::new(project_tool_batch::definition);
+    static QUERY_DEFS: std::sync::LazyLock<Vec<Value>> =
+        std::sync::LazyLock::new(super::query_tools::definitions);
+    static ATTACHMENT_DEFS: std::sync::LazyLock<[Value; 3]> =
+        std::sync::LazyLock::new(super::chat_attachments::definitions);
+    static NOTIFY_DEF: std::sync::LazyLock<Value> =
+        std::sync::LazyLock::new(super::team_chat_mount::notify_definition);
+    static FLOORPLAN_DEFS: std::sync::LazyLock<[Value; 4]> =
+        std::sync::LazyLock::new(super::floorplan_tools::definitions);
+    static PROPOSAL_DEF: std::sync::LazyLock<Value> =
+        std::sync::LazyLock::new(project_skill_proposals::definition);
+    static MANAGEMENT_DEFS: std::sync::LazyLock<[Value; 2]> =
+        std::sync::LazyLock::new(super::external_mcp::Hub::management_definitions);
+    static CHAT_ACTION_DEFS: std::sync::LazyLock<[Value; 2]> =
+        std::sync::LazyLock::new(crate::routes::chat::actions::definitions);
+    #[cfg(target_os = "linux")]
+    static SECRET_FILE_DEF: std::sync::LazyLock<Value> =
+        std::sync::LazyLock::new(super::secret_files::definition);
+    static MAIL_DEFS: std::sync::LazyLock<Vec<Value>> =
+        std::sync::LazyLock::new(crate::tools::email_tools::definitions);
+    static PLAN_DEFS: std::sync::LazyLock<Vec<Value>> =
+        std::sync::LazyLock::new(crate::tools::plan::definitions);
+    static ACCOUNT_DEFS: std::sync::LazyLock<[Value; 2]> =
+        std::sync::LazyLock::new(super::account_tools::definitions);
+    static CODE_MODE_DEF: std::sync::LazyLock<Value> =
+        std::sync::LazyLock::new(crate::tools::code_mode::definition);
+
+    let read_definition = metadata("read").ok_or("file.read definition missing")?;
+    let write_definition = metadata("write").ok_or("file.write definition missing")?;
     let terminal_definition = TerminalTools::<Ctx>::metadata()
         .as_array()
         .and_then(|a| a.iter().find(|e| e["name"] == "terminal.run"))
         .ok_or("terminal.run definition missing")?;
-    let list_definition = metadata("list")
-        .ok_or("file.list definition missing")?;
-    let patch_definition = metadata("patch")
-        .ok_or("file.patch definition missing")?;
-    let stat_definition = metadata("stat")
-        .ok_or("file.stat definition missing")?;
+    let list_definition = metadata("list").ok_or("file.list definition missing")?;
+    let patch_definition = metadata("patch").ok_or("file.patch definition missing")?;
+    let stat_definition = metadata("stat").ok_or("file.stat definition missing")?;
     let mut turn_tools = vec![
         borrowed_turn_tool(read_definition, "file.read"),
         borrowed_turn_tool(core_read_definition(), "read"),
@@ -1465,7 +2250,7 @@ fn build_project_tools(
         borrowed_turn_tool(catalog::metadata(), "jait.catalog"),
         borrowed_turn_tool(meta_tools::list_metadata(), "tools.list"),
         borrowed_turn_tool(meta_tools::search_metadata(), "tools.search"),
-        turn_tool(&project_tool_batch::definition(), project_tool_batch::NAME),
+        borrowed_turn_tool(&BATCH_DEF, project_tool_batch::NAME),
     ];
     if terminals.is_some() {
         turn_tools.push(borrowed_turn_tool(
@@ -1480,28 +2265,45 @@ fn build_project_tools(
         .as_ref()
         .map(super::query_tools::QueryTools::web_reviewer);
     if query_tools.is_some() {
-        turn_tools.extend(
-            super::query_tools::definitions()
-                .iter()
-                .map(|d| turn_tool(d, "")),
-        );
+        turn_tools.extend(QUERY_DEFS.iter().map(|d| borrowed_turn_tool(d, "")));
     }
     if decision_db.is_some() {
-        turn_tools.push(borrowed_turn_tool(decision::metadata(), "decision.evaluate"));
+        turn_tools.push(borrowed_turn_tool(
+            decision::metadata(),
+            "decision.evaluate",
+        ));
     }
     if attachment_db.is_some() {
-        turn_tools.extend(
-            super::chat_attachments::definitions()
-                .iter()
-                .map(|tool| turn_tool(tool, "")),
-        );
+        turn_tools.extend(ATTACHMENT_DEFS.iter().map(|tool| borrowed_turn_tool(tool, "")));
     }
     if team_tools.is_some() {
-        turn_tools.push(turn_tool(crate::tools::team_chat::metadata(), "team.chat"));
-        turn_tools.push(turn_tool(
-            &super::team_chat_mount::notify_definition(),
-            "user.notify",
+        turn_tools.push(borrowed_turn_tool(
+            crate::tools::team_chat::metadata(),
+            "team.chat",
         ));
+        turn_tools.push(borrowed_turn_tool(&NOTIFY_DEF, "user.notify"));
+    }
+    let thread_definition = crate::tools::thread_tools::native_metadata(thread_control.is_some());
+    if thread_read_db.is_some() {
+        turn_tools.push(borrowed_turn_tool(
+            thread_definition,
+            crate::tools::thread_tools::NAME,
+        ));
+    }
+    if memory_db.is_some() {
+        for kind in ["save", "search", "forget"] {
+            if let Some(definition) = crate::tools::memory_tools::metadata(kind) {
+                turn_tools.push(borrowed_turn_tool(definition, &format!("memory.{kind}")));
+            }
+        }
+    }
+    let conversation_session_only = allowed_tools.is_some()
+        || consent_session_id.is_some()
+        || supervised_team_handoff;
+    if conversation_db.is_some() {
+        for definition in crate::tools::conversation::definitions() {
+            turn_tools.push(borrowed_turn_tool(definition, ""));
+        }
     }
     let team_scope = super::team_chat_mount::TeamScope {
         allowed: allowed_tools.cloned(),
@@ -1510,9 +2312,9 @@ fn build_project_tools(
     };
     if floorplan.is_some() {
         turn_tools.extend(
-            super::floorplan_tools::definitions()
+            FLOORPLAN_DEFS
                 .iter()
-                .map(|definition| turn_tool(definition, "")),
+                .map(|definition| borrowed_turn_tool(definition, "")),
         );
     }
     if let Some(tools) = &browser_tools {
@@ -1551,59 +2353,61 @@ fn build_project_tools(
         resume: question_resume,
     };
     if questions.is_some() {
-        turn_tools.push(borrowed_turn_tool(crate::tools::user_ask::metadata(), "user.ask"));
+        turn_tools.push(borrowed_turn_tool(
+            crate::tools::user_ask::metadata(),
+            "user.ask",
+        ));
     }
-    let proposal_definition = proposal_db
-        .as_ref()
-        .map(|_| project_skill_proposals::definition());
-    if let Some(definition) = &proposal_definition {
-        turn_tools.push(turn_tool(definition, project_skill_proposals::NAME));
+    let proposal_definition = proposal_db.as_ref().map(|_| &*PROPOSAL_DEF);
+    if let Some(definition) = proposal_definition {
+        turn_tools.push(borrowed_turn_tool(definition, project_skill_proposals::NAME));
     }
-    let messenger_definitions: Vec<_> = messenger
+    let messenger_definitions: Vec<&'static Value> = messenger
         .iter()
         .flat_map(|_| messenger_definitions())
         .collect();
     turn_tools.extend(
         messenger_definitions
             .iter()
-            .map(|definition| turn_tool(definition, "")),
+            .map(|definition| borrowed_turn_tool(definition, "")),
     );
     let mut external_names = external_tool_names()?;
-    let mut permissions =
-        build_permissions(messenger_definitions.iter().cloned().cloned().collect());
-    let management = mcp_manager
-        .as_ref()
-        .map(|_| super::external_mcp::Hub::management_definitions());
+    let mut permissions = if messenger.is_some() {
+        static BASE_WITH_MESSENGER: std::sync::LazyLock<HashMap<String, ToolPermission>> =
+            std::sync::LazyLock::new(|| {
+                build_permissions(
+                    crate::tools::messenger::runnable_definitions()
+                        .cloned()
+                        .collect(),
+                )
+            });
+        BASE_WITH_MESSENGER.clone()
+    } else {
+        build_permissions(Vec::new())
+    };
+    let management: Option<&'static [Value]> = mcp_manager.as_ref().map(|_| MANAGEMENT_DEFS.as_slice());
     let mcp_reviewer = mcp_manager.map(|hub| hub.reviewer());
-    let chat_actions = chat_reviewer
-        .as_ref()
-        .map(|_| crate::routes::chat::actions::definitions());
+    let chat_actions: Option<&'static [Value]> =
+        chat_reviewer.as_ref().map(|_| CHAT_ACTION_DEFS.as_slice());
     external_names.extend(
         external
             .iter()
             .filter_map(|tool| tool.definition["name"].as_str().map(str::to_owned)),
     );
     #[cfg(target_os = "linux")]
-    let private = secret_files
-        .as_ref()
-        .map(|_| super::secret_files::definition());
+    let private: Option<&'static Value> = secret_files.as_ref().map(|_| &*SECRET_FILE_DEF);
     #[cfg(not(target_os = "linux"))]
-    let private: Option<Value> = None;
-    let mail_defs = personal_tools
-        .as_ref()
-        .map(|_| crate::tools::email_tools::definitions());
-    let plan_defs = personal_tools
-        .as_ref()
-        .map(|_| crate::tools::plan::definitions());
-    let account_defs = personal_tools
-        .as_ref()
-        .map(|_| super::account_tools::definitions());
+    let private: Option<&'static Value> = None;
+    let mail_defs: Option<&'static [Value]> = personal_tools.as_ref().map(|_| MAIL_DEFS.as_slice());
+    let plan_defs: Option<&'static [Value]> = personal_tools.as_ref().map(|_| PLAN_DEFS.as_slice());
+    let account_defs: Option<&'static [Value]> =
+        personal_tools.as_ref().map(|_| ACCOUNT_DEFS.as_slice());
     let personal_reviewer = if let Some(service) = &personal_tools {
         // Built-in names are fixed. Only the mounted definitions below depend
         // on this turn's configuration and external connections.
         static BUILTIN_TOGGLEABLE: std::sync::LazyLock<Result<HashSet<String>, String>> =
             std::sync::LazyLock::new(|| {
-                Ok(project_tool_definitions()?
+                Ok(project_tool_definitions_cached()?
                     .iter()
                     .filter(|definition| definition["tier"] != "core")
                     .filter_map(|definition| definition["name"].as_str().map(str::to_owned))
@@ -1613,12 +2417,12 @@ fn build_project_tools(
         toggleable.extend(
             management
                 .iter()
-                .flatten()
-                .chain(chat_actions.iter().flatten())
-                .chain(private.iter())
-                .chain(account_defs.iter().flatten())
-                .chain(plan_defs.iter().flatten())
-                .chain(mail_defs.iter().flatten())
+                .flat_map(|s| s.iter())
+                .chain(chat_actions.iter().flat_map(|s| s.iter()))
+                .chain(private.into_iter())
+                .chain(account_defs.iter().flat_map(|s| s.iter()))
+                .chain(plan_defs.iter().flat_map(|s| s.iter()))
+                .chain(mail_defs.iter().flat_map(|s| s.iter()))
                 .chain(external.iter().map(|tool| &tool.definition))
                 .filter(|definition| definition["tier"] != "core")
                 .filter_map(|definition| definition["name"].as_str().map(str::to_owned)),
@@ -1642,14 +2446,37 @@ fn build_project_tools(
     };
     for definition in management
         .iter()
-        .flatten()
-        .chain(chat_actions.iter().flatten())
-        .chain(account_defs.iter().flatten())
-        .chain(plan_defs.iter().flatten())
-        .chain(mail_defs.iter().flatten())
-        .chain(private.iter())
-        .chain(external.iter().map(|tool| &tool.definition))
+        .flat_map(|s| s.iter())
+        .chain(chat_actions.iter().flat_map(|s| s.iter()))
+        .chain(account_defs.iter().flat_map(|s| s.iter()))
+        .chain(plan_defs.iter().flat_map(|s| s.iter()))
+        .chain(mail_defs.iter().flat_map(|s| s.iter()))
+        .chain(private.into_iter())
     {
+        let entry = borrowed_turn_tool(definition, "");
+        let read = entry.name == super::account_tools::GET
+            || crate::tools::email_tools::is_read(&entry.name)
+            || crate::tools::plan::READS.contains(&entry.name.as_str());
+        permissions.insert(
+            entry.name.clone(),
+            ToolPermission {
+                tool_name: entry.name.clone(),
+                consent_level: if read {
+                    ConsentLevel::None
+                } else {
+                    ConsentLevel::Dangerous
+                },
+                risk: if read { Risk::Low } else { Risk::High },
+                allowed_commands: None,
+                denied_commands: None,
+                allowed_paths: None,
+                denied_paths: None,
+                description: entry.description.clone(),
+            },
+        );
+        turn_tools.push(entry);
+    }
+    for definition in external.iter().map(|tool| &tool.definition) {
         let entry = turn_tool(definition, "");
         let read = entry.name == super::account_tools::GET
             || crate::tools::email_tools::is_read(&entry.name)
@@ -1674,9 +2501,10 @@ fn build_project_tools(
         turn_tools.push(entry);
     }
     configure_core_read(persona_read, &mut disabled_tools, &mut permissions);
-    if let Some(definition) = crate::tools::code_mode::definition() {
-        turn_tools.push(turn_tool(&definition, crate::tools::code_mode::NAME));
-    }
+    turn_tools.push(borrowed_turn_tool(
+        &CODE_MODE_DEF,
+        crate::tools::code_mode::NAME,
+    ));
     if let Some(allowed) = allowed_tools {
         disabled_tools.extend(
             turn_tools
@@ -1717,7 +2545,15 @@ fn build_project_tools(
                     ToolRegistry::new(Rc::new(|| uuid::Uuid::new_v4().to_string()));
                 registry.register(
                     read_definition.clone(),
-                    execute_port(Rc::new(create_file_read_tool(host_port()))),
+                    execute_port(Rc::new(create_file_read_tool(host_port(None)))),
+                );
+                registry.register(
+                    list_definition.clone(),
+                    execute_port(Rc::new(create_file_list_tool(host_port(None)))),
+                );
+                registry.register(
+                    stat_definition.clone(),
+                    execute_port(Rc::new(create_file_stat_tool(host_port(None)))),
                 );
                 let start_owner = |registry: Rc<ToolRegistry<RegistryAuthority>>| {
                     let (owner, handle) =
@@ -1725,7 +2561,7 @@ fn build_project_tools(
                     let _ = handle_tx.send(handle);
                     owner
                 };
-                if direct_file_read {
+                if direct_file_tool {
                     start_owner(Rc::new(registry)).run().await;
                     return;
                 }
@@ -1738,25 +2574,17 @@ fn build_project_tools(
                         {
                             return Ok(rendered_result(json!({"ok":false,"message":"Expected a local project path."})));
                         }
-                        let reader = crate::tools::core_io::CoreIo::new(host_port());
+                        let reader = crate::tools::core_io::CoreIo::new(host_port(None));
                         Ok(rendered_result(reader.read(&args, ctx).await))
                     })
                 }));
                 registry.register(
                     write_definition.clone(),
-                    execute_port(Rc::new(create_file_write_tool(host_port()))),
-                );
-                registry.register(
-                    list_definition.clone(),
-                    execute_port(Rc::new(create_file_list_tool(host_port()))),
+                    execute_port(Rc::new(create_file_write_tool(host_port(file_backups.clone())))),
                 );
                 registry.register(
                     patch_definition.clone(),
-                    execute_port(Rc::new(create_file_patch_tool(host_port()))),
-                );
-                registry.register(
-                    stat_definition.clone(),
-                    execute_port(Rc::new(create_file_stat_tool(host_port()))),
+                    execute_port(Rc::new(create_file_patch_tool(host_port(file_backups.clone())))),
                 );
                 // Each registry belongs to one run. The durable tool result
                 // supplies the next turn's list after owner-checked history load.
@@ -1780,8 +2608,11 @@ fn build_project_tools(
                     registry.register(
                         crate::tools::terminal_execution::metadata().clone(),
                         Rc::new(move |_definition, input, ctx| {
-                            let out = terminals.execution(&input.value(), ctx.capabilities.execution());
-                            Box::pin(async move { Ok(rendered_result(out)) })
+                            let terminals = terminals.clone();
+                            Box::pin(async move {
+                                let out = terminals.execution(&input.value(), ctx.capabilities.execution()).await;
+                                Ok(rendered_result(out))
+                            })
                         }),
                     );
                 }
@@ -1883,7 +2714,7 @@ fn build_project_tools(
                 }
                 if let (Some(db), Some(definition)) = (proposal_db, proposal_definition) {
                     registry.register(
-                        definition,
+                        definition.clone(),
                         Rc::new(move |_definition, input, ctx| {
                             let db = db.clone();
                             let execution = ctx.capabilities.execution();
@@ -1920,60 +2751,66 @@ fn build_project_tools(
                         }));
                     }
                 }
-                if let (Some(personal),Some([read,update]),Some(plan_defs))=(personal_tools,account_defs,plan_defs){
-                    for definition in mail_defs.into_iter().flatten(){
-                        let mail=personal.mail.clone();
-                        let name=definition["name"].as_str().unwrap_or_default().to_owned();
-                        registry.register(definition,Rc::new(move|_,input,ctx|{
-                            let name=name.clone();
-                            let mail=mail.clone();
-                            let args=input.value();
-                            Box::pin(async move{
-                                if !crate::tools::email_tools::is_read(&name){
+                if let (Some(personal), Some([read, update]), Some(plan_defs)) =
+                    (personal_tools, account_defs.map(|s| [&s[0], &s[1]]), plan_defs)
+                {
+                    for definition in mail_defs.into_iter().flatten() {
+                        let mail = personal.mail.clone();
+                        let name = definition["name"].as_str().unwrap_or_default().to_owned();
+                        registry.register(definition.clone(), Rc::new(move |_, input, ctx| {
+                            let name = name.clone();
+                            let mail = mail.clone();
+                            let args = input.value();
+                            Box::pin(async move {
+                                if !crate::tools::email_tools::is_read(&name) {
                                     return Ok(rendered_result(json!({"ok":false,"message":"Mail changes require individual approval."})));
                                 }
-                                Ok(rendered_result(json!(mail.read(&name,&args,ctx.capabilities.execution()).await)))
+                                Ok(rendered_result(json!(mail.read(&name, &args, ctx.capabilities.execution()).await)))
                             })
                         }));
                     }
-                    for definition in plan_defs{
-                        let plans=personal.plans.clone();
-                        let name=definition["name"].as_str().unwrap_or_default().to_owned();
-                        registry.register(definition,Rc::new(move|_,input,ctx|{
-                            let name=name.clone();
-                            let plans=plans.clone();
-                            let args=input.value();
-                            Box::pin(async move{
-                                if !crate::tools::plan::READS.contains(&name.as_str()){
+                    for definition in plan_defs {
+                        let plans = personal.plans.clone();
+                        let name = definition["name"].as_str().unwrap_or_default().to_owned();
+                        registry.register(definition.clone(), Rc::new(move |_, input, ctx| {
+                            let name = name.clone();
+                            let plans = plans.clone();
+                            let args = input.value();
+                            Box::pin(async move {
+                                if !crate::tools::plan::READS.contains(&name.as_str()) {
                                     return Ok(rendered_result(json!({"ok":false,"message":"Changing a plan requires individual approval."})));
                                 }
-                                Ok(rendered_result(json!(plans.read(name,args,ctx.capabilities.execution()).await)))
+                                Ok(rendered_result(json!(plans.read(name, args, ctx.capabilities.execution()).await)))
                             })
                         }));
                     }
-                    let service=personal.account;
-                    registry.register(read,Rc::new(move |_,input,ctx|{
-                        let service=service.clone();
-                        let args=input.value();
-                        Box::pin(async move{Ok(rendered_result(json!(service.read(&args,ctx.capabilities.execution()).await)))})
+                    let service = personal.account;
+                    registry.register(read.clone(), Rc::new(move |_, input, ctx| {
+                        let service = service.clone();
+                        let args = input.value();
+                        Box::pin(async move { Ok(rendered_result(json!(service.read(&args, ctx.capabilities.execution()).await))) })
                     }));
-                    registry.register(update,Rc::new(|_,_,_|Box::pin(async{
+                    registry.register(update.clone(), Rc::new(|_, _, _| Box::pin(async {
                         Ok(rendered_result(json!({"ok":false,"message":"Saving settings requires individual approval."})))
                     })));
                 }
                 // Discovery uses the registry. Only the consent executor can
                 // bind a management action to the exact reviewed configuration.
-                for definition in management.into_iter().flatten().chain(chat_actions.into_iter().flatten()){
-                    registry.register(definition,Rc::new(|_,_,_|Box::pin(async{
+                for definition in management
+                    .into_iter()
+                    .flatten()
+                    .chain(chat_actions.into_iter().flatten())
+                {
+                    registry.register(definition.clone(), Rc::new(|_, _, _| Box::pin(async {
                         Ok(rendered_result(json!({"ok":false,"message":"This tool needs an individually reviewed action."})))
                     })));
                 }
-                #[cfg(target_os="linux")]
-                if let (Some(service),Some(definition))=(secret_files,private){
-                    registry.register(definition,Rc::new(move |_,input,ctx|{
-                        let service=service.clone();
-                        let args=input.value();
-                        Box::pin(async move{Ok(rendered_result(service.execute(args,ctx.capabilities.execution()).await))})
+                #[cfg(target_os = "linux")]
+                if let (Some(service), Some(definition)) = (secret_files, private) {
+                    registry.register(definition.clone(), Rc::new(move |_, input, ctx| {
+                        let service = service.clone();
+                        let args = input.value();
+                        Box::pin(async move { Ok(rendered_result(service.execute(args, ctx.capabilities.execution()).await)) })
                     }));
                 }
                 for tool in external {
@@ -2002,6 +2839,103 @@ fn build_project_tools(
                             })
                         }),
                     );
+                }
+                if let Some(database) = thread_read_db {
+                    // Direct execution validates against the full action schema;
+                    // the model-facing turn definition stays read-scoped above.
+                    registry.register(
+                        crate::tools::thread_tools::metadata().clone(),
+                        thread_port(database, thread_control.clone()),
+                    );
+                }
+                if let Some(control) = thread_control {
+                    for definition in crate::tools::persona_agents::metadata()
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                    {
+                        let inspect = definition["name"] == "agent.profiles.inspect";
+                        let control = control.clone();
+                        registry.register(
+                            definition.clone(),
+                            Rc::new(move |_, input, ctx| {
+                                let control = control.clone();
+                                let input = input.value();
+                                let owner = ctx.capabilities.execution().user_id.clone();
+                                Box::pin(async move {
+                                    let result = control
+                                        .persona_profile_tool(&owner, inspect, input)
+                                        .await?;
+                                    Ok(rendered_result(result))
+                                })
+                            }),
+                        );
+                    }
+                }
+                if let Some(database) = memory_db {
+                    let port = memory_port(database);
+                    for tool in [
+                        crate::tools::memory_tools::create_memory_save_tool(
+                            port.clone(),
+                            crate::time::default_clock(),
+                            false,
+                            false,
+                        ),
+                        crate::tools::memory_tools::create_memory_search_tool(
+                            port.clone(),
+                            crate::time::default_clock(),
+                            false,
+                            false,
+                        ),
+                        crate::tools::memory_tools::create_memory_forget_tool(
+                            port.clone(),
+                            crate::time::default_clock(),
+                            false,
+                            false,
+                        ),
+                    ] {
+                        let tool = Arc::new(tool);
+                        registry.register(
+                            tool.definition().clone(),
+                            Rc::new(move |_, input, ctx| {
+                                let tool = tool.clone();
+                                let input = input.value();
+                                let execution = ctx.capabilities.execution().clone();
+                                Box::pin(async move {
+                                    let context = json!({
+                                        "userId": execution.user_id,
+                                        "sessionId": execution.session_id,
+                                    });
+                                    let result = tool.execute(&input, &context).await?;
+                                    Ok(rendered_result(json!({
+                                        "ok": result.ok,
+                                        "message": result.message,
+                                        "data": result.data,
+                                        "changeFields": result.change_fields,
+                                    })))
+                                })
+                            }),
+                        );
+                    }
+                }
+                if let Some(conversation_db) = conversation_db {
+                    for definition in crate::tools::conversation::definitions() {
+                        let database = conversation_db.clone();
+                        registry.register(
+                            definition.clone(),
+                            Rc::new(move |definition, input, ctx| {
+                                let database = database.clone();
+                                let name = definition["name"].as_str().unwrap_or_default().to_owned();
+                                let input = input.value();
+                                let execution = ctx.capabilities.execution();
+                                let owner = execution.user_id.clone();
+                                let session = conversation_session_only.then(|| execution.session_id.clone());
+                                Box::pin(async move {
+                                    crate::tools::conversation::execute_mounted(&database, name, input, owner, session).await
+                                })
+                            }),
+                        );
+                    }
                 }
                 if let Some(floorplan) = floorplan {
                     for definition in super::floorplan_tools::definitions() {
@@ -2462,6 +3396,87 @@ mod terminal_cancellation_tests {
         },
     };
     use std::time::{Duration, Instant};
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn tracked_chat_terminal_honors_deadline_over_two_minutes() {
+        use crate::{
+            routes::{auth::AuthState, terminals::TerminalRoutes},
+            services::background_command_monitor::BackgroundCommandMonitor,
+            surfaces::local_terminal::LocalTerminalControl,
+        };
+
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/chat-terminal-deadline-tests")
+            .join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&root).unwrap();
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        let auth = AuthState::new(db, "terminal-deadline-test-secret".into()).unwrap();
+        let control = LocalTerminalControl::new();
+        let routes = TerminalRoutes::new(auth.clone()).with_control(control);
+        let monitor = BackgroundCommandMonitor::new();
+        let terminals = crate::runtime::chat_terminal::ChatTerminals::new(
+            auth,
+            routes,
+            Default::default(),
+            monitor.clone(),
+            std::sync::Arc::new(|_| Box::pin(async { Ok(()) })),
+        );
+        let context = ToolExecutionContext {
+            user_id: "owner".into(),
+            session_id: "session".into(),
+            action_id: "action".into(),
+            project_root: root.clone(),
+            origin: ExecutionOrigin::Mcp,
+            runtime_mode: RuntimeMode::Guarded,
+            cancellation: ProcessCancellation::default(),
+            on_output: None,
+            on_nested_event: None,
+        };
+        let result = terminal_spec(
+            Some(terminals),
+            json!({
+                "command": "touch started; while [ ! -f release ]; do sleep 0.02; done; printf 'finished\n'",
+                "timeoutMs": 180_000,
+                "yieldMs": 1,
+            }),
+            &context,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(result["watched"], true, "{result}");
+        let terminal = result["terminalId"].as_str().unwrap();
+        let execution = result["executionId"].as_str().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !root.join("started").exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("command must start before advancing its deadline");
+
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(121)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::resume();
+        std::fs::write(root.join("release"), b"").unwrap();
+        let settled = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(snapshot) = monitor.inspect_execution("session", terminal, execution)
+                    && snapshot.status != "running"
+                {
+                    break snapshot;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("command must settle after release");
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(settled.status, "completed");
+        assert!(String::from_utf16_lossy(&settled.output.0).contains("finished"));
+    }
 
     #[tokio::test]
     async fn cancelled_chat_terminal_command_is_stopped_with_its_process_group() {

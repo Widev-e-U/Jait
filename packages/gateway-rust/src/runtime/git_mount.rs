@@ -807,7 +807,8 @@ fn command_authority(
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 _ => return Err("Git directory is not inside the project".into()),
             }
-            let mut extra: &[(&str, &str)] = &[];
+            let mut extra_owned: Vec<(String, String)> = Vec::new();
+            let mut extra: Vec<(&str, &str)> = Vec::new();
             let mut protocols = None;
             if request
                 .arguments
@@ -830,7 +831,31 @@ fn command_authority(
                         destination.host, destination.port
                     ));
                 }
-                extra = network::PINNED_CONFIG;
+                extra_owned.extend(
+                    network::PINNED_CONFIG
+                        .iter()
+                        .map(|(key, value)| (key.to_string(), value.to_string())),
+                );
+                // Carry caller-scoped credential config (e.g. a minted App
+                // token's http.extraHeader) after the pinned entries;
+                // `git_environment` rebuilds GIT_CONFIG_* from its own list,
+                // so request-supplied entries would otherwise be clobbered.
+                let mut indexed: Vec<(usize, String, String)> = Vec::new();
+                for (key, value) in &request.environment {
+                    if let Some(index) = key.strip_prefix("GIT_CONFIG_KEY_")
+                        && let Ok(index) = index.parse::<usize>()
+                        && let Some(config_value) =
+                            request.environment.get(&format!("GIT_CONFIG_VALUE_{index}"))
+                    {
+                        indexed.push((index, value.clone(), config_value.clone()));
+                    }
+                }
+                indexed.sort();
+                extra_owned.extend(indexed.into_iter().map(|(_, key, value)| (key, value)));
+                extra = extra_owned
+                    .iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str()))
+                    .collect();
                 protocols = Some("https");
             } else if request.arguments.first().map(String::as_str) == Some("worktree") {
                 worktree_permitted(&root, &request.arguments)?;
@@ -838,7 +863,7 @@ fn command_authority(
                 permitted(&request.arguments)?;
             }
             let git = find_git().ok_or("git is not installed")?;
-            let mut environment = git_environment(&root, request.environment.clone(), extra);
+            let mut environment = git_environment(&root, request.environment.clone(), &extra);
             if let Some(protocols) = protocols {
                 environment.insert("GIT_ALLOW_PROTOCOL".into(), protocols.into());
             }

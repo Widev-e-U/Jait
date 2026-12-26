@@ -26,13 +26,6 @@ fn success(message: String, data: Value) -> Value {
 fn text(value: Option<&Value>) -> String {
     value.map(js_text).unwrap_or_else(|| "undefined".into())
 }
-fn fallback(value: &Value, default: Value) -> Value {
-    if truthy(value) {
-        value.clone()
-    } else {
-        default
-    }
-}
 fn error_text(error: HostError) -> String {
     match error {
         HostError::Error(s) => s,
@@ -76,23 +69,21 @@ impl GithubTools {
         thread: Option<&str>,
     ) -> Result<Value, HostError> {
         let Some(user) = user.filter(|s| !s.is_empty()) else {
-            return Ok(fail(if token {
-                "Authenticated user required to mint an agent GitHub token."
-            } else {
-                "Authenticated user required to inspect GitHub App connections."
-            }));
+            return Ok(fail(
+                "Authenticated user required to inspect GitHub App connections.",
+            ));
         };
-        if !token {
-            (self.port)(GithubOperation::Initialize).await?;
-        }
+        (self.port)(GithubOperation::Initialize).await?;
         let agent = self.resolve(input, user, thread).await?;
-        if token {
-            return self.token(user, agent).await;
-        }
         if truthy(&input["agentId"]) && agent.is_none() {
             return Ok(fail("A valid agent id is required."));
         }
-        match input["action"].as_str() {
+        let action = if token {
+            Some("test")
+        } else {
+            input["action"].as_str()
+        };
+        match action {
             Some("status") => {
                 let connections = (self.port)(GithubOperation::List(user.into())).await?;
                 let message = if let Some(id) = &agent {
@@ -168,61 +159,5 @@ impl GithubTools {
                 )
             }
         }
-    }
-    async fn token(&self, user: &str, agent: Option<String>) -> Result<Value, HostError> {
-        let Some(id) = agent else {
-            return Ok(fail("No agent identity resolved; pass agentId explicitly."));
-        };
-        (self.port)(GithubOperation::Initialize).await?;
-        let connection = (self.port)(GithubOperation::Get(user.into(), id.clone())).await?;
-        if !truthy(&connection) {
-            return Ok(fail(format!(
-                "Agent {id} has no GitHub App connected. Connect it on the Agents page first."
-            )));
-        }
-        if connection["status"] != "connected" {
-            return Ok(fail(format!(
-                "Agent {id} GitHub App is {}: {}.",
-                text(connection.get("status")),
-                connection
-                    .get("lastError")
-                    .filter(|v| !v.is_null())
-                    .map(js_text)
-                    .unwrap_or_else(|| "not usable yet".into())
-            )));
-        }
-        Ok(
-            match (self.port)(GithubOperation::ResolveEnv(user.into(), id.clone())).await {
-                Ok(env) => {
-                    if !truthy(&env) {
-                        return Ok(fail(format!(
-                            "Agent {id} GitHub App could not mint a token."
-                        )));
-                    }
-                    let identity = fallback(&env["GITHUB_APP_BOT_LOGIN"], Value::Null);
-                    let mut data = json!({"tokenType":"installation","identity":identity,"appSlug":fallback(&env["GITHUB_APP_SLUG"],Value::Null),"installationId":fallback(&env["GITHUB_APP_INSTALLATION_ID"],Value::Null),"env":env,"usage":format!("Use the token as GH_TOKEN for gh/git commands, e.g.\n  GH_TOKEN={} gh api /installation/repositories\nIt expires shortly, so mint a fresh one per task instead of storing it.",text(env.get("GH_TOKEN")))});
-                    for (output, key) in [
-                        ("token", "GH_TOKEN"),
-                        ("expiresAt", "JAIT_GITHUB_TOKEN_EXPIRES_AT"),
-                    ] {
-                        if let Some(value) = env.get(key) {
-                            data[output] = value.clone();
-                        }
-                    }
-                    success(
-                        format!(
-                            "Minted GitHub App token for agent {id} as {}, expiring {}.",
-                            js_text(&fallback(&env["GITHUB_APP_BOT_LOGIN"], json!("bot"))),
-                            text(env.get("JAIT_GITHUB_TOKEN_EXPIRES_AT"))
-                        ),
-                        data,
-                    )
-                }
-                Err(error) => fail(format!(
-                    "Could not mint agent GitHub token: {}",
-                    error_text(error)
-                )),
-            },
-        )
     }
 }

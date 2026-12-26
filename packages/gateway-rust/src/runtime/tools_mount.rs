@@ -58,12 +58,14 @@ pub(crate) struct InteractiveTools {
     pub floorplan: Arc<crate::services::floorplan::FloorplanService>,
     pub homeassistant: Arc<super::homeassistant::HomeAssistant>,
     pub team_tools: super::team_chat_mount::TeamTools,
+    pub thread_control: Arc<crate::routes::threads::ThreadRoutes>,
     pub chat_terminals: Option<super::chat_terminal::ChatTerminals>,
 }
 
 impl InteractiveTools {
     pub(super) fn options(&self, auth: &AuthState) -> chat_tools::ProjectToolOptions<'static> {
         chat_tools::ProjectToolOptions {
+            file_backups: Some(auth.file_backups.clone()),
             decision_db: Some(auth.worker()),
             attachment_db: Some(auth.worker()),
             meeting_notes_db: Some(auth.worker()),
@@ -74,6 +76,10 @@ impl InteractiveTools {
             floorplan: Some(self.floorplan.clone()),
             homeassistant: Some(self.homeassistant.clone()),
             team_tools: Some(self.team_tools.clone()),
+            thread_read_db: Some(auth.worker()),
+            thread_control: Some(self.thread_control.clone()),
+            memory_db: Some(auth.worker()),
+            conversation_db: Some(auth.worker()),
             terminals: self.chat_terminals.clone(),
             ..Default::default()
         }
@@ -90,13 +96,13 @@ pub(crate) fn tools_routes(
     Router::new()
         .route("/api/tools", get(list_tools))
         .route("/api/tools/execute", post(execute_tool))
-        .with_state(ToolsState {
+        .with_state(Arc::new(ToolsState {
             auth: auth.clone(),
             consent,
             project_root,
             ws_hub,
             services,
-        })
+        }))
 }
 
 /// Name of the per-user session scheduled runs use, so their consent prompts are owner-scoped.
@@ -118,6 +124,7 @@ pub(crate) fn scheduled_tool_executor(
     calendar: Option<Arc<crate::tools::calendar::CalendarTools>>,
     homeassistant: Option<Arc<super::homeassistant::HomeAssistant>>,
     chat_terminals: Option<super::chat_terminal::ChatTerminals>,
+    thread_control: Option<Arc<crate::routes::threads::ThreadRoutes>>,
 ) -> crate::scheduler::service::ExecuteTool {
     std::sync::Arc::new(move |execution: Value| {
         let (auth, consent, gateway_root) = (auth.clone(), consent.clone(), project_root.clone());
@@ -126,6 +133,7 @@ pub(crate) fn scheduled_tool_executor(
         let calendar = calendar.clone();
         let homeassistant = homeassistant.clone();
         let chat_terminals = chat_terminals.clone();
+        let thread_control = thread_control.clone();
         Box::pin(async move {
             if cancellation.is_cancelled() {
                 return Ok(json!({"ok":false,"message":"Cancelled"}));
@@ -210,7 +218,7 @@ pub(crate) fn scheduled_tool_executor(
                             }
                         }
                     };
-                    let disabled: Vec<String> = users.get_settings(&owner)?.disabled_tools;
+                    let disabled: Vec<String> = users.get_disabled_tools(&owner)?;
                     Ok(Some(Ok((session.id, session.project_path, disabled))))
                 })
                 .await
@@ -242,6 +250,8 @@ pub(crate) fn scheduled_tool_executor(
                     calendar,
                     homeassistant,
                     terminals: chat_terminals,
+                    thread_read_db: Some(auth.worker()),
+                    thread_control,
                     ..Default::default()
                 },
             )?;
@@ -271,61 +281,128 @@ pub(crate) fn scheduled_tool_executor(
     })
 }
 
-async fn list_tools(State(state): State<ToolsState>, request: Request) -> Response {
-    let user = match auth::require_user(&state.auth, request.headers()).await {
-        Ok(user) => user,
-        Err(response) => return *response,
-    };
-    let mut definitions = match chat_tools::project_tool_definitions() {
-        Ok(definitions) => definitions,
-        Err(_) => return auth::internal_error(),
-    };
-    definitions.extend(
-        state
-            .services
-            .external_mcp
-            .tools(&user.id)
-            .await
-            .into_iter()
-            .map(|t| t.definition),
-    );
-    if state
-        .services
-        .external_mcp
-        .manager(&user.id)
-        .await
-        .is_some()
-    {
-        definitions.extend(super::external_mcp::Hub::management_definitions());
+fn summarize_tool_definition(d: &Value) -> Value {
+    let mut tool = json!({});
+    for key in [
+        "name",
+        "description",
+        "page",
+        "category",
+        "risk",
+        "source",
+        "sourceMetadata",
+    ] {
+        if let Some(value) = d.get(key) {
+            tool[key] = value.clone();
+        }
     }
-    #[cfg(target_os = "linux")]
-    definitions.push(super::secret_files::definition());
-    if state.services.team_tools.chat_reviewer().is_some() {
-        definitions.extend(crate::routes::chat::actions::definitions());
-    }
-    definitions.extend(super::account_tools::definitions());
-    definitions.extend(crate::tools::plan::definitions());
-    definitions.extend(crate::tools::email_tools::definitions());
-    let tools: Vec<Value> = definitions
-        .iter()
-        .map(|d| {
-            let mut tool = json!({});
-            for key in [
-                "name",
-                "description",
-                "page",
-                "category",
-                "risk",
-                "source",
-                "sourceMetadata",
-            ] {
-                if let Some(value) = d.get(key) {
-                    tool[key] = value.clone();
+    tool
+}
+
+struct CachedToolList {
+    entries: Vec<Value>,
+    body: axum::body::Bytes,
+}
+
+fn static_tool_list(include_management: bool, include_chat_actions: bool) -> Result<&'static CachedToolList, ()> {
+    static CACHE: std::sync::LazyLock<Result<[CachedToolList; 4], ()>> =
+        std::sync::LazyLock::new(|| {
+            let base = chat_tools::project_tool_definitions_cached().map_err(|_| ())?;
+            let management = super::external_mcp::Hub::management_definitions();
+            #[cfg(target_os = "linux")]
+            let secret = [super::secret_files::definition()];
+            #[cfg(not(target_os = "linux"))]
+            let secret: [Value; 0] = [];
+            let chat_actions = crate::routes::chat::actions::definitions();
+            let account = super::account_tools::definitions();
+            let plan = crate::tools::plan::definitions();
+            let email = crate::tools::email_tools::definitions();
+
+            let build = |with_mgmt: bool, with_chat: bool| -> Result<CachedToolList, ()> {
+                let mut entries: Vec<Value> = base.iter().map(summarize_tool_definition).collect();
+                if with_mgmt {
+                    entries.extend(management.iter().map(summarize_tool_definition));
                 }
+                entries.extend(secret.iter().map(summarize_tool_definition));
+                if with_chat {
+                    entries.extend(chat_actions.iter().map(summarize_tool_definition));
+                }
+                entries.extend(account.iter().map(summarize_tool_definition));
+                entries.extend(plan.iter().map(summarize_tool_definition));
+                entries.extend(email.iter().map(summarize_tool_definition));
+                let body = serde_json::to_vec(&json!({ "tools": entries })).map_err(|_| ())?;
+                Ok(CachedToolList {
+                    entries,
+                    body: axum::body::Bytes::from(body),
+                })
+            };
+            Ok([
+                build(false, false)?,
+                build(true, false)?,
+                build(false, true)?,
+                build(true, true)?,
+            ])
+        });
+    let slots = CACHE.as_ref().map_err(|_| ())?;
+    let idx = usize::from(include_management) + usize::from(include_chat_actions) * 2;
+    Ok(&slots[idx])
+}
+
+async fn list_tools(State(state): State<Arc<ToolsState>>, request: Request) -> Response {
+    use axum::{
+        http::{StatusCode, header},
+        response::IntoResponse,
+    };
+    let headers = request.headers();
+    if !state.auth.origin_allowed(headers) {
+        return auth::response(403, json!({"error":"ORIGIN_FORBIDDEN"}));
+    }
+    let Some(user) = state.auth.resolve_user(headers) else {
+        return auth::denied();
+    };
+    let owner = user.id.clone();
+    let is_owner = match state
+        .auth
+        .with_read_database(move |db| {
+            let users = UserService::new(db);
+            if !users.exists(&owner)? {
+                return Ok(None);
             }
-            tool
+            Ok(Some(users.is_owner(&owner)?))
         })
-        .collect();
+        .await
+    {
+        Ok(Some(is_owner)) => is_owner,
+        Ok(None) => return auth::denied(),
+        Err(e) => return auth::database_failure(&e),
+    };
+    let include_chat_actions = state.services.team_tools.chat_reviewer().is_some();
+    let Ok(cached) = static_tool_list(is_owner, include_chat_actions) else {
+        return auth::internal_error();
+    };
+    if !is_owner || !state.services.external_mcp.has_servers() {
+        return (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "application/json")],
+            cached.body.clone(),
+        )
+            .into_response();
+    }
+    let external = state.services.external_mcp.tools(&user.id).await;
+    if external.is_empty() {
+        return (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "application/json")],
+            cached.body.clone(),
+        )
+            .into_response();
+    }
+    let mut tools = cached.entries.clone();
+    tools.extend(
+        external
+            .iter()
+            .map(|t| summarize_tool_definition(&t.definition)),
+    );
     auth::response(200, json!({ "tools": tools }))
 }
 
@@ -677,8 +754,7 @@ pub(super) fn device_authority(
                     return Ok(false);
                 }
                 let disabled = users
-                    .get_settings(&owner)?
-                    .disabled_tools
+                    .get_disabled_tools(&owner)?
                     .into_iter()
                     .collect();
                 Ok(!crate::tools::remote_executor::disabled(&tool, &disabled))
@@ -689,7 +765,7 @@ pub(super) fn device_authority(
     })
 }
 
-async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Response {
+async fn execute_tool(State(state): State<Arc<ToolsState>>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let user = match auth::require_user(&state.auth, &parts.headers).await {
         Ok(user) => user,
@@ -825,7 +901,7 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
         );
     }
     let (owner, lookup) = (user.id.clone(), session_id.clone());
-    let session = match state
+    let (session, disabled_tools) = match state
         .auth
         .with_database(move |db| {
             let session = SessionService::new(db)
@@ -835,12 +911,17 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
                 return Ok(None);
             };
             let local = session.allows_local_execution(db, &owner)?;
-            Ok(Some((session, local)))
+            let disabled_tools = if local {
+                Some(UserService::new(db).get_disabled_tools(&owner)?)
+            } else {
+                None
+            };
+            Ok(Some((session, disabled_tools)))
         })
         .await
     {
-        Ok(Some((session, true))) => session,
-        Ok(Some((_, false))) => {
+        Ok(Some((session, Some(disabled_tools)))) => (session, disabled_tools),
+        Ok(Some((_, None))) => {
             return auth::response(
                 503,
                 json!({"error": "REMOTE_NODE_UNAVAILABLE", "details": "Project execution node is not available"}),
@@ -857,21 +938,12 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
     if !project_root.is_absolute() {
         return auth::response(409, json!({"error": "SESSION_PROJECT_ROOT_INVALID"}));
     }
-    let user_id = user.id.clone();
-    let disabled_tools = match state
-        .auth
-        .with_database(move |db| Ok(UserService::new(db).get_settings(&user_id)?.disabled_tools))
-        .await
-    {
-        Ok(disabled_tools) => disabled_tools.into_iter().collect(),
-        Err(_) => return auth::internal_error(),
-    };
-    let mut executor = match chat_tools::project_tools_for_http_call(
+    let mut executor = match chat_tools::project_tools_for_call(
         &user.id,
         &session_id,
         state.consent.clone(),
         chat_tools::ProjectToolOptions {
-            disabled_tools,
+            disabled_tools: disabled_tools.into_iter().collect(),
             proposal_db: session.project_id.as_ref().map(|_| state.auth.worker()),
             #[cfg(target_os = "linux")]
             secret_files: Some(state.services.secret_files.clone()),
@@ -1077,6 +1149,7 @@ mod scheduler_owner_tests {
             root.clone(),
             ProcessCancellation::default(),
             Arc::new(MessengerBridge::default()),
+            None,
             None,
             None,
             None,

@@ -141,7 +141,7 @@ impl SessionRoutes {
         router
             .route("/api/sessions/{id}/{*rest}", any(not_found))
             .method_not_allowed_fallback(not_found)
-            .with_state(self)
+            .with_state(Arc::new(self))
     }
     fn event(&self, user: &str, event: &str, data: Value, now: &str) {
         self.runtime.broadcast(
@@ -151,7 +151,7 @@ impl SessionRoutes {
     }
 }
 async fn export_trajectory(
-    State(state): State<SessionRoutes>,
+    State(state): State<Arc<SessionRoutes>>,
     Path(session_id): Path<String>,
     request: Request,
     chat: Option<super::chat::ChatRoutes>,
@@ -210,7 +210,7 @@ fn parser_error(error: Response) -> Response {
         error
     }
 }
-async fn not_found(State(state): State<SessionRoutes>, request: Request) -> Response {
+async fn not_found(State(state): State<Arc<SessionRoutes>>, request: Request) -> Response {
     if let Err(error) = auth::require_user(&state.auth, request.headers()).await {
         return *error;
     }
@@ -242,12 +242,10 @@ impl Query {
             .map(|v| v[0].as_str())
     }
 }
-fn now(db: &rusqlite::Connection, state: &SessionRoutes) -> Result<String, Error> {
+fn now(_db: &rusqlite::Connection, state: &SessionRoutes) -> Result<String, Error> {
     Ok(match &state.time {
         Some(now) => now.clone(),
-        None => db.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |r| {
-            r.get(0)
-        })?,
+        None => chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
     })
 }
 fn missing(thing: &str) -> Response {
@@ -278,36 +276,58 @@ pub(super) fn new_audit(
     })?;
     Ok(())
 }
-async fn handle(State(state): State<SessionRoutes>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    if !state.auth.origin_allowed(&headers) {
+async fn handle(State(state): State<Arc<SessionRoutes>>, request: Request) -> Response {
+    if !state.auth.origin_allowed(request.headers()) {
         return response(403, json!({"error":"ORIGIN_FORBIDDEN"}));
     }
-    let Some(user) = state.auth.resolve_user(&headers) else {
+    let Some(user) = state.auth.resolve_user(request.headers()) else {
         return auth::denied();
     };
-    let owner = user.id.clone();
-    match state
-        .auth
-        .with_database(move |db| Ok(UserService::new(db).find_by_id(&owner)?.is_some()))
-        .await
-    {
-        Ok(true) => {}
-        Ok(false) => return auth::denied(),
-        Err(e) => return auth::database_failure(&e),
-    }
     let method = if request.method() == Method::HEAD {
         Method::GET
     } else {
         request.method().clone()
     };
     let path = request.uri().path().to_string();
-    let query = Query::parse(request.uri().query().unwrap_or(""));
-    let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
+    let query = match request.uri().query() {
+        Some(raw) if !raw.is_empty() => Query::parse(raw),
+        _ => Query::default(),
+    };
+    let body = if method == Method::GET
+        && request.headers().get(header::CONTENT_LENGTH).is_none()
+        && request.headers().get(header::TRANSFER_ENCODING).is_none()
+    {
+        Value::Null
+    } else {
+        let headers = request.headers().clone();
+        match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(v) => v,
-        Err(r) => return parser_error(*r),
+        Err(r) => {
+            // Preserve 401-before-400 precedence for deleted accounts on malformed bodies.
+            let owner = user.id.clone();
+            match state
+                .auth
+                .with_read_database(move |db| Ok(UserService::new(db).exists(&owner)?))
+                .await
+            {
+                Ok(true) => return parser_error(*r),
+                Ok(false) => return auth::denied(),
+                Err(e) => return auth::database_failure(&e),
+            }
+        }
+        }
     };
     if path.ends_with("/generate-title") {
+        let owner = user.id.clone();
+        match state
+            .auth
+            .with_read_database(move |db| Ok(UserService::new(db).exists(&owner)?))
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => return auth::denied(),
+            Err(e) => return auth::database_failure(&e),
+        }
         let encoded = path
             .trim_start_matches("/api/sessions/")
             .trim_end_matches("/generate-title");
@@ -321,17 +341,48 @@ async fn handle(State(state): State<SessionRoutes>, request: Request) -> Respons
             .strip_prefix("/api/sessions/")
             .and_then(|path| path.strip_suffix("/move"))
     {
+        let owner = user.id.clone();
+        match state
+            .auth
+            .with_read_database(move |db| Ok(UserService::new(db).exists(&owner)?))
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => return auth::denied(),
+            Err(e) => return auth::database_failure(&e),
+        }
         let id = percent_encoding::percent_decode_str(encoded)
             .decode_utf8_lossy()
             .into_owned();
         return move_chat(state, user, id, body).await;
+    }
+    if method == Method::GET {
+        let worker = state.clone();
+        return match state
+            .auth
+            .with_read_database(move |db| {
+                if !UserService::new(db).exists(&user.id)? {
+                    return Ok(auth::denied());
+                }
+                dispatch(&worker, db, &user, method, &path, query, body)
+            })
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => session_error(&e),
+        };
     }
     let queued = queue_write_session(&method, &path, &body);
     let owner = user.id.clone();
     let worker = state.clone();
     match state
         .auth
-        .with_database(move |db| dispatch(&worker, db, &user, method, &path, query, body))
+        .with_database(move |db| {
+            if !UserService::new(db).exists(&user.id)? {
+                return Ok(auth::denied());
+            }
+            dispatch(&worker, db, &user, method, &path, query, body)
+        })
         .await
     {
         Ok(r) => {
@@ -435,7 +486,7 @@ fn load_chat_move(
     }))
 }
 
-async fn move_chat(state: SessionRoutes, user: AuthUser, id: String, body: Value) -> Response {
+async fn move_chat(state: Arc<SessionRoutes>, user: AuthUser, id: String, body: Value) -> Response {
     if !matches!(body.get("projectId"), Some(Value::Null | Value::String(_))) {
         return response(
             400,
@@ -566,14 +617,70 @@ fn dispatch(
     query: Query,
     body: Value,
 ) -> Result<Response, Error> {
-    let now = now(db, state)?;
-    let sessions = SessionService::with_time(db, &now);
-    let projects = ProjectService::with_time(db, &now);
     let owner = Some(user.id.as_str());
+    if path == "/api/sessions" && method == Method::GET {
+        #[derive(serde::Serialize)]
+        struct SessionListResponse {
+            sessions: Vec<SessionRecord>,
+            #[serde(rename = "hasMore")]
+            has_more: bool,
+        }
+        let limit = query.get("limit").and_then(parse_limit);
+        let mut list = SessionService::new(db).list(SessionFilter {
+            status: query.get("status"),
+            user_id: owner,
+            personal_only: query.get("personal") == Some("true"),
+            limit: limit.map(|v| (v + 1) as f64),
+            ..Default::default()
+        })?;
+        let more = limit.is_some_and(|v| list.len() > v);
+        if let Some(limit) = limit {
+            list.truncate(limit);
+        }
+        let mut buf = Vec::with_capacity(list.len().saturating_mul(256).saturating_add(64));
+        serde_json::to_writer(
+            &mut buf,
+            &SessionListResponse {
+                sessions: list,
+                has_more: more,
+            },
+        )?;
+        return Ok((
+            axum::http::StatusCode::OK,
+            [(header::CONTENT_TYPE, "application/json")],
+            buf,
+        )
+            .into_response());
+    }
+    if path == "/api/sessions/unread-count" {
+        #[derive(serde::Serialize)]
+        struct UnreadCountResponse {
+            count: u64,
+        }
+        return Ok((
+            axum::http::StatusCode::OK,
+            axum::Json(UnreadCountResponse {
+                count: SessionService::new(db).count_unread(&user.id)?,
+            }),
+        )
+            .into_response());
+    }
+    if path == "/api/sessions/last-active" {
+        return Ok(response(
+            200,
+            json!({"session":SessionService::new(db).last_active(owner)?}),
+        ));
+    }
+    if path == "/api/sessions/agent-chats" {
+        return Ok(response(
+            200,
+            json!({"sessions":SessionService::new(db).list_agent_chats(&user.id)?}),
+        ));
+    }
     if path == "/api/tools/sessions.list" {
         return Ok(response(
             200,
-            json!({"sessions":sessions.list(SessionFilter{status:Some("active"),user_id:owner,..Default::default()})?}),
+            json!({"sessions":SessionService::new(db).list(SessionFilter{status:Some("active"),user_id:owner,..Default::default()})?}),
         ));
     }
     if path == "/api/tools/sessions.status" {
@@ -583,27 +690,16 @@ fn dispatch(
                 json!({"error":"VALIDATION_ERROR","details":"sessionId query param required"}),
             ));
         };
-        return Ok(match sessions.get(id, owner)? {
+        return Ok(match SessionService::new(db).get(id, owner)? {
             Some(s) => response(200, json!(s)),
             None => missing("Session"),
         });
     }
     if path == "/api/sessions" {
-        if method == Method::GET {
-            let limit = query.get("limit").and_then(parse_limit);
-            let mut list = sessions.list(SessionFilter {
-                status: query.get("status"),
-                user_id: owner,
-                personal_only: query.get("personal") == Some("true"),
-                limit: limit.map(|v| (v + 1) as f64),
-                ..Default::default()
-            })?;
-            let more = limit.is_some_and(|v| list.len() > v);
-            if let Some(limit) = limit {
-                list.truncate(limit);
-            }
-            return Ok(response(200, json!({"sessions":list,"hasMore":more})));
-        }
+        let now = now(db, state)?;
+        let tx = db.unchecked_transaction()?;
+        let sessions = SessionService::with_time(&tx, &now);
+        let projects = ProjectService::with_time(&tx, &now);
         let mut project_id = value_string(&body, "projectId");
         if let Some(id) = truthy_id(project_id.as_deref()) {
             if !state.projects || projects.get(id, owner)?.is_none() {
@@ -633,10 +729,11 @@ fn dispatch(
             },
             body["runtimeMode"].as_str(),
         )?;
-        new_audit(db, &now, &s.id, "create")?;
+        new_audit(&tx, &now, &s.id, "create")?;
+        tx.commit()?;
         state.runtime.hook("session.start",json!({"sessionId":s.id,"projectRoot":s.project_path.as_deref().unwrap_or(&state.project_root)}));
         if let Some(id) = truthy_id(s.project_id.as_deref()).filter(|_| state.projects) {
-            projects.touch_and_publish(id, state.project_activity.as_ref())?;
+            ProjectService::with_time(db, &now).touch_and_publish(id, state.project_activity.as_ref())?;
         }
         state.event(
             &user.id,
@@ -644,25 +741,7 @@ fn dispatch(
             json!({"projectId":s.project_id,"session":s}),
             &now,
         );
-        return Ok(response(201, json!(s)));
-    }
-    if path == "/api/sessions/last-active" {
-        return Ok(response(
-            200,
-            json!({"session":sessions.last_active(owner)?}),
-        ));
-    }
-    if path == "/api/sessions/unread-count" {
-        return Ok(response(
-            200,
-            json!({"count":sessions.count_unread(&user.id)?}),
-        ));
-    }
-    if path == "/api/sessions/agent-chats" {
-        return Ok(response(
-            200,
-            json!({"sessions":sessions.list_agent_chats(&user.id)?}),
-        ));
+        return Ok((axum::http::StatusCode::CREATED, axum::Json(s)).into_response());
     }
     let remainder = path.trim_start_matches("/api/sessions/");
     let (encoded, operation) = remainder.split_once('/').unwrap_or((remainder, ""));
@@ -670,6 +749,68 @@ fn dispatch(
     if id == "messages" && operation.is_empty() && method == Method::GET {
         return Ok(response(404, json!({"error":"Not Found"})));
     }
+    if method == Method::GET && operation.is_empty() {
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct SessionDetailResponse {
+            id: String,
+            user_id: Option<String>,
+            project_id: Option<String>,
+            shared_with_project: bool,
+            name: Option<String>,
+            project_path: Option<String>,
+            created_at: String,
+            last_active_at: String,
+            viewed_at: Option<String>,
+            status: Option<String>,
+            metadata: Option<String>,
+            is_owner: bool,
+            can_manage_share: bool,
+        }
+        // Fetch the session and its authorization state in one SQLite snapshot.
+        let details = db
+            .prepare_cached(
+                "SELECT s.id,s.user_id,s.project_id,s.name,s.project_path,s.created_at,s.last_active_at,s.viewed_at,s.status,s.metadata,s.shared_with_project, EXISTS(SELECT 1 FROM projects p WHERE p.id=s.project_id AND p.status='active' AND (p.user_id=?2 OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=?2))) FROM sessions s WHERE s.id=?1",
+            )?
+            .query_row(rusqlite::params![id.as_ref(), user.id], |row| {
+                Ok((
+                    crate::services::sessions::record(row)?,
+                    row.get::<_, bool>(10)?,
+                    row.get::<_, bool>(11)?,
+                ))
+            })
+            .optional()?;
+        let Some((session, shared, member)) = details else {
+            return Ok(missing("Session"));
+        };
+        let is_owner = session.user_id.as_deref() == Some(user.id.as_str());
+        if !is_owner
+            && !(state.projects && shared && member && session.status.as_deref() != Some("deleted"))
+        {
+            return Ok(missing("Session"));
+        }
+        return Ok((
+            axum::http::StatusCode::OK,
+            axum::Json(SessionDetailResponse {
+                id: session.id,
+                user_id: session.user_id,
+                project_id: session.project_id,
+                shared_with_project: shared,
+                name: session.name,
+                project_path: session.project_path,
+                created_at: session.created_at,
+                last_active_at: session.last_active_at,
+                viewed_at: session.viewed_at,
+                status: session.status,
+                metadata: session.metadata,
+                is_owner,
+                can_manage_share: is_owner && state.projects && member,
+            }),
+        )
+            .into_response());
+    }
+    let now = now(db, state)?;
+    let sessions = SessionService::with_time(db, &now);
     if method == Method::PATCH && operation == "share" {
         let Some(shared) = body.get("sharedWithProject").and_then(Value::as_bool) else {
             return Ok(response(400, json!({"error":"VALIDATION_ERROR"})));
@@ -686,28 +827,6 @@ fn dispatch(
         } else {
             response(200, json!({"sharedWithProject":shared}))
         });
-    }
-    if method == Method::GET && operation.is_empty() {
-        // Fetch the session and its authorization state in one SQLite snapshot.
-        let details = db.query_row(
-            "SELECT s.id,s.user_id,s.project_id,s.name,s.project_path,s.created_at,s.last_active_at,s.viewed_at,s.status,s.metadata,s.shared_with_project, EXISTS(SELECT 1 FROM projects p WHERE p.id=s.project_id AND p.status='active' AND (p.user_id=?2 OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=?2))) FROM sessions s WHERE s.id=?1",
-            rusqlite::params![id.as_ref(), user.id],
-            |row| Ok((crate::services::sessions::record(row)?, row.get::<_, bool>(10)?, row.get::<_, bool>(11)?)),
-        ).optional()?;
-        let Some((session, shared, member)) = details else {
-            return Ok(missing("Session"));
-        };
-        let is_owner = session.user_id.as_deref() == Some(user.id.as_str());
-        if !is_owner
-            && !(state.projects && shared && member && session.status.as_deref() != Some("deleted"))
-        {
-            return Ok(missing("Session"));
-        }
-        let mut result = serde_json::to_value(&session)?;
-        result["sharedWithProject"] = json!(shared);
-        result["isOwner"] = json!(is_owner);
-        result["canManageShare"] = json!(is_owner && state.projects && member);
-        return Ok(response(200, result));
     }
     let Some(session) = sessions.get(&id, owner)? else {
         return Ok(missing("Session"));
@@ -880,7 +999,7 @@ pub(crate) fn user_named(s: &SessionRecord) -> bool {
     let n = crate::text::js_trim(s.name.as_deref().unwrap_or(""));
     !n.is_empty() && n != "New Chat" && !n.starts_with("Session ")
 }
-async fn title(state: SessionRoutes, user: AuthUser, id: String, body: Value) -> Response {
+async fn title(state: Arc<SessionRoutes>, user: AuthUser, id: String, body: Value) -> Response {
     let prompt = crate::text::js_trim(body["prompt"].as_str().unwrap_or("")).to_string();
     if prompt.is_empty() {
         return response(

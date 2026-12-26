@@ -16,6 +16,18 @@ use std::{
 };
 
 pub type EventSink = Arc<dyn Fn(Value) -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
+pub type BatchEventSink =
+    Arc<dyn Fn(Vec<Value>) -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
+
+#[derive(Clone)]
+pub(crate) struct ScopedBatchSink {
+    pub sink_ptr: usize,
+    pub batch: BatchEventSink,
+}
+
+tokio::task_local! {
+    pub(crate) static ACTIVE_BATCH_SINK: ScopedBatchSink;
+}
 pub const MAX_STREAM_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_FRAME_BYTES: usize = 256 * 1024;
 pub const MAX_TOOL_ARGUMENT_BYTES: usize = 64 * 1024;
@@ -78,6 +90,7 @@ pub enum StreamFailure {
     /// user, so no provider output reaches the client through it.
     SettingRejected(&'static str),
 }
+#[derive(Clone)]
 pub struct OpenAiHttp {
     client: reqwest::Client,
     endpoint: String,
@@ -97,7 +110,6 @@ fn model_http_client() -> Result<reqwest::Client, String> {
     let built = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(600))
         .build()
         .map_err(|_| error)?;
     *client = Some(built.clone());
@@ -108,6 +120,15 @@ impl OpenAiHttp {
     /// The caller explicitly authorizes this configured service endpoint. This
     /// is not a general URL-fetch path and must not accept request-body URLs.
     pub fn configured(base_url: &str, api_key: &str, session_id: &str) -> Result<Self, String> {
+        Self::configured_for_backend(base_url, api_key, session_id, None)
+    }
+
+    pub fn configured_for_backend(
+        base_url: &str,
+        api_key: &str,
+        session_id: &str,
+        backend: Option<crate::services::jait_models::JaitBackend>,
+    ) -> Result<Self, String> {
         let url = url::Url::parse(base_url).map_err(|_| "Invalid configured model endpoint")?;
         if !matches!(url.scheme(), "http" | "https")
             || url.host_str().is_none()
@@ -118,10 +139,30 @@ impl OpenAiHttp {
         {
             return Err("Invalid configured model endpoint".into());
         }
-        let config: LlmRequestConfig = serde_json::from_value(
-            json!({"openaiApiKey":api_key,"openaiBaseUrl":base_url,"sessionId":session_id}),
-        )
-        .map_err(|e| e.to_string())?;
+        let backend_str = backend.map(|b| {
+            use crate::services::jait_models::JaitBackend;
+            match b {
+                JaitBackend::OpenAi => "openai",
+                JaitBackend::OpenRouter => "openrouter",
+                JaitBackend::Ollama => "ollama",
+                JaitBackend::OmniRoute => "omniroute",
+                JaitBackend::Gemini => "gemini",
+                JaitBackend::Anthropic => "anthropic",
+                JaitBackend::Grok => "grok",
+                JaitBackend::Perplexity => "perplexity",
+                JaitBackend::Moonshot => "moonshot",
+                JaitBackend::Kimi => "kimi",
+                JaitBackend::Vllm => "vllm",
+                JaitBackend::OpenCodeGo => "opencode-go",
+            }
+            .to_owned()
+        });
+        let config = LlmRequestConfig::new(
+            api_key.to_owned(),
+            base_url.to_owned(),
+            backend_str,
+            Some(session_id.to_owned()),
+        );
         Ok(Self {
             client: model_http_client()?,
             endpoint: format!("{}/chat/completions", base_url.trim_end_matches('/')),
@@ -285,6 +326,10 @@ impl OpenAiHttp {
                 "Model response is not an SSE stream".into(),
             ));
         }
+        let batch_sink = ACTIVE_BATCH_SINK
+            .try_with(|scoped| (scoped.sink_ptr == Arc::as_ptr(&sink) as *const () as usize).then(|| scoped.batch.clone()))
+            .ok()
+            .flatten();
         let mut decoder = SseDecoder::default();
         loop {
             let next = tokio::select! {
@@ -292,15 +337,49 @@ impl OpenAiHttp {
                 result=response.chunk()=>result.map_err(|_|StreamFailure::Other("Model stream connection failed".into()))?,
             };
             let mut events = Vec::new();
-            let decoded = decoder.read_events(next.as_deref(), &mut events);
-            for event in events {
-                tokio::select! {
-                    _=cancel.wait_cancelled()=>{decoder.parsed.interrupted=true;return Ok(decoder.result());},
-                    result=tokio::time::timeout(Duration::from_secs(30),sink(event))=>result.map_err(|_|StreamFailure::Other("Model event consumer timed out".into()))?.map_err(StreamFailure::Other)?,
+            let mut eof = next.is_none();
+            let mut decoded = decoder.read_events(next.as_deref(), &mut events);
+            // Non-blockingly drain any additional HTTP chunks already buffered in hyper
+            // so back-to-back tokens commit together without adding any delay.
+            if batch_sink.is_some() {
+                while !eof && !decoder.done && decoded.is_ok() && events.len() < 32 && !cancel.is_cancelled() {
+                    let ready = tokio::select! {
+                        biased;
+                        result = response.chunk() => Some(result),
+                        _ = std::future::ready(()) => None,
+                    };
+                    match ready {
+                        Some(Ok(Some(chunk))) => {
+                            decoded = decoder.read_events(Some(&chunk), &mut events);
+                        }
+                        Some(Ok(None)) => {
+                            eof = true;
+                            decoded = decoder.read_events(None, &mut events);
+                        }
+                        Some(Err(_)) => {
+                            return Err(StreamFailure::Other("Model stream connection failed".into()));
+                        }
+                        None => break,
+                    }
+                }
+            }
+            if let Some(batch) = &batch_sink {
+                if !events.is_empty() {
+                    tokio::select! {
+                        _=cancel.wait_cancelled()=>{decoder.parsed.interrupted=true;return Ok(decoder.result());},
+                        result=tokio::time::timeout(Duration::from_secs(30), batch(events))=>result.map_err(|_|StreamFailure::Other("Model event consumer timed out".into()))?.map_err(StreamFailure::Other)?,
+                    }
+                }
+            } else {
+                for event in events {
+                    tokio::select! {
+                        _=cancel.wait_cancelled()=>{decoder.parsed.interrupted=true;return Ok(decoder.result());},
+                        result=tokio::time::timeout(Duration::from_secs(30),sink(event))=>result.map_err(|_|StreamFailure::Other("Model event consumer timed out".into()))?.map_err(StreamFailure::Other)?,
+                    }
                 }
             }
             decoded.map_err(|error| error.into_stream_failure(&self.secret))?;
-            if next.is_none() || decoder.done {
+            if eof || decoder.done {
                 break;
             }
         }

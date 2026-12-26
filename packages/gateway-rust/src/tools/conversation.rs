@@ -3,10 +3,12 @@
 use super::list_preview::{ellipsize_text, format_ellipsed_list};
 use crate::{
     contracts::bounded_json::Utf16Text,
+    db::worker::{DatabaseWorker, OperationError},
     services::{
         chat_traces::{ChatTracesOptions, ChatTracesService},
         session_search::{SessionSearchOptions, SessionSearchResult, SessionSearchService},
     },
+    tools::{core_io::HostError, memory_tools::MemoryToolResult},
 };
 use rusqlite::Connection;
 use serde::Serialize;
@@ -33,6 +35,73 @@ pub fn metadata() -> &'static Value {
     });
     &DEFINITIONS
 }
+pub(crate) fn definitions() -> [&'static Value; 2] {
+    let definitions = metadata();
+    [&definitions["search"], &definitions["traces"]]
+}
+
+/// A project worker may inspect the conversation it was attached to.
+pub(crate) fn restrict_to_session(
+    name: &str,
+    input: &mut Value,
+    session: &str,
+) -> Result<(), &'static str> {
+    let field = match name {
+        "session.search" => "sessionId",
+        "chat.traces" => "chatId",
+        _ => return Err("Unknown conversation tool"),
+    };
+    let args = input.as_object_mut().ok_or("Expected conversation tool arguments")?;
+    if args.get(field).is_some_and(|target| target.as_str() != Some(session)) {
+        return Err("This worker can only inspect its current conversation");
+    }
+    args.insert(field.into(), Value::String(session.into()));
+    Ok(())
+}
+
+pub(crate) async fn execute_mounted(
+    db: &DatabaseWorker,
+    name: String,
+    mut input: Value,
+    owner: String,
+    restricted_session: Option<String>,
+) -> Result<MemoryToolResult, HostError> {
+    if owner.is_empty() {
+        return Err(HostError::Error("Conversation tools require an authenticated owner".into()));
+    }
+    if let Some(session) = restricted_session {
+        restrict_to_session(&name, &mut input, &session)
+            .map_err(|message| HostError::Error(message.into()))?;
+    }
+    db.run(move |conn| {
+        let context = ToolContext { user_id: Some(owner) };
+        match name.as_str() {
+            "session.search" => {
+                let mut result = session_search(conn, serde_json::from_value(input)?, &context)?;
+                // The live registry uses JSON values and needs valid string boundaries.
+                for row in &mut result.data.results {
+                    row.content = Utf16Text::from(String::from_utf16_lossy(&row.content.0));
+                    row.snippet = Utf16Text::from(String::from_utf16_lossy(&row.snippet.0));
+                }
+                mounted_result(result)
+            }
+            "chat.traces" => mounted_result(chat_traces(conn, serde_json::from_value(input)?, &context)?),
+            _ => Err("Unknown conversation tool".into()),
+        }
+    })
+    .await
+    .map_err(|_| HostError::Error("Could not read conversation history".into()))
+}
+
+fn mounted_result<T: Serialize>(result: ToolResult<T>) -> Result<MemoryToolResult, OperationError> {
+    Ok(MemoryToolResult {
+        ok: json!(result.ok),
+        message: Utf16Text::from(String::from_utf16_lossy(&result.message.0)),
+        data: Some(serde_json::to_value(result.data)?),
+        change_fields: None,
+    })
+}
+
 fn units(value: &str) -> Utf16Text {
     Utf16Text(value.encode_utf16().collect())
 }

@@ -9,11 +9,14 @@ interface TeamChatInput {
   action: "list" | "get" | "send" | "goal" | "milestone" | "complete";
   roomId?: string;
   agentId?: string;
+  limit?: number;
+  beforeId?: string;
   content?: string;
   recipientIds?: string[];
   kind?: TeamMessageKind;
   clientKey?: string;
   targetSessionId?: string;
+  replyInSourceChat?: boolean;
   criteria?: string[];
   evidence?: string[];
   criterionIndex?: number;
@@ -26,14 +29,17 @@ export function createTeamChatTool(service: TeamChatService, _sessions: SessionS
   return {
     name: "team.chat", displayName: "Team group chat", page: "agents", tier: "standard", category: "agent", source: "builtin",
     risk: "medium", defaultConsentLevel: "once",
-    description: "Read persistent hierarchy team rooms, relay the user's instructions from this chat, and coordinate with named agents. Normal chats speak as a neutral gray-circle chat persona with their source chat name. Agent work chats speak as their saved agent identity. To ask a saved agent working in an existing thread for a reply in this normal chat, find the thread and use kind=question with that targetSessionId and its owner in recipientIds. Address recipientIds for handoffs; Jait runs assignments, questions and reviews in persona-linked Threads. Agent discussion, result, verification and blocked messages are passive updates even when addressed. Use kind=assignment, question or review only for new work; avoid acknowledgement handoffs. Do not start agents yourself. The user is the root parent: set the goal with criteria before delegating, then update each criterion's milestone with action=milestone (owner, evidence, blocked reason) so every manager follows the goal inherited from above. Close the goal only with evidence and independent verification. Talking to a single agent never creates a team chat: from a direct agent chat, reply there instead of posting to a new room, and a relay addressed only to a solo agent (an agent with no team) is delivered into that agent's direct chat.",
+    description: "Read persistent hierarchy team rooms, relay the user's instructions from this chat, and coordinate with named agents. Normal chats speak as a neutral gray-circle chat persona with their source chat name. Agent work chats speak as their saved agent identity. Team questions stay with the team by default. If the user asks for an answer in the current chat, set replyInSourceChat=true on a question with the existing targetSessionId and its owner in recipientIds. Address recipientIds for handoffs; Jait runs assignments, questions and reviews in persona-linked Threads. Agent discussion, result, verification and blocked messages are passive updates even when addressed. Use kind=assignment, question or review only for new work; avoid acknowledgement handoffs. Do not start agents yourself. The user is the root parent: set the goal with criteria before delegating, then update each criterion's milestone with action=milestone (owner, evidence, blocked reason) so every manager follows the goal inherited from above. Close the goal only with evidence and independent verification. Talking to a single agent never creates a team chat: from a direct agent chat, reply there instead of posting to a new room, and a relay addressed only to a solo agent (an agent with no team) is delivered into that agent's direct chat.",
     discovery: { aliases: ["team room", "group chat", "handoff", "tell the team", "relay to agents"], examples: ["Tell the developer team what Jakob asked", "Ask QA to review my implementation"] },
     parameters: { type: "object", properties: {
-      action: { type: "string", enum: ["list", "get", "send", "goal", "milestone", "complete"] },
+      action: { type: "string", enum: ["list", "get", "send", "goal", "milestone", "complete"], description: "Action to perform: list (rooms), get (room details and recent messages), send (post a message), goal, milestone, or complete." },
       roomId: { type: "string" }, agentId: { type: "string", description: "A member of a multi-agent hierarchy, used to find or create its persistent room. For a solo agent with no team, relays go to the agent's direct chat and no room is created." },
+      limit: { type: "integer", description: "Optional for action=get: max recent messages to return (1–100, default 50)." },
+      beforeId: { type: "string", description: "Optional for action=get: return messages strictly older than this message id for pagination." },
       content: { type: "string", description: "Message body in your own words. Sender and source attribution are stored separately; no username or chat-title prefix is added." }, recipientIds: { type: "array", items: { type: "string" }, description: "Addressed members to wake. Omit on user relays to choose the best member automatically; use [] for a passive update." },
       kind: { type: "string", enum: ["discussion", "assignment", "question", "review", "result", "verification", "blocked", "relay"] },
       targetSessionId: { type: "string", description: "Steer this existing thread or legacy work chat instead of creating new execution. Recipient must own that work in this room." },
+      replyInSourceChat: { type: "boolean", description: "Set only when the user asks for an answer in this ordinary chat. Requires kind=question and a targetSessionId." },
       clientKey: { type: "string", description: "Retain this key on retries to avoid duplicate messages and handoffs." },
       criteria: { type: "array", description: "Required for action=goal: 1–20 nonblank acceptance criteria, at most 2000 characters each.", items: { type: "string" } },
       evidence: { type: "array", description: "Evidence for action=milestone, or one entry per criterion for action=complete.", items: { type: "string" } },
@@ -65,7 +71,16 @@ export function createTeamChatTool(service: TeamChatService, _sessions: SessionS
     async execute(input, context) {
       if (!context.userId) return { ok: false, message: "Authenticated user required." };
       const validation = validateToolInput(this.parameters, input);
-      if (!validation.valid) return { ok: false, message: `Input validation failed: ${validation.errors.join("; ")}` };
+      if (!validation.valid) {
+        const rawAction = (input as { action?: unknown } | null)?.action;
+        const hint = typeof rawAction === "string" && !["list", "get", "send", "goal", "milestone", "complete"].includes(rawAction)
+          ? ' Use action="get" to read room messages (with optional limit/beforeId).'
+          : "";
+        return { ok: false, message: `Input validation failed: ${validation.errors.join("; ")}${hint}` };
+      }
+      if (input.replyInSourceChat && (input.action !== "send" || input.kind !== "question" || !input.targetSessionId)) {
+        return { ok: false, message: "A reply in this chat requires sending a question to an existing work thread." };
+      }
       const userId = context.userId;
       try {
         if (input.action === "list") return { ok: true, message: "Persistent team rooms.", data: { rooms: service.list(userId) } };
@@ -111,7 +126,32 @@ export function createTeamChatTool(service: TeamChatService, _sessions: SessionS
         }
         if (!roomId) return { ok: false, message: "Choose a roomId from action=list or provide agentId." };
         let room = service.get(userId, roomId);
-        if (input.action === "get") return { ok: true, message: room.name, data: { room, members: service.roomMembers(userId, room.id), messages: service.history(userId, roomId), deliveries: service.deliveries(userId, roomId) } };
+        if (input.action === "get") {
+          if (typeof service.historyPage === "function") {
+            const limit = typeof input.limit === "number" && Number.isFinite(input.limit) && input.limit >= 1
+              ? Math.min(Math.floor(input.limit), 100)
+              : 50;
+            const page = service.historyPage(userId, roomId, limit, input.beforeId?.trim() || undefined);
+            const messageIds = new Set(page.messages.map((message) => message.id));
+            const deliveries = typeof service.deliveriesFor === "function"
+              ? service.deliveriesFor(userId, roomId, messageIds)
+              : service.deliveries(userId, roomId).filter((delivery) => messageIds.has(delivery.messageId) || delivery.status === "running");
+            const nextBeforeId = page.hasMore ? page.messages[0]?.id ?? null : null;
+            return {
+              ok: true,
+              message: room.name,
+              data: {
+                room,
+                members: service.roomMembers(userId, room.id),
+                messages: page.messages,
+                hasMore: page.hasMore,
+                ...(nextBeforeId ? { nextBeforeId } : {}),
+                deliveries,
+              },
+            };
+          }
+          return { ok: true, message: room.name, data: { room, members: service.roomMembers(userId, room.id), messages: service.history(userId, roomId), deliveries: service.deliveries(userId, roomId) } };
+        }
         const sender = service.sender(userId, context.sessionId, roomId);
         // Relayed chat messages scope the room to their project, as before —
         // binding never creates a room.
@@ -128,7 +168,7 @@ export function createTeamChatTool(service: TeamChatService, _sessions: SessionS
         if (input.action !== "send") return { ok: false, message: "Unknown team chat action." };
         if (!input.content?.trim()) return { ok: false, message: "Message content is required." };
         const message = await service.postRouted(userId, roomId, {
-          sender, content: input.content,
+          sender, content: input.content, replyInSourceChat: input.replyInSourceChat,
           kind: sender.kind === "chat" && !(input.kind === "question" && input.targetSessionId) ? "relay" : input.kind,
           recipientIds: input.recipientIds, targetSessionId: input.targetSessionId, clientKey: input.clientKey ?? context.actionId ?? uuidv7(), parentMessageId: work?.messageId,
           sourceProjectRoot: context.projectRoot,

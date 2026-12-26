@@ -98,6 +98,7 @@ export interface TeamRoomMessage {
     | { kind: "goal-follow-up"; deliveryId: string; revision: number };
   depth: number;
   targetSessionId?: string;
+  replyInSourceChat?: true;
 }
 export interface TeamDelivery {
   id: string;

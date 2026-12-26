@@ -47,3 +47,48 @@ export function getTerminalOutputSlice(
   ) + 1;
   return outputBeforeOffset.slice(activeLineStart) + output;
 }
+const GITHUB_INSTALLATION_TOKEN_PREFIX = "ghs_";
+const GITHUB_INSTALLATION_TOKEN_BODY = /^[A-Za-z0-9_.*-]+/;
+
+/** Filter raw and partially masked App tokens before any terminal output is published. */
+export class TerminalOutputRedactor {
+  private prefixFragment = "";
+  private inToken = false;
+
+  push(chunk: string): string {
+    let input = this.prefixFragment + chunk;
+    this.prefixFragment = "";
+    let output = "";
+
+    while (input.length > 0) {
+      if (this.inToken) {
+        input = input.slice(input.match(GITHUB_INSTALLATION_TOKEN_BODY)?.[0].length ?? 0);
+        if (input.length === 0) break;
+        this.inToken = false;
+      }
+
+      const start = input.indexOf(GITHUB_INSTALLATION_TOKEN_PREFIX);
+      if (start !== -1) {
+        output += input.slice(0, start) + "[redacted GitHub App token]";
+        input = input.slice(start + GITHUB_INSTALLATION_TOKEN_PREFIX.length);
+        this.inToken = true;
+        continue;
+      }
+
+      // A prefix can straddle PTY reads. Keep at most three characters until
+      // the next read, without buffering token bodies or delaying whole lines.
+      for (let length = GITHUB_INSTALLATION_TOKEN_PREFIX.length - 1; length > 0; length--) {
+        const fragment = GITHUB_INSTALLATION_TOKEN_PREFIX.slice(0, length);
+        if (input.endsWith(fragment)) {
+          this.prefixFragment = fragment;
+          input = input.slice(0, -length);
+          break;
+        }
+      }
+      output += input;
+      break;
+    }
+
+    return output;
+  }
+}

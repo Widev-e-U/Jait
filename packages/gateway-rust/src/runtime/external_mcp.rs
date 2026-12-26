@@ -184,6 +184,17 @@ impl Hub {
         }
     }
 
+    pub(crate) fn has_servers(&self) -> bool {
+        self.0
+            .servers
+            .lock()
+            .is_ok_and(|servers| !servers.is_empty())
+    }
+
+    pub(crate) fn manager_if_owner(&self, is_owner: bool) -> Option<Self> {
+        (!self.0.closed.is_cancelled() && is_owner).then(|| self.clone())
+    }
+
     async fn owner(&self, user: &str) -> bool {
         if self.0.closed.is_cancelled() {
             return false;
@@ -191,7 +202,7 @@ impl Hub {
         let user = user.to_owned();
         self.0
             .auth
-            .with_database(move |db| Ok(UserService::new(db).is_owner(&user)?))
+            .with_read_database(move |db| Ok(UserService::new(db).is_owner(&user)?))
             .await
             .unwrap_or(false)
     }

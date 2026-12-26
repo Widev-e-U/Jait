@@ -53,10 +53,15 @@ pub fn extract_todo_result_items(
     data: &Value,
     args: &Value,
 ) -> Result<Option<Value>, String> {
-    let name = js_trim(tool_name.unwrap_or("")).to_lowercase();
-    let todo = name == "todo"
-        || name == "todowrite"
-        || name.ends_with("__todo")
+    let raw_name = js_trim(tool_name.unwrap_or("")).to_lowercase();
+    let name = raw_name
+        .strip_prefix("run ")
+        .map(str::trim_start)
+        .unwrap_or(raw_name.as_str());
+    let todo = matches!(
+        name,
+        "todo" | "todowrite" | "todo_write" | "update_steps" | "write_todos"
+    ) || name.ends_with("__todo")
         || name.ends_with("manage_todo_list");
     if let Some(items) = data.get("items").and_then(normalize) {
         return Ok(Some(items));
@@ -67,7 +72,7 @@ pub fn extract_todo_result_items(
     if let Some(items) = args.get("todoList") {
         return Ok(normalize(items));
     }
-    let Some(todos) = args.get("todos") else {
+    let Some(todos) = args.get("todos").or_else(|| args.get("steps")) else {
         return Ok(None);
     };
     let Some(todos) = todos.as_array() else {
@@ -80,15 +85,16 @@ pub fn extract_todo_result_items(
                 .filter(|v| !v.is_null())
                 .unwrap_or(&json!("pending")),
         )?;
-        let status = match status.as_str() {
-            "completed" => "completed",
+        let status = match status.trim().to_lowercase().as_str() {
+            "completed" | "done" => "completed",
             "in_progress" | "in-progress" => "in-progress",
             _ => "not-started",
         };
         let title = item
             .get("content")
             .filter(|v| !v.is_null())
-            .or_else(|| item.get("title").filter(|v| !v.is_null()));
+            .or_else(|| item.get("title").filter(|v| !v.is_null()))
+            .or_else(|| item.get("text").filter(|v| !v.is_null()));
         mapped.push(json!({"id":item.get("id").filter(|v|v.is_number()).map(canonical).unwrap_or(json!(index)),
             "title":title.map(string).transpose()?.unwrap_or_default(),"status":status}));
     }

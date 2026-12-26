@@ -1026,6 +1026,7 @@ export function registerProviderRoutes(
     const authUser = await requireAuth(request, reply, config.jwtSecret);
     if (!authUser) return;
     resetModelFetcherCaches();
+    await deps.providerAccountService?.refreshTypes?.({ force: true }).catch(() => {});
     for (const provider of providerRegistry.list()) {
       if (!providerRegistry.isVisibleTo(provider.id, authUser.id)) continue;
       provider.resetModels?.();

@@ -5,6 +5,8 @@ import { toast } from 'sonner'
 
 import { Conversation, Message, PromptInput } from '@/components/chat'
 import type { PromptSkill, ReferencedFile } from '@/components/chat'
+import { AgentActiveThreadsCard } from '@/components/chat/agent-active-threads-card'
+import { AgentComposerLurk } from '@/components/chat/agent-composer-lurk'
 import { ProviderModelSelector } from '@/components/chat/provider-model-selector'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -16,8 +18,10 @@ import { TooltipHint } from '@/components/ui/tooltip'
 import { useChat, type ChatAttachment } from '@/hooks/useChat'
 import { useJaitDestination } from '@/hooks/useJaitDestination'
 import { activitiesToMessages } from '@/lib/activity-to-messages'
+import { activeAgentThreads } from '@/lib/agent-active-threads'
 import { availableManagers, organizationEntries } from '@/lib/agent-organization'
 import { agentsApi, type AgentThread, type ThreadActivity } from '@/lib/agents-api'
+import type { ChatPersona } from '@/lib/chat-persona'
 import { subscribeGatewayRefresh } from '@/lib/gateway-events'
 import { getApiUrl } from '@/lib/gateway-url'
 import { jobsApi } from '@/lib/jobs-api'
@@ -102,6 +106,26 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
     message.role === 'assistant' && message.content.trim()
   )), [chatMessages])
   const activeChatStatus = activeChatSessionId ? (sessionChat.isLoading ? 'running' : 'idle') : chatStatus ?? agentThreads.find((thread) => thread.id === activeChatThreadId)?.status ?? null
+  // The chat page attributes an agent chat's assistant messages to the agent
+  // (avatar, name, provider chip) and peeking creature behind the composer;
+  // mirror that here. Session messages carry their gateway persona; legacy
+  // thread activities do not, so fall back to the selected agent's profile.
+  const chatPersona = useMemo<ChatPersona | undefined>(() => selected ? {
+    id: selected.id,
+    name: selected.name,
+    avatar: selected.avatar,
+    providerId: selected.providerId,
+    ...(selected.role?.trim() ? { role: selected.role } : {}),
+    model: selected.model ?? null,
+  } : undefined, [selected])
+  const personaFor = (message: { role: string; persona?: ChatPersona }): ChatPersona | undefined => {
+    if (message.persona) return message.persona
+    return message.role === 'assistant' ? chatPersona : undefined
+  }
+  const activeThreads = useMemo(
+    () => activeAgentThreads(threads, selected?.id, selected?.chatThreadId),
+    [threads, selected?.id, selected?.chatThreadId],
+  )
 
   const linkedAgentId = useJaitDestination('agents.profile')?.agentId
   useEffect(() => {
@@ -498,11 +522,12 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
           ) : undefined}
           chatTabContent={
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              {activeThreads.length > 0 && <div className="mx-auto flex w-full max-w-4xl px-4 pt-2"><AgentActiveThreadsCard agentName={selected.name} threads={activeThreads} onOpenThread={onOpenThread} /></div>}
               {discussionThread && <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-3 px-4 py-2 text-sm"><span className="truncate text-muted-foreground">Discussing {discussionThread.title}</span><Button variant="ghost" size="sm" onClick={() => setConversationThreadId(null)}>Main chat</Button></div>}
               {!discussionThread && (selected.legacyChatThreadIds ?? []).length > 0 && <details className="mx-auto w-full max-w-4xl px-4 text-xs text-muted-foreground"><summary className="cursor-pointer py-1">Earlier conversations</summary><div className="flex flex-wrap gap-2 pb-2">{(selected.legacyChatThreadIds ?? []).map((id) => <Button key={id} variant="ghost" size="sm" onClick={() => setConversationThreadId(id)}>{agentThreads.find((thread) => thread.id === id)?.title ?? 'Earlier chat'}</Button>)}</div></details>}
               <Conversation sessionId={activeChatSessionId} authToken={token} key={activeChatSessionId ?? activeChatThreadId ?? selected.id} className="min-h-0 flex-1" loading={activeChatSessionId ? sessionChat.isLoadingHistory : chatLoading} loadingLabel="Loading conversation" messageContents={chatMessages.map((message) => message.content)} messageEstimateInputs={chatMessages}>
-                {chatMessages.length === 0 && !(activeChatSessionId ? sessionChat.isLoadingHistory : chatLoading) && <div className="py-16 text-center text-sm text-muted-foreground">Start a conversation with {selected.name}.</div>}
-                {chatMessages.map((message, index) => <Message key={message.id} messageId={message.id} messageIndex={index} messageFromEnd={chatMessages.length - index - 1} role={message.role} content={message.content} displayContent={message.displayContent} referencedFiles={message.referencedFiles} displaySegments={message.displaySegments} toolCalls={message.toolCalls} segments={message.segments} isStreaming={activeChatStatus === 'running' && index === chatMessages.length - 1 && message.role === 'assistant'} compact preferLlmUi={false} provider={selected.providerId} />)}
+                {chatMessages.length === 0 && !(activeChatSessionId ? sessionChat.isLoadingHistory : chatLoading) && <div className="py-16 text-center"><p className="text-2xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-3xl">What do you want to ask {selected.name}?</p></div>}
+                {chatMessages.map((message, index) => <Message key={message.id} messageId={message.id} messageIndex={index} messageFromEnd={chatMessages.length - index - 1} role={message.role} content={message.content} createdAt={message.createdAt} persona={personaFor(message)} sessionId={activeChatSessionId} authToken={token} displayContent={message.displayContent} referencedFiles={message.referencedFiles} displaySegments={message.displaySegments} toolCalls={message.toolCalls} segments={message.segments} isStreaming={activeChatStatus === 'running' && index === chatMessages.length - 1 && message.role === 'assistant'} preferLlmUi provider={selected.providerId} threadControlThreads={threads as unknown as Record<string, unknown>[]} />)}
                 {activeChatStatus === 'running' && <p className="mx-auto max-w-4xl px-4 py-3 text-sm text-muted-foreground">Working…</p>}
               </Conversation>
               <div className="shrink-0 px-3 pb-3 pt-2 sm:px-6"><div className="mx-auto max-w-4xl">
@@ -511,7 +536,9 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
                   {builderMode === 'skill' && latestAssistant && activeChatStatus !== 'running' && <Button variant="ghost" size="sm" onClick={() => { onRefreshSkills(); setTab('skills') }}>View skills</Button>}
                   {(activeChatSessionId || activeChatThreadId) && <Button variant="ghost" size="sm" onClick={() => startNewChat()}><Plus className="mr-1 h-4 w-4" /> New chat</Button>}
                 </div>
-                <PromptInput key={selected.id} availableSkills={availableSkills.filter((skill) => skillIdsFor(selected).includes(skill.id))} value={chatInput} syncKey={chatInputVersion} onChange={setChatInput} onSubmit={(chipFiles, attachments, segments) => { void askAgent(chipFiles, attachments, segments) }} onStop={() => { void stopAgent() }} isLoading={activeChatStatus === 'running'} disabled={busy || activeChatStatus === 'running' || sessionChat.isLoadingHistory} submitLoading={busy} placeholder={`Message ${selected.name}…`} draftStateKey={`agent:${selected.id}:${activeChatSessionId ?? activeChatThreadId ?? 'new'}`} footerLeadingContent={<span className="px-1 text-xs font-medium text-muted-foreground">Agent</span>} provider={pendingChatProvider?.agentId === selected.id ? pendingChatProvider.providerId : selected.providerId} cliModel={pendingChatProvider?.agentId === selected.id ? null : (selected.model ?? null)} reconcileProviderModelSelection={false} onProviderChange={(providerId) => setPendingChatProvider(providerId === selected.providerId ? null : { agentId: selected.id, providerId })} onCliModelChange={(model) => { const pendingId = pendingChatProvider?.agentId === selected.id ? pendingChatProvider.providerId : selected.providerId; setPendingChatProvider(null); startNewChat({ providerId: pendingId, model }) }} chatId={activeChatSessionId ?? activeChatThreadId} allowPersonalChatNode={Boolean(activeChatSessionId)} />
+                <AgentComposerLurk agent={{ name: selected.name, avatar: selected.avatar }} running={activeChatStatus === 'running'} onAgentClick={() => { setTab('profile'); setChatFullscreen(false) }}>
+                  <PromptInput key={selected.id} availableSkills={availableSkills.filter((skill) => skillIdsFor(selected).includes(skill.id))} value={chatInput} syncKey={chatInputVersion} onChange={setChatInput} onSubmit={(chipFiles, attachments, segments) => { void askAgent(chipFiles, attachments, segments) }} onStop={() => { void stopAgent() }} isLoading={activeChatStatus === 'running'} disabled={busy || activeChatStatus === 'running' || sessionChat.isLoadingHistory} submitLoading={busy} placeholder={`Message ${selected.name}…`} draftStateKey={`agent:${selected.id}:${activeChatSessionId ?? activeChatThreadId ?? 'new'}`} provider={pendingChatProvider?.agentId === selected.id ? pendingChatProvider.providerId : selected.providerId} cliModel={pendingChatProvider?.agentId === selected.id ? null : (selected.model ?? null)} reconcileProviderModelSelection={false} onProviderChange={(providerId) => setPendingChatProvider(providerId === selected.providerId ? null : { agentId: selected.id, providerId })} onCliModelChange={(model) => { const pendingId = pendingChatProvider?.agentId === selected.id ? pendingChatProvider.providerId : selected.providerId; setPendingChatProvider(null); startNewChat({ providerId: pendingId, model }) }} chatId={activeChatSessionId ?? activeChatThreadId} allowPersonalChatNode={Boolean(activeChatSessionId)} />
+                </AgentComposerLurk>
               </div></div>
             </div>
           }

@@ -39,6 +39,7 @@ fn open(path: &Path) -> AuthState {
 }
 fn config() -> TurnConfig {
     TurnConfig {
+        spawn_host: None,
         initial_tool_names: None,
         model: "fixture".into(),
         tools: vec![TurnTool {
@@ -51,7 +52,7 @@ fn config() -> TurnConfig {
         max_tool_calls: 4,
         max_history_bytes: 128 * 1024,
         max_tool_result_bytes: 4096,
-        timeout: Duration::from_secs(10),
+        timeout: Some(Duration::from_secs(10)),
     }
 }
 async fn model(

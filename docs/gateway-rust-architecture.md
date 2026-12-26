@@ -118,7 +118,7 @@ and client tests; do not silently change a contract while refreshing fingerprint
 | [Native chat adapter](../packages/gateway-rust/src/routes/chat.rs) | HTTP also tracks active turns, cancellation and completion. Compose this with domain ownership so HTTP, tools and background entrypoints cannot develop different lifecycle rules |
 | [Native turn coordinator](../packages/gateway-rust/src/runtime/chat_turn.rs) | Tool calls currently run sequentially with authenticated context, cancellation and bounded results. Preserve this safe default while defining which effects can overlap |
 | [Native event bus](../packages/gateway-rust/src/runtime/chat_events.rs) and [turn store](../packages/gateway-rust/src/runtime/chat_store.rs) | Committed events have durable IDs; subscription starts before replay. Preserve this ordering and deduplication when changing fan-out or ownership |
-| [Database worker](../packages/gateway-rust/src/db/worker.rs) and [blocking lane](../packages/gateway-rust/src/runtime/blocking.rs) | Bounded work admission and dedicated SQL execution are reusable foundations. Do not create another pool or worker for every session |
+| [Database worker](../packages/gateway-rust/crates/db/src/db/worker.rs) and [blocking lane](../packages/gateway-rust/src/runtime/blocking.rs) | Bounded work admission and dedicated SQL execution are reusable foundations. Do not create another pool or worker for every session |
 
 These are source observations from this review, not new parity or performance
 results. Audit the live ledger and source fingerprints before claiming coverage.

@@ -13,6 +13,7 @@ import { Suggestions } from '@/components/chat/suggestions'
 import { TodoList } from '@/components/chat/todo-list'
 import { FilesChanged } from '@/components/chat/files-changed'
 import { getChatTranscriptColumnLeft, shouldShowFloatingLeftIndicator } from '@/components/chat/floating-indicator-layout'
+import { GatewaySwitch } from './gateway-switch'
 import { ContextIndicator } from '@/components/chat/context-indicator'
 import {
   getChatColumnClassName,
@@ -65,6 +66,7 @@ const GIT_DIFF_INDICATOR_LEFT_INSET_PX = 8
 
 interface DeveloperChatWorkspaceProps {
   readOnly?: boolean
+  hideGatewaySwitch?: boolean
   newChatContext?: ReactNode
   chatAgent?: ComposerAgent
   /** Whether the addressed agent's right-side details panel is currently open. */
@@ -210,6 +212,7 @@ interface DeveloperChatWorkspaceProps {
 
 export function DeveloperChatWorkspace({
   readOnly = false,
+  hideGatewaySwitch = false,
   newChatContext,
   chatAgent,
   agentPanelOpen = false,
@@ -656,6 +659,7 @@ export function DeveloperChatWorkspace({
         style={keyboardInset > 0 ? { ...developerChatPanelStyle, paddingBottom: keyboardInset } : developerChatPanelStyle}
       >
         {panelHideButton}
+        {!isMobile && !chatCollapsed && !hideGatewaySwitch && <GatewaySwitch className={showPanelHideButton ? 'right-12' : 'right-2'} />}
         <div ref={newChatStackRef} className={getNewChatStackClassName(isMobile)}>
           {agentThreadsCard && <div className="flex justify-start">{agentThreadsCard}</div>}
           {chatAgent ? (
@@ -906,6 +910,7 @@ export function DeveloperChatWorkspace({
       {panelHideButton}
       {!chatCollapsed && (
         <>
+          {!isMobile && !showDebugPanel && !hideGatewaySwitch && <GatewaySwitch className="right-[102px]" />}
           {hasGitDiffIndicator && (
             <div ref={setGitDiffRow} className="pointer-events-none absolute left-2 z-10 flex flex-col items-start"
               style={{ top: indicatorTop, paddingTop: mobileHeaderHeight }}>
@@ -943,8 +948,8 @@ export function DeveloperChatWorkspace({
             // On desktop the conversation shows the minimap scrollbar (96px) flush to
             // the right edge, and the previous-user-message chip hangs just below the
             // indicator at the same inset; keep the indicator above it, not under.
-            <div className={`absolute z-10 ${isMobile ? 'right-2' : 'right-[156px]'} ${showFloatingChatIndicators ? '' : 'hidden'}`} style={{ top: indicatorTop }}>
-              <ContextIndicator usage={contextUsage} messages={messages} compact={isMobile} />
+            <div className={`absolute z-10 ${isMobile ? 'right-2' : 'right-[188px]'} ${showFloatingChatIndicators ? '' : 'hidden'}`} style={{ top: indicatorTop }}>
+              <ContextIndicator usage={contextUsage} messages={messages} sessionId={activeSessionId} authToken={token} compact={isMobile} />
             </div>
           )}
           <RecordedChangeDialog activeSessionId={activeSessionId} />

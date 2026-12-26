@@ -4,6 +4,21 @@ use crate::services::chat_loops::{ChatLoop, ChatLoopService};
 use serde::Serialize;
 use serde_json::Value;
 use std::sync::LazyLock;
+pub(crate) fn is_loop_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "loop.goal" | "loop.progress" | "loop.status" | "loop.check" | "loop.pause" | "loop.resume"
+    )
+}
+
+pub(crate) fn definitions() -> impl Iterator<Item = &'static Value> {
+    metadata()
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|definition| definition["name"].as_str().is_some_and(is_loop_tool))
+}
+
 pub fn metadata() -> &'static Value {
     static DATA: LazyLock<Value> = LazyLock::new(|| {
         serde_json::from_str(include_str!("loop-tools-metadata.json")).expect("loop metadata")
@@ -174,16 +189,8 @@ pub fn execute(
         let id = &context.session_id;
         match name {
             "loop.goal" => {
-                if input
-                    .get("executionCriteria")
-                    .is_some_and(|value| value.as_array().is_none_or(|items| !items.is_empty()))
-                {
-                    return Err(
-                        "Tracked execution criteria are not supported by the native gateway".into(),
-                    );
-                }
                 service
-                    .goal_with_progress(
+                    .goal_with_execution_criteria(
                         id,
                         input.get("goal"),
                         input.get("criteria"),
@@ -207,6 +214,7 @@ pub fn execute(
                         },
                         input.get("milestones"),
                         input.get("progressSource"),
+                        input.get("executionCriteria"),
                     )
                     .map(Some)
             }
@@ -538,8 +546,13 @@ impl MonitoredLoopTools {
             reviewed.apply_cancellation();
         }
         let runtime = self.runtime.clone();
+        let terminal_monitor = self.terminal_monitor.clone();
         self.database
-            .run(move |db| Ok(ChatLoopService::new(db, runtime).commit_review(reviewed)))
+            .run(move |db| {
+                Ok(ChatLoopService::new(db, runtime)
+                    .with_background_monitor(&terminal_monitor)
+                    .commit_review(reviewed))
+            })
             .await
             .map_err(|e| e.to_string())?
     }

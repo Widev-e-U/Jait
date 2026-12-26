@@ -79,7 +79,9 @@ public class JaitMessagingService extends FirebaseMessagingService {
                     replaceId, message.getData().get("link"),
                     NotificationNavigation.scope(this), message.getData().getOrDefault("sessionId", ""), true, null,
                     groupSender, message.getData().get("groupSenderId"), notificationTimestamp(message.getData().get("timestamp")),
-                    "true".equals(message.getData().get("synchronized")), message.getData().get("agentAvatar"));
+                    "true".equals(message.getData().get("synchronized")),
+                    message.getData().get("agentId"), message.getData().get("agentName"),
+                    message.getData().get("agentAvatar"));
                 NotificationImage.fetchAvatarNow(this, cardId, id, roomId, eventId);
                 if ("true".equals(message.getData().get("imageAvailable"))) {
                     NotificationImage.fetchNow(this, cardId, id, roomId, eventId);
@@ -220,7 +222,10 @@ public class JaitMessagingService extends FirebaseMessagingService {
     ) {
         QuestionNotifications.ensureChannel(this);
         int notificationId = AgentPromptActivity.notificationId(requestId);
-        String link = "/chat?sessionId=" + android.net.Uri.encode(item.optString("sessionId", ""));
+        String rawLink = item.optString("link", "");
+        String link = rawLink.startsWith("/") && !rawLink.startsWith("//") && !rawLink.contains("\\")
+            ? rawLink
+            : "/chat?sessionId=" + android.net.Uri.encode(item.optString("sessionId", ""));
         String id = item.optString("key");
         String scope = NotificationNavigation.scope(this);
         Intent chatIntent = NotificationNavigation.intent(this, id, link, scope).putExtra("notificationId", id);
@@ -234,6 +239,11 @@ public class JaitMessagingService extends FirebaseMessagingService {
         );
 
         String body = item.optString("body", "Jait needs your input to continue.");
+        JSONObject detail = item.optJSONObject("detail");
+        JSONObject agentNotif = detail == null ? null : detail.optJSONObject("agentNotification");
+        String agentId = firstNonEmpty(item.optString("agentId", ""), agentNotif == null ? "" : agentNotif.optString("agentId", ""));
+        String agentName = firstNonEmpty(item.optString("agentName", ""), agentNotif == null ? "" : agentNotif.optString("agentName", ""));
+        String agentAvatar = firstNonEmpty(item.optString("agentAvatar", ""), agentNotif == null ? "" : agentNotif.optString("agentAvatar", ""));
         NotificationCompat.Builder notification = new NotificationCompat.Builder(this, QuestionNotifications.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_jait_notification)
             .setColor(Color.rgb(59, 130, 246))
@@ -251,6 +261,12 @@ public class JaitMessagingService extends FirebaseMessagingService {
             .setOnlyAlertOnce(true)
             .setLocalOnly(true)
             .setTimeoutAfter(300_000L);
+        if (AgentConversationNotification.isAgent(agentName, agentAvatar)) {
+            AgentConversationNotification.applySingle(
+                this, notification, id.isEmpty() ? requestId : id, link, scope,
+                agentId, agentName, agentAvatar, body, System.currentTimeMillis()
+            );
+        }
         if (allowFullScreenIntent) {
             PendingIntent prompt = PendingIntent.getActivity(this, notificationId, promptIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -261,6 +277,11 @@ public class JaitMessagingService extends FirebaseMessagingService {
 
         ((NotificationManager) getSystemService(NOTIFICATION_SERVICE))
             .notify(notificationId, notification.build());
+    }
+
+    private static String firstNonEmpty(String primary, String fallback) {
+        if (primary != null && !primary.trim().isEmpty()) return primary.trim();
+        return fallback == null ? "" : fallback.trim();
     }
 
     /**

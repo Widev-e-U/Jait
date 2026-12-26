@@ -321,13 +321,19 @@ pub fn execute(input: &Value, ctx: &AgentToolContext, host: &dyn AgentSpawnHost)
         Err(failure) => return err(format!("Sub-agent failed: {}", failure.message)),
     };
 
+    shape_spawn_result(&run, host.is_cancelled())
+}
+
+/// Shapes one finished sub-agent run into the parent-facing tool result.
+/// Shared by the sync `execute` host path and the async chat-runtime host.
+pub(crate) fn shape_spawn_result(run: &SubAgentRun, cancelled: bool) -> Value {
     let segments = render_segments(&run.segments);
     let tool_calls = render_tool_calls(&run.tool_calls);
 
     // TS checks `result.aborted` (the sub-loop sets it when its abort signal
     // fired). The native host trait exposes a cancellation probe instead, so a
     // probe that trips after the run is treated as the same aborted outcome.
-    let aborted = run.aborted || host.is_cancelled();
+    let aborted = run.aborted || cancelled;
     if aborted {
         return json!({
             "ok": false,

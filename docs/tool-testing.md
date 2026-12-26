@@ -17,7 +17,7 @@ bun run test:tools -t 'agent.spawn'
 
 Jait models can call `tools.execute` to chain tool calls and filter results before returning them to the model. MCP clients see `tools_execute` on each server. For a chat or thread with an explicit session ID and matching owner, either connection can run the session’s permitted tools. Unbound and inferred sessions keep the server-specific tool list. OpenCode uses its native sandbox. Direct calls remain available for interactive work and images.
 
-The gateway runs an async JavaScript body in a fresh QuickJS worker. For example, on a server with `file.list` you can inspect its schema and return selected fields in a single call.
+The TypeScript gateway runs an async JavaScript body in a fresh QuickJS worker. For example, on a server with `file.list` you can inspect its schema and return selected fields in a single call.
 
 ```js
 const matches = await search({ query: "file.list" });
@@ -27,7 +27,9 @@ const result = await call(list.name, { path: "." });
 return { ok: result.ok, message: result.message };
 ```
 
-Each tool goes through the normal permission checks. The gateway allows 16 searches and calls combined, 16 MiB of JavaScript memory and three seconds of worker time. Time spent waiting for tools and approvals is excluded. Completed actions still take effect if a later call fails.
+The Rust gateway accepts a Rune body. See [Rust Code Mode](../packages/gateway-rust/README.md#code-mode-and-project-reads) for its syntax and limits.
+
+Each tool goes through the normal permission checks. The gateway allows 16 searches and calls combined, 16 MiB of script memory and three seconds of worker time. Time spent waiting for tools and approvals is excluded. Completed actions still take effect if a later call fails.
 
 Run `bun run test packages/gateway/src/tools/code-mode.test.ts` to check isolation, provider scope, cancellation and terminal tracking with simulated tools.
 

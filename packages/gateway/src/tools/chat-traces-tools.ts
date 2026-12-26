@@ -35,7 +35,7 @@ export function createChatTracesTool(tracesService: ChatTracesService): ToolDefi
   return {
     name: ToolName.ChatTraces,
     description:
-      "Retrieve the full execution trace of a chat by its session/chat id: persisted messages (with executed tool calls, context flow, and reasoning), plus any agent threads and their activity logs. Use this to inspect how a past chat actually ran — evaluate provider behaviour, diagnose loops, or audit tool usage.",
+      "Retrieve the full execution trace of a chat session or agent thread by its id: persisted messages (with executed tool calls, context flow, and reasoning), plus agent threads and their activity logs. Not for team rooms (use team.chat action=get for team rooms).",
     tier: "standard",
     category: "memory",
     source: "builtin",
@@ -95,7 +95,7 @@ export function createChatTracesTool(tracesService: ChatTracesService): ToolDefi
       if (!result.found) {
         return {
           ok: false,
-          message: `No chat found for id '${input.chatId}'${context.userId ? " accessible to this user" : ""}.`,
+          message: result.notFoundHint ?? `No chat or thread found for id '${input.chatId}'${context.userId ? " accessible to this user" : ""}.`,
           data: { chatId: input.chatId, found: false },
         };
       }
@@ -106,10 +106,13 @@ export function createChatTracesTool(tracesService: ChatTracesService): ToolDefi
           (thread) =>
             `• [${thread.status}] ${thread.kind}${thread.model ? ` · ${thread.model}` : ""} — ${thread.title}`,
         );
+      const summary = !result.session && result.counts.threads === 1
+        ? `Thread ${input.chatId}: ${result.counts.threadActivities} thread activit(ies).`
+        : `Chat ${input.chatId}: ${result.counts.messages} message(s), ${result.counts.threads} thread(s), ${result.counts.threadActivities} thread activit(ies).`;
       return {
         ok: true,
         message:
-          `Chat ${input.chatId}: ${result.counts.messages} message(s), ${result.counts.threads} thread(s), ${result.counts.threadActivities} thread activit(ies).` +
+          summary +
           (threadLines.length ? `\nThreads:\n${formatEllipsedList(threadLines)}` : ""),
         data: result,
       };

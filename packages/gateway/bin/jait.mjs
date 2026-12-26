@@ -1256,8 +1256,23 @@ if (envLoaded) {
 }
 console.log("");
 
-const { main } = await import("../dist/index.js");
-main().catch((err) => {
-  console.error("Fatal error:", err);
-  process.exit(1);
-});
+const rustSwitchBin = process.env.JAIT_GATEWAY_SWITCH_RUST_BIN?.trim();
+if (rustSwitchBin && process.env.__JAIT_SWITCH_CHILD !== "1") {
+  const { runGatewaySwitchSupervisor } = await import("./gateway-switch-supervisor.mjs");
+  runGatewaySwitchSupervisor({
+    jaitBin: resolve(__dirname, "jait.mjs"),
+    envPath: envLoaded || flags.envPath || undefined,
+    host: process.env.HOST || "0.0.0.0",
+    port: Number(process.env.PORT || 8000),
+    rustBin: rustSwitchBin,
+  }).catch((err) => {
+    console.error("Fatal gateway switch supervisor error:", err);
+    process.exit(1);
+  });
+} else {
+  const { main } = await import("../dist/index.js");
+  main().catch((err) => {
+    console.error("Fatal error:", err);
+    process.exit(1);
+  });
+}

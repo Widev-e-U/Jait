@@ -512,13 +512,13 @@ export class ThreadService {
       error,
     });
     if (!updated) return;
-    if (blocked) {
-      // Retire the blocked provider session into the recovery row and queue
-      // an automatic continuation with the blocker evidence; the recovery
-      // sweep starts a fresh session instead of waiting for the user.
-      this.queueBlockedRecovery(id);
-    }
-    if (this.onSelfCheckError && this.db.select({ key: sessionState.key }).from(sessionState)
+    // Retire the blocked provider session into the recovery row and queue
+    // an automatic continuation with the blocker evidence; the recovery
+    // sweep starts a fresh session instead of waiting for the user.
+    // Defer self-check failure alerts while automatic continuation is queued;
+    // if continuation exhausts or fails terminally, markError fires once then.
+    const recoveryQueued = blocked ? this.queueBlockedRecovery(id) : false;
+    if (!recoveryQueued && this.onSelfCheckError && this.db.select({ key: sessionState.key }).from(sessionState)
       .where(and(eq(sessionState.sessionId, id), eq(sessionState.key, PERSONA_SELF_CHECK_SCOPE))).get()) {
       this.onSelfCheckError(updated);
     }

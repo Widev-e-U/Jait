@@ -1,7 +1,16 @@
 import { expect, it, vi } from "vitest";
+import { ToolRegistry } from "./registry.js";
+import { listAdvertisedMcpTools, listToolsForMcp } from "./mcp-tool-names.js";
 import { createUserNotifyTool } from "./user-notify-tool.js";
 
 const context = { sessionId: "run", threadId: "run", actionId: "call", projectRoot: "/project", requestedBy: "mcp-client" };
+
+it("exposes user.notify in the jait_core MCP toolset so external ACP agents can reach the user", () => {
+  const registry = new ToolRegistry();
+  registry.register(createUserNotifyTool({ destination: vi.fn(), deliverToChat: vi.fn(), publish: vi.fn() }));
+  expect(listToolsForMcp(registry, "core").map((tool) => tool.name)).toContain("user.notify");
+  expect(listAdvertisedMcpTools(registry, "core").map((tool) => tool.name)).toContain("user.notify");
+});
 
 it("tells agents when to stay quiet and how to write for someone who has not followed the work", () => {
   const tool = createUserNotifyTool({ destination: vi.fn(), deliverToChat: vi.fn(), publish: vi.fn() });

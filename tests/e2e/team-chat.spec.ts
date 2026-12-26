@@ -13,7 +13,7 @@ test('team room shows neutral chat relays, agent identity, work links and addres
   ]
   const deliveries = [{ id: 'delivery', roomId: room.id, messageId: 'relay', agentId: 'developer', sessionId: 'work-one', threadId: 'work-one', threadStatus: 'completed', status: 'completed', error: null }]
   let posted: Record<string, unknown> | undefined
-  await page.route('**/api/team-rooms/fixture-room', route => route.fulfill({ json: { room, members, messages, deliveries } }))
+  await page.route('**/api/team-rooms/fixture-room?*', route => route.fulfill({ json: { room, members, messages, deliveries } }))
   await page.route('**/api/team-rooms/fixture-room/messages', async route => {
     posted = route.request().postDataJSON()
     messages.push({ id: 'user', roomId: room.id, sender: { kind: 'user', id: 'jakob', name: 'Jakob', avatar: null }, content: String(posted!.content), kind: 'discussion', recipientIds: ['developer'], createdAt: '2026-10-06T12:02:00Z', depth: 0 })
@@ -81,7 +81,7 @@ test('team room is at the bottom on its first visible frame when opened or reope
     content: 'Update ' + index + '\nDetails from the ongoing sprint.', kind: 'discussion', recipientIds: [],
     createdAt: '2026-10-07T12:00:00Z', depth: 0,
   }))
-  await page.route('**/api/team-rooms/fixture-room', route => route.fulfill({ json: { room, messages, members: [], deliveries: [] } }))
+  await page.route('**/api/team-rooms/fixture-room?*', route => route.fulfill({ json: { room, messages, members: [], deliveries: [] } }))
   await page.addInitScript(() => {
     const frames: number[] = []
     Object.assign(window, { teamOpeningFrames: frames })
@@ -121,7 +121,7 @@ for (const width of [1280, 390]) {
       { id: 'reply', roomId: room.id, sender: { kind: 'agent', id: 'developer', name: 'Developer', avatar: 'Nova' }, content: 'Ready', kind: 'result', recipientIds: [], createdAt: '2026-10-08T12:01:00Z', depth: 1, parentMessageId: 'request' },
       { id: 'legacy', roomId: room.id, sender: { kind: 'user', id: 'user', name: 'Jakob', avatar: null }, content: 'Older message', kind: 'discussion', recipientIds: [], createdAt: '2026-10-08T11:00:00Z', depth: 0 },
     ]
-    await page.route('**/api/team-rooms/fixture-room', route => route.fulfill({ json: { room, messages, members: [], deliveries: [] } }))
+    await page.route('**/api/team-rooms/fixture-room?*', route => route.fulfill({ json: { room, messages, members: [], deliveries: [] } }))
     await page.goto('/team-chat.html')
     for (const content of ['Implement the feature', 'Ready']) {
       await page.getByTestId('team-message').filter({ hasText: content }).getByRole('button', { name: /Message actions/ }).click()

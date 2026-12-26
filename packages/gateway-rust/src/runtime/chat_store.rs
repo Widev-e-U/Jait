@@ -3,7 +3,10 @@
 //! This log is separate from the production UI message/tool projection.
 use super::chat_events::{EventBus, client_stream_frame};
 use super::chat_projection::{
-    has_briefings, has_fork_messages, projected_user_id, require_native_history,
+    RuntimeTables, StreamStats, advance_stream_stats_max_log, classify_stream_event,
+    has_foreign_history_with_tables, projected_user_id, read_fresh_stream_stats,
+    recompute_stream_stats, require_native_history, runtime_tables, save_stream_stats,
+    try_project_incremental_assistant, try_project_incremental_user,
 };
 use super::{
     chat_history_import::{MAX_SUMMARIZED_PROMPTS, valid_summary},
@@ -28,9 +31,9 @@ const EVENT_TYPE: &str = "rust.chat.message";
 const MAX_EVENT_BYTES: usize = 1024 * 1024;
 const MAX_HISTORY_EVENTS: usize = 16_384;
 pub(super) const STREAM_EVENT_TYPE: &str = "rust.chat.stream";
-pub(super) const MAX_STREAM_EVENTS: i64 = 8192;
-pub(super) const MAX_STREAM_BYTES: i64 = 16 * 1024 * 1024;
-pub(crate) const MAX_STREAM_EVENT_BYTES: usize = 64 * 1024;
+pub(super) const MAX_STREAM_EVENTS: i64 = 65_536;
+pub(super) const MAX_STREAM_BYTES: i64 = 128 * 1024 * 1024;
+pub(crate) const MAX_STREAM_EVENT_BYTES: usize = 512 * 1024;
 const MAX_HISTORY_BYTES: usize = 64 * 1024 * 1024;
 
 // Forked tool summaries and system notices remain display-only. Model history is
@@ -39,24 +42,31 @@ const FORK_MODEL_ROWS: &str = "FROM rust_chat_fork_messages f
     JOIN messages m ON m.id=f.message_id AND m.session_id=f.session_id
     WHERE f.session_id=? AND m.role IN ('user','assistant')";
 
-fn history_usage(db: &Connection, session: &str, has_fork: bool) -> Result<(usize, usize), Error> {
-    let (mut count, mut bytes): (i64, i64) = db.query_row(
-        "SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM session_events WHERE session_id=? AND type=?",
-        params![session, EVENT_TYPE],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    if has_briefings(db)? {
-        let (n,size):(i64,i64)=db.query_row("SELECT count(*),coalesce(sum(length(CAST(m.content AS BLOB))),0) FROM rust_chat_briefings b JOIN messages m ON m.session_id=b.session_id AND m.id=b.message_id WHERE b.session_id=?1",[session],|r|Ok((r.get(0)?,r.get(1)?)))?;
+fn history_usage(
+    db: &Connection,
+    session: &str,
+    has_fork: bool,
+    tables: RuntimeTables,
+) -> Result<(usize, usize), Error> {
+    let (mut count, mut bytes): (i64, i64) = db
+        .prepare_cached(
+            "SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM session_events WHERE session_id=? AND type=?",
+        )?
+        .query_row(params![session, EVENT_TYPE], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+    if tables.briefings {
+        let (n, size): (i64, i64) = db
+            .prepare_cached("SELECT count(*),coalesce(sum(length(CAST(m.content AS BLOB))),0) FROM rust_chat_briefings b JOIN messages m ON m.session_id=b.session_id AND m.id=b.message_id WHERE b.session_id=?1")?
+            .query_row([session], |r| Ok((r.get(0)?, r.get(1)?)))?;
         count = count.saturating_add(n);
         bytes = bytes.saturating_add(size);
     }
     if has_fork {
-        let (fork_count, fork_bytes): (i64, i64) = db.query_row(
-            &format!("SELECT count(*),COALESCE(sum(length(CAST(m.content AS BLOB)) +
-                CASE WHEN m.role='assistant' THEN COALESCE(length(CAST(m.thinking AS BLOB)),0) ELSE 0 END),0) {FORK_MODEL_ROWS}"),
-            [session],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
+        let (fork_count, fork_bytes): (i64, i64) = db
+            .prepare_cached(&format!("SELECT count(*),COALESCE(sum(length(CAST(m.content AS BLOB)) +
+                CASE WHEN m.role='assistant' THEN COALESCE(length(CAST(m.thinking AS BLOB)),0) ELSE 0 END),0) {FORK_MODEL_ROWS}"))?
+            .query_row([session], |row| Ok((row.get(0)?, row.get(1)?)))?;
         count = count.saturating_add(fork_count);
         bytes = bytes.saturating_add(fork_bytes);
     }
@@ -277,6 +287,7 @@ pub struct SqliteTurnStore {
     attached_skills: bool,
     submission: Option<crate::routes::chat::actions::Submission>,
     thread_activity: Option<ThreadActivity>,
+    chat_activity: Option<RepositoryEventSink>,
     project_activity: Option<crate::services::projects::ProjectActivitySink>,
 }
 impl SqliteTurnStore {
@@ -298,6 +309,7 @@ impl SqliteTurnStore {
             attached_skills: false,
             submission: None,
             thread_activity: None,
+            chat_activity: None,
             project_activity: None,
         })
     }
@@ -339,6 +351,11 @@ impl SqliteTurnStore {
         self
     }
 
+    pub(crate) fn with_chat_activity(mut self, sink: Option<RepositoryEventSink>) -> Self {
+        self.chat_activity = sink;
+        self
+    }
+
     pub(crate) fn with_project_activity(
         mut self,
         sink: Option<crate::services::projects::ProjectActivitySink>,
@@ -363,6 +380,21 @@ impl SqliteTurnStore {
         let owner = self.database_owner.clone();
         self.auth
             .with_database(move |db| {
+                let _owner = owner;
+                operation(db)
+            })
+            .await
+    }
+
+    async fn with_read_database<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&rusqlite::Connection) -> Result<T, crate::routes::auth::Error>
+        + Send
+        + 'static,
+    ) -> Result<T, crate::routes::auth::Error> {
+        let owner = self.database_owner.clone();
+        self.auth
+            .with_read_database(move |db| {
                 let _owner = owner;
                 operation(db)
             })
@@ -414,24 +446,85 @@ impl SqliteTurnStore {
     ) -> Result<TurnHistory<TurnEvent>, String> {
         let owner = self.owner.clone();
         let session = self.session.clone();
-        self.with_database(move |db| {
+        self.with_read_database(move |db| {
             let tx = db.unchecked_transaction()?;
-            require_owner(&tx, &owner, &session)?;
-            require_native_history(&tx, &session)?;
-            let has_fork = has_fork_messages(&tx)?;
-            let (count, bytes) = history_usage(&tx, &session, has_fork)?;
+            load_history_on_db(&tx, &owner, &session, read_checkpoint)
+        })
+        .await
+        .map_err(|_| "Turn history could not be loaded".into())
+    }
+}
+
+pub(crate) enum StreamCapacityRead {
+    Ok,
+    NeedsInit,
+}
+
+pub(crate) fn check_stream_capacity_on_db(
+    tx: &Connection,
+    owner: &str,
+    session: &str,
+) -> Result<StreamCapacityRead, Error> {
+    require_owner(tx, owner, session)?;
+    let unresolved: bool = match tx.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM rust_chat_turns WHERE session_id=? AND state='started')",
+    ) {
+        Ok(mut stmt) => stmt.query_row([session], |row| row.get(0))?,
+        Err(_) => return Ok(StreamCapacityRead::NeedsInit),
+    };
+    if unresolved {
+        return Err("A previous turn requires recovery".into());
+    }
+    let (count, bytes) = match read_fresh_stream_stats(tx, session)? {
+        Some((stats, _)) => (stats.stream_count, stats.stream_bytes),
+        None => tx
+            .prepare_cached(
+                "SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM session_events WHERE session_id=? AND type=?",
+            )?
+            .query_row(params![session, STREAM_EVENT_TYPE], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?,
+    };
+    if count > MAX_STREAM_EVENTS - 2
+        || bytes > MAX_STREAM_BYTES - 2 * MAX_STREAM_EVENT_BYTES as i64
+    {
+        return Err("Stored stream has insufficient capacity".into());
+    }
+    Ok(StreamCapacityRead::Ok)
+}
+
+pub(crate) fn load_history_on_db(
+    tx: &Connection,
+    owner: &str,
+    session: &str,
+    read_checkpoint: bool,
+) -> Result<TurnHistory<TurnEvent>, Error> {
+    require_owner(tx, owner, session)?;
+            let tables = runtime_tables(tx)?;
+            if has_foreign_history_with_tables(tx, session, tables)? {
+                return Err("Existing non-native model history requires an explicit importer".into());
+            }
+            let through = if tables.handoff {
+                super::chat_history_import::boundary(tx, session)?
+            } else {
+                0
+            };
+            let has_fork = through == 0 && tables.fork_messages;
+            let (count, bytes) = history_usage(tx, session, has_fork, tables)?;
             if count > MAX_HISTORY_EVENTS || bytes > MAX_HISTORY_BYTES {
                 return Err("Stored turn history exceeds migration runtime limits".into());
             }
             let mut history = TurnHistory::new(Vec::with_capacity(count));
-            super::chat_history_import::load(&tx, &owner, &session, &mut history)?;
+            if tables.imports {
+                super::chat_history_import::load(tx, owner, session, &mut history)?;
+            }
             let events = &mut history.messages;
             if has_fork {
-                let mut statement = tx.prepare(&format!(
+                let mut statement = tx.prepare_cached(&format!(
                     "SELECT m.role,m.content,CASE WHEN m.role='assistant' THEN m.thinking END,m.id
                      {FORK_MODEL_ROWS} ORDER BY m.created_at,m.id"
                 ))?;
-                let mut rows = statement.query([&session])?;
+                let mut rows = statement.query([session])?;
                 while let Some(row) = rows.next()? {
                     let content = row.get(1)?;
                     let event = if row.get::<_, String>(0)? == "user" {
@@ -448,58 +541,93 @@ impl SqliteTurnStore {
                 }
             }
             {
-                let mut briefings=std::collections::VecDeque::new();
-                if has_briefings(&tx)? {
-                    let mut statement=tx.prepare("SELECT b.after_log,m.content FROM rust_chat_briefings b JOIN messages m ON m.session_id=b.session_id AND m.id=b.message_id WHERE b.session_id=?1 AND m.role='assistant' ORDER BY b.after_log,b.rowid")?;
-                    for row in statement.query_map([&session],|r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))? {
-                        let (log,content)=row?;
-                        briefings.push_back((log,TurnEvent::Assistant{content,thinking:String::new(),tool_calls:Vec::new()}));
+                let mut briefings = std::collections::VecDeque::new();
+                if tables.briefings {
+                    let mut statement = tx.prepare_cached("SELECT b.after_log,m.content FROM rust_chat_briefings b JOIN messages m ON m.session_id=b.session_id AND m.id=b.message_id WHERE b.session_id=?1 AND m.role='assistant' ORDER BY b.after_log,b.rowid")?;
+                    for row in statement.query_map(params![session, through], |r| {
+                        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                    })? {
+                        let (log, content) = row?;
+                        briefings.push_back((
+                            log,
+                            TurnEvent::Assistant {
+                                content,
+                                thinking: String::new(),
+                                tool_calls: Vec::new(),
+                            },
+                        ));
                     }
                 }
-                // ACP calls live in the stream log, while gateway-executed calls already
-                // have model records. Replay only the bounded tail of provider tool frames.
-                let mut statement = tx.prepare(
-                    "WITH provider_frames AS (
-                       SELECT log_id,type,payload FROM session_events
-                       WHERE session_id=?1 AND type=?3
-                         AND json_extract(payload,'$.sessionId')=?1
-                         AND (json_extract(payload,'$.type') IN ('tool.start','tool.result','tool.output')
-                              OR (json_extract(payload,'$.type')='activity' AND json_extract(payload,'$.kind')='plan'))
-                       ORDER BY log_id DESC LIMIT 96
-                     ), history AS (
-                       SELECT log_id,type,payload FROM session_events WHERE session_id=?1 AND type=?2
-                       UNION ALL SELECT log_id,type,payload FROM provider_frames
-                     )
-                     SELECT log_id,type,payload,length(CAST(payload AS BLOB)) FROM history ORDER BY log_id"
-                )?;
-                let mut rows = statement.query(params![session, EVENT_TYPE, STREAM_EVENT_TYPE])?;
+                // Skip scanning all stream rows with json_extract when fresh stats prove
+                // this session has zero provider tool/plan frames.
+                let skip_provider_frames = read_fresh_stream_stats(tx, session)?
+                    .is_some_and(|(stats, _)| !stats.has_provider_frames);
+                let mut statement = if skip_provider_frames {
+                    tx.prepare_cached(
+                        "SELECT log_id,type,payload,length(CAST(payload AS BLOB))
+                         FROM session_events WHERE session_id=?1 AND type=?2 AND log_id>?3 ORDER BY log_id",
+                    )?
+                } else {
+                    tx.prepare_cached(
+                        "WITH provider_frames AS (
+                           SELECT log_id,type,payload FROM session_events
+                           WHERE session_id=?1 AND type=?3
+                             AND json_extract(payload,'$.sessionId')=?1
+                             AND (json_extract(payload,'$.type') IN ('tool.start','tool.result','tool.output')
+                                  OR (json_extract(payload,'$.type')='activity' AND json_extract(payload,'$.kind')='plan'))
+                           ORDER BY log_id DESC LIMIT 96
+                         ), history AS (
+                           SELECT log_id,type,payload FROM session_events WHERE session_id=?1 AND type=?2
+                           UNION ALL SELECT log_id,type,payload FROM provider_frames
+                         )
+                         SELECT log_id,type,payload,length(CAST(payload AS BLOB)) FROM history WHERE log_id>?4 ORDER BY log_id",
+                    )?
+                };
+                let mut rows = if skip_provider_frames {
+                    statement.query(params![session, EVENT_TYPE, through])?
+                } else {
+                    statement.query(params![session, EVENT_TYPE, STREAM_EVENT_TYPE, through])?
+                };
                 let mut provider = super::chat_recovery::ProviderHistory::default();
                 let mut has_request = false;
+                #[derive(serde::Deserialize)]
+                struct StoredEventEnvelope<'a> {
+                    version: Value,
+                    #[serde(borrow)]
+                    event: &'a serde_json::value::RawValue,
+                }
                 while let Some(row) = rows.next()? {
                     let length: i64 = row.get(3)?;
                     if !(0..=MAX_EVENT_BYTES as i64).contains(&length) {
                         return Err("Stored turn event exceeds migration runtime limits".into());
                     }
-                    let value: Value = serde_json::from_str(&row.get::<_, String>(2)?)?;
-                    if row.get::<_, String>(1)? == STREAM_EVENT_TYPE {
+                    let raw = row.get_ref(2)?.as_str()?;
+                    if !skip_provider_frames && row.get_ref(1)?.as_str()? == STREAM_EVENT_TYPE {
                         if has_request {
+                            let value: Value = serde_json::from_str(raw)?;
                             provider.observe(row.get(0)?, &value);
                         }
                         continue;
                     }
-                    if value["version"] != 1 {
+                    let envelope: StoredEventEnvelope<'_> = serde_json::from_str(raw)?;
+                    if envelope.version != 1 {
                         return Err("Unsupported stored turn history version".into());
                     }
-                    let event = serde_json::from_value(value["event"].clone())?;
-                    if matches!(event, TurnEvent::User { .. } | TurnEvent::SyntheticUser { .. }) {
+                    let event: TurnEvent = serde_json::from_str(envelope.event.get())?;
+                    if matches!(
+                        event,
+                        TurnEvent::User { .. } | TurnEvent::SyntheticUser { .. }
+                    ) {
                         provider.finish_turn(events);
-                        let log=row.get::<_,i64>(0)?;
-                        while briefings.front().is_some_and(|(after,_)|*after<log){
-                            let (_,event)=briefings.pop_front().expect("front checked");
+                        let log = row.get::<_, i64>(0)?;
+                        while briefings.front().is_some_and(|(after, _)| *after < log) {
+                            let (_, event) = briefings.pop_front().expect("front checked");
                             events.push(event);
                         }
                         if matches!(event, TurnEvent::User { .. }) {
-                            history.prompts.push((events.len(), projected_user_id(&session, log)));
+                            history
+                                .prompts
+                                .push((events.len(), projected_user_id(session, log)));
                         }
                         has_request = true;
                     }
@@ -508,11 +636,14 @@ impl SqliteTurnStore {
                     }
                 }
                 provider.finish_turn(events);
-                events.extend(briefings.into_iter().map(|(_,event)|event));
+                events.extend(briefings.into_iter().map(|(_, event)| event));
             }
             if read_checkpoint
-                && let Some(saved) = super::chat_history_import::checkpoint(&tx, &owner, &session, false)?
-                && !events.iter().any(|event| matches!(event, TurnEvent::HistoryCheckpoint { content } if *content == saved.summary))
+                && let Some(saved) =
+                    super::chat_history_import::checkpoint(tx, owner, session, false)?
+                && !events.iter().any(|event| {
+                    matches!(event, TurnEvent::HistoryCheckpoint { content } if *content == saved.summary)
+                })
                 && let Some((index, _)) = history.prompts.iter().find(|(_, id)| *id == saved.first)
             {
                 history.checkpoint = Some(ReplayCheckpoint {
@@ -521,11 +652,10 @@ impl SqliteTurnStore {
                     summarized_prompts: saved.summarized_prompts,
                 });
             }
-            tx.commit()?;
-            Ok(history)
-        }).await.map_err(|_| "Turn history could not be loaded".into())
-    }
+    Ok(history)
+}
 
+impl SqliteTurnStore {
     async fn save_checkpoint(
         &self,
         checkpoint: GeneratedCheckpoint,
@@ -582,22 +712,55 @@ impl SqliteTurnStore {
     pub(crate) async fn check_stream_capacity(&self) -> Result<(), String> {
         let owner = self.owner.clone();
         let session = self.session.clone();
+        let fast = self
+            .with_read_database(move |db| {
+                let tx = db.unchecked_transaction()?;
+                check_stream_capacity_on_db(&tx, &owner, &session)
+            })
+            .await;
+        match fast {
+            Ok(StreamCapacityRead::Ok) => return Ok(()),
+            Ok(StreamCapacityRead::NeedsInit) => {}
+            Err(error) => {
+                eprintln!("[chat_store] stream capacity check failed: {error}");
+                return Err("Stream capacity could not be admitted".into());
+            }
+        }
+        let owner = self.owner.clone();
+        let session = self.session.clone();
         self.with_database(move |db| {
             let tx = db.unchecked_transaction()?;
             require_owner(&tx, &owner, &session)?;
             ensure_lifecycle_schema(&tx)?;
-            let unresolved: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM rust_chat_turns WHERE session_id=? AND state='started')", [&session], |row| row.get(0))?;
-            if unresolved { return Err("A previous turn requires recovery".into()); }
-            let (count, bytes): (i64, i64) = tx.query_row(
-                "SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM session_events WHERE session_id=? AND type=?",
-                params![session, STREAM_EVENT_TYPE], |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
-            if count > MAX_STREAM_EVENTS - 2 || bytes > MAX_STREAM_BYTES - 2 * MAX_STREAM_EVENT_BYTES as i64 {
+            let unresolved: bool = tx
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM rust_chat_turns WHERE session_id=? AND state='started')",
+                )?
+                .query_row([&session], |row| row.get(0))?;
+            if unresolved {
+                return Err("A previous turn requires recovery".into());
+            }
+            let (count, bytes) = match read_fresh_stream_stats(&tx, &session)? {
+                Some((stats, _)) => (stats.stream_count, stats.stream_bytes),
+                None => {
+                    let stats = recompute_stream_stats(&tx, &session)?;
+                    save_stream_stats(&tx, &session, stats)?;
+                    (stats.stream_count, stats.stream_bytes)
+                }
+            };
+            if count > MAX_STREAM_EVENTS - 2
+                || bytes > MAX_STREAM_BYTES - 2 * MAX_STREAM_EVENT_BYTES as i64
+            {
                 return Err("Stored stream has insufficient capacity".into());
             }
             tx.commit()?;
             Ok(())
-        }).await.map_err(|_| "Stream capacity could not be admitted".into())
+        })
+        .await
+        .map_err(|error| {
+            eprintln!("[chat_store] stream capacity check failed: {error}");
+            "Stream capacity could not be admitted".into()
+        })
     }
 
     pub(crate) async fn record_thread_approval_response(&self, event: Value) -> Result<(), String> {
@@ -647,15 +810,340 @@ impl SqliteTurnStore {
 
     /// Append an ordinary client frame while retaining one terminal frame slot.
     pub(crate) async fn append_stream_event(&self, event: Value) -> Result<(), String> {
-        self.append_stream_frame(event, false).await
+        self.append_stream_frame(event, false, None, None)
+            .await
+            .map(|_| ())
+    }
+
+    /// Append an ordinary client frame whose JSON text has already been encoded by the caller.
+    pub(crate) async fn append_stream_event_serialized(
+        &self,
+        event: Value,
+        serialized: String,
+        client_serialized: Option<String>,
+    ) -> Result<(), String> {
+        self.append_stream_frame(event, false, Some(serialized), client_serialized)
+            .await
+            .map(|_| ())
+    }
+
+    /// Append a batch of ordinary client frames atomically in one SQLite transaction.
+    pub(crate) async fn append_stream_events_batch(
+        &self,
+        frames: Vec<(Value, String, Option<String>)>,
+    ) -> Result<(), String> {
+        if frames.is_empty() {
+            return Ok(());
+        }
+        if frames.len() == 1 {
+            let (event, serialized, client_serialized) = frames.into_iter().next().unwrap();
+            return self
+                .append_stream_frame(event, false, Some(serialized), client_serialized)
+                .await
+                .map(|_| ());
+        }
+        struct PreparedBatchFrame {
+            event: Value,
+            data: String,
+            client_data: Option<String>,
+            valid_type: bool,
+            is_rollback: bool,
+            is_provider: bool,
+            is_special: bool,
+            thread_event_type: Option<&'static str>,
+            is_file_changed: bool,
+        }
+        let mut prepared = Vec::with_capacity(frames.len());
+        let mut total_bytes: i64 = 0;
+        for (event, data, client_serialized) in frames {
+            let kind = event.get("type").and_then(Value::as_str);
+            if !event.is_object() || kind.is_none() || matches!(kind, Some("done" | "error")) {
+                return Err("Invalid stream event".into());
+            }
+            if data.len() > MAX_STREAM_EVENT_BYTES {
+                return Err("Stream event exceeds persistence limit".into());
+            }
+            total_bytes = total_bytes.saturating_add(data.len() as i64);
+            let thread_event_type = match kind {
+                Some("tool_start" | "tool.start") => Some("tool.start"),
+                Some("tool_result" | "tool.result") => Some("tool.result"),
+                Some("tool.approval-required") => Some("tool.approval-required"),
+                Some("activity")
+                    if matches!(
+                        event["kind"].as_str(),
+                        Some(
+                            "plan"
+                                | "usage_update"
+                                | "available_commands_update"
+                                | "session_info_update"
+                                | "current_mode_update"
+                                | "config_option_update"
+                                | "user_message_chunk"
+                        )
+                    ) =>
+                {
+                    Some("activity")
+                }
+                _ => None,
+            };
+            let client_data = match client_serialized {
+                Some(s) => Some(s),
+                None => client_stream_frame(&event).map(|frame| frame.to_string()),
+            };
+            let (valid_type, is_rollback, is_provider, is_special) = classify_stream_event(&event);
+            let is_file_changed = kind == Some("file_changed");
+            prepared.push(PreparedBatchFrame {
+                event,
+                data,
+                client_data,
+                valid_type,
+                is_rollback,
+                is_provider,
+                is_special,
+                thread_event_type,
+                is_file_changed,
+            });
+        }
+        let log_session = self.session.clone();
+        let batch_len = prepared.len();
+        let owner = self.owner.clone();
+        let session = self.session.clone();
+        let events = self.events.clone();
+        let turn_id = self.turn_id.clone();
+        let thread_activity = self.thread_activity.clone();
+        self.with_database(move |db| {
+            let tx = db.unchecked_transaction()?;
+            let mut fast_stats: Option<StreamStats> = None;
+            let combined_ok = if let Some(ref turn_id) = turn_id {
+                match tx.prepare_cached(
+                    "SELECT
+                        (SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND user_id=?2 AND status='active')),
+                        (SELECT COALESCE(MAX(log_id),0) FROM session_events WHERE session_id=?1),
+                        t.session_id, t.owner_id, t.state,
+                        s.max_log_id, s.stream_count, s.stream_bytes, s.max_frame_bytes,
+                        s.has_rollback, s.has_provider_frames, s.last_special_stream_log_id, s.all_valid_type
+                     FROM (SELECT 1)
+                     LEFT JOIN rust_chat_turns t ON t.turn_id=?3
+                     LEFT JOIN rust_chat_stream_stats s ON s.session_id=?1",
+                ) {
+                    Ok(mut stmt) => {
+                        let (
+                            is_owner,
+                            current_max,
+                            t_session,
+                            t_owner,
+                            t_state,
+                            s_max,
+                            s_count,
+                            s_bytes,
+                            s_max_frame,
+                            s_rollback,
+                            s_provider,
+                            s_special,
+                            s_valid,
+                        ): (
+                            bool,
+                            i64,
+                            Option<String>,
+                            Option<String>,
+                            Option<String>,
+                            Option<i64>,
+                            Option<i64>,
+                            Option<i64>,
+                            Option<i64>,
+                            Option<i64>,
+                            Option<i64>,
+                            Option<i64>,
+                            Option<i64>,
+                        ) = stmt.query_row(params![session, owner, turn_id], |row| {
+                            Ok((
+                                row.get(0)?,
+                                row.get(1)?,
+                                row.get(2)?,
+                                row.get(3)?,
+                                row.get(4)?,
+                                row.get(5)?,
+                                row.get(6)?,
+                                row.get(7)?,
+                                row.get(8)?,
+                                row.get(9)?,
+                                row.get(10)?,
+                                row.get(11)?,
+                                row.get(12)?,
+                            ))
+                        })?;
+                        if !is_owner {
+                            return Err("Active session is unavailable".into());
+                        }
+                        match (t_session, t_owner, t_state) {
+                            (Some(recorded_session), Some(recorded_owner), Some(state))
+                                if recorded_session != session
+                                    || recorded_owner != owner
+                                    || state != "started" =>
+                            {
+                                return Err("Chat turn is no longer active".into());
+                            }
+                            (Some(_), Some(_), Some(_)) => {}
+                            _ => return Err("Chat turn has not started".into()),
+                        }
+                        if s_max == Some(current_max)
+                            && let (
+                                Some(max_log_id),
+                                Some(stream_count),
+                                Some(stream_bytes),
+                                Some(max_frame_bytes),
+                                Some(has_rollback),
+                                Some(has_provider_frames),
+                                Some(last_special_stream_log_id),
+                                Some(all_valid_type),
+                            ) = (
+                                s_max,
+                                s_count,
+                                s_bytes,
+                                s_max_frame,
+                                s_rollback,
+                                s_provider,
+                                s_special,
+                                s_valid,
+                            )
+                        {
+                            fast_stats = Some(StreamStats {
+                                max_log_id,
+                                stream_count,
+                                stream_bytes,
+                                max_frame_bytes,
+                                has_rollback: has_rollback != 0,
+                                has_provider_frames: has_provider_frames != 0,
+                                last_special_stream_log_id,
+                                all_valid_type: all_valid_type != 0,
+                            });
+                        }
+                        true
+                    }
+                    Err(_) => false,
+                }
+            } else {
+                false
+            };
+            if !combined_ok {
+                require_owner(&tx, &owner, &session)?;
+                if let Some(ref turn_id) = turn_id {
+                    let recorded: Option<(String, String, String)> = match tx.prepare_cached(
+                        "SELECT session_id,owner_id,state FROM rust_chat_turns WHERE turn_id=?",
+                    ) {
+                        Ok(mut stmt) => stmt
+                            .query_row([turn_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                            .optional()?,
+                        Err(_) => {
+                            ensure_lifecycle_schema(&tx)?;
+                            tx.prepare_cached(
+                                "SELECT session_id,owner_id,state FROM rust_chat_turns WHERE turn_id=?",
+                            )?
+                            .query_row([turn_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                            .optional()?
+                        }
+                    };
+                    match recorded {
+                        Some((recorded_session, recorded_owner, state))
+                            if recorded_session != session || recorded_owner != owner || state != "started" =>
+                        {
+                            return Err("Chat turn is no longer active".into());
+                        }
+                        None => return Err("Chat turn has not started".into()),
+                        _ => {}
+                    }
+                }
+            }
+            let mut stats = match fast_stats {
+                Some(stats) => stats,
+                None => match read_fresh_stream_stats(&tx, &session)? {
+                    Some((stats, _)) => stats,
+                    None => recompute_stream_stats(&tx, &session)?,
+                },
+            };
+            let frame_count = prepared.len() as i64;
+            if stats.stream_count + frame_count > MAX_STREAM_EVENTS - 1
+                || stats.stream_bytes + total_bytes > MAX_STREAM_BYTES - MAX_STREAM_EVENT_BYTES as i64
+            {
+                return Err("Stored stream exceeds persistence limits".into());
+            }
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let mut publish_frames = Vec::with_capacity(prepared.len());
+            let mut activities = Vec::new();
+            {
+                let mut insert = tx.prepare_cached(
+                    "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
+                )?;
+                for frame in prepared {
+                    let next = stats.max_log_id + 1;
+                    let data_len = frame.data.len() as i64;
+                    insert.execute(params![session, next, STREAM_EVENT_TYPE, frame.data, now_ms])?;
+                    stats.max_log_id = next;
+                    stats.stream_count += 1;
+                    stats.stream_bytes = stats.stream_bytes.saturating_add(data_len);
+                    stats.max_frame_bytes = stats.max_frame_bytes.max(data_len);
+                    stats.has_rollback |= frame.is_rollback;
+                    stats.has_provider_frames |= frame.is_provider;
+                    if frame.is_special {
+                        stats.last_special_stream_log_id = next;
+                    }
+                    stats.all_valid_type &= frame.valid_type;
+                    if frame.is_file_changed
+                        && let Some(path) = frame.event["path"].as_str()
+                    {
+                        let state = crate::services::json_state::SessionStateService::new(&tx);
+                        let key = "changed_files".to_owned();
+                        let mut saved = state.get(&session, Some(std::slice::from_ref(&key)))?;
+                        let mut files = match saved.remove(&key) {
+                            Some(Value::Array(files)) => files,
+                            _ => Vec::new(),
+                        };
+                        if !files.iter().any(|file| file["path"].as_str() == Some(path)) {
+                            files.push(json!({"path":path,"name":frame.event["name"],"state":"undecided"}));
+                            state.set(&session, &[(key, Value::Array(files))].into_iter().collect())?;
+                        }
+                    }
+                    if let (Some(thread), Some(event_type)) = (&thread_activity, frame.thread_event_type) {
+                        let (activity, todo) = thread.append(&tx, &owner, &session, frame.event, event_type)?;
+                        if let Some(publish) = thread.events.clone() {
+                            activities.push((publish, activity, todo));
+                        }
+                    }
+                    publish_frames.push((next, frame.client_data.unwrap_or(frame.data)));
+                }
+            }
+            save_stream_stats(&tx, &session, stats)?;
+            tx.commit()?;
+            let _ = events.publish_serialized_batch(&session, publish_frames);
+            for (publish, activity, todo) in activities {
+                publish(&owner, "thread.activity", activity);
+                if let Some(todo) = todo {
+                    publish(&owner, "thread.activity", todo);
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|error| {
+            eprintln!(
+                "[chat_store] stream batch could not be persisted (session={log_session}, frames={batch_len}): {error}"
+            );
+            "Stream event could not be persisted".into()
+        })
     }
 
     /// Append a final done/error frame, which may use the reserved slot.
-    pub(crate) async fn append_stream_terminal(&self, event: Value) -> Result<(), String> {
-        self.append_stream_frame(event, true).await
+    pub(crate) async fn append_stream_terminal(&self, event: Value) -> Result<Value, String> {
+        self.append_stream_frame(event, true, None, None).await
     }
 
-    async fn append_stream_frame(&self, event: Value, terminal: bool) -> Result<(), String> {
+    async fn append_stream_frame(
+        &self,
+        mut event: Value,
+        terminal: bool,
+        pre_serialized: Option<String>,
+        pre_client_serialized: Option<String>,
+    ) -> Result<Value, String> {
         let kind = event.get("type").and_then(Value::as_str);
         if !event.is_object()
             || kind.is_none()
@@ -663,11 +1151,23 @@ impl SqliteTurnStore {
         {
             return Err("Invalid stream event".into());
         }
-        let data =
-            serde_json::to_string(&event).map_err(|_| "Stream event could not be encoded")?;
+        let mut data = match pre_serialized {
+            Some(s) => s,
+            None => serde_json::to_string(&event).map_err(|_| "Stream event could not be encoded")?,
+        };
         if data.len() > MAX_STREAM_EVENT_BYTES {
+            eprintln!(
+                "[chat_store] stream frame exceeds persistence limit (session={}, kind={:?}, bytes={}, limit={})",
+                self.session,
+                kind,
+                data.len(),
+                MAX_STREAM_EVENT_BYTES,
+            );
             return Err("Stream event exceeds persistence limit".into());
         }
+        let log_session = self.session.clone();
+        let log_kind = kind.unwrap_or("unknown").to_owned();
+        let log_bytes = data.len();
         let owner = self.owner.clone();
         let session = self.session.clone();
         let events = self.events.clone();
@@ -694,73 +1194,262 @@ impl SqliteTurnStore {
             }
             _ => None,
         };
-        let client_data = client_stream_frame(&event).map(|frame| frame.to_string());
+        let client_data = match pre_client_serialized {
+            Some(s) => Some(s),
+            None => client_stream_frame(&event).map(|frame| frame.to_string()),
+        };
         let thread_activity = self.thread_activity.clone().zip(thread_event_type);
+        let chat_activity = if terminal && self.thread_activity.is_none() {
+            self.chat_activity.clone()
+        } else {
+            None
+        };
         let project_activity = if terminal {
             self.project_activity.clone()
         } else {
             None
         };
+        let (valid_type, is_rollback, is_provider, is_special) = classify_stream_event(&event);
         self.with_database(move |db| {
             let tx = db.unchecked_transaction()?;
-            require_owner(&tx, &owner, &session)?;
             let mut turn_started = false;
-            if let Some(ref turn_id) = turn_id {
-                ensure_lifecycle_schema(&tx)?;
-                let recorded: Option<(String, String, String)> = tx.query_row(
-                    "SELECT session_id,owner_id,state FROM rust_chat_turns WHERE turn_id=?",
-                    [turn_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                ).optional()?;
-                // An early failure may occur before a turn record is created.
-                // Once recorded, closed or mismatched turns must never emit frames.
-                turn_started = recorded.is_some();
-                match recorded {
-                    Some((recorded_session, recorded_owner, state))
-                        if recorded_session != session || recorded_owner != owner || state != "started" =>
-                    {
-                        return Err("Chat turn is no longer active".into());
+            let mut fast_stats: Option<StreamStats> = None;
+            // Fast combined lookup: verify session ownership, active turn record, max log_id,
+            // and cached stream stats in a single SQLite query when lifecycle & stats tables exist.
+            let combined_ok = if let Some(ref turn_id) = turn_id {
+                match tx.prepare_cached(
+                    "SELECT
+                        (SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND user_id=?2 AND status='active')),
+                        (SELECT COALESCE(MAX(log_id),0) FROM session_events WHERE session_id=?1),
+                        t.session_id, t.owner_id, t.state,
+                        s.max_log_id, s.stream_count, s.stream_bytes, s.max_frame_bytes,
+                        s.has_rollback, s.has_provider_frames, s.last_special_stream_log_id, s.all_valid_type
+                     FROM (SELECT 1)
+                     LEFT JOIN rust_chat_turns t ON t.turn_id=?3
+                     LEFT JOIN rust_chat_stream_stats s ON s.session_id=?1",
+                ) {
+                    Ok(mut stmt) => {
+                        let (
+                            is_owner,
+                            current_max,
+                            t_session,
+                            t_owner,
+                            t_state,
+                            s_max,
+                            s_count,
+                            s_bytes,
+                            s_max_frame,
+                            s_rollback,
+                            s_provider,
+                            s_special,
+                            s_valid,
+                        ): (
+                            bool,
+                            i64,
+                            Option<String>,
+                            Option<String>,
+                            Option<String>,
+                            Option<i64>,
+                            Option<i64>,
+                            Option<i64>,
+                            Option<i64>,
+                            Option<i64>,
+                            Option<i64>,
+                            Option<i64>,
+                            Option<i64>,
+                        ) = stmt.query_row(params![session, owner, turn_id], |row| {
+                            Ok((
+                                row.get(0)?,
+                                row.get(1)?,
+                                row.get(2)?,
+                                row.get(3)?,
+                                row.get(4)?,
+                                row.get(5)?,
+                                row.get(6)?,
+                                row.get(7)?,
+                                row.get(8)?,
+                                row.get(9)?,
+                                row.get(10)?,
+                                row.get(11)?,
+                                row.get(12)?,
+                            ))
+                        })?;
+                        if !is_owner {
+                            return Err("Active session is unavailable".into());
+                        }
+                        let recorded = match (t_session, t_owner, t_state) {
+                            (Some(s), Some(o), Some(st)) => Some((s, o, st)),
+                            _ => None,
+                        };
+                        turn_started = recorded.is_some();
+                        match recorded {
+                            Some((recorded_session, recorded_owner, state))
+                                if recorded_session != session
+                                    || recorded_owner != owner
+                                    || state != "started" =>
+                            {
+                                return Err("Chat turn is no longer active".into());
+                            }
+                            None if !terminal => return Err("Chat turn has not started".into()),
+                            _ => {}
+                        }
+                        if s_max == Some(current_max) {
+                            if let (
+                                Some(max_log_id),
+                                Some(stream_count),
+                                Some(stream_bytes),
+                                Some(max_frame_bytes),
+                                Some(has_rollback),
+                                Some(has_provider_frames),
+                                Some(last_special_stream_log_id),
+                                Some(all_valid_type),
+                            ) = (
+                                s_max,
+                                s_count,
+                                s_bytes,
+                                s_max_frame,
+                                s_rollback,
+                                s_provider,
+                                s_special,
+                                s_valid,
+                            ) {
+                                fast_stats = Some(StreamStats {
+                                    max_log_id,
+                                    stream_count,
+                                    stream_bytes,
+                                    max_frame_bytes,
+                                    has_rollback: has_rollback != 0,
+                                    has_provider_frames: has_provider_frames != 0,
+                                    last_special_stream_log_id,
+                                    all_valid_type: all_valid_type != 0,
+                                });
+                            }
+                        }
+                        true
                     }
-                    None if !terminal => return Err("Chat turn has not started".into()),
-                    _ => {}
+                    Err(_) => false,
+                }
+            } else {
+                false
+            };
+            if !combined_ok {
+                require_owner(&tx, &owner, &session)?;
+                if let Some(ref turn_id) = turn_id {
+                    let recorded: Option<(String, String, String)> = match tx.prepare_cached(
+                        "SELECT session_id,owner_id,state FROM rust_chat_turns WHERE turn_id=?",
+                    ) {
+                        Ok(mut stmt) => stmt
+                            .query_row([turn_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                            .optional()?,
+                        Err(_) => {
+                            ensure_lifecycle_schema(&tx)?;
+                            tx.prepare_cached(
+                                "SELECT session_id,owner_id,state FROM rust_chat_turns WHERE turn_id=?",
+                            )?
+                            .query_row([turn_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                            .optional()?
+                        }
+                    };
+                    // An early failure may occur before a turn record is created.
+                    // Once recorded, closed or mismatched turns must never emit frames.
+                    turn_started = recorded.is_some();
+                    match recorded {
+                        Some((recorded_session, recorded_owner, state))
+                            if recorded_session != session || recorded_owner != owner || state != "started" =>
+                        {
+                            return Err("Chat turn is no longer active".into());
+                        }
+                        None if !terminal => return Err("Chat turn has not started".into()),
+                        _ => {}
+                    }
                 }
             }
-            let (count, bytes): (i64, i64) = tx
-                .prepare_cached(
-                    "SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM session_events WHERE session_id=? AND type=?",
-                )?
-                .query_row(params![session, STREAM_EVENT_TYPE], |row| {
-                    Ok((row.get(0)?, row.get(1)?))
-                })?;
+            if terminal && turn_started {
+                let stamp = crate::services::sessions::SessionService::new(&tx)
+                    .touch_and_get_activity(&session)?;
+                event["last_active_at"] = json!(stamp);
+                data = serde_json::to_string(&event)?;
+                if data.len() > MAX_STREAM_EVENT_BYTES {
+                    return Err("Stream event exceeds persistence limit".into());
+                }
+            }
+            let mut stats = match fast_stats {
+                Some(stats) => stats,
+                None => match read_fresh_stream_stats(&tx, &session)? {
+                    Some((stats, _)) => stats,
+                    None => recompute_stream_stats(&tx, &session)?,
+                },
+            };
             let reserve_count = if terminal { 0 } else { 1 };
             let reserve_bytes = if terminal { 0 } else { MAX_STREAM_EVENT_BYTES as i64 };
-            if count >= MAX_STREAM_EVENTS - reserve_count || bytes + data.len() as i64 > MAX_STREAM_BYTES - reserve_bytes {
+            let data_len = data.len() as i64;
+            if stats.stream_count >= MAX_STREAM_EVENTS - reserve_count
+                || stats.stream_bytes + data_len > MAX_STREAM_BYTES - reserve_bytes
+            {
                 return Err("Stored stream exceeds persistence limits".into());
             }
-            let next: i64 = tx
-                .prepare_cached(
-                    "SELECT COALESCE(MAX(log_id),0)+1 FROM session_events WHERE session_id=?",
-                )?
-                .query_row([&session], |row| row.get(0))?;
+            let next = stats.max_log_id + 1;
             tx
                 .prepare_cached(
                     "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
                 )?
                 .execute(params![session, next, STREAM_EVENT_TYPE, data, chrono::Utc::now().timestamp_millis()])?;
+            stats.max_log_id = next;
+            stats.stream_count += 1;
+            stats.stream_bytes = stats.stream_bytes.saturating_add(data_len);
+            stats.max_frame_bytes = stats.max_frame_bytes.max(data_len);
+            stats.has_rollback |= is_rollback;
+            stats.has_provider_frames |= is_provider;
+            if is_special {
+                stats.last_special_stream_log_id = next;
+            }
+            stats.all_valid_type &= valid_type;
+            save_stream_stats(&tx, &session, stats)?;
             if terminal && let Some(turn_id) = turn_id {
-                tx.execute("DELETE FROM rust_chat_recovery WHERE session_id=? AND turn_id=?", params![session, turn_id])?;
+                let error = (event["type"] == "error").then(|| {
+                    event["message"].as_str().filter(|message| !message.trim().is_empty())
+                        .unwrap_or("Chat turn failed")
+                });
+                if let Err(error) = crate::services::sessions::SessionService::new(&tx)
+                    .update_chat_error(&session, error, Some(&owner))
+                {
+                    eprintln!("Could not record chat error state: {error}");
+                }
+                tx.prepare_cached("DELETE FROM rust_chat_recovery WHERE session_id=? AND turn_id=?")?
+                    .execute(params![session, turn_id])?;
                 // A terminal before request persistence still closes this turn. The
                 // terminal's log ID is used as its lifecycle anchor; no request exists.
-                tx.execute("INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id,terminal_log_id) VALUES(?,?,?,'finished',?,?) ON CONFLICT(turn_id) DO UPDATE SET state='finished', terminal_log_id=excluded.terminal_log_id WHERE session_id=excluded.session_id AND owner_id=excluded.owner_id AND state='started'", params![turn_id, session, owner, next, next])?;
+                tx.prepare_cached("INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id,terminal_log_id) VALUES(?,?,?,'finished',?,?) ON CONFLICT(turn_id) DO UPDATE SET state='finished', terminal_log_id=excluded.terminal_log_id WHERE session_id=excluded.session_id AND owner_id=excluded.owner_id AND state='started'")?
+                    .execute(params![turn_id, session, owner, next, next])?;
+            }
+            if event["type"] == "file_changed" && let Some(path) = event["path"].as_str() {
+                let state = crate::services::json_state::SessionStateService::new(&tx);
+                let key = "changed_files".to_owned();
+                let mut saved = state.get(&session, Some(std::slice::from_ref(&key)))?;
+                let mut files = match saved.remove(&key) {
+                    Some(Value::Array(files)) => files,
+                    _ => Vec::new(),
+                };
+                if !files.iter().any(|file| file["path"].as_str() == Some(path)) {
+                    files.push(json!({"path":path,"name":event["name"],"state":"undecided"}));
+                    state.set(&session, &[(key, Value::Array(files))].into_iter().collect())?;
+                }
             }
             // A provider frame and its manager-thread activity become visible together.
             let activity = match thread_activity {
                 Some((thread, event_type)) => {
-                    let (activity, todo) = thread.append(&tx, &owner, &session, event, event_type)?;
+                    let (activity, todo) = thread.append(&tx, &owner, &session, event.clone(), event_type)?;
                     thread.events.map(|publish| (publish, activity, todo))
                 }
                 None => None,
             };
             tx.commit()?;
+            if let Some(sink) = chat_activity.as_ref()
+                && let Ok(Some(row)) = crate::services::sessions::SessionService::new(db)
+                    .get(&session, Some(&owner))
+            {
+                sink(&owner, "chat.updated", json!({"session":row}));
+            }
             if turn_started && let Some(sink) = project_activity.as_ref() {
                 record_project_activity(db, &owner, &session, sink);
             }
@@ -771,8 +1460,15 @@ impl SqliteTurnStore {
                     publish(&owner, "thread.activity", todo);
                 }
             }
-            Ok(())
-        }).await.map_err(|_| "Stream event could not be persisted".into())
+            Ok(event)
+        })
+        .await
+        .map_err(|error| {
+            eprintln!(
+                "[chat_store] stream event could not be persisted (session={log_session}, kind={log_kind}, bytes={log_bytes}, terminal={terminal}): {error}"
+            );
+            "Stream event could not be persisted".into()
+        })
     }
 
     async fn append_event(&self, event: TurnEvent) -> Result<(), String> {
@@ -791,7 +1487,7 @@ impl SqliteTurnStore {
             frame.to_string()
         });
         let steering = match &event {
-            TurnEvent::Steering { receipt, .. } => Some(receipt.to_string()),
+            TurnEvent::Steering { receipt, .. } if !receipt.is_null() => Some(receipt.to_string()),
             _ => None,
         };
         if start
@@ -804,14 +1500,54 @@ impl SqliteTurnStore {
         let submission = start.as_ref().and(self.submission.clone());
         let persona = start.as_ref().map(|_| self.persona.clone());
         let attached_skills = self.attached_skills;
+        let has_persona_snapshot = persona.as_ref().and_then(|p| p.snapshot()).is_some();
         let payload = if let Some(public) = persona.as_ref().and_then(|p| p.snapshot()) {
-            json!({"version":1,"event":event,"persona":public}).to_string()
+            json!({"version":1,"event":&event,"persona":public}).to_string()
         } else {
             encode_event_envelope(&event).map_err(|_| "Turn event could not be encoded")?
         };
         if payload.len() > MAX_EVENT_BYTES {
             return Err("Turn event exceeds persistence limit".into());
         }
+        enum IncrementalHint {
+            User {
+                content: String,
+                has_persona: bool,
+            },
+            Assistant {
+                content: String,
+                thinking: String,
+                has_tool_calls: bool,
+            },
+            Full,
+        }
+        let hint = if steering.is_some() {
+            IncrementalHint::Full
+        } else {
+            match event {
+                TurnEvent::User { content } => IncrementalHint::User {
+                    content,
+                    has_persona: has_persona_snapshot,
+                },
+                TurnEvent::Assistant {
+                    content,
+                    thinking,
+                    tool_calls,
+                } => IncrementalHint::Assistant {
+                    content,
+                    thinking,
+                    has_tool_calls: !tool_calls.is_empty(),
+                },
+                _ => IncrementalHint::Full,
+            }
+        };
+        let frame_flags = if start.is_some() {
+            Some((true, false, false, false))
+        } else if steering.is_some() {
+            Some((true, false, false, true))
+        } else {
+            None
+        };
         let owner = self.owner.clone();
         let session = self.session.clone();
         let events = self.events.clone();
@@ -821,6 +1557,8 @@ impl SqliteTurnStore {
         } else {
             None
         };
+        let mark_prompt_viewed = start.is_some() && self.thread_activity.is_none();
+        let chat_activity = self.chat_activity.clone().filter(|_| mark_prompt_viewed);
         let client_id = if start.is_some() {
             self.client_message_id.clone()
         } else {
@@ -836,81 +1574,197 @@ impl SqliteTurnStore {
         self.with_database(move |db| {
             let tx = db.unchecked_transaction()?;
             require_owner(&tx, &owner, &session)?;
-            require_native_history(&tx, &session)?;
-            if submission.as_ref().is_some_and(|guard|!guard.current(&tx,&owner,&session)) {
+            let tables = runtime_tables(&tx)?;
+            if has_foreign_history_with_tables(&tx, &session, tables)? {
+                return Err("Existing non-native model history requires an explicit importer".into());
+            }
+            if submission.as_ref().is_some_and(|guard| !guard.current(&tx, &owner, &session)) {
                 return Err("Chat changed before submission".into());
             }
-            if let Some(profile)=persona && !profile.bind(&tx,&owner,&session,attached_skills)? {
+            if let Some(profile) = persona
+                && !profile.bind(&tx, &owner, &session, attached_skills)?
+            {
                 return Err("Chat profile changed before admission".into());
             }
             if start.is_none() && let Some(ref turn_id) = turn_id {
-                ensure_lifecycle_schema(&tx)?;
-                let active: bool = tx.query_row(
+                let active: bool = match tx.prepare_cached(
                     "SELECT EXISTS(SELECT 1 FROM rust_chat_turns WHERE turn_id=? AND session_id=? AND owner_id=? AND state='started')",
-                    params![turn_id, session, owner], |row| row.get(0),
-                )?;
-                if !active { return Err("Chat turn is no longer active".into()); }
+                ) {
+                    Ok(mut stmt) => stmt.query_row(params![turn_id, session, owner], |row| row.get(0))?,
+                    Err(_) => {
+                        ensure_lifecycle_schema(&tx)?;
+                        tx.prepare_cached(
+                            "SELECT EXISTS(SELECT 1 FROM rust_chat_turns WHERE turn_id=? AND session_id=? AND owner_id=? AND state='started')",
+                        )?
+                        .query_row(params![turn_id, session, owner], |row| row.get(0))?
+                    }
+                };
+                if !active {
+                    return Err("Chat turn is no longer active".into());
+                }
             }
-            let (count, bytes) = history_usage(&tx, &session, has_fork_messages(&tx)?)?;
+            let (count, bytes) = history_usage(&tx, &session, tables.fork_messages, tables)?;
             if count >= MAX_HISTORY_EVENTS || bytes.saturating_add(payload.len()) > MAX_HISTORY_BYTES {
                 return Err("Stored turn history exceeds migration runtime limits".into());
             }
+            let mut stream_stats: Option<StreamStats> = read_fresh_stream_stats(&tx, &session)?
+                .map(|(stats, _)| stats);
             // Allocate against every event type to preserve the shared append-only sequence.
-            let next: i64 = tx
-                .prepare_cached(
-                    "SELECT COALESCE(MAX(log_id),0)+1 FROM session_events WHERE session_id=?",
-                )?
-                .query_row([&session], |row| row.get(0))?;
+            let prev_max: i64 = match stream_stats {
+                Some(stats) => stats.max_log_id,
+                None => tx
+                    .prepare_cached(
+                        "SELECT COALESCE(MAX(log_id),0) FROM session_events WHERE session_id=?",
+                    )?
+                    .query_row([&session], |row| row.get(0))?,
+            };
+            let next = prev_max + 1;
             let now = chrono::Utc::now();
+            let now_ms = now.timestamp_millis();
             // A steering receipt and its model history entry share one transaction.
             // Store the receipt first, so reconnect's stream tail starts after the projected segment.
             let event_id = next + i64::from(steering.is_some());
-            tx
-                .prepare_cached(
-                    "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
-                )?
-                .execute(params![session,event_id,EVENT_TYPE,payload,now.timestamp_millis()])?;
+            tx.prepare_cached(
+                "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
+            )?
+            .execute(params![session, event_id, EVENT_TYPE, payload, now_ms])?;
             if start.is_some() && let Some(turn_id) = &turn_id {
-                ensure_lifecycle_schema(&tx)?;
-                tx.execute("INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id) VALUES(?,?,?,'started',?)", params![turn_id,session,owner,next+1])?;
-                if let Some((selection, attempts)) = recovery {
-                    tx.execute("INSERT INTO rust_chat_recovery(session_id,turn_id,selection,attempts) VALUES(?,?,?,?)
-                        ON CONFLICT(session_id) DO UPDATE SET turn_id=excluded.turn_id, selection=excluded.selection, attempts=excluded.attempts",
-                        params![session,turn_id,selection,attempts])?;
+                let insert_turn = |tx: &Connection| -> rusqlite::Result<()> {
+                    tx.prepare_cached(
+                        "INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id) VALUES(?,?,?,'started',?)",
+                    )?
+                    .execute(params![turn_id, session, owner, next + 1])?;
+                    if let Some((selection, attempts)) = &recovery {
+                        tx.prepare_cached(
+                            "INSERT INTO rust_chat_recovery(session_id,turn_id,selection,attempts) VALUES(?,?,?,?)
+                             ON CONFLICT(session_id) DO UPDATE SET turn_id=excluded.turn_id, selection=excluded.selection, attempts=excluded.attempts",
+                        )?
+                        .execute(params![session, turn_id, selection, attempts])?;
+                    }
+                    Ok(())
+                };
+                if insert_turn(&tx).is_err() {
+                    ensure_lifecycle_schema(&tx)?;
+                    insert_turn(&tx)?;
                 }
             }
-            let frame = start.map(|data| (next + 1, data)).or(steering.map(|data| (next, data)));
+            // Intermediate model events belong to history and do not advance sidebar activity.
+            if start.is_some() || turn_id.is_none() {
+                let activity = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                tx.prepare_cached("UPDATE sessions SET last_active_at=? WHERE id=? AND user_id=?")?
+                    .execute(params![activity, session, owner])?;
+                if mark_prompt_viewed {
+                    crate::services::sessions::SessionService::new(&tx)
+                        .mark_viewed(&session, Some(&owner), Some(&activity))?;
+                }
+            }
+            let frame = start
+                .map(|data| (next + 1, data))
+                .or(steering.map(|data| (next, data)));
+            let final_max_log_id = match &frame {
+                Some((id, _)) => (*id).max(event_id),
+                None => event_id,
+            };
             if let Some((id, data)) = &frame {
-                let (count, bytes): (i64, i64) = tx
-                    .prepare_cached(
-                        "SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM session_events WHERE session_id=? AND type=?",
-                    )?
-                    .query_row(params![session, STREAM_EVENT_TYPE], |row| {
-                        Ok((row.get(0)?, row.get(1)?))
-                    })?;
-                if count >= MAX_STREAM_EVENTS - 1 || bytes + data.len() as i64 > MAX_STREAM_BYTES - MAX_STREAM_EVENT_BYTES as i64 {
+                let mut stats = match stream_stats {
+                    Some(stats) => stats,
+                    None => {
+                        let mut s = recompute_stream_stats(&tx, &session)?;
+                        s.max_log_id = prev_max;
+                        s
+                    }
+                };
+                let data_len = data.len() as i64;
+                if stats.stream_count >= MAX_STREAM_EVENTS - 1
+                    || stats.stream_bytes + data_len
+                        > MAX_STREAM_BYTES - MAX_STREAM_EVENT_BYTES as i64
+                {
                     return Err("Stored stream exceeds persistence limits".into());
                 }
-                tx
-                    .prepare_cached(
-                        "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
-                    )?
-                    .execute(params![session,id,STREAM_EVENT_TYPE,data,now.timestamp_millis()])?;
+                tx.prepare_cached(
+                    "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
+                )?
+                .execute(params![session, id, STREAM_EVENT_TYPE, data, now_ms])?;
+                let (valid_type, is_rollback, is_provider, is_special) =
+                    frame_flags.unwrap_or((true, false, false, true));
+                stats.max_log_id = final_max_log_id;
+                stats.stream_count += 1;
+                stats.stream_bytes = stats.stream_bytes.saturating_add(data_len);
+                stats.max_frame_bytes = stats.max_frame_bytes.max(data_len);
+                stats.has_rollback |= is_rollback;
+                stats.has_provider_frames |= is_provider;
+                if is_special {
+                    stats.last_special_stream_log_id = *id;
+                }
+                stats.all_valid_type &= valid_type;
+                save_stream_stats(&tx, &session, stats)?;
+                stream_stats = Some(stats);
+            } else if let Some(ref mut stats) = stream_stats {
+                stats.max_log_id = final_max_log_id;
+                advance_stream_stats_max_log(&tx, &session, prev_max, final_max_log_id);
             }
             if let Some(client_id) = &client_id {
-                tx.execute_batch(super::chat_projection::CLIENT_IDS_SCHEMA)?;
-                let taken: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM messages WHERE id=?1) OR EXISTS(SELECT 1 FROM rust_chat_client_ids WHERE client_id=?1)", [client_id], |row| row.get(0))?;
-                if taken { return Err("Client message ID already exists".into()); }
-                tx.execute("INSERT INTO rust_chat_client_ids(client_id,session_id,log_id) VALUES(?,?,?)", params![client_id,session,next])?;
+                if !tables.client_ids {
+                    tx.execute_batch(super::chat_projection::CLIENT_IDS_SCHEMA)?;
+                }
+                let taken: bool = tx
+                    .prepare_cached("SELECT EXISTS(SELECT 1 FROM messages WHERE id=?1) OR EXISTS(SELECT 1 FROM rust_chat_client_ids WHERE client_id=?1)")?
+                    .query_row([client_id], |row| row.get(0))?;
+                if taken {
+                    return Err("Client message ID already exists".into());
+                }
+                tx.prepare_cached("INSERT INTO rust_chat_client_ids(client_id,session_id,log_id) VALUES(?,?,?)")?
+                    .execute(params![client_id, session, next])?;
             }
             if let Some(segments) = &segments {
-                tx.execute_batch(super::chat_projection::USER_SEGMENTS_SCHEMA)?;
-                tx.execute("INSERT INTO rust_chat_user_segments(session_id,log_id,segments) VALUES(?,?,?)", params![session,next,segments])?;
+                if !tables.user_segments {
+                    tx.execute_batch(super::chat_projection::USER_SEGMENTS_SCHEMA)?;
+                }
+                tx.prepare_cached("INSERT INTO rust_chat_user_segments(session_id,log_id,segments) VALUES(?,?,?)")?
+                    .execute(params![session, next, segments])?;
             }
-            tx.execute("UPDATE sessions SET last_active_at=? WHERE id=? AND user_id=?", params![now.to_rfc3339_opts(chrono::SecondsFormat::Millis,true),session,owner])?;
-            super::chat_projection::project_log(&tx,&session)?;
+            let incremental_ok = match &hint {
+                IncrementalHint::User {
+                    content,
+                    has_persona,
+                } => try_project_incremental_user(
+                    &tx,
+                    &session,
+                    event_id,
+                    now_ms,
+                    content,
+                    client_id.as_deref(),
+                    segments.as_deref(),
+                    *has_persona,
+                    stream_stats,
+                )?,
+                IncrementalHint::Assistant {
+                    content,
+                    thinking,
+                    has_tool_calls,
+                } => try_project_incremental_assistant(
+                    &tx,
+                    &session,
+                    event_id,
+                    now_ms,
+                    content,
+                    thinking,
+                    *has_tool_calls,
+                    stream_stats,
+                )?,
+                IncrementalHint::Full => false,
+            };
+            if !incremental_ok {
+                super::chat_projection::project_log(&tx, &session)?;
+            }
             tx.commit()?;
             if let Some(guard)=submission {guard.confirm_commit();}
+            if let Some(sink) = chat_activity
+                && let Ok(Some(row)) = crate::services::sessions::SessionService::new(db)
+                    .get(&session, Some(&owner))
+            {
+                sink(&owner, "chat.updated", json!({"session":row}));
+            }
             if let Some(sink) = project_activity.as_ref() {
                 record_project_activity(db, &owner, &session, sink);
             }
@@ -928,12 +1782,13 @@ fn record_project_activity(
     sink: &crate::services::projects::ProjectActivitySink,
 ) {
     let project = db
-        .query_row(
+        .prepare_cached(
             "SELECT project_id FROM sessions WHERE id=?1 AND user_id=?2 AND project_id IS NOT NULL",
-            params![session, owner],
-            |row| row.get::<_, String>(0),
         )
-        .optional();
+        .and_then(|mut stmt| {
+            stmt.query_row(params![session, owner], |row| row.get::<_, String>(0))
+                .optional()
+        });
     let result = project.and_then(|project| {
         if let Some(project) = project {
             crate::services::projects::ProjectService::new(db)
@@ -964,9 +1819,11 @@ impl TurnPersistence for SqliteTurnStore {
             }
             let owner = self.owner.clone();
             let session = self.session.clone();
-            self.with_database(move |db| {
+            self.with_read_database(move |db| {
                 require_owner(db, &owner, &session)?;
-                let (count, stored_bytes) = history_usage(db, &session, has_fork_messages(db)?)?;
+                let tables = runtime_tables(db)?;
+                let (count, stored_bytes) =
+                    history_usage(db, &session, tables.fork_messages, tables)?;
                 if count.saturating_add(events) > MAX_HISTORY_EVENTS
                     || stored_bytes.saturating_add(bytes) > MAX_HISTORY_BYTES
                 {
@@ -987,7 +1844,7 @@ impl TurnPersistence for SqliteTurnStore {
                 "Turn is no longer active"
             };
             let (owner, session) = (self.owner.clone(), self.session.clone());
-            self.with_database(move |db| {
+            self.with_read_database(move |db| {
                 require_owner(db, &owner, &session)?;
                 if let Some(thread) = thread {
                     thread.require_running(db, &owner, &session)?;
@@ -1052,7 +1909,9 @@ pub(crate) fn latest_turn_state(
     }
     let latest:Option<(String,Option<String>)>=db.query_row(
         "SELECT t.state, e.payload FROM rust_chat_turns t LEFT JOIN session_events e ON e.session_id=t.session_id AND e.log_id=t.terminal_log_id AND e.type=?3
-          WHERE t.session_id=?1 AND t.owner_id=?2 ORDER BY t.request_log_id DESC LIMIT 1",
+          WHERE t.session_id=?1 AND t.owner_id=?2
+            AND t.request_log_id > COALESCE((SELECT MAX(log_id) FROM session_events WHERE session_id=?1 AND type='request'),0)
+          ORDER BY t.request_log_id DESC LIMIT 1",
         params![session,owner,STREAM_EVENT_TYPE],|row|Ok((row.get(0)?,row.get(1)?))).optional()?;
     Ok(latest.map(|(state, event)| match state.as_str() {
         "started" => "started",
@@ -1218,6 +2077,11 @@ async fn reconcile_startup_inner(
                     let next: i64 = tx.query_row("SELECT COALESCE(MAX(log_id),0)+1 FROM session_events WHERE session_id=?", [session], |row| row.get(0))?;
                     let data = json!({"type":"error","message":"Chat turn interrupted by gateway restart"}).to_string();
                     tx.execute("INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)", params![session,next,STREAM_EVENT_TYPE,data,chrono::Utc::now().timestamp_millis()])?;
+                    // Match append_stream_terminal: the error frame and the
+                    // sidebar marker commit together, so a restart-interrupted
+                    // chat is flagged until a later turn finishes.
+                    crate::services::sessions::SessionService::new(&tx)
+                        .update_chat_error(session, Some("Chat turn interrupted by gateway restart"), Some(owner))?;
                     Some(next)
                 } else { None };
                 tx.execute("UPDATE rust_chat_turns SET state='interrupted',terminal_log_id=? WHERE turn_id=? AND state='started'", params![terminal,turn])?;
@@ -1307,6 +2171,68 @@ mod tests {
     fn store(auth: &AuthState) -> SqliteTurnStore {
         SqliteTurnStore::new(auth.clone(), "owner".into(), "session".into()).unwrap()
     }
+    #[tokio::test]
+    async fn sidebar_activity_advances_at_turn_completion() {
+        let auth = open(Path::new(":memory:"));
+        let turn = store(&auth).with_turn();
+        turn.append(TurnEvent::User {
+            content: "hello".into(),
+        })
+        .await
+        .unwrap();
+        // A clock adjustment must not put completion before the prompt.
+        let viewed = "2099-10-21T00:00:00.000Z";
+        auth.with_database(move |db| {
+            db.execute(
+                "UPDATE sessions SET last_active_at=?1,viewed_at=?1 WHERE id='session'",
+                [viewed],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        turn.append(TurnEvent::Assistant {
+            content: "hello back".into(),
+            thinking: String::new(),
+            tool_calls: vec![],
+        })
+        .await
+        .unwrap();
+        let during_turn = auth
+            .with_database(|db| {
+                Ok(db.query_row(
+                    "SELECT last_active_at FROM sessions WHERE id='session'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            during_turn, viewed,
+            "saving an intermediate event must not make a read chat unread"
+        );
+
+        turn.append_stream_terminal(json!({"type":"done"}))
+            .await
+            .unwrap();
+        auth.with_database(move |db| {
+            let (activity, frame): (String, String) = db.query_row(
+                "SELECT s.last_active_at, e.payload FROM sessions s JOIN session_events e ON e.session_id=s.id WHERE s.id='session' AND e.type=?1 ORDER BY e.log_id DESC LIMIT 1",
+                [STREAM_EVENT_TYPE],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            assert!(activity.as_str() > viewed, "completion activity {activity} must follow prompt activity {viewed}");
+            let frame: Value = serde_json::from_str(&frame)?;
+            assert_eq!(frame["last_active_at"], activity);
+            let sessions = crate::services::sessions::SessionService::new(db);
+            sessions.mark_viewed("session", Some("owner"), frame["last_active_at"].as_str())?;
+            assert_eq!(sessions.get("session", Some("owner"))?.unwrap().viewed_at.as_deref(), Some(activity.as_str()));
+            Ok(())
+        }).await.unwrap();
+        auth.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn tool_activity_write_and_stream_frame_roll_back_together() {
         let auth = open(&artifact_database());
@@ -1546,8 +2472,82 @@ mod tests {
             serde_json::from_str::<Value>(&frames[2]).unwrap()["type"],
             "error"
         );
+        // The interrupted terminal also records the sidebar error marker in
+        // the same commit, matching a live error terminal.
+        let metadata: String = restarted
+            .with_database(|db| {
+                Ok(db.query_row(
+                    "SELECT metadata FROM sessions WHERE id='session'",
+                    [],
+                    |row| row.get(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        let metadata: Value = serde_json::from_str(&metadata).unwrap();
+        assert_eq!(
+            metadata["chat"]["lastError"],
+            "Chat turn interrupted by gateway restart"
+        );
+        assert!(metadata["chat"]["lastErrorAt"].is_string());
         assert_eq!(store(&restarted).load().await.unwrap().len(), 1);
         restarted.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_successful_turn_clears_the_previous_chat_error() {
+        let auth = open(Path::new(":memory:"));
+        let failed = store(&auth).with_turn();
+        failed
+            .append(TurnEvent::User {
+                content: "first".into(),
+            })
+            .await
+            .unwrap();
+        failed
+            .append_stream_terminal(json!({"type":"error","message":"Provider unavailable"}))
+            .await
+            .unwrap();
+
+        async fn metadata(auth: &AuthState) -> Value {
+            let metadata: String = auth
+                .with_database(|db| {
+                    Ok(db.query_row(
+                        "SELECT metadata FROM sessions WHERE id='session'",
+                        [],
+                        |row| row.get(0),
+                    )?)
+                })
+                .await
+                .unwrap();
+            serde_json::from_str(&metadata).unwrap()
+        }
+        let failed_chat = metadata(&auth).await;
+        assert_eq!(failed_chat["chat"]["lastError"], "Provider unavailable");
+        assert!(failed_chat["chat"]["lastErrorAt"].is_string());
+
+        let retry = store(&auth).with_turn();
+        retry
+            .append(TurnEvent::User {
+                content: "retry".into(),
+            })
+            .await
+            .unwrap();
+        retry
+            .append_stream_terminal(json!({"type":"done"}))
+            .await
+            .unwrap();
+        let recovered = metadata(&auth).await;
+        assert!(recovered["chat"].get("lastError").is_none());
+        assert!(recovered["chat"].get("lastErrorAt").is_none());
+        assert!(
+            failed
+                .append_stream_terminal(json!({"type":"error","message":"stale"}))
+                .await
+                .is_err()
+        );
+        assert_eq!(metadata(&auth).await, recovered);
+        auth.shutdown().await.unwrap();
     }
 
     #[tokio::test]

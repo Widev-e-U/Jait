@@ -14,7 +14,15 @@ mkdirSync(target, { recursive: true });
 const localCargo = join(homedir(), '.cargo/bin', process.platform === 'win32' ? 'cargo.exe' : 'cargo');
 const cargo = process.env.CARGO || (existsSync(localCargo) ? localCargo : 'cargo');
 const [mode = 'run', ...args] = process.argv.slice(2);
-if (!['run', 'build', 'check', 'test', 'fmt', 'clippy', 'snapshot'].includes(mode)) throw new Error('Expected run, build, check, test, fmt, clippy, or snapshot');
+if (mode === 'deploy') {
+  const { spawn } = await import('node:child_process');
+  const deployScript = fileURLToPath(new URL('../../scripts/deploy-rust.sh', import.meta.url));
+  const child = spawn('bash', [deployScript, ...args], { cwd: root, stdio: 'inherit', env: process.env });
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
+  child.on('error', error => { console.error(error.message); process.exitCode = 1; });
+  child.on('exit', (code, signal) => { process.exitCode = code ?? (signal ? 1 : 0); });
+} else {
+if (!['run', 'build', 'check', 'test', 'fmt', 'clippy', 'snapshot'].includes(mode)) throw new Error('Expected run, build, check, test, fmt, clippy, snapshot, or deploy');
 if (mode === 'snapshot' && args.length) throw new Error('snapshot builds the default gateway binary without extra arguments');
 // A single clippy-driver on the gateway crate peaks near 0.9 GiB, so budget
 // 1.2 GiB per job and keep ~1 GiB for cargo, node and the shell.
@@ -85,4 +93,5 @@ if (run) {
 } else {
   child.on('error', error => { console.error(error.message); process.exitCode = 1; });
   child.on('exit', (code, signal) => { process.exitCode = code ?? (signal ? 1 : 0); });
+}
 }

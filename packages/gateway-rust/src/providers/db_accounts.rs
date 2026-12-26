@@ -84,6 +84,7 @@ impl PrivateAccountAdapter {
                 description: String::new(),
                 availability_command: None,
                 auth_enabled: launch.auth,
+                registry: Value::Null,
             })
             .with_auth_commands(commands.for_account(scope.clone()))
             .with_account(scope)
@@ -157,6 +158,9 @@ impl ProviderAdapter for PrivateAccountAdapter {
     }
     fn get_auth_status(&self) -> Option<ProviderFuture<'_, ProviderAuthStatus>> {
         self.active()?.get_auth_status()
+    }
+    fn picker_auth_status(&self) -> Option<ProviderFuture<'_, ProviderAuthStatus>> {
+        self.active()?.picker_auth_status()
     }
     fn forward_login_input(&self, user: &str, input: &str) -> bool {
         user == self.owner_user_id
@@ -295,7 +299,7 @@ fn definitions(acp: Vec<AcpDefinition>) -> Vec<AccountDefinition> {
             command: d.config.command,
             args: d.config.args,
             env: d.env.into_iter().collect(),
-            registry: Value::Null,
+            registry: d.registry,
         })
         .collect();
     if !list.iter().any(|d| d.id == "opencode") {
@@ -383,6 +387,20 @@ fn record(value: impl serde::Serialize) -> Value {
 impl ProviderDirectory for DbProviderDirectory {
     fn refresh_types(&self) -> Vec<Value> {
         self.service.list_types()
+    }
+    fn icon(&self, provider_type: &str) -> Option<String> {
+        self.service
+            .list_types()
+            .into_iter()
+            .find(|item| item["providerType"].as_str() == Some(provider_type))
+            .and_then(|item| item["icon"].as_str().map(str::to_owned))
+    }
+    fn type_name(&self, provider_type: &str) -> Option<String> {
+        self.service
+            .list_types()
+            .into_iter()
+            .find(|item| item["providerType"].as_str() == Some(provider_type))
+            .and_then(|item| item["name"].as_str().map(str::to_owned))
     }
     fn list_accounts(&self, user: &str) -> BoxFuture<'static, Result<Vec<Value>, StoreError>> {
         let (service, user) = (self.service.clone(), user.to_owned());

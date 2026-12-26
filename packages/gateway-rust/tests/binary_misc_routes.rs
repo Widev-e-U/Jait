@@ -729,21 +729,20 @@ async fn streamable_mcp_routes_advertise_the_same_server_metadata() {
             }
         }
 
-        #[cfg(jait_code_mode)]
         for (scope, code, success) in [
             (
                 "core",
-                "return (await call('file.read',{path:'notes.txt'})).data",
+                r#"let result = call("file.read", #{path: "notes.txt"}); return result.data;"#,
                 true,
             ),
             (
                 "deferred",
-                "return await call('file.read',{path:'notes.txt'})",
+                r#"return call("file.read", #{path: "notes.txt"});"#,
                 false,
             ),
             (
                 "core",
-                "return await call('tools.execute',{code:'return 1'})",
+                r#"return call("tools.execute", #{code: "return 1"});"#,
                 false,
             ),
         ] {

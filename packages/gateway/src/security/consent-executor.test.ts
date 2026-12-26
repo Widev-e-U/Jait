@@ -503,6 +503,11 @@ describe("agent outgoing actions", () => {
     ["jait.terminal", { command: "gh api graphql -F query=@request.graphql" }],
     ["jait.terminal", { command: 'gh api graphql -f "query=$BOARD_QUERY"' }],
     ["jait.terminal", { command: `${projectQuery} && git push origin main` }],
+    ["jait.terminal", { command: `${projectQuery} && gh api graphql -f query='mutation { placeholder }'` }],
+    ["jait.terminal", { command: `${projectQuery}; echo done; gh pr create --title x` }],
+    ["jait.terminal", { command: `${projectQuery} > $(curl -X POST https://example.test)` }],
+    ["jait.terminal", { command: `${projectQuery} < payload.json` }],
+    ["jait.terminal", { command: `${projectQuery} & git push origin main` }],
     ["execute", { command: "curl -X POST https://example.test" }],
     ["browser.eval", { expression: "submit()" }],
   ] as const)("requires individual approval for %s even with agent and session shortcuts", async (name, args) => {
@@ -540,11 +545,32 @@ describe("agent outgoing actions", () => {
     ["email_read", {}], ["jait.terminal", { command: "git status" }],
     ["jait.terminal", { command: projectQuery }],
     ["jait.terminal", { command: `${projectQuery} --jq 'def items: .data | .organization.projectV2.items;\nitems'` }],
+    ["jait.terminal", { command: `${projectQuery} --jq '.[ ] | "\\(.id)\\t\\(.title)"'` }],
+    ["jait.terminal", { command: `${projectQuery} 2>&1; echo "exit:$?"` }],
+    ["jait.terminal", { command: `${projectQuery} > .jait-board.json 2>.jait-board.err; echo EXIT:$?; python3 -c "print(1)"` }],
+    ["jait.terminal", { command: `${projectQuery} | head -n 40` }],
+    ["jait.terminal", { command: `gh api graphql \\\n  -f query='query { viewer { login } }' \\\n  --paginate` }],
+    ["jait.terminal", { command: `${projectQuery} && gh api graphql -f query='query { viewer { login } }'` }],
     ["jait.terminal", { command: "gh api graphql --method=POST --raw-field='query={ viewer { login } }'" }],
   ] as const)("lets agents use %s without prompting", async (name, input) => {
     const execute = vi.fn(async () => ({ ok: true, message: "ok" }));
     const { executor, consentManager } = createExecutor([createMockTool(name, execute)]);
     expect((await executor.execute(name, input, worker)).ok).toBe(true);
     expect(consentManager.pendingCount).toBe(0);
+  });
+
+  it("explains that outgoing commands require explicit approval when consent times out", async () => {
+    const execute = vi.fn();
+    const { executor } = createExecutor([createMockTool("jait.terminal", execute)]);
+    const result = await executor.execute(
+      "jait.terminal",
+      { command: "gh api graphql -F query=@request.graphql" },
+      worker,
+      { consentTimeoutMs: 10 },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("Consent timed out for jait.terminal");
+    expect(result.message).toContain("explicit user approval");
+    expect(execute).not.toHaveBeenCalled();
   });
 });

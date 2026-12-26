@@ -47,6 +47,7 @@ pub(crate) mod chat_loop_gate;
 pub(crate) mod chat_loop_guard;
 mod chat_recovery;
 pub mod chat_settings;
+pub(crate) mod sub_agent;
 pub mod chat_terminal;
 pub mod chat_tools;
 pub mod consent_mount;

@@ -62,6 +62,8 @@ const RESCAN_INTERVAL: Duration = Duration::from_secs(2);
 struct LiveSkills {
     dirs: Vec<(PathBuf, SkillSource)>,
     records: Vec<(String, SkillRecord)>,
+    cached_skills: Vec<Skill>,
+    precomputed_routing: Vec<thread_router::PrecomputedRoutingSkill>,
     enabled: HashMap<String, bool>,
     scanned: Option<Instant>,
 }
@@ -83,27 +85,62 @@ impl LiveSkills {
             self.scanned = Some(Instant::now());
             return;
         }
-        self.records = registry
-            .list()
-            .iter()
-            .filter_map(|skill| {
-                let mut value = serde_json::to_value(skill).ok()?;
-                if let Some(enabled) = self.enabled.get(&skill.id) {
-                    value["enabled"] = serde_json::json!(enabled);
-                }
-                Some((skill.id.clone(), Arc::new(Mutex::new(value))))
-            })
-            .collect();
+        let mut records = Vec::new();
+        let mut cached_skills = Vec::new();
+        let mut precomputed_routing = Vec::new();
+        for skill in registry.list() {
+            let mut skill = skill.clone();
+            if let Some(&enabled) = self.enabled.get(&skill.id) {
+                skill.enabled = enabled;
+            }
+            if let Ok(value) = serde_json::to_value(&skill) {
+                precomputed_routing.push(thread_router::PrecomputedRoutingSkill::from_skill(
+                    &skill.id,
+                    &skill.name,
+                    &skill.description,
+                ));
+                records.push((skill.id.clone(), Arc::new(Mutex::new(value))));
+                cached_skills.push(skill);
+            }
+        }
+        self.records = records;
+        self.cached_skills = cached_skills;
+        self.precomputed_routing = precomputed_routing;
         self.scanned = Some(Instant::now());
     }
 
     fn installed(&mut self) -> Vec<Skill> {
         self.refresh_if_stale();
-        self.records
+        self.cached_skills
             .iter()
-            .filter_map(|(_, record)| {
-                let skill: Skill = serde_json::from_value(record.lock().ok()?.clone()).ok()?;
-                skill.enabled.then_some(skill)
+            .filter(|skill| {
+                self.enabled
+                    .get(&skill.id)
+                    .copied()
+                    .unwrap_or(skill.enabled)
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn routing_candidates(
+        &mut self,
+        profile: Option<&PersonaAgentProfile>,
+    ) -> Vec<thread_router::RoutingSkill> {
+        self.refresh_if_stale();
+        self.cached_skills
+            .iter()
+            .filter(|skill| {
+                self.enabled
+                    .get(&skill.id)
+                    .copied()
+                    .unwrap_or(skill.enabled)
+                    && profile_allows_skill(profile, &skill.id)
+            })
+            .map(|skill| thread_router::RoutingSkill {
+                id: skill.id.clone(),
+                name: skill.name.clone(),
+                description: skill.description.clone(),
             })
             .collect()
     }
@@ -280,13 +317,49 @@ impl TurnSkills {
         message: &str,
         cancellation: &ProcessCancellation,
     ) -> Option<LoadedTurnSkills> {
-        if self
-            .live
-            .try_lock()
-            .is_ok_and(|live| live.is_fresh() && live.records.is_empty())
-        {
-            return None;
-        }
+        // Fast path when no persona filters skills and the skill cache is fresh:
+        // check precomputed skill words in O(prompt_words) before allocating or hitting SQLite.
+        let preloaded_candidates: Option<Vec<thread_router::RoutingSkill>> = if persona.is_none() {
+            if let Ok(mut live) = self.live.try_lock() {
+                if live.is_fresh() {
+                    if live.records.is_empty() {
+                        return None;
+                    }
+                    let enabled_iter = live
+                        .cached_skills
+                        .iter()
+                        .zip(live.precomputed_routing.iter())
+                        .filter(|(skill, _)| {
+                            live.enabled
+                                .get(&skill.id)
+                                .copied()
+                                .unwrap_or(skill.enabled)
+                        })
+                        .map(|(_, pre)| pre);
+                    if !thread_router::precomputed_may_match_any(message, enabled_iter) {
+                        return None;
+                    }
+                    let cands = live.routing_candidates(None);
+                    if cands.is_empty() {
+                        return None;
+                    }
+                    Some(cands)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            if self
+                .live
+                .try_lock()
+                .is_ok_and(|live| live.is_fresh() && live.records.is_empty())
+            {
+                return None;
+            }
+            None
+        };
         let owner = owner.to_owned();
         // The new agent is not persisted until the first event commits.
         // Use the choice resolved for this turn at both checks, never the
@@ -294,37 +367,42 @@ impl TurnSkills {
         let persona = persona.map(str::to_owned);
         let lookup = (owner.clone(), persona.clone());
         let (settings, profile) = auth
-            .with_database(move |db| {
+            .with_read_database(move |db| {
                 let (owner, persona) = lookup;
-                let settings = UserService::new(db).get_settings(&owner)?;
+                let settings = UserService::new(db).get_settings_if_present(&owner)?;
                 let profile = turn_profile(db, &owner, persona.as_deref())?;
                 Ok((settings, profile))
             })
             .await
             .ok()?;
-        let live = self.live.clone();
-        let candidates: Vec<_> = tokio::task::spawn_blocking(move || {
-            Some(
-                live.lock()
-                    .ok()?
-                    .installed()
-                    .into_iter()
-                    .filter(|skill| profile_allows_skill(profile.as_ref(), &skill.id))
-                    .map(|skill| thread_router::RoutingSkill {
-                        id: skill.id,
-                        name: skill.name,
-                        description: skill.description,
-                    })
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .await
-        .ok()
-        .flatten()?;
+        let api_keys = settings.map(|s| s.api_keys).unwrap_or_default();
+        // When the skill snapshot is fresh, filter the cached metadata inline without
+        // spawning a blocking task or re-deserializing JSON on every turn.
+        let candidates: Vec<_> = match preloaded_candidates {
+            Some(cands) => cands,
+            None => {
+                let fast = self.live.try_lock().ok().and_then(|mut live| {
+                    live.is_fresh()
+                        .then(|| live.routing_candidates(profile.as_ref()))
+                });
+                match fast {
+                    Some(candidates) => candidates,
+                    None => {
+                        let live = self.live.clone();
+                        tokio::task::spawn_blocking(move || {
+                            Some(live.lock().ok()?.routing_candidates(profile.as_ref()))
+                        })
+                        .await
+                        .ok()
+                        .flatten()?
+                    }
+                }
+            }
+        };
         if candidates.is_empty() {
             return None;
         }
-        let keys = settings.api_keys.into_iter().collect();
+        let keys = api_keys.into_iter().collect();
         let ranked = if let Some(system_one) = &self.system_one
             && system_one::system_one_enabled(Some(&keys))
         {
@@ -432,6 +510,8 @@ pub(crate) fn composed_skill_routes(
     let live = Arc::new(Mutex::new(LiveSkills {
         dirs,
         records: Vec::new(),
+        cached_skills: Vec::new(),
+        precomputed_routing: Vec::new(),
         enabled: HashMap::new(),
         scanned: None,
     }));

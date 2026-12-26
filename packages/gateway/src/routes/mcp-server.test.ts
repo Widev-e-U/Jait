@@ -1808,4 +1808,123 @@ describe("mcp-server", () => {
       sqlite.close();
     }
   });
+
+  it("hides loop tools and profile-disallowed tools from MCP tools/list and tools/call for threads and saved agents", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const sessionService = new SessionService(db);
+      const threadService = new ThreadService(db);
+      const userService = new UserService(db);
+      const user = userService.createUser("mcp-agent-owner", "password123");
+
+      threadService.savePersonaAgent(user.id, {
+        id: "scoped-agent",
+        name: "Scoped Agent",
+        persona: "Read only",
+        avatar: "Scoped",
+        providerId: "jait",
+        model: null,
+        repositoryIds: [],
+        skillIds: [],
+        allowedTools: ["file.read"],
+        paused: false,
+        schedule: { kind: "adaptive", rules: "" },
+        notificationChannels: [],
+        notificationEvents: [],
+      });
+
+      const humanChat = sessionService.create({ userId: user.id, name: "Human chat" });
+      const directAgentChat = sessionService.create({
+        userId: user.id,
+        name: "Chat with Scoped Agent",
+        metadata: { chatPersonaAgentId: "scoped-agent" },
+      });
+      const agentThread = threadService.create({
+        userId: user.id,
+        personaAgentId: "scoped-agent",
+        title: "Scoped thread",
+        providerId: "codex",
+        workingDirectory: "/project",
+      });
+      const unrestrictedThread = threadService.create({
+        userId: user.id,
+        title: "General thread",
+        providerId: "codex",
+        workingDirectory: "/project",
+      });
+
+      let seenPersonaId: string | undefined;
+      const registry = new ToolRegistry();
+      for (const name of ["loop.status", "loop.goal", "file.read", "file.write", "team.chat"]) {
+        registry.register({
+          name,
+          description: `Test ${name}`,
+          parameters: { type: "object", properties: {} },
+          async execute(_input, context) {
+            seenPersonaId = context.personaAgentId;
+            return { ok: true, message: `ok:${name}` };
+          },
+        });
+      }
+
+      const app = Fastify();
+      appsToClose.push(app);
+      registerMcpRoutes(app, {
+        toolRegistry: registry,
+        sessionService,
+        threadService,
+        userService,
+        config: { host: "127.0.0.1", port: 3000, jwtSecret: "test-secret" } as AppConfig,
+      });
+
+      const listTools = async (sessionId: string) => {
+        const res = await app.inject({
+          method: "POST",
+          url: `/mcp?sessionId=${encodeURIComponent(sessionId)}`,
+          payload: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+        });
+        return (res.json().result.tools as Array<{ name: string }>).map((tool) => tool.name);
+      };
+
+      // Ordinary human chat still sees loop tools and all registered tools.
+      expect(await listTools(humanChat.id)).toEqual(expect.arrayContaining(["loop_status", "loop_goal", "file_read", "file_write"]));
+
+      // Unrestricted thread hides loop tools but keeps regular tools.
+      const unrestrictedNames = await listTools(unrestrictedThread.id);
+      expect(unrestrictedNames).not.toContain("loop_status");
+      expect(unrestrictedNames).not.toContain("loop_goal");
+      expect(unrestrictedNames).toEqual(expect.arrayContaining(["file_read", "file_write"]));
+
+      // Direct persona chat and persona thread hide both loop tools and tools outside allowedTools.
+      for (const sid of [directAgentChat.id, agentThread.id]) {
+        const names = await listTools(sid);
+        expect(names).not.toContain("loop_status");
+        expect(names).not.toContain("file_write");
+        expect(names).toEqual(expect.arrayContaining(["file_read", "team_chat"]));
+      }
+
+      // Calling a disallowed tool on the scoped thread fails cleanly.
+      const denied = await app.inject({
+        method: "POST",
+        url: `/mcp?sessionId=${encodeURIComponent(agentThread.id)}`,
+        payload: { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "file_write", arguments: {} } },
+      });
+      expect(denied.json().result).toMatchObject({
+        isError: true,
+        content: [{ text: expect.stringContaining("does not allow tool file.write") }],
+      });
+
+      // Calling an allowed tool stamps personaAgentId onto ToolContext.
+      const allowed = await app.inject({
+        method: "POST",
+        url: `/mcp?sessionId=${encodeURIComponent(agentThread.id)}`,
+        payload: { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "file_read", arguments: {} } },
+      });
+      expect(allowed.json().result).toMatchObject({ isError: false });
+      expect(seenPersonaId).toBe("scoped-agent");
+    } finally {
+      sqlite.close();
+    }
+  });
 });

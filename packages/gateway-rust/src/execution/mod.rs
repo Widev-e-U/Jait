@@ -13,24 +13,10 @@ pub use desktop_parent_pipe::{
     DesktopHostSession, DesktopParentPipe, STOP_BACKSTOP, database_path,
 };
 
-pub mod command_timeout;
-pub mod command_wait;
-pub mod completion_output;
-pub mod shell_prompt;
-
 #[cfg(unix)]
 pub mod local_deploy;
 
-pub mod process_runner;
-
-pub mod command_syntax;
-
-pub mod smoke_process;
-
-// Staged runtime surface: no runtime caller is wired up yet, so its internal
-// helpers are dead code by construction. Remove this allow once execution
-// dispatch uses it. The module itself is `pub` so the contract crate can link
-// its public surface; a `pub(crate)` module is unreachable from a consumer
-// crate (E0603) and blocks contract evidence for bin/matrix-stack.mjs.
-#[allow(dead_code)]
-pub mod matrix_stack;
+pub use jait_gateway_execution::execution::{
+    command_syntax, command_timeout, command_wait, completion_output, matrix_stack, process_runner,
+    shell_prompt, smoke_process,
+};

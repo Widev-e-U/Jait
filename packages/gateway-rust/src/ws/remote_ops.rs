@@ -304,7 +304,7 @@ impl WsHub {
             Some(capability),
             session_id,
             payload,
-            timeout,
+            Some(timeout),
             authorize,
             None,
         )
@@ -343,8 +343,8 @@ impl WsHub {
             .then_some(NodeCapability::Agent)
     }
 
-    fn provider_timeout(op: Option<&str>) -> Duration {
-        match op {
+    fn provider_timeout(op: Option<&str>) -> Option<Duration> {
+        Some(match op {
             Some("update") => {
                 Duration::from_millis(crate::services::provider_updates::UPDATE_TIMEOUT_MS)
             }
@@ -352,9 +352,9 @@ impl WsHub {
             Some("auth-status" | "login-input") => Duration::from_secs(60),
             Some("start-session") => crate::providers::remote_cli::START_SESSION_TIMEOUT,
             Some("stop-session") => crate::providers::remote_cli::STOP_SESSION_TIMEOUT,
-            Some("send-turn") => crate::providers::remote_cli::SEND_TURN_TIMEOUT,
+            Some("send-turn") => return None,
             _ => REMOTE_OP_TIMEOUT,
-        }
+        })
     }
 
     /// Check the persisted account binding again at socket delivery. A queued
@@ -423,7 +423,7 @@ impl WsHub {
             Some(NodeCapability::Agent),
             session_id,
             params,
-            crate::providers::remote_cli::START_SESSION_TIMEOUT,
+            Some(crate::providers::remote_cli::START_SESSION_TIMEOUT),
             Some(check),
             None,
         )
@@ -456,7 +456,7 @@ impl WsHub {
             Some(NodeCapability::Agent),
             session_id,
             params,
-            crate::providers::remote_cli::SEND_TURN_TIMEOUT,
+            None,
             Some(dispatch_check),
             None,
         )
@@ -477,7 +477,7 @@ impl WsHub {
             Some(NodeCapability::Agent),
             session_id,
             json!({"op": "stop-session", "sessionId": session_id}),
-            crate::providers::remote_cli::STOP_SESSION_TIMEOUT,
+            Some(crate::providers::remote_cli::STOP_SESSION_TIMEOUT),
             Some(dispatch_check),
             None,
         )
@@ -496,7 +496,7 @@ impl WsHub {
         let timeout = if kind == RemoteOpKind::Provider {
             Self::provider_timeout(payload["op"].as_str())
         } else {
-            REMOTE_OP_TIMEOUT
+            Some(REMOTE_OP_TIMEOUT)
         };
         self.request_paired_remote_op_with_timeout(
             user, node, kind, capability, session_id, payload, timeout, None, None,
@@ -513,7 +513,7 @@ impl WsHub {
         capability: Option<NodeCapability>,
         session_id: &str,
         mut payload: Value,
-        timeout: Duration,
+        timeout: Option<Duration>,
         dispatch_check: Option<ProviderDispatchCheck>,
         binding: Option<&PairedNodeSocket>,
     ) -> Result<Value, FilesystemRequestError> {
@@ -533,7 +533,7 @@ impl WsHub {
             None
         };
         let frame = envelope(kind.request_type(), Some(session_id), payload);
-        tokio::time::timeout(timeout, async {
+        let request = async {
             let client_id = match capability {
                 Some(capability) => self.capability_target(user, node, capability).await?,
                 None => self.node_target(user, node).await?,
@@ -623,9 +623,13 @@ impl WsHub {
             result
                 .await
                 .map_err(|_| FilesystemRequestError::Disconnected)?
-        })
-        .await
-        .map_err(|_| kind.timeout())?
+        };
+        match timeout {
+            Some(timeout) => tokio::time::timeout(timeout, request)
+                .await
+                .map_err(|_| kind.timeout())?,
+            None => request.await,
+        }
     }
 
     pub(super) async fn may_deliver_remote_op(&self, client_id: &str, request_id: Uuid) -> bool {
@@ -946,7 +950,7 @@ impl WsHub {
                         Some(NodeCapability::Agent),
                         &session_id,
                         json!({"op": "stop-session", "sessionId": session_id}),
-                        crate::providers::remote_cli::STOP_SESSION_TIMEOUT,
+                        Some(crate::providers::remote_cli::STOP_SESSION_TIMEOUT),
                         Some(check),
                         None,
                     )

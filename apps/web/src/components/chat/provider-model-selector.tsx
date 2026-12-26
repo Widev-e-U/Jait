@@ -100,6 +100,21 @@ export function isProvidersReprobingVisible(input: {
   return Boolean(input.providersLoaded && input.providersLoading && !input.providersError)
 }
 
+/**
+ * Whether a provider row may show its login button right now. While a probe
+ * or re-probe is running the auth state is not settled yet (it can arrive as
+ * unknown/null and flip to authenticated when the probe lands), so the
+ * button must stay hidden and the loading indicator stands in for it —
+ * otherwise logged-in providers flash a login button for a second on open.
+ */
+export function shouldShowProviderLoginAction(input: {
+  login?: boolean
+  authenticated?: boolean | null
+  loading: boolean
+}): boolean {
+  return Boolean(input.login) && input.authenticated !== true && !input.loading
+}
+
 export function resolveProviderModelReconciliation(input: {
   provider: string
   activeScopeKey: string
@@ -386,6 +401,11 @@ export function ProviderModelSelector({
     ? controlledReasoningEffort
     : settings?.reasoning_effort ?? null
   const [open, setOpen] = useState(false)
+  // Held from the moment the picker opens until the on-open re-probe settles.
+  // `providersLoading` only turns true after the open effect fires, which is
+  // after the first paint — gating on it alone still flashes login buttons
+  // for one frame (long enough to see) before they disappear.
+  const [loginActionsHeld, setLoginActionsHeld] = useState(false)
   useLayoutEffect(() => {
     onOpenChange?.(open)
   }, [open, onOpenChange])
@@ -448,7 +468,11 @@ export function ProviderModelSelector({
   // moment the user looks at the list. The store throttles forced probes.
   useEffect(() => {
     if (!open || isProviderLoading) return
-    refreshProviders({ fresh: true })
+    let cancelled = false
+    void refreshProviders({ fresh: true }).finally(() => {
+      if (!cancelled) setLoginActionsHeld(false)
+    })
+    return () => { cancelled = true }
   }, [open, isProviderLoading, refreshProviders])
 
   const copyCode = async (providerId: ProviderId, code: string) => {
@@ -1231,6 +1255,9 @@ export function ProviderModelSelector({
   const handleOpenChange = useCallback((nextOpen: boolean) => {
     if (nextOpen && (disabled || isProviderLoading)) return
     if (nextOpen && isMobile) blurActiveElement()
+    // Hold login buttons before the first paint, not in the open effect:
+    // the effect runs after paint, by which time the buttons already flashed.
+    if (nextOpen) setLoginActionsHeld(true)
     setOpen(nextOpen)
   }, [disabled, isMobile, isProviderLoading])
 
@@ -1350,8 +1377,11 @@ export function ProviderModelSelector({
           const active = entry.value === provider
           // Login works for gateway and device-hosted accounts alike — the
           // gateway proxies the login to whichever device owns the account.
-          const showLoginAction = Boolean(entry.auth?.login)
-            && entry.auth?.authenticated !== true
+          const showLoginAction = shouldShowProviderLoginAction({
+              login: Boolean(entry.auth?.login),
+              authenticated: entry.auth?.authenticated ?? null,
+              loading: loginActionsHeld || isProviderLoading || isProvidersReprobing || providersLoading || Boolean(repoRuntime?.loading),
+            })
             && !(scopeNodeOffline && entry.nodeId !== GATEWAY_NODE_ID)
           const loginBusy = authBusyProvider === entry.value
           const updating = providerActionBusy?.provider === entry.value && providerActionBusy.action === 'update'

@@ -474,7 +474,8 @@ pub fn policy_names(name: &str) -> Vec<&str> {
         .collect()
 }
 pub fn is_tool_disabled(name: &str, disabled: &std::collections::HashSet<String>) -> bool {
-    policy_names(name)
-        .into_iter()
-        .any(|candidate| disabled.contains(candidate))
+    !disabled.is_empty()
+        && policy_names(name)
+            .into_iter()
+            .any(|candidate| disabled.contains(candidate))
 }

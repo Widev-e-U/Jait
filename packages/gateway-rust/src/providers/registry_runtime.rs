@@ -3,14 +3,14 @@ use super::{
     contracts::ProviderAuthStatus,
     model_fetchers::ModelFetchers,
     provider_auth::AuthResult,
-    registry::ProviderRegistry,
+    registry::{ProviderAdapter, ProviderRegistry},
     snapshot::{ProviderSnapshotCache, SnapshotProvider},
 };
 use crate::{
     routes::providers::{ProviderRuntime, SettingsStore},
     services::jait_models::{self, JaitModelsConfig, ListJaitModelsOptions, ProviderModelInfo},
 };
-use futures_util::future::BoxFuture;
+use futures_util::{StreamExt, future::BoxFuture};
 use serde_json::Value;
 use std::{collections::HashMap, sync::Arc};
 
@@ -58,6 +58,51 @@ pub fn gateway_snapshot(registry: ProviderRegistry) -> ProviderSnapshotCache {
     )
 }
 
+type ProviderRow = (Arc<dyn ProviderAdapter>, Value);
+
+fn probe_gateway_provider(
+    (provider, snapshot_row): (Arc<dyn ProviderAdapter>, Option<Value>),
+) -> BoxFuture<'static, ProviderRow> {
+    Box::pin(async move {
+        let mut row = if let Some(row) = snapshot_row {
+            row
+        } else {
+            let mut row = provider.info();
+            let available = provider.check_availability().await;
+            row["installed"] = Value::Bool(available.is_ok());
+            if let Err(reason) = available {
+                row["unavailableReason"] = Value::String(reason);
+            }
+            row
+        };
+        row["available"] = row["installed"].clone();
+        if row["installed"] != true {
+            if row["unavailableReason"].is_null() {
+                row["unavailableReason"] =
+                    Value::String("Provider command is unavailable on the gateway".into());
+            }
+        } else if let Some(status) = provider.picker_auth_status()
+            && let Ok(status) = status.await
+        {
+            if status.authenticated == Some(false) {
+                row["available"] = Value::Bool(false);
+                row["unavailableReason"] = Value::String("Login required".into());
+            }
+            row["auth"] = serde_json::json!(status);
+        }
+        (provider, row)
+    })
+}
+
+async fn collect_provider_probes(probes: Vec<BoxFuture<'static, ProviderRow>>) -> Vec<ProviderRow> {
+    let mut pending = futures_util::stream::iter(probes).buffered(4);
+    let mut rows = Vec::new();
+    while let Some(row) = pending.next().await {
+        rows.push(row);
+    }
+    rows
+}
+
 impl ProviderRuntime for RegistryRuntime {
     fn list(&self) -> Vec<Value> {
         self.registry.list().iter().map(|p| p.info()).collect()
@@ -67,27 +112,6 @@ impl ProviderRuntime for RegistryRuntime {
         let registry = self.registry.clone();
         let user = user.to_owned();
         Box::pin(async move {
-            let mut rows = Vec::new();
-            if let Ok(snapshot) = pending.await {
-                for entry in snapshot.iter() {
-                    let Some(id) = entry["id"].as_str() else {
-                        continue;
-                    };
-                    if !registry
-                        .get_for_user(id, &user)
-                        .is_some_and(|adapter| adapter.owner_user_id().is_none())
-                    {
-                        continue;
-                    }
-                    let mut row = entry.clone();
-                    row["available"] = entry["installed"].clone();
-                    if row["installed"] == false && row["unavailableReason"].is_null() {
-                        row["unavailableReason"] =
-                            Value::String("Provider command is unavailable on the gateway".into());
-                    }
-                    rows.push(row);
-                }
-            }
             let probes = registry
                 .list()
                 .into_iter()
@@ -97,20 +121,28 @@ impl ProviderRuntime for RegistryRuntime {
                             .execution_node_id()
                             .is_none_or(|node| node == "gateway")
                 })
-                .map(|provider| async move {
-                    let mut row = provider.info();
-                    let available = provider.check_availability().await;
-                    row["installed"] = Value::Bool(available.is_ok());
-                    row["available"] = row["installed"].clone();
-                    if let Err(reason) = available {
-                        row["unavailableReason"] = Value::String(reason);
-                    }
-                    (provider, row)
-                })
+                .map(|provider| probe_gateway_provider((provider, None)))
                 .collect::<Vec<_>>();
-            use futures_util::StreamExt;
-            let mut accounts = futures_util::stream::iter(probes).buffered(4);
-            while let Some((provider, row)) = accounts.next().await {
+            let accounts = collect_provider_probes(probes);
+            let global = async {
+                let Ok(snapshot) = pending.await else {
+                    return Vec::new();
+                };
+                let probes = snapshot
+                    .iter()
+                    .filter_map(|entry| {
+                        let provider = registry.get_for_user(entry["id"].as_str()?, &user)?;
+                        provider
+                            .owner_user_id()
+                            .is_none()
+                            .then(|| probe_gateway_provider((provider, Some(entry.clone()))))
+                    })
+                    .collect::<Vec<_>>();
+                collect_provider_probes(probes).await
+            };
+            let (global, accounts) = tokio::join!(global, accounts);
+            let mut rows = Vec::new();
+            for (provider, row) in global.into_iter().chain(accounts) {
                 if registry
                     .get_for_user(provider.id(), &user)
                     .is_some_and(|active| Arc::ptr_eq(&active, &provider))
@@ -235,5 +267,61 @@ impl ProviderRuntime for RegistryRuntime {
     }
     fn info(&self, id: &str, user: &str) -> Option<Value> {
         self.registry.get_for_user(id, user).map(|p| p.info())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::{contracts::ProviderFuture, provider_auth::DEVICE_PROVIDER_AUTH};
+
+    struct TestProvider(Option<bool>);
+
+    impl ProviderAdapter for TestProvider {
+        fn id(&self) -> &str {
+            "fixture"
+        }
+
+        fn info(&self) -> Value {
+            serde_json::json!({"id": self.id(), "auth": {"login": true}})
+        }
+
+        fn check_availability(&self) -> BoxFuture<'static, Result<(), String>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn get_auth_status(&self) -> Option<ProviderFuture<'_, ProviderAuthStatus>> {
+            let authenticated = self.0;
+            Some(Box::pin(async move {
+                Ok(ProviderAuthStatus {
+                    capabilities: DEVICE_PROVIDER_AUTH,
+                    authenticated,
+                    detail: None,
+                    username: None,
+                })
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn gateway_picker_rows_include_probed_auth_for_cached_and_owned_providers() {
+        for authenticated in [Some(true), Some(false), None] {
+            let provider = Arc::new(TestProvider(authenticated));
+            let mut cached = provider.info();
+            cached["installed"] = Value::Bool(true);
+            let rows = collect_provider_probes(vec![
+                probe_gateway_provider((provider.clone(), Some(cached))),
+                probe_gateway_provider((provider, None)),
+            ])
+            .await;
+            for (_, row) in rows {
+                assert_eq!(
+                    row["auth"]["authenticated"],
+                    serde_json::json!(authenticated)
+                );
+                assert_eq!(row["available"], authenticated != Some(false));
+                assert_eq!(row["installed"], true);
+            }
+        }
     }
 }

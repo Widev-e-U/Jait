@@ -20,8 +20,11 @@ Discover `terminal.execution` to inspect or cancel a running command. Pass its
 `terminalId`, `executionId`, and `action: "inspect"` or `"cancel"`. Both IDs must
 match a command in the requesting session. A stale ID cannot cancel a newer
 command in the same terminal. Inspection returns bounded partial output and a
-status: `running`, `completed`, `failed`, `timed_out`, or `cancelled`. The latest
-100 finished executions are retained in memory; gateway restarts clear them.
+status: `running`, `completed`, `failed`, `timed_out`, or `cancelled`. The
+TypeScript gateway keeps its last 100 finished executions in memory. Rust saves
+the bounded output for the latest 100 tracked background completions per chat.
+The owning chat can inspect that output even after the terminal closes or the
+Rust gateway restarts.
 Do not rerun a command just because its initial wait yielded. Use completion
 notifications or occasional progress inspection instead of a polling loop.
 
@@ -65,7 +68,7 @@ printf '\033]7501;state=working:app=demo:progress=65\007'; sleep 60
 A shell prompt or terminal exit clears active reports. Completed and failed
 reports remain until replaced, cleared, or reset. An attached interactive view
 answers capability queries. Console history can restore reports still present in
-the replay buffer. `jait chat` also reports its turn status to compatible terminals.
+the replay buffer. Terminal chat also reports its turn status to compatible terminals.
 
 Programs supply their own status text. Any permissions or input they request
 still go through the terminal or Jait's existing approval controls.

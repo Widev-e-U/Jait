@@ -20,6 +20,7 @@ mod device;
 
 use crate::{
     execution::process_runner::ProcessCancellation,
+    routes::auth::AuthState,
     routes::terminals::{
         TerminalCommandClaim, TerminalHandle, TerminalRoutes, TerminalRun, TerminalRunOutcome,
         exit_marker, finish_output, strip_ansi,
@@ -125,6 +126,7 @@ struct State {
 
 #[derive(Clone)]
 pub struct ChatTerminals {
+    auth: AuthState,
     routes: TerminalRoutes,
     device: Option<device::Device>,
     hub: HubSlot,
@@ -165,14 +167,20 @@ fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
+fn execution_not_found() -> Value {
+    json!({"ok": false, "message": "Tracked execution not found in this session (or expired)."})
+}
+
 impl ChatTerminals {
     pub(crate) fn new(
+        auth: AuthState,
         routes: TerminalRoutes,
         hub: HubSlot,
         monitor: BackgroundCommandMonitor,
         authority: EffectAuthority,
     ) -> Self {
         Self {
+            auth,
             routes,
             hub,
             state: Arc::default(),
@@ -203,16 +211,46 @@ impl ChatTerminals {
             .collect()
     }
 
-    pub(crate) fn execution(&self, input: &Value, context: &ToolExecutionContext) -> Value {
-        if !input["terminalId"]
-            .as_str()
-            .is_some_and(|id| self.tracked_handle(context, id))
-        {
-            return json!({"ok": false, "message": "Tracked execution not found in this session (or expired)."});
+    pub(crate) async fn execution(&self, input: &Value, context: &ToolExecutionContext) -> Value {
+        let (Some(terminal), Some(execution)) =
+            (input["terminalId"].as_str(), input["executionId"].as_str())
+        else {
+            return execution_not_found();
+        };
+        if self.tracked_handle(context, terminal) {
+            match crate::tools::terminal_execution::execute(
+                input,
+                &context.session_id,
+                &self.monitor,
+            ) {
+                Ok(result) if result.ok || input["action"] != "inspect" => return json!(result),
+                Err(message) => return json!({"ok": false, "message": message}),
+                Ok(_) => {}
+            }
         }
-        match crate::tools::terminal_execution::execute(input, &context.session_id, &self.monitor) {
-            Ok(result) => json!(result),
-            Err(message) => json!({"ok": false, "message": message}),
+        if input["action"] != "inspect" {
+            return execution_not_found();
+        }
+        let owner = context.user_id.clone();
+        let session = context.session_id.clone();
+        let terminal = terminal.to_owned();
+        let execution = execution.to_owned();
+        let stored = self
+            .auth
+            .with_database(move |db| {
+                Ok(super::chat_projection::read_terminal_output(
+                    db, &owner, &session, &terminal, &execution,
+                )?)
+            })
+            .await;
+        match stored {
+            Ok(Some(snapshot)) => json!(crate::tools::terminal_execution::ExecutionResult {
+                ok: true,
+                message: format!("Command {}", snapshot.status),
+                data: Some(snapshot.into()),
+            }),
+            Ok(None) => execution_not_found(),
+            Err(_) => json!({"ok": false, "message": "Could not read tracked execution output."}),
         }
     }
 

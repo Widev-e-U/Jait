@@ -1,20 +1,52 @@
 # Verified local deployment
 
-Use `bun run deploy:local` to deploy the checkout to the local Linux systemd
-gateway. Public releases continue to use `node scripts/release.mjs --bump patch`.
+For Rust local deployments (no Bun required), run `./scripts/deploy-rust.sh` or
+`node packages/gateway-rust/run.mjs deploy`. For TypeScript local deployments,
+use `bun run deploy:local --ts` (or `bun run deploy:local` when on TypeScript).
+Public releases continue to use `node scripts/release.mjs --bump patch`.
 Local deployment does not bump package versions, write a changelog, commit the
 checkout, push, publish npm packages, or wait for Windows/Android release builds.
 It records a local build ID, original commit and source fingerprint instead.
 
 ```bash
+# Rust local deployment (Bun-free: uses only Node, Cargo and systemd)
+./scripts/deploy-rust.sh                    # build, verify, canary and activate the Rust gateway
+node packages/gateway-rust/run.mjs deploy   # equivalent entry point via the Rust runner
+./scripts/deploy-rust.sh --plan             # show the Rust deployment stages; no build or restart
+./scripts/deploy-rust.sh --prepare          # build, verify, canary and stage without restarting
+./scripts/deploy-rust.sh --keep-active      # deploy updated Rust binary + supervisor without changing active TS/Rust target
+./scripts/deploy-rust.sh --stage-rust       # publish a verified Rust backend for the next switch, with no restart
+./scripts/deploy-rust.sh --rebuild-web      # force pure-Node Vite web UI rebuild
+./scripts/deploy-rust.sh --tests            # include Rust fmt, clippy, unit tests, contract suite and workflow tests
+
+# TypeScript local deployment
 bun run deploy:local --plan     # show the mandatory stages; no install or restart
 bun run deploy:local --prepare  # build, verify and stage; leave the service running
-bun run deploy:local            # verify, stage and activate locally
+bun run deploy:local            # verify, stage and activate locally (dispatches to Bun-free Rust deploy if active)
+bun run deploy:local --ts       # explicitly deploy only the TypeScript gateway
 bun run deploy:local --tests   # include unit, workflow, browser-tool and full Rust checks
 bun run deploy:local --e2e     # explicitly include Chromium E2E and UI fixture suites
 bun run deploy:local --skip-e2e # compatibility flag; same as the default
 bun run deploy:local --fresh    # compatibility flag; selected gates always rerun
 ```
+
+Rust local deployment (`./scripts/deploy-rust.sh` -> `scripts/local-deploy-rust.mjs`)
+never invokes Bun: it snapshots the checkout, clones the verified JS/web fallback
+runtime without Bun (rebuilding `apps/web` with pure Node + Vite whenever frontend
+sources change or `--rebuild-web` is passed), compiles the native `jait-gateway`
+binary with Cargo, runs Bun-free Node/Cargo verification gates, runs isolated Rust
+and TypeScript-fallback canaries, updates `90-jait-local.conf` to point the switch
+supervisor at the newly built Rust binary, verifies `/health` and the live service,
+and automatically rolls back on failure.
+
+Once this switcher is installed with a regular local deployment, `--stage-rust`
+verifies the Rust backend with the installed web assets and publishes it without
+restarting the running gateway. The [switch page](/_jait/gateway) shows the
+TypeScript and Rust package versions, local build fingerprints and build times
+when available. It refreshes release information while open. A verified Rust
+build marked **Update ready** starts the next time you switch to Rust. If Rust
+is already running, switch to TypeScript and back when convenient. A regular
+local deployment installs updates to the switcher or shared web client.
 
 Every deployment requires the production build, release/artifact guards, workspace
 typechecking and lint. Unit, workflow/deployment, browser-tool and Rust migration/contract

@@ -188,6 +188,7 @@ mod orchestration_tests {
                 manager
                     .run(SessionTurn {
                         config: TurnConfig {
+                            spawn_host: None,
                             initial_tool_names: None,
                             model: "m".into(),
                             tools: vec![],
@@ -195,7 +196,7 @@ mod orchestration_tests {
                             max_tool_calls: 2,
                             max_history_bytes: 16384,
                             max_tool_result_bytes: 1024,
-                            timeout: Duration::from_secs(30),
+                            timeout: Some(Duration::from_secs(30)),
                         },
                         provider: &UnusedProvider,
                         tools: &UnusedTools,
@@ -423,10 +424,11 @@ impl JaitProvider {
                     llm.num_ctx.unwrap_or(llm.context_window),
                 )?)
             } else {
-                Box::new(OpenAiHttp::configured(
+                Box::new(OpenAiHttp::configured_for_backend(
                     &llm.openai_base_url,
                     &llm.openai_api_key,
                     &context.session_id,
+                    Some(llm.backend),
                 )?)
             };
         let guard = {

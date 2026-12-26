@@ -60,5 +60,27 @@ describe("extractTodoResultItems", () => {
     })).toEqual([
       { id: 1, title: "Verify bug", status: "in-progress" },
     ]);
+
+    expect(extractTodoResultItems("Run update_steps", null, {
+      steps: [
+        { title: "Inspect files", status: "done" },
+        { title: "Apply fix", status: "in_progress" },
+        { title: "Run tests", status: "pending" },
+      ],
+    })).toEqual([
+      { id: 0, title: "Inspect files", status: "completed" },
+      { id: 1, title: "Apply fix", status: "in-progress" },
+      { id: 2, title: "Run tests", status: "not-started" },
+    ]);
+
+    expect(extractTodoResultItems("write_todos", null, {
+      todos: [
+        { text: "Check Muse todo card", status: "in_progress" },
+        { text: "Done item", status: "completed" },
+      ],
+    })).toEqual([
+      { id: 0, title: "Check Muse todo card", status: "in-progress" },
+      { id: 1, title: "Done item", status: "completed" },
+    ]);
   });
 });

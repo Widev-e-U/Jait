@@ -395,7 +395,7 @@ export interface ToolRegistryDeps extends AutoUsageSources {
   userAskRoomResolver?: () => UserAskRoomResolver | undefined;
   userNotify?: UserNotifyDeps;
   userSecretService?: UserSecretService;
-  /** Per-agent GitHub App identities; enables agent.github and agent.github.token. */
+  /** Per-agent GitHub App identities; enables agent.github. */
   agentGithubAppService?: AgentGithubAppService;
   emailService?: import("../services/email/index.js").EmailService;
   getChannels?: () => import("../channels/manager.js").ChannelManager | undefined;

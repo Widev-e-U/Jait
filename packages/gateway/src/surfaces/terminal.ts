@@ -23,7 +23,7 @@ import type {
   SurfaceSnapshot,
   SurfaceState,
 } from "./contracts.js";
-import { getTerminalOutputSlice } from "./terminal-output.js";
+import { getTerminalOutputSlice, TerminalOutputRedactor } from "./terminal-output.js";
 
 import { execSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -388,6 +388,7 @@ export class TerminalSurface implements Surface {
   private _cwd: string | null = null;
   private _pid: number | null = null;
   private _pty: PTYInstance | null = null;
+  private readonly outputRedactor = new TerminalOutputRedactor();
   private _outputBuffer: string[] = [];
   private _outputChunkCount = 0;
   /**
@@ -520,12 +521,14 @@ export class TerminalSurface implements Surface {
 
       // Wire PTY output → surface listeners + buffer
       // Also watch for OSC 633;B to know when prompt is ready
-      pty.onData((data: string) => {
+      pty.onData((rawData: string) => {
         // A command that is still printing is not idle. Without this, a build
         // or test run longer than the reaper's window had its PTY killed
         // mid-run, taking the running command (and any background-completion
         // watcher) with it.
         this._lastActivityAt = Date.now();
+        const data = this.outputRedactor.push(rawData);
+        if (!data) return;
         this._outputChunkCount += 1;
         this._outputBuffer.push(data);
         // Fix lower toolcard boundary: pin the chunk count at the OSC 633;D

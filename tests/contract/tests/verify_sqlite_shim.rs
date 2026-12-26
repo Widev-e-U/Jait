@@ -1,5 +1,5 @@
 //! Contract harness: `packages/gateway/src/db/sqlite-shim.ts`
-//!          -> `packages/gateway-rust/src/db/sqlite_shim.rs`.
+//!          -> `packages/gateway-rust/crates/db/src/db/sqlite_shim.rs`.
 //!
 //! Every expectation below is transcribed from the TypeScript module, not from the
 //! `#[cfg(test)] mod tests` block that already lives inside the Rust file:

@@ -1,6 +1,6 @@
 # Native captured process runner
 
-Reference: the actual private `runDockerProcess` and `runProcessWithInput` helpers in `packages/gateway/src/security/sandbox-manager.ts`. Native: `packages/gateway-rust/src/execution/process_runner.rs`. Target: `gateway_rust_process_runner`.
+Reference: the actual private `runDockerProcess` and `runProcessWithInput` helpers in `packages/gateway/src/security/sandbox-manager.ts`. Native: `packages/gateway-rust/crates/execution/src/execution/process_runner.rs`. Target: `gateway_rust_process_runner`.
 
 The lane-owned TypeScript driver extracts the complete function bodies from the source at explicit function boundaries and transpiles them with Bun; it injects only Node's real `spawn`. This avoids importing sandbox manager initialization, live host configuration, or invoking Docker. Fixtures execute local harmless processes with explicit arguments. There is no reimplementation of reference output/exit/timeout logic in the driver.
 

@@ -169,7 +169,13 @@ describe('normalizeSystemNotification', () => {
         id, kind: 'completion', title: 'Fixed notification previews', body: '',
         expandedBody, agentName,
       })
-      expect(notify).toHaveBeenCalledWith({ id, kind: 'completion', title, body: expandedBody })
+      expect(notify).toHaveBeenCalledWith({
+        id,
+        kind: 'completion',
+        title,
+        body: expandedBody,
+        ...(agentName ? { agentName } : {}),
+      })
       expect(getNotifications().find(entry => entry.id === id)).toMatchObject({ title: '', body: expandedBody })
     },
   )

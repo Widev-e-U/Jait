@@ -29,7 +29,7 @@ export function createUserNotifyTool(deps: UserNotifyDeps): ToolDefinition<Notif
       type: "object",
       properties: {
         title: { type: "string", maxLength: 100, description: "Optional fallback title when the agent has no display name." },
-        message: { type: "string", maxLength: 800, description: "Use 1–3 short sentences in everyday language, safe for a lock screen. Name the task, explain what changed for the user and say what they need to do, if anything. Leave jargon, IDs, file paths and test logs in the linked thread. Example: 'Your backup stopped because the disk is full. Free up space so the next backup can run.'" },
+        message: { type: "string", maxLength: 800, description: "Use 1–3 short sentences in everyday language, safe for a lock screen. Address the user directly (by name if known, e.g. 'Hey <name>, I'm sorry, ...' when reporting a problem). Name the task, explain what changed for the user or what you cannot access, say whether a workaround exists and what they need to do, if anything. Leave jargon, IDs, file paths and test logs in the linked thread. Example: 'Hey Alex, I'm sorry, your backup stopped because the disk is full and I cannot continue on my own. Free up space so the next backup can run.'" },
         completion: { type: "boolean", description: "Mark this as the final result of a running agent thread. Retries within the same run reuse the same message in the agent's direct chat instead of duplicating it." },
       },
       required: ["message"],

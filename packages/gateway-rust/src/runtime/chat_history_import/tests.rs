@@ -284,3 +284,77 @@ fn bounded_replay_excludes_external_provider_cards_and_handles_long_histories() 
     assert_eq!(messages[128]["content"], "saved answer");
     assert!(!messages.iter().any(|m| m["role"] == "tool"));
 }
+
+#[test]
+fn offline_refresh_accepts_node_additions_only_for_the_original_owner() {
+    let mut db = fixture();
+    run(&mut db, true).unwrap();
+    db.execute_batch(
+        "INSERT INTO messages(id,session_id,role,content,created_at)
+         VALUES('later','s','user','later','2025-01-02T00:00:00Z');",
+    )
+    .unwrap();
+    assert!(require_native_history(&db, "s").is_err());
+    assert_eq!(run(&mut db, false).unwrap()["messages"], 1);
+    assert!(require_native_history(&db, "s").is_err());
+    assert_eq!(run(&mut db, true).unwrap()["messages"], 1);
+    require_native_history(&db, "s").unwrap();
+    assert_eq!(run(&mut db, true).unwrap()["messages"], 0);
+    db.execute_batch(
+        "INSERT INTO messages(id,session_id,role,content,created_at)
+         VALUES('rust-chat:s:invalid','s','user','bad','2025-01-03T00:00:00Z')",
+    )
+    .unwrap();
+    assert!(run(&mut db, true).is_err());
+    db.execute_batch("DELETE FROM messages WHERE id='rust-chat:s:invalid'")
+        .unwrap();
+    db.execute_batch("UPDATE sessions SET user_id='other' WHERE id='s'")
+        .unwrap();
+    assert!(run(&mut db, true).is_err());
+}
+
+#[tokio::test]
+async fn sealed_turn_precedes_node_reply_and_next_rust_turn_once() {
+    let mut db = fixture();
+    run(&mut db, true).unwrap();
+    db.execute_batch("INSERT INTO session_events VALUES('s',1,'rust.chat.message','{}',0);
+        INSERT INTO messages(id,session_id,role,content,created_at)
+        VALUES('rust-chat:s:1:user','s','user','from rust','2025-01-03T00:00:00Z');
+        CREATE TABLE rust_chat_handoff(session_id TEXT PRIMARY KEY, owner_id TEXT, through_log INTEGER);
+        INSERT INTO rust_chat_handoff VALUES('s','u',1);
+        INSERT INTO rust_chat_imports VALUES('s','u','rust-chat:s:1:user');
+        INSERT INTO messages(id,session_id,role,content,created_at)
+        VALUES('later','s','assistant','from node','2025-01-04T00:00:00Z');").unwrap();
+    assert_eq!(run(&mut db, true).unwrap()["messages"], 1);
+    let auth = AuthState::new(db, "fixture-secret".into()).unwrap();
+    let store = SqliteTurnStore::new(auth.clone(), "u".into(), "s".into()).unwrap();
+    store
+        .append(TurnEvent::User {
+            content: "again".into(),
+        })
+        .await
+        .unwrap();
+    let loaded = store.load().await.unwrap();
+    let text: Vec<_> = loaded
+        .iter()
+        .map(|event| event.to_message()["content"].clone())
+        .collect();
+    assert_eq!(
+        &text[6..],
+        &[json!("from rust"), json!("from node"), json!("again")]
+    );
+    auth.with_database(|db| {
+        let count: i64 = db.query_row(
+            "SELECT count(*) FROM messages WHERE session_id='s'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(count, 7);
+        db.execute("UPDATE sessions SET user_id='other' WHERE id='s'", [])?;
+        assert!(boundary(db, "s").is_err());
+        Ok(())
+    })
+    .await
+    .unwrap();
+    auth.shutdown().await.unwrap();
+}

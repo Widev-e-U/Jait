@@ -59,7 +59,7 @@ export class ProviderAccountService {
     definitions: AcpProviderConfig[],
     private readonly accountsRoot = join(getStateDirectory(), "provider-accounts"),
     private readonly usageService?: ProviderUsageService,
-    private readonly definitionsLoader?: () => Promise<AcpProviderConfig[]>,
+    private readonly definitionsLoader?: (options?: { force?: boolean }) => Promise<AcpProviderConfig[]>,
     private readonly resolveMcpToolName?: AcpMcpToolNameResolver,
   ) {
     this.definitions = new Map(definitions.map((definition) => [definition.id, definition]));
@@ -90,11 +90,12 @@ export class ProviderAccountService {
       }));
   }
 
-  async refreshTypes(): Promise<ProviderAccountType[]> {
+  async refreshTypes(options?: { force?: boolean }): Promise<ProviderAccountType[]> {
     if (!this.definitionsLoader) return this.listTypes();
-    const definitions = await this.definitionsLoader();
+    const definitions = await this.definitionsLoader(options);
     if (definitions.length > 0) {
       this.definitions = new Map(definitions.map((definition) => [definition.id, definition]));
+      this.syncRegisteredAccounts();
     }
     return this.listTypes();
   }
@@ -244,12 +245,9 @@ export class ProviderAccountService {
     });
   }
 
-  private register(account: ProviderAccountRecord): void {
-    const definition = this.definitions.get(account.providerType);
-    if (!definition) return;
-    const accountHome = this.accountHome(account.id);
+  private buildAccountConfig(account: ProviderAccountRecord, definition: AcpProviderConfig): AcpProviderConfig {
     if (account.nodeId !== "gateway") {
-      const provider = new AcpProvider({
+      return {
         ...definition,
         id: account.id,
         providerType: account.providerType,
@@ -257,12 +255,9 @@ export class ProviderAccountService {
         executionNodeId: account.nodeId,
         name: `${definition.name}: ${account.label}`,
         auth: false,
-      }, this.resolveMcpToolName);
-      this.trackUsage(provider, account);
-      this.registry.register(provider);
-      return;
+      };
     }
-    mkdirSync(accountHome, { recursive: true, mode: 0o700 });
+    const accountHome = this.accountHome(account.id);
     const env = {
       ...(account.providerType === "muse" || account.providerType === "muse-code" ? { META_API_KEY: "" } : {}),
       ...definition.env,
@@ -282,14 +277,36 @@ export class ProviderAccountService {
         ? { CLAUDE_CONFIG_DIR: join(accountHome, ".claude"), ANTHROPIC_API_KEY: "" }
         : {}),
     };
-    const provider = new AcpProvider({
+    return {
       ...definition,
       id: account.id,
       providerType: account.providerType,
       ownerUserId: account.userId,
       name: `${definition.name}: ${account.label}`,
       env,
-    }, this.resolveMcpToolName);
+    };
+  }
+
+  private syncRegisteredAccounts(): void {
+    for (const account of this.db.select().from(providerAccounts).all()) {
+      const definition = this.definitions.get(account.providerType);
+      if (!definition) continue;
+      const existing = this.registry.get(account.id);
+      if (existing instanceof AcpProvider) {
+        existing.updateDefinition(this.buildAccountConfig(account, definition));
+      } else if (!existing) {
+        this.register(account);
+      }
+    }
+  }
+
+  private register(account: ProviderAccountRecord): void {
+    const definition = this.definitions.get(account.providerType);
+    if (!definition) return;
+    if (account.nodeId === "gateway") {
+      mkdirSync(this.accountHome(account.id), { recursive: true, mode: 0o700 });
+    }
+    const provider = new AcpProvider(this.buildAccountConfig(account, definition), this.resolveMcpToolName);
     this.trackUsage(provider, account);
     this.registry.register(provider);
   }

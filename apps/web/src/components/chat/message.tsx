@@ -287,12 +287,23 @@ function MessageInner({
       : null,
   )
   const [contextFlowLoading, setContextFlowLoading] = useState(false)
+  const [contextFlowError, setContextFlowError] = useState<string | null>(null)
   const effectiveContextFlow = contextFlow ?? lazyContextFlow ?? undefined
   const canLazyLoadContextFlow = !contextFlow && (!!fetchThreadContext || hasContextFlow === true || hasMemoryProvenance === true)
+
+  useEffect(() => {
+    setContextFlowError(null)
+    setLazyContextFlow(
+      typeof messageIndex === 'number' && sessionId
+        ? (getCachedContextFlow(sessionId, messageIndex) ?? null)
+        : null,
+    )
+  }, [sessionId, messageIndex])
 
   const loadContextFlow = useCallback(async () => {
     if (lazyContextFlow || contextFlowLoading || contextFlow) return
     setContextFlowLoading(true)
+    setContextFlowError(null)
     try {
       const flow = fetchThreadContext
         ? await fetchThreadContext()
@@ -301,7 +312,7 @@ function MessageInner({
           : null
       if (flow) setLazyContextFlow(flow)
     } catch {
-      /* ignore — dialog just won't show data */
+      setContextFlowError('Could not load context trace.')
     } finally {
       setContextFlowLoading(false)
     }
@@ -343,6 +354,10 @@ function MessageInner({
   const [showEditComposer, setShowEditComposer] = useState(false)
   const [isSavingEdit, setIsSavingEdit] = useState(false)
   const [contextOpen, setContextOpen] = useState(false)
+  useEffect(() => {
+    if (!contextOpen || effectiveContextFlow || !canLazyLoadContextFlow || contextFlowLoading || contextFlowError) return
+    void loadContextFlow()
+  }, [contextOpen, effectiveContextFlow, canLazyLoadContextFlow, contextFlowLoading, contextFlowError, loadContextFlow])
   const [memoryExpanded, setMemoryExpanded] = useState(false)
   const [memoryFeedbackState, setMemoryFeedbackState] = useState<{
     kind: MemoryFeedbackKind
@@ -1194,17 +1209,23 @@ function MessageInner({
       contextFlow={effectiveContextFlow}
       responseContent={content}
       loading={contextFlowLoading}
+      error={contextFlowError}
+      onRetry={() => {
+        setContextFlowError(null)
+        void loadContextFlow()
+      }}
     />
     </ChatOpenPathContext.Provider>
   )
 }
 
 export const Message = memo(MessageInner, (prev, next) => {
-  // messageFromEnd / messageIndex only affect the edit callback, not rendering.
-  // They change for every message when a new one is added, busting memo for the
-  // entire list.  Skip them so only render-relevant props trigger re-renders.
-  const { messageFromEnd: _a, messageIndex: _b, ...prevRest } = prev
-  const { messageFromEnd: _c, messageIndex: _d, ...nextRest } = next
+  // messageFromEnd only affects edit callbacks and changes for every existing
+  // message whenever a new message appends at the bottom. Keep messageIndex in
+  // the comparison because pagination shifts it and lazy context-flow fetches
+  // resolve by messageIndex.
+  const { messageFromEnd: _a, ...prevRest } = prev
+  const { messageFromEnd: _c, ...nextRest } = next
   const keys = Object.keys(nextRest) as (keyof typeof nextRest)[]
   return keys.length === Object.keys(prevRest).length && keys.every((k) => Object.is(prevRest[k], nextRest[k]))
 })

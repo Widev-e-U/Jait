@@ -106,13 +106,21 @@ pub(crate) fn overlay(provider: &str, existing: Option<&str>) -> Option<String> 
 
 /// Advertise only paths from the scoped Jait servers. A path is a discovery
 /// hint and carries no authority to execute a tool.
-pub(crate) fn instructions(provider: &str, terminal: bool) -> Option<String> {
+pub(crate) fn instructions(provider: &str, terminal: bool, project_tools: bool) -> Option<String> {
     // TS `formatProviderToolCallingInstructions`: direct providers get only
     // the gateway Code Mode preference, as a bare sentence.
-    const GATEWAY_CODE_MODE: &str =
-        "Prefer each server's tools_execute for chaining calls or filtering large results when available.";
+    const GATEWAY_CODE_MODE: &str = "Prefer each server's tools_execute for chaining calls or filtering large results when available.";
     let help = match surface(provider) {
-        Surface::Direct => return Some(GATEWAY_CODE_MODE.to_string()),
+        Surface::Direct => {
+            let terminal_hint = if project_tools {
+                " For project commands, use jait.terminal. Use Jait tool discovery for the rest of the project tools."
+            } else if terminal {
+                " For project commands, call mcp__jait_core__terminal_run directly with one command for approval. Jait’s tools_execute searches its own scoped catalog and cannot dispatch terminal.run."
+            } else {
+                " This turn has no Jait project terminal. Report that limitation when the user requests host commands."
+            };
+            return Some(format!("{GATEWAY_CODE_MODE}{terminal_hint}"));
+        }
         Surface::CodeMode => {
             "OpenCode exposes Jait's MCP tools through Code Mode. Use the native sandbox directly. Do not nest tools_execute inside it. Inside execute, call search({ query: \"capability\", limit: 20 }) and await the exact path it returns with the tool's normal arguments. Core paths start with tools.jait_core and deferred paths with tools.jait. Use Jait tools for every action. Never fall back to native shell, file, web or question tools."
         }
@@ -120,7 +128,9 @@ pub(crate) fn instructions(provider: &str, terminal: bool) -> Option<String> {
             "Prefer each server's tools_execute for chaining calls or filtering large results when available. Use Jait tools exactly as the provider exposes them. For direct MCP functions, use the displayed names, such as mcp__jait_core__user_ask. For Code Mode, call search({ query: \"capability\", limit: 20 }) inside execute and await the returned path, such as tools.jait_core.user_ask."
         }
     };
-    let command = if terminal {
+    let command = if project_tools {
+        " For project commands, discover jait.terminal and use the exact path returned by the tool catalog."
+    } else if terminal {
         " For shell commands discover terminal.run (tools.jait_core.terminal_run in Code Mode). Submit only the single command for approval."
     } else {
         ""
@@ -137,13 +147,13 @@ mod tests {
     fn tool_surface_classifies_registered_accounts_without_changing_the_api_backend() {
         for name in ["OpenCode", "opencode-private", " OPENCODE_user "] {
             assert_eq!(surface(name), Surface::CodeMode);
-            let advice = instructions(name, true).unwrap();
+            let advice = instructions(name, true, false).unwrap();
             assert!(
                 advice.contains("tools.jait_core.terminal_run")
                     && advice.contains("search({ query:")
                     && advice.contains("Do not nest tools_execute inside it")
             );
-            assert!(!instructions(name, false).unwrap().contains("terminal_run"));
+            assert!(!instructions(name, false, false).unwrap().contains("terminal_run"));
         }
         for name in ["opencode-go", "opencodex", "custom", ""] {
             assert_eq!(surface(name), Surface::Unknown);
@@ -157,13 +167,14 @@ mod tests {
             "cursor-agent-acp",
         ] {
             assert_eq!(surface(name), Surface::Direct);
-            // TS: direct providers get the bare gateway Code Mode preference.
-            let direct = instructions(name, true).expect("direct instructions");
+            let direct = instructions(name, true, false).expect("direct instructions");
             assert!(
                 direct.contains("tools_execute for chaining calls")
+                    && direct.contains("mcp__jait_core__terminal_run")
                     && !direct.contains("providerToolCalling")
             );
             assert!(overlay(name, None).is_none());
+            assert!(instructions(name, false, true).unwrap().contains("jait.terminal"));
         }
     }
 

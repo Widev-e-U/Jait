@@ -1,5 +1,5 @@
 import { UsageReceipt } from "./usage-receipt"
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import Editor from '@monaco-editor/react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Brain, Check, ChevronRight, Copy, MessageSquare, Wrench, X, Clock, Zap, Database, BarChart3 } from 'lucide-react'
@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { cn } from '@/lib/utils'
 import type { LlmContextFlow, LlmContextFlowRound, RoundMetrics } from '@/hooks/useChat'
+import { computeAverageTokensPerSecond, computeRoundTokensPerSecond } from '@/lib/chat-session-metrics'
 import { useEditorThemeName } from '@/hooks/use-editor-theme'
 import { applyActiveMonacoTheme } from '@/lib/vscode-theme-store'
 import { TooltipHint } from '@/components/ui/tooltip'
@@ -47,6 +48,10 @@ interface LlmContextFlowDialogProps {
   responseContent?: string
   /** True while the contextFlow payload is being fetched (lazy-load). */
   loading?: boolean
+  /** Error message when fetching the lazy contextFlow payload failed. */
+  error?: string | null
+  /** Retry handler when lazy-loading failed. */
+  onRetry?: () => void
 }
 
 interface TraceExpandableCardProps {
@@ -175,10 +180,14 @@ function TraceExpandableCard({
   )
 }
 
-function SummaryMetrics({ flow }: { flow: LlmContextFlow }) {
+export function SummaryMetrics({ flow }: { flow: LlmContextFlow }) {
   const rounds = flow.rounds
   const hasMetrics = Boolean(flow.usageSummary) || rounds.some(r => r.metrics)
   if (!hasMetrics) return null
+
+  const metricSources = flow.usageSummary
+    ? [flow.usageSummary as RoundMetrics]
+    : rounds.flatMap(r => (r.metrics ? [r.metrics] : []))
 
   let totalDuration = 0
   let hasDurationData = false
@@ -186,13 +195,8 @@ function SummaryMetrics({ flow }: { flow: LlmContextFlow }) {
   let totalCachedPromptTokens = 0
   let totalCompletionTokens = 0
   let totalTokens = 0
-  let lastContextUsage: RoundMetrics['contextUsage'] | undefined
-  let weightedTokSec = 0
-  let tokSecWeight = 0
 
-  for (const r of (flow.usageSummary ? [{ metrics: flow.usageSummary }] : rounds)) {
-    const m = r.metrics as RoundMetrics | undefined
-    if (!m) continue
+  for (const m of metricSources) {
     if (m.durationMs > 0) {
       totalDuration += m.durationMs
       hasDurationData = true
@@ -201,16 +205,12 @@ function SummaryMetrics({ flow }: { flow: LlmContextFlow }) {
     if (m.cachedPromptTokens) totalCachedPromptTokens += m.cachedPromptTokens
     if (m.completionTokens) totalCompletionTokens += m.completionTokens
     if (m.totalTokens) totalTokens += m.totalTokens
-    if (m.tokensPerSecond && m.completionTokens) {
-      weightedTokSec += m.tokensPerSecond * m.completionTokens
-      tokSecWeight += m.completionTokens
-    }
-    if (m.contextUsage) lastContextUsage = m.contextUsage
   }
 
-  lastContextUsage = [...rounds].reverse().find(r => r.metrics?.contextUsage)?.metrics?.contextUsage
-
-  const avgTokSec = tokSecWeight > 0 ? Math.round((weightedTokSec / tokSecWeight) * 10) / 10 : undefined
+  const lastContextUsage = [...rounds].reverse().find(r => r.metrics?.contextUsage)?.metrics?.contextUsage
+  const rawAvgTokSec = computeAverageTokensPerSecond(metricSources)
+  const avgTokSec = rawAvgTokSec != null ? Math.round(rawAvgTokSec * 10) / 10 : undefined
+  const roundCount = flow.usageSummary?.requestCount ?? rounds.length
 
   return (
     <div className="space-y-2">
@@ -222,7 +222,7 @@ function SummaryMetrics({ flow }: { flow: LlmContextFlow }) {
           Total Duration
         </div>
         <div className="mt-0.5 text-sm font-semibold text-foreground">{hasDurationData ? formatDuration(totalDuration) : '—'}</div>
-        <div className="text-xs text-muted-foreground">{hasDurationData ? `${rounds.length} round${rounds.length !== 1 ? 's' : ''}` : 'no latency data'}</div>
+        <div className="text-xs text-muted-foreground">{hasDurationData ? `${roundCount} round${roundCount !== 1 ? 's' : ''}` : 'no latency data'}</div>
       </div>
       <div className="rounded-md border border-border bg-muted/30 px-2.5 py-2">
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -279,6 +279,7 @@ function RoundMetricsBar({ metrics }: { metrics?: RoundMetrics }) {
   if (!metrics) return null
   const tokenLabelPrefix = metrics.tokenUsageEstimated ? 'Estimated ' : ''
   const tokenTextPrefix = metrics.tokenUsageEstimated ? 'est. ' : ''
+  const tokPerSec = computeRoundTokensPerSecond(metrics)
   return (
     <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
       <TooltipHint content="LLM request duration"><span>{metrics.durationMs > 0 ? formatDuration(metrics.durationMs) : '—'}</span></TooltipHint>
@@ -290,8 +291,8 @@ function RoundMetricsBar({ metrics }: { metrics?: RoundMetrics }) {
           <span>prefix changed: {[metrics.cachePrefixChanges.toolsChanged && 'tools', metrics.cachePrefixChanges.previousMessagesChanged && 'messages'].filter(Boolean).join(', ')}</span>
         </TooltipHint>
       )}
-      {metrics.tokensPerSecond != null && (
-        <TooltipHint content="Completion tokens per second"><span className="font-medium text-foreground/80">{metrics.tokensPerSecond} tok/s</span></TooltipHint>
+      {tokPerSec != null && (
+        <TooltipHint content="Completion tokens per second"><span className="font-medium text-foreground/80">{tokPerSec} tok/s</span></TooltipHint>
       )}
       {metrics.contextUsage && (
         <TooltipHint content="Context window utilisation">
@@ -310,8 +311,8 @@ function buildRows(contextFlow?: LlmContextFlow, responseContent?: string): Trac
 
   if (!contextFlow) return responseContent ? [{ id: 'assistant-response', kind: 'response', content: responseContent }] : rows
 
-  // Add summary row if any round has metrics
-  if (contextFlow.rounds.some(r => r.metrics)) {
+  // Add summary row if usageSummary or any round has metrics
+  if (contextFlow.usageSummary || contextFlow.rounds.some(r => r.metrics)) {
     rows.push({ id: 'summary', kind: 'summary', flow: contextFlow })
   }
   if (contextFlow.memory) {
@@ -513,11 +514,30 @@ function TraceRowView({ row }: { row: TraceRow }) {
   )
 }
 
-function TraceList({ open, rows, contextFlow, loading }: { open: boolean; rows: TraceRow[]; contextFlow?: LlmContextFlow; loading?: boolean }) {
-  const parentRef = useRef<HTMLDivElement | null>(null)
+function TraceList({
+  open,
+  rows,
+  contextFlow,
+  loading,
+  error,
+  onRetry,
+}: {
+  open: boolean
+  rows: TraceRow[]
+  contextFlow?: LlmContextFlow
+  loading?: boolean
+  error?: string | null
+  onRetry?: () => void
+}) {
+  // Use callback-ref state so the virtualizer is notified immediately when the
+  // scroll container mounts inside the dialog portal or after lazy-loading ends.
+  const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null)
+  const getItemKey = useCallback((index: number) => rows[index]?.id ?? index, [rows])
   const virtualizer = useVirtualizer({
     count: rows.length,
-    getScrollElement: () => parentRef.current,
+    getScrollElement: () => scrollElement,
+    getItemKey,
+    initialRect: { width: 0, height: 600 },
     estimateSize: (index) => {
       const row = rows[index]
       if (!row) return 120
@@ -529,18 +549,8 @@ function TraceList({ open, rows, contextFlow, loading }: { open: boolean; rows: 
       return 52
     },
     overscan: 5,
-    enabled: open,
+    enabled: open && !loading && rows.length > 0,
   })
-
-  useEffect(() => {
-    if (!open) return
-
-    const frame = window.requestAnimationFrame(() => {
-      virtualizer.measure()
-    })
-
-    return () => window.cancelAnimationFrame(frame)
-  }, [open, rows.length, virtualizer])
 
   return (
     <div className="flex h-full min-h-0 flex-col px-3 pb-3 pt-2">
@@ -549,8 +559,17 @@ function TraceList({ open, rows, contextFlow, loading }: { open: boolean; rows: 
           {contextFlow.note}
         </p>
       ) : null}
-      {rows.length > 0 ? (
-        <div ref={parentRef} className="min-h-0 flex-1 overflow-auto pr-2">
+      {loading ? (
+        <LoadingState label="Loading context trace…" className="min-h-0 flex-1 rounded-md border border-dashed border-border" />
+      ) : error && !contextFlow ? (
+        <LoadingState
+          label="Loading context trace…"
+          error={error}
+          onRetry={onRetry}
+          className="min-h-0 flex-1 rounded-md border border-dashed border-border"
+        />
+      ) : rows.length > 0 ? (
+        <div ref={setScrollElement} className="min-h-0 flex-1 overflow-auto pr-2">
           <div
             className="relative w-full"
             style={{ height: `${virtualizer.getTotalSize()}px` }}
@@ -572,8 +591,6 @@ function TraceList({ open, rows, contextFlow, loading }: { open: boolean; rows: 
             })}
           </div>
         </div>
-      ) : loading ? (
-        <LoadingState label="Loading context trace…" className="min-h-0 flex-1 rounded-md border border-dashed border-border" />
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center rounded-md border border-dashed border-border text-sm text-muted-foreground">
           <MessageSquare className="mr-2 h-4 w-4" />
@@ -618,12 +635,27 @@ function RawContextEditor({ rawText }: { rawText: string }) {
   )
 }
 
-export function LlmContextFlowDialog({ open, onOpenChange, contextFlow, responseContent, loading }: LlmContextFlowDialogProps) {
+export function LlmContextFlowDialog({
+  open,
+  onOpenChange,
+  contextFlow,
+  responseContent,
+  loading,
+  error,
+  onRetry,
+}: LlmContextFlowDialogProps) {
   const [mode, setMode] = useState<'trace' | 'raw'>('trace')
   const [copied, setCopied] = useState(false)
-  const rows = useMemo(() => buildRows(contextFlow, responseContent), [contextFlow, responseContent])
-  const rawText = useMemo(() => contextFlow ? JSON.stringify(contextFlow, null, 2) : '', [contextFlow])
   const isLoading = Boolean(loading && !contextFlow)
+  const rows = useMemo(
+    () => (isLoading ? [] : buildRows(contextFlow, responseContent)),
+    [isLoading, contextFlow, responseContent],
+  )
+  const rawText = useMemo(() => contextFlow ? JSON.stringify(contextFlow, null, 2) : '', [contextFlow])
+
+  useEffect(() => {
+    if (!open) setMode('trace')
+  }, [open])
 
   const copyRaw = async () => {
     if (!rawText) return
@@ -631,6 +663,8 @@ export function LlmContextFlowDialog({ open, onOpenChange, contextFlow, response
     setCopied(true)
     window.setTimeout(() => setCopied(false), 1200)
   }
+
+  const roundCount = contextFlow ? (contextFlow.usageSummary?.requestCount ?? contextFlow.rounds.length) : 0
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -641,8 +675,9 @@ export function LlmContextFlowDialog({ open, onOpenChange, contextFlow, response
               <DialogTitle className="truncate text-sm font-semibold">LLM Context Flow</DialogTitle>
               <DialogDescription className={cn("truncate text-xs", isLoading && "sr-only")}>
                 {contextFlow
-                  ? `${contextFlow.provider}${contextFlow.model ? ` / ${contextFlow.model}` : ''} · ${contextFlow.rounds.length} round${contextFlow.rounds.length === 1 ? '' : 's'}`
+                  ? `${contextFlow.provider}${contextFlow.model ? ` / ${contextFlow.model}` : ''} · ${roundCount} round${roundCount === 1 ? '' : 's'}`
                   : isLoading ? 'Loading context trace…'
+                  : error ? error
                   : 'No context snapshot available'}
               </DialogDescription>
             </div>
@@ -679,9 +714,19 @@ export function LlmContextFlowDialog({ open, onOpenChange, contextFlow, response
         </DialogHeader>
 
         {mode === 'trace' ? (
-          <TraceList key="trace-list" open={open} rows={rows} contextFlow={contextFlow} loading={isLoading} />
+          <TraceList
+            key="trace-list"
+            open={open}
+            rows={rows}
+            contextFlow={contextFlow}
+            loading={isLoading}
+            error={error}
+            onRetry={onRetry}
+          />
         ) : isLoading ? (
           <LoadingState label="Loading context trace…" />
+        ) : error && !contextFlow ? (
+          <LoadingState label="Loading context trace…" error={error} onRetry={onRetry} />
         ) : (
           <RawContextEditor rawText={rawText} />
         )}

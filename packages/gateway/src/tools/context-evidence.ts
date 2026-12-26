@@ -89,7 +89,10 @@ export class ContextEvidence {
     // would advance nextOffset past text the model never received.
     if (toolName === "context.read" || toolName === "chat.attachment.read") return { content: full, ...(reference ? { reference } : {}) };
     if (!reference) {
-      const notice = { available: false, recovery: "Inspect persisted tool calls with chat.traces; evidence storage unavailable or item exceeded its limit." };
+      const recovery = full.length > ITEM_MAX_CHARS
+        ? "Result exceeded the archived evidence size limit; re-run the tool with narrower filters or pagination (for example a smaller limit or cursor)."
+        : "Archived evidence storage unavailable; re-run the tool with narrower filters, or use chat.traces with a chat sessionId or threadId (not a team room id).";
+      const notice = { available: false, recovery };
       const envelope = { ok: result.ok, contextEvidence: notice, data: null as unknown };
       envelope.data = boundModelData(JSON.parse(full), Math.max(512, maxChars - JSON.stringify(envelope).length));
       return { content: JSON.stringify(envelope) };

@@ -416,6 +416,7 @@ pub struct AcpModel {
 const MODEL_REFUSED: &str = "The ACP agent did not accept the selected model.";
 const EFFORT_REFUSED: &str = "The ACP agent did not accept the selected reasoning effort.";
 const EFFORT_NOT_OFFERED: &str = "The ACP agent does not offer the selected reasoning effort.";
+const SANDBOX_REFUSED: &str = "Muse could not disable its session sandbox.";
 
 /// One `session/set_config_option` request for a choice the user made.
 #[derive(Debug, PartialEq, Eq)]
@@ -714,15 +715,18 @@ impl AcpModel {
             response_style: self.response_style.clone(),
             runtime_mode: self.runtime_mode,
             persona: self.persona.clone(),
-            mcp: self.mcp.as_ref().map(|(_, owner, scope)| McpGrantFingerprint {
-                owner: owner.clone(),
-                project_id: scope.project_id.clone(),
-                project_root: scope.project_root.clone(),
-                operator_acp: scope.selection.operator_acp,
-                ask_mode: scope.selection.ask_mode,
-                has_handoff: scope.selection.handoff.is_some(),
-                persona_id: scope.selection.persona.id().map(str::to_owned),
-            }),
+            mcp: self
+                .mcp
+                .as_ref()
+                .map(|(_, owner, scope)| McpGrantFingerprint {
+                    owner: owner.clone(),
+                    project_id: scope.project_id.clone(),
+                    project_root: scope.project_root.clone(),
+                    operator_acp: scope.selection.operator_acp,
+                    ask_mode: scope.selection.ask_mode,
+                    has_handoff: scope.selection.handoff.is_some(),
+                    persona_id: scope.selection.persona.id().map(str::to_owned),
+                }),
         }
     }
 
@@ -751,6 +755,8 @@ impl AcpModel {
             &self.env,
             self.account.as_ref(),
             self.workflow.as_ref().map(|task| &task.workspace),
+            self.runtime_mode == Some(RuntimeMode::FullAccess),
+            self.mcp.is_some(),
         )
         .map_err(|e| Err(failure(e)))?;
         if let Some(pool) = pool {
@@ -761,11 +767,7 @@ impl AcpModel {
             );
         }
         transport.set_mcp_tool_name_resolver(std::sync::Arc::new(move |server, name| {
-            crate::routes::mcp_server::find_registered_mcp_tool_name(
-                &mcp_tool_names,
-                server,
-                name,
-            )
+            crate::routes::mcp_server::find_registered_mcp_tool_name(&mcp_tool_names, server, name)
         }));
         let mcp_lease = self.mcp.as_ref().and_then(|(grants, owner, scope)| {
             grants.issue(
@@ -788,9 +790,7 @@ impl AcpModel {
                 .map(serde_json::from_value)
                 .collect::<Result<Vec<acp::McpServer>, _>>()
                 .map_err(|_| {
-                    SetupFailure::Transport(TransportError::Io(
-                        "Invalid ACP tool server".into(),
-                    ))
+                    SetupFailure::Transport(TransportError::Io("Invalid ACP tool server".into()))
                 })?;
             let created = transport
                 .request_typed(acp::NewSessionRequest::new(cwd).mcp_servers(servers))
@@ -824,6 +824,36 @@ impl AcpModel {
                     }
                 }
             }
+            // TS `allowMuseHostAccess`: a full-access muse-code-acp adapter
+            // session must run with its own sandbox disabled, or the turn
+            // cannot reach host project files. Fail setup rather than
+            // silently running sandboxed.
+            if self.runtime_mode == Some(RuntimeMode::FullAccess)
+                && self.config.uses_muse_acp_adapter()
+                && let Some(sandbox) = settings["configOptions"]
+                    .as_array()
+                    .and_then(|options| {
+                        options.iter().find(|option| {
+                            option["id"] == "sandbox" && option["type"] == "select"
+                        })
+                    })
+                && sandbox["currentValue"] != "disabled"
+                && sandbox["options"]
+                    .as_array()
+                    .is_some_and(|options| options.iter().any(|o| o["value"] == "disabled"))
+            {
+                transport
+                    .request_typed(acp::SetSessionConfigOptionRequest::new(
+                        acp_session.clone(),
+                        "sandbox",
+                        "disabled",
+                    ))
+                    .await
+                    .map_err(|error| match error {
+                        TransportError::Rpc(_) => SetupFailure::Refused(SANDBOX_REFUSED),
+                        other => SetupFailure::Transport(other),
+                    })?;
+            }
             if supports_session_modes && let Some(mode) = self.runtime_mode {
                 let mode_id = match mode {
                     RuntimeMode::FullAccess => "full-access",
@@ -841,12 +871,13 @@ impl AcpModel {
                 AcpSteeringMode::from_initialize(&initialized, None, &self.config.provider_type),
             ))
         };
+        let startup_timeout = self.config.startup_timeout(Duration::from_secs(60));
         let created = tokio::select! {
             _ = cancellation.wait_cancelled() => {
                 transport.shutdown().await;
                 return Err(Ok(ParsedStream { interrupted: true, ..ParsedStream::default() }));
             }
-            created = tokio::time::timeout(Duration::from_secs(60), handshake) => created,
+            created = tokio::time::timeout(startup_timeout, handshake) => created,
         };
         let (acp_session, steering_mode) = match created {
             Ok(Ok(session)) => session,
@@ -897,10 +928,9 @@ impl TurnProvider for AcpModel {
             } else {
                 self.cwd.to_string_lossy().into_owned()
             };
-            let reusable_pool = self
-                .pool
-                .as_ref()
-                .filter(|_| self.text_only.is_none() && self.workflow.is_none() && !self.question_branch);
+            let reusable_pool = self.pool.as_ref().filter(|_| {
+                self.text_only.is_none() && self.workflow.is_none() && !self.question_branch
+            });
             let fingerprint = reusable_pool.map(|_| self.fingerprint(&cwd));
             // The idle lease is refreshed by the chat route for human messages only
             // (TypeScript `packages/gateway/src/routes/chat.ts:4393`). Do not refresh
@@ -947,11 +977,13 @@ impl TurnProvider for AcpModel {
                             } else {
                                 pool.discard(&self.session_id, &identity);
                                 stop_parked(parked).await;
-                                let (t, ev, s, sm, lease) =
-                                    match self.spawn_fresh_session(&cwd, cancellation, Some(pool)).await {
-                                        Ok(parts) => parts,
-                                        Err(early) => return early,
-                                    };
+                                let (t, ev, s, sm, lease) = match self
+                                    .spawn_fresh_session(&cwd, cancellation, Some(pool))
+                                    .await
+                                {
+                                    Ok(parts) => parts,
+                                    Err(early) => return early,
+                                };
                                 let id = pool.register_active(&self.session_id, fp.clone());
                                 (t, ev, s, sm, lease, false, Some(id))
                             }
@@ -960,23 +992,29 @@ impl TurnProvider for AcpModel {
                             if let Some(evicted) = evicted {
                                 stop_parked(evicted).await;
                             }
-                            let (t, ev, s, sm, lease) =
-                                match self.spawn_fresh_session(&cwd, cancellation, Some(pool)).await {
-                                    Ok(parts) => parts,
-                                    Err(early) => return early,
-                                };
+                            let (t, ev, s, sm, lease) = match self
+                                .spawn_fresh_session(&cwd, cancellation, Some(pool))
+                                .await
+                            {
+                                Ok(parts) => parts,
+                                Err(early) => return early,
+                            };
                             let id = pool.register_active(&self.session_id, fp.clone());
                             (t, ev, s, sm, lease, false, Some(id))
                         }
                     }
                 } else {
-                    let (t, ev, s, sm, lease) =
-                        match self.spawn_fresh_session(&cwd, cancellation, reusable_pool).await {
-                            Ok(parts) => parts,
-                            Err(early) => return early,
-                        };
+                    let (t, ev, s, sm, lease) = match self
+                        .spawn_fresh_session(&cwd, cancellation, reusable_pool)
+                        .await
+                    {
+                        Ok(parts) => parts,
+                        Err(early) => return early,
+                    };
                     let id = match (reusable_pool, fingerprint.as_ref()) {
-                        (Some(pool), Some(fp)) => Some(pool.register_active(&self.session_id, fp.clone())),
+                        (Some(pool), Some(fp)) => {
+                            Some(pool.register_active(&self.session_id, fp.clone()))
+                        }
                         _ => None,
                     };
                     (t, ev, s, sm, lease, false, id)
@@ -1017,9 +1055,7 @@ impl TurnProvider for AcpModel {
                         (&cwd, &self.session_id),
                     )
                 };
-                if !reused
-                    && let Some(instructions) = &self.persona
-                {
+                if !reused && let Some(instructions) = &self.persona {
                     text = format!("{instructions}\n\n{text}");
                 }
                 let steering = steering_rx.take().map(|input| (steering_mode, input));
@@ -1816,7 +1852,10 @@ for line in sys.stdin:
             )
             .await
             .unwrap();
-        assert_ne!(t1.content_text, t2.content_text, "recovered on a fresh child");
+        assert_ne!(
+            t1.content_text, t2.content_text,
+            "recovered on a fresh child"
+        );
         pool.shutdown().await;
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -44,4 +44,13 @@ describe("recoverable tool evidence", () => {
     now += 86_400_001;
     expect(store.read(scope, ref, 0, 60, "ERROR").ok).toBe(false);
   });
+  it("advises pagination instead of chat.traces when a tool payload exceeds the evidence limit", () => {
+    const store = new ContextEvidence();
+    const scope = { sessionId: "s", userId: "owner" };
+    const oversized = store.project({ ok: true, message: "Huge room", data: { text: "a".repeat(1_050_000) } }, scope, 2_000);
+    const parsed = JSON.parse(oversized.content) as { contextEvidence: { available: boolean; recovery: string } };
+    expect(parsed.contextEvidence.available).toBe(false);
+    expect(parsed.contextEvidence.recovery).toContain("pagination");
+    expect(parsed.contextEvidence.recovery).not.toContain("chat.traces");
+  });
 });

@@ -172,6 +172,7 @@ impl ChatFactory for SmokeFactory {
                 steering: None,
                 notification_model: None,
                 config: TurnConfig {
+                    spawn_host: None,
                     initial_tool_names: None,
                     model: "deepseek-v4.1-flash:cloud".into(),
                     tools: vec![TurnTool {
@@ -184,7 +185,7 @@ impl ChatFactory for SmokeFactory {
                     max_tool_calls: 4,
                     max_history_bytes: 1024 * 1024,
                     max_tool_result_bytes: 4096,
-                    timeout: Duration::from_secs(180),
+                    timeout: Some(Duration::from_secs(180)),
                 },
                 provider: Arc::new(OpenAiHttp::configured(
                     "http://127.0.0.1:11434/v1",

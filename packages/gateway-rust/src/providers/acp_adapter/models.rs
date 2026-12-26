@@ -94,14 +94,52 @@ async fn discover(
     initialized: &Value,
     private: bool,
 ) -> Result<Vec<Value>, TransportError> {
-    let budget = Duration::from_millis(acp_probe_timeout_ms());
+    let (session, created) = open_probe_session(transport, private).await?;
+    let deadline = Instant::now() + Duration::from_millis(acp_probe_timeout_ms());
+    let models = advertised(transport, kind, &session, &created, deadline).await;
+    close_probe_session(transport, initialized, session).await;
+    Ok(models)
+}
+
+/// Providers without a CLI status command can establish sign-in by opening a
+/// tool-free session. Only explicit authentication failures establish sign-out.
+pub(super) async fn probe_session_auth(
+    transport: &mut AcpTransport,
+    initialized: &Value,
+    private: bool,
+) -> Option<bool> {
+    match open_probe_session(transport, private).await {
+        Ok((session, _)) => {
+            close_probe_session(transport, initialized, session).await;
+            Some(true)
+        }
+        Err(TransportError::Rpc(error)) => {
+            let message = error.message.trim().to_ascii_lowercase();
+            let requires_auth = error.code == -32000
+                || matches!(
+                    message.as_str(),
+                    "authentication required" | "not authenticated"
+                )
+                || message.contains("not logged in")
+                || message.contains("login required")
+                || message.contains("credentials are not configured");
+            requires_auth.then_some(false)
+        }
+        Err(_) => None,
+    }
+}
+
+async fn open_probe_session(
+    transport: &mut AcpTransport,
+    private: bool,
+) -> Result<(String, Value), TransportError> {
     let cwd = if private {
         std::path::PathBuf::from(crate::providers::account_process::WORKSPACE)
     } else {
         std::env::current_dir().map_err(|_| TransportError::Io("No working directory".into()))?
     };
     let created = timeout(
-        budget,
+        Duration::from_millis(acp_probe_timeout_ms()),
         transport.request_typed(acp::NewSessionRequest::new(cwd)),
     )
     .await
@@ -111,7 +149,10 @@ async fn discover(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| TransportError::Io("ACP model discovery returned no session".into()))?
         .to_owned();
-    let models = advertised(transport, kind, &session, &created, Instant::now() + budget).await;
+    Ok((session, created))
+}
+
+async fn close_probe_session(transport: &mut AcpTransport, initialized: &Value, session: String) {
     if let Some(close) = initialized["agentCapabilities"]["sessionCapabilities"].get("close")
         && (close.is_object() || close == true)
     {
@@ -121,7 +162,6 @@ async fn discover(
         )
         .await;
     }
-    Ok(models)
 }
 
 fn with_description(mut value: Value, entry: &Value) -> Value {

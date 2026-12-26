@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test'
 test.describe('Mobile composer action dimensions', () => {
   test.use({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true })
   test('send and attach buttons keep square touch targets', async ({ page }) => {
-    await page.route('**/api/team-rooms/fixture-room', route => route.fulfill({ json: {
+    await page.route('**/api/team-rooms/fixture-room?*', route => route.fulfill({ json: {
       room: { id: 'fixture-room', name: 'Button sizing', rootAgentId: 'lead', goal: null },
       members: [], messages: [], deliveries: [],
     } }))

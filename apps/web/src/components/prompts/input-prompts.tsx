@@ -598,7 +598,7 @@ export function useUserQuestionPrompt({
     nativeQuestionStatesRef.current.set(request.id, 'presenting')
     const nativeRequest = {
       id: request.id,
-      title: request.agentNotification?.title ?? request.title,
+      title: request.agentNotification?.title || request.title,
       attention: request.attention,
       questions: request.questions,
     }

@@ -35,6 +35,39 @@ describe("team.chat", () => {
     expect(f.service.get).toHaveBeenCalledWith("owner-1", "room-1");
     expect(f.service.history).toHaveBeenCalledWith("owner-1", "room-1");
   });
+  it("paginates room history and scoped deliveries when historyPage is available", async () => {
+    const f = fixture();
+    const historyPage = vi.fn().mockReturnValue({
+      messages: [{ id: "m-2", content: "Second" }, { id: "m-3", content: "Third" }],
+      hasMore: true,
+    });
+    const deliveriesFor = vi.fn().mockReturnValue([{ messageId: "m-3", status: "running" }]);
+    Object.assign(f.service, { historyPage, deliveriesFor });
+    const result = await f.tool.execute({ action: "get", roomId: "room-1", limit: 200, beforeId: "m-4" }, context);
+    expect(result).toMatchObject({
+      ok: true,
+      data: {
+        room: f.room,
+        messages: [{ id: "m-2" }, { id: "m-3" }],
+        hasMore: true,
+        nextBeforeId: "m-2",
+        deliveries: [{ messageId: "m-3", status: "running" }],
+      },
+    });
+    expect(historyPage).toHaveBeenCalledWith("owner-1", "room-1", 100, "m-4");
+    expect(deliveriesFor).toHaveBeenCalledWith("owner-1", "room-1", new Set(["m-2", "m-3"]));
+    expect(f.service.history).not.toHaveBeenCalled();
+
+    // Defaults to 50 recent messages when limit is omitted.
+    await f.tool.execute({ action: "get", roomId: "room-1" }, context);
+    expect(historyPage).toHaveBeenLastCalledWith("owner-1", "room-1", 50, undefined);
+  });
+  it("guides callers to action=get when they guess an invalid read action", async () => {
+    const f = fixture();
+    const result = await f.tool.execute({ action: "read", roomId: "room-1" } as never, context);
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('action="get"');
+  });
   it("relays from a normal chat with attribution, addressed recipients and a stable retry key", async () => {
     const f = fixture();
     expect((await f.tool.execute({ action: "send", roomId: "room-1", content: "Review the test results", recipientIds: ["reviewer-1"], kind: "assignment" }, context)).ok).toBe(true);

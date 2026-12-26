@@ -15,31 +15,42 @@ pub(crate) fn admits_tool(tool: &str, terminal: bool) -> bool {
     tool == "user.ask" || (terminal && tool == "terminal.run")
 }
 
-pub(crate) fn session_tool(tool: &str, terminal: bool, attachments: bool) -> bool {
-    admits_tool(tool, terminal)
+pub(crate) fn scripted_tool(tool: &str, terminal: bool, attachments: bool, loops: bool) -> bool {
+    ((terminal || loops) && tool == "terminal.execution")
+        || (loops && crate::tools::loop_tools::is_loop_tool(tool))
         || (attachments
             && matches!(
                 tool,
-                crate::tools::code_mode::NAME
-                    | super::chat_attachments::LIST
+                super::chat_attachments::LIST
                     | super::chat_attachments::READ
                     | super::chat_attachments::SAVE
             ))
 }
 
-fn terminal_allowed(enabled: bool, branch: bool, scope: &QuestionResume) -> bool {
-    enabled
-        && !branch
-        && scope.selection.operator_acp
-        && !scope.selection.ask_mode
-        && scope.selection.handoff.is_none()
-        && scope
-            .project_id
-            .as_deref()
-            .is_some_and(|id| !id.trim().is_empty())
+pub(crate) fn session_tool(tool: &str, terminal: bool, attachments: bool, loops: bool) -> bool {
+    admits_tool(tool, terminal)
+        || ((terminal || attachments || loops) && tool == crate::tools::code_mode::NAME)
+        || scripted_tool(tool, terminal, attachments, loops)
 }
 
-pub(crate) fn scope_descriptor(tool: &mut crate::routes::mcp_server::McpToolDescriptor) {
+/// Parity with the TS gateway: every provider session — native Muse,
+/// account ACP, or the `--operator-acp` host adapter alike — may use the
+/// chat terminal in an ordinary turn (still consent-gated per command at
+/// execution). Which provider/adapter it is never shrinks the catalog.
+/// Only user-selected restricted modes that apply identically to every
+/// provider exclude it: the internal question branch, persona chats,
+/// ask-only mode, and handoffs.
+fn terminal_allowed(branch: bool, scope: &QuestionResume) -> bool {
+    !branch
+        && scope.selection.persona.id().is_none()
+        && !scope.selection.ask_mode
+        && scope.selection.handoff.is_none()
+}
+
+pub(crate) fn scope_descriptor(
+    tool: &mut crate::routes::mcp_server::McpToolDescriptor,
+    terminal: bool,
+) {
     if tool.name == "terminal.run" {
         tool.description = "Request approval to run a single-line foreground command in the current project. The command stops when the turn ends.".into();
         tool.parameters = json!({
@@ -49,6 +60,10 @@ pub(crate) fn scope_descriptor(tool: &mut crate::routes::mcp_server::McpToolDesc
             "required": ["command"],
             "additionalProperties": false
         });
+    } else if tool.name == "terminal.execution" && !terminal {
+        tool.description = "Inspect a tracked terminal command owned by this chat.".into();
+        tool.parameters["properties"]["action"]["enum"] = json!(["inspect"]);
+        tool.risk = "read".into();
     }
 }
 
@@ -79,6 +94,18 @@ pub(crate) struct Grant {
     pub settings: bool,
     pub active: bool,
     pub revoked: ProcessCancellation,
+}
+
+impl Grant {
+    /// Full project catalog for this turn. Provider/adapter identity
+    /// (operator ACP, channel origin, projectless session) never shrinks
+    /// it; only the mode gates folded into `attachments` (question branch,
+    /// ask-only, handoff) and persona chats do, as in TS.
+    pub(crate) fn project_tools(&self) -> bool {
+        self.attachments
+            && self.scope.selection.persona.id().is_none()
+            && !self.scope.project_root.trim().is_empty()
+    }
 }
 
 pub(crate) struct Lease {
@@ -124,8 +151,6 @@ impl Grants {
                 !question_branch
                     && !scope.selection.ask_mode
                     && scope.selection.handoff.is_none()
-                    && scope.selection.persona.id().is_none()
-                    && !session.starts_with("channel:")
             })
             .and_then(|key| {
                 crate::security::mcp_settings_access::sign(
@@ -140,15 +165,11 @@ impl Grants {
             Grant {
                 settings: settings_signature.is_some(),
                 owner,
-                session,
+                session: session.clone(),
                 attachments: !question_branch
                     && !scope.selection.ask_mode
                     && scope.selection.handoff.is_none(),
-                terminal: terminal_allowed(
-                    std::env::var("JAIT_ACP_TERMINAL").as_deref() == Ok("1"),
-                    question_branch,
-                    &scope,
-                ),
+                terminal: terminal_allowed(question_branch, &scope),
                 scope,
                 active: true,
                 revoked: revoked.clone(),
@@ -194,11 +215,7 @@ impl Lease {
         if let Some(grant) = self.grants.0.active.lock().unwrap().get_mut(&self.token) {
             grant.attachments =
                 !question_branch && !scope.selection.ask_mode && scope.selection.handoff.is_none();
-            grant.terminal = terminal_allowed(
-                std::env::var("JAIT_ACP_TERMINAL").as_deref() == Ok("1"),
-                question_branch,
-                &scope,
-            );
+            grant.terminal = terminal_allowed(question_branch, &scope);
             grant.scope = scope;
             grant.revoked = next;
             grant.active = true;
@@ -207,7 +224,11 @@ impl Lease {
 
     pub(crate) fn instructions(&self, provider: &str) -> Option<String> {
         let grant = self.grants.lookup(&self.token)?;
-        crate::providers::tool_surface::instructions(provider, grant.terminal)
+        crate::providers::tool_surface::instructions(
+            provider,
+            grant.terminal,
+            grant.project_tools(),
+        )
     }
     pub(crate) fn servers(&self) -> Vec<Value> {
         let base = format!("http://{}/mcp", self.endpoint);
@@ -256,8 +277,14 @@ mod tests {
             let token = lease.token.clone();
             let grant = grants.lookup(&token).unwrap();
             assert_eq!(grant.attachments, allowed);
+            assert_eq!(grant.project_tools(), allowed);
             assert_eq!(
-                session_tool(crate::tools::code_mode::NAME, false, grant.attachments),
+                session_tool(
+                    crate::tools::code_mode::NAME,
+                    false,
+                    grant.attachments,
+                    false
+                ),
                 allowed
             );
             for name in [
@@ -265,7 +292,7 @@ mod tests {
                 "chat.attachment.read",
                 "chat.attachment.save",
             ] {
-                assert_eq!(session_tool(name, false, grant.attachments), allowed);
+                assert_eq!(session_tool(name, false, grant.attachments, false), allowed);
             }
             for name in [
                 "team.chat",
@@ -274,7 +301,7 @@ mod tests {
                 "terminal.run",
                 "chat.attachment.delete",
             ] {
-                assert!(!session_tool(name, false, grant.attachments));
+                assert!(!session_tool(name, false, grant.attachments, false));
             }
             drop(lease);
             assert!(grant.revoked.is_cancelled());
@@ -283,26 +310,44 @@ mod tests {
     }
 
     #[test]
-    fn acp_terminal_needs_operator_project_and_write_turn() {
+    fn acp_terminal_needs_write_turn_for_every_provider() {
         let mut scope = QuestionResume {
             project_id: Some("local".into()),
             project_root: "/project".into(),
             selection: Default::default(),
         };
-        assert!(!terminal_allowed(true, false, &scope));
+        // Every provider gets the terminal with no env opt-in, matching TS
+        // (consent still gates each command at execution). Which adapter it
+        // is — operator, account, channel-origin, projectless — never matters.
+        assert!(terminal_allowed(false, &scope));
         scope.selection.operator_acp = true;
-        assert!(!terminal_allowed(false, false, &scope));
-        assert!(!terminal_allowed(true, true, &scope));
-        assert!(terminal_allowed(true, false, &scope));
+        assert!(terminal_allowed(false, &scope));
+        assert!(!terminal_allowed(true, &scope));
         scope.selection.ask_mode = true;
-        assert!(!terminal_allowed(true, false, &scope));
+        assert!(!terminal_allowed(false, &scope));
         scope.selection.ask_mode = false;
         scope.project_id = None;
-        assert!(!terminal_allowed(true, false, &scope));
+        assert!(terminal_allowed(false, &scope));
+        scope.project_id = Some("local".into());
+        scope.selection.operator_acp = false;
+        scope.selection.provider = Some("codex-account".into());
+        assert!(terminal_allowed(false, &scope));
         assert!(!admits_tool("terminal.run", false));
         assert!(admits_tool("terminal.run", true));
         assert!(!admits_tool("terminal.execution", true));
         assert!(admits_tool("user.ask", false));
+    }
+
+    #[test]
+    fn acp_scripts_require_the_corresponding_turn_grant() {
+        assert!(scripted_tool("loop.status", false, false, true));
+        assert!(scripted_tool("loop.check", false, false, true));
+        assert!(!scripted_tool("loop.status", true, true, false));
+        assert!(scripted_tool("terminal.execution", true, false, false));
+        assert!(scripted_tool("terminal.execution", false, false, true));
+        assert!(!scripted_tool("terminal.execution", false, true, false));
+        assert!(!scripted_tool("terminal.run", true, true, true));
+        assert!(!scripted_tool("user.ask", true, true, true));
     }
 
     #[test]
@@ -311,7 +356,7 @@ mod tests {
         let mut tool = McpToolDescriptor::new("terminal.run");
         tool.risk = "execute".into();
         tool.parameters = json!({"properties":{"background":{"type":"boolean"}}});
-        scope_descriptor(&mut tool);
+        scope_descriptor(&mut tool, true);
         let wire = tool.to_mcp_tool();
         let schema = &wire["inputSchema"];
         assert_eq!(schema["properties"].as_object().unwrap().len(), 1);
@@ -321,7 +366,7 @@ mod tests {
         assert_eq!(wire["annotations"]["readOnlyHint"], false);
         let mut ask = McpToolDescriptor::new("user.ask");
         let before = ask.to_mcp_tool();
-        scope_descriptor(&mut ask);
+        scope_descriptor(&mut ask, false);
         assert_eq!(ask.to_mcp_tool(), before);
     }
 

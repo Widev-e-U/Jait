@@ -121,8 +121,9 @@ shortened to one millisecond by setting `yieldTimeMs` to zero. The
 background option waits up to five seconds for startup. A command that
 finishes during that wait returns its actual exit status. Only a running
 command with a watcher gets a tracked execution ID for `terminal.execution`.
-Interactive chat commands still have a 120-second deadline cap. Commands
-requesting a sandbox or elevated privileges are refused on this path.
+Tracked host terminal commands in chat use the resolved execution deadline,
+which defaults to one hour and is capped at 24 hours. Foreground-only ACP
+terminal leases and the direct process fallback retain their 120-second cap.
 
 When a native terminal command yields, the chat or thread can keep working
 on other steps. The coordinator builds a temporary summary from the current
@@ -142,22 +143,26 @@ to the model input only. Stored messages retain their original contents.
 
 ## Code Mode and project reads
 
-A build with the pinned `quickjs-wasi` 3.0.0 reactor embeds it in the Rust
-binary. The build checks the gateway and workspace `node_modules` directories
-for `quickjs-wasi`.
-For a standalone build, set `JAIT_CODE_MODE_WASM` to the absolute path of
-`quickjs.wasm`. The build checks its SHA-256. An incorrect file fails the
-build. A missing default asset produces a warning and omits `tools.execute`.
-The binary runs the embedded module with Wasmtime and needs no Node process.
+The Rust gateway always offers Rune Code Mode where the tool policy permits it.
+Pass a Rune function body as the `code` string:
 
-When offered in a chat, a script can search and call tools advertised for that
-round. MCP scripts use the selected server's tool set. Each call goes through
-normal authorization and consent. The sandbox permits eight concurrent scripts,
-16 operations per script and three seconds of guest execution, excluding tool
-waits. It has a 16 MiB QuickJS heap and 32 MiB linear memory limit. Use direct
-tools for private prompts, screenshots and file batches. On ACP turns with
-attachment access, Code Mode uses the same turn-scoped MCP grant. Use
-direct MCP calls for ACP terminal and settings tools.
+```rust
+let hits = search("file.read", 5);
+let result = call(hits[0].name, #{path: "README.md"});
+return #{ok: result.ok, message: result.message};
+```
+
+Search returns the scoped tool catalog. Calls are synchronous within the script
+and use the usual tool validation, authorization and consent. The
+gateway runs each script in a separate worker process with only the two tool
+bindings and no Rune filesystem, network or process APIs. It permits eight
+concurrent scripts, 16 combined operations per script, a 16 MiB Rune allocation
+budget and three seconds of worker time excluding tool waits.
+
+MCP scripts use the selected server's tool set. In ordinary local ACP project
+chats, Code Mode can search the turn's project catalog across both Jait MCP
+servers. Use direct tools for private prompts, screenshots, file batches,
+account settings and the operator ACP adapter's restricted terminal tool.
 
 Saved agents can use `read` for files or directory listings in the current
 project. The gateway checks both `file.read` and `file.list`, applies the
@@ -429,11 +434,22 @@ that can run with an empty HOME. `JAIT_ACP_ARGS` accepts a JSON string array.
 Keep credentials out of arguments. `JAIT_ACP_TYPE` is optional. Select the
 provider and model in the UI. The adapter runs on the host.
 
-Only `JAIT_ACP_TERMINAL=1` opts this adapter into Jait's `terminal.run` tool.
-Use a project chat with write access. Ask mode, handoffs and question branches
-are excluded. Each command needs approval and runs in the foreground until it
-finishes or the turn ends. Check the streamed tool events, approval prompt,
-terminal output and final reply for both providers. Automated `--fixture-acp`
+Configured local ACP accounts in ordinary personal project chats get the
+Rust project's MCP catalog for each active turn. Use `jait.terminal` for
+tracked commands and `terminal.execution` to inspect or cancel them. Tools honor
+the chat's project scope, disabled tools and approval settings. No provider
+needs a terminal opt-in environment variable; Muse turns match the
+TypeScript gateway (`--trust-workspace` with MCP servers, sandbox disabled in
+full-access).
+
+The `--operator-acp` adapter gets the same catalog and terminal as every
+other provider — which adapter runs a turn never shrinks its tools. Each
+operator command needs approval and runs in the foreground until it
+finishes or the turn ends. Eligible project chats can inspect tracked commands
+and access `loop.status` and `loop.check` when the saved-loop service is available.
+
+Check the streamed tool events, approval prompt, terminal output and final
+reply for both providers. Automated `--fixture-acp`
 runs use a test adapter and cannot establish live provider compatibility. The
 Chromium test checks both rejection and approval, then uses the completed
 execution’s output offsets to replay the approved command from a second

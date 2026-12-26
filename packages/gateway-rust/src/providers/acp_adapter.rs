@@ -49,6 +49,7 @@ pub struct AcpDefinition {
     pub description: String,
     pub availability_command: Option<String>,
     pub auth_enabled: bool,
+    pub registry: Value,
 }
 
 fn definition(
@@ -73,6 +74,7 @@ fn definition(
         description: description.into(),
         availability_command: availability_command.map(str::to_string),
         auth_enabled,
+        registry: Value::Null,
     }
 }
 
@@ -114,73 +116,101 @@ pub fn default_definitions() -> Vec<AcpDefinition> {
     ]
 }
 
+fn parse_definitions_json(raw: Option<&str>) -> Option<Vec<AcpDefinition>> {
+    let raw = raw.map(str::trim).filter(|r| !r.is_empty())?;
+    let Value::Array(items) = serde_json::from_str::<Value>(raw).ok()? else {
+        return None;
+    };
+    Some(
+        items
+            .iter()
+            .filter_map(|item| {
+                let id = item.get("id")?.as_str()?;
+                let command = item.get("command")?.as_str()?;
+                if id.trim().is_empty()
+                    || id.chars().any(char::is_control)
+                    || command.trim().is_empty()
+                    || command.contains('\0')
+                {
+                    return None;
+                }
+                let text = |key: &str| item.get(key).and_then(Value::as_str);
+                let env = string_record(&item["env"]);
+                if env.iter().any(|(key, value)| {
+                    key.is_empty() || key.contains(['=', '\0']) || value.contains('\0')
+                }) {
+                    return None;
+                }
+                let modes = match item.get("modes") {
+                    None => vec!["full-access".into(), "supervised".into()],
+                    Some(Value::Array(entries))
+                        if !entries.is_empty()
+                            && entries.iter().all(|v| {
+                                matches!(v.as_str(), Some("supervised" | "full-access"))
+                            }) =>
+                    {
+                        entries
+                            .iter()
+                            .filter_map(|v| v.as_str().map(str::to_owned))
+                            .collect()
+                    }
+                    _ => return None,
+                };
+                let registry = item
+                    .get("registry")
+                    .filter(|v| v.is_object())
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                Some(AcpDefinition {
+                    modes,
+                    env,
+                    config: AcpProviderConfig {
+                        id: id.into(),
+                        command: command.into(),
+                        args: item
+                            .get("args")
+                            .and_then(Value::as_array)
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|v| v.as_str().map(str::to_string))
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                        provider_type: text("providerType").unwrap_or(id).into(),
+                        execution_node_id: text("executionNodeId").map(str::to_string),
+                    },
+                    name: text("name").unwrap_or(id).into(),
+                    description: text("description").unwrap_or_default().into(),
+                    availability_command: text("availabilityCommand").map(str::to_string),
+                    auth_enabled: item.get("auth").and_then(Value::as_bool) != Some(false),
+                    registry,
+                })
+            })
+            .collect(),
+    )
+}
+
 /// `JAIT_ACP_PROVIDERS` is a JSON array like the Node gateway's; malformed input falls back to defaults.
 pub fn definitions_from_env(raw: Option<&str>) -> Vec<AcpDefinition> {
-    let Some(raw) = raw.map(str::trim).filter(|r| !r.is_empty()) else {
-        return default_definitions();
-    };
-    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(raw) else {
-        return default_definitions();
-    };
-    items
-        .iter()
-        .filter_map(|item| {
-            let id = item.get("id")?.as_str()?;
-            let command = item.get("command")?.as_str()?;
-            if id.trim().is_empty()
-                || id.chars().any(char::is_control)
-                || command.trim().is_empty()
-                || command.contains('\0')
-            {
-                return None;
-            }
-            let text = |key: &str| item.get(key).and_then(Value::as_str);
-            let env = string_record(&item["env"]);
-            if env.iter().any(|(key, value)| {
-                key.is_empty() || key.contains(['=', '\0']) || value.contains('\0')
-            }) {
-                return None;
-            }
-            let modes = match item.get("modes") {
-                None => vec!["full-access".into(), "supervised".into()],
-                Some(Value::Array(entries))
-                    if !entries.is_empty()
-                        && entries
-                            .iter()
-                            .all(|v| matches!(v.as_str(), Some("supervised" | "full-access"))) =>
-                {
-                    entries
-                        .iter()
-                        .filter_map(|v| v.as_str().map(str::to_owned))
-                        .collect()
-                }
-                _ => return None,
-            };
-            Some(AcpDefinition {
-                modes,
-                env,
-                config: AcpProviderConfig {
-                    id: id.into(),
-                    command: command.into(),
-                    args: item
-                        .get("args")
-                        .and_then(Value::as_array)
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(|v| v.as_str().map(str::to_string))
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    provider_type: text("providerType").unwrap_or(id).into(),
-                    execution_node_id: text("executionNodeId").map(str::to_string),
-                },
-                name: text("name").unwrap_or(id).into(),
-                description: text("description").unwrap_or_default().into(),
-                availability_command: text("availabilityCommand").map(str::to_string),
-                auth_enabled: item.get("auth").and_then(Value::as_bool) != Some(false),
-            })
-        })
-        .collect()
+    parse_definitions_json(raw).unwrap_or_else(default_definitions)
+}
+
+/// Parse preloaded ACP registry account type definitions (e.g. `JAIT_ACP_ACCOUNT_DEFINITIONS`)
+/// and merge missing fallback definitions without globally registering auth-required agents.
+pub fn account_definitions_from_env(
+    raw: Option<&str>,
+    fallback: &[AcpDefinition],
+) -> Vec<AcpDefinition> {
+    let mut merged = parse_definitions_json(raw).unwrap_or_default();
+    for item in fallback {
+        if !merged
+            .iter()
+            .any(|existing| existing.config.id == item.config.id)
+        {
+            merged.push(item.clone());
+        }
+    }
+    merged
 }
 
 /// Only a registered, owner-visible adapter can supply a launch command. The
@@ -427,14 +457,28 @@ impl AcpAdapter {
             "claude-code" => ("claude", ["auth", "status"]),
             _ => return None,
         };
-        Some(self.run_cli(commands, command, &args, 10).await.ok)
-    }
-
-    /// Spawns the agent, reads its `initialize` response and shuts it down.
-    async fn probe_initialize(&self) -> Result<Value, String> {
-        let (mut transport, _events, initialized) = self.spawn_initialized().await?;
-        transport.shutdown().await;
-        Ok(initialized)
+        let result = self.run_cli(commands, command, &args, 10).await;
+        if self.account.is_none() {
+            return Some(result.ok);
+        }
+        // npm may supply the CLI only to the ACP child. A failed standalone
+        // status command in the private namespace does not establish sign-out.
+        let output = result
+            .raw_output
+            .as_ref()
+            .map(|text| String::from_utf16_lossy(&text.0));
+        match (command, output.as_deref()) {
+            ("codex", Some(output))
+                if output.lines().any(|line| line.trim() == "Not logged in") =>
+            {
+                Some(false)
+            }
+            ("claude", Some(output)) => serde_json::from_str::<Value>(output)
+                .ok()?
+                .get("loggedIn")?
+                .as_bool(),
+            _ => result.ok.then_some(true),
+        }
     }
 
     /// Spawns the agent and completes `initialize`, keeping the transport for further requests.
@@ -448,8 +492,18 @@ impl AcpAdapter {
             &self.env,
             self.account.as_ref(),
             None,
+            false,
+            false,
         )
         .map_err(|e| e.to_string())?;
+        let startup_timeout = self
+            .provider
+            .config
+            .startup_timeout(Duration::from_millis(acp_probe_timeout_ms()));
+        let timeout_message = format!(
+            "ACP agent did not initialize within {}s",
+            startup_timeout.as_secs()
+        );
         let initialized = with_timeout(
             transport.request_typed(
                 acp::InitializeRequest::new(ProtocolVersion::V1)
@@ -460,8 +514,8 @@ impl AcpAdapter {
                             .terminal(false),
                     ),
             ),
-            Duration::from_millis(acp_probe_timeout_ms()),
-            &probe_timeout_message(),
+            startup_timeout,
+            &timeout_message,
         )
         .await;
         match initialized {
@@ -480,7 +534,10 @@ impl AcpAdapter {
         self.env
             .iter()
             .chain(extra)
-            .filter(|(key, _)| !key.eq_ignore_ascii_case("JAIT_ACP_PROVIDERS"))
+            .filter(|(key, _)| {
+                !key.eq_ignore_ascii_case("JAIT_ACP_PROVIDERS")
+                    && !key.eq_ignore_ascii_case("JAIT_ACP_ACCOUNT_DEFINITIONS")
+            })
             .map(|(key, value)| (key.clone(), Some(value.clone())))
             .collect()
     }
@@ -750,10 +807,9 @@ impl AcpAdapter {
             };
             return status(false, logout, Some(true), detail.into());
         }
-        let cli = self.cli_authenticated(commands).await;
-        let probe = self.probe_initialize().await;
+        let (cli, probe) = tokio::join!(self.cli_authenticated(commands), self.spawn_initialized());
         let (login, acp_logout) = match &probe {
-            Ok(initialized) => (
+            Ok((_, _, initialized)) => (
                 initialized["authMethods"]
                     .as_array()
                     .is_some_and(|methods| !methods.is_empty()),
@@ -765,20 +821,33 @@ impl AcpAdapter {
         };
         let codex_file =
             provider_type == "codex" && !self.has_custom_home() && codex_auth_file_present();
-        let authenticated = match provider_type.as_str() {
+        let mut authenticated = match provider_type.as_str() {
+            "codex" if self.account.is_some() => cli.or(hint),
             "codex" => Some(cli == Some(true) || codex_file),
+            "claude-code" if self.account.is_some() => cli.or(hint),
             "claude-code" => cli.or(Some(self.credential_present("ANTHROPIC_API_KEY"))),
             _ => cli.or(hint),
+        };
+        let detail = match probe {
+            Err(error) => format!("Unable to start {}: {error}", self.name),
+            Ok((mut transport, _events, initialized)) => {
+                if authenticated.is_none() {
+                    authenticated = models::probe_session_auth(
+                        &mut transport,
+                        &initialized,
+                        self.account.is_some(),
+                    )
+                    .await;
+                }
+                transport.shutdown().await;
+                acp_auth_detail(&self.name, authenticated)
+            }
         };
         let logout = if provider_type == "codex" {
             cli == Some(true) || codex_file
         } else {
             authenticated == Some(true)
                 && (acp_logout || matches!(provider_type.as_str(), "claude-code"))
-        };
-        let detail = match &probe {
-            Err(error) => format!("Unable to start {}: {error}", self.name),
-            Ok(_) => acp_auth_detail(&self.name, authenticated),
         };
         status(login, logout, authenticated, detail)
     }
@@ -908,6 +977,40 @@ impl ProviderAdapter for AcpAdapter {
                 username: None,
             })
         }))
+    }
+
+    fn picker_auth_status(&self) -> Option<ProviderFuture<'_, ProviderAuthStatus>> {
+        if !self.auth_enabled {
+            return self.get_auth_status();
+        }
+        let probe = self.auth_probe.as_ref()?;
+        let cached = probe.cached.try_lock().ok()?;
+        if let Some((status, expires_at)) = cached.as_ref()
+            && *expires_at > Instant::now()
+        {
+            let status = status.clone();
+            return Some(Box::pin(async move { Ok(status) }));
+        }
+        drop(cached);
+        let adapter = self.clone();
+        let probe = probe.clone();
+        tokio::spawn(async move {
+            let Ok(mut cached) = probe.cached.try_lock() else {
+                return;
+            };
+            if cached
+                .as_ref()
+                .is_some_and(|(_, expires_at)| *expires_at > Instant::now())
+            {
+                return;
+            }
+            let status = adapter.compute_auth_status(&probe).await;
+            *cached = Some((
+                status,
+                Instant::now() + Duration::from_millis(AUTH_STATUS_TTL_MS),
+            ));
+        });
+        None
     }
 
     fn auth_login(&self, user: &str) -> Option<ProviderFuture<'_, AuthResult>> {
@@ -1042,6 +1145,24 @@ pub fn register_all(
     }
 }
 
+/// Registers only auth-disabled definitions (`auth: false`), matching the
+/// TypeScript gateway (`if (acpProvider.auth === false)`). Auth-required
+/// providers are exposed only once a user connects their own account.
+pub fn register_authless(
+    registry: &ProviderRegistry,
+    definitions: Vec<AcpDefinition>,
+    auth_commands: Option<&AuthCommandPool>,
+) {
+    register_all(
+        registry,
+        definitions
+            .into_iter()
+            .filter(|definition| !definition.auth_enabled)
+            .collect(),
+        auth_commands,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1091,5 +1212,33 @@ mod tests {
         register_all(&registry, default_definitions(), None);
         register_all(&registry, default_definitions(), None);
         assert_eq!(registry.list().len(), 4);
+    }
+
+    #[test]
+    fn register_authless_omits_auth_required_providers() {
+        let registry = ProviderRegistry::default();
+        register_authless(&registry, default_definitions(), None);
+        let ids: Vec<_> = registry
+            .list()
+            .into_iter()
+            .map(|p| p.id().to_owned())
+            .collect();
+        assert_eq!(ids, ["pi"]);
+    }
+
+    #[test]
+    fn account_definitions_merge_registry_and_fallbacks() {
+        let merged = account_definitions_from_env(
+            Some(
+                r#"[{"id":"antigravity-acp","name":"Antigravity","command":"npx","registry":{"id":"antigravity","icon":"https://example.test/icon.svg"}}]"#,
+            ),
+            &default_definitions(),
+        );
+        let ids: Vec<_> = merged.iter().map(|d| d.config.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["antigravity-acp", "codex", "claude-code", "pi", "muse"]
+        );
+        assert_eq!(merged[0].registry["icon"], "https://example.test/icon.svg");
     }
 }

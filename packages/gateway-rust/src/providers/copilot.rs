@@ -55,7 +55,7 @@ pub const GITHUB_API_VERSION: &str = "2025-04-01";
 pub const TOKEN_REFRESH_SKEW_SECS: u64 = 120;
 /// Transport defaults, matching the crate's other HTTP providers.
 pub const CONNECT_TIMEOUT_SECS: u64 = 10;
-pub const CHAT_TIMEOUT_SECS: u64 = 600;
+const ACCOUNT_REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
 pub const EVENT_SINK_TIMEOUT_SECS: u64 = 30;
 /// Environment variables consulted for a GitHub token, in priority order.
 pub const GITHUB_TOKEN_ENV_VARS: [&str; 3] =
@@ -648,7 +648,6 @@ impl CopilotHttp {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
-            .timeout(Duration::from_secs(CHAT_TIMEOUT_SECS))
             .build()
             .map_err(|_| "Model HTTP client could not be initialized".to_string())?;
         Ok(Self {
@@ -674,6 +673,7 @@ impl CopilotHttp {
         let request = self
             .client
             .get(GITHUB_COPILOT_TOKEN_URL)
+            .timeout(ACCOUNT_REQUEST_TIMEOUT)
             .header("Accept", "application/json")
             .header("User-Agent", COPILOT_USER_AGENT)
             .header("X-GitHub-Api-Version", GITHUB_API_VERSION)
@@ -731,7 +731,9 @@ impl CopilotHttp {
             let token = self.access_token(cancel).await?;
             let headers = build_headers(&token, self.session_id.as_deref());
             let request = headers.iter().fold(
-                self.client.get(&self.models_url),
+                self.client
+                    .get(&self.models_url)
+                    .timeout(ACCOUNT_REQUEST_TIMEOUT),
                 |request, (key, value)| request.header(key, value),
             );
             let response = tokio::select! {

@@ -13,6 +13,7 @@ use futures_util::future::LocalBoxFuture;
 use icu_collator::{Collator, options::CollatorOptions};
 use serde_json::{Value, json, value::RawValue};
 use std::{
+    borrow::Cow,
     cell::Cell,
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -215,8 +216,13 @@ fn bounded_units(text: &str, max: usize) -> Utf16Text {
         .concat(),
     )
 }
-fn bounded(text: &str, max: usize) -> String {
-    String::from_utf16_lossy(&bounded_units(text, max).0)
+fn bounded(text: &str, max: usize) -> Cow<'_, str> {
+    if text.len() <= max {
+        // The UTF-8 byte length bounds the UTF-16 code unit length.
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(String::from_utf16_lossy(&bounded_units(text, max).0))
+    }
 }
 fn normalize(text: &str) -> String {
     let mut cased = String::new();
@@ -306,16 +312,31 @@ fn dice(a: &str, b: &str) -> f64 {
     }
     2.0 * (overlap as f64) / ((a.len() + b.len() - 2) as f64)
 }
-fn fuzzy(term: &str, tokens: &HashSet<String>, cache: &mut HashMap<(String, String), f64>) -> f64 {
+const FUZZY_THRESHOLD: f64 = 0.72;
+
+fn fuzzy<'a>(
+    term: &'a str,
+    tokens: &HashSet<String>,
+    cache: &mut HashMap<&'a str, HashMap<String, f64>>,
+    cached_count: &mut usize,
+) -> f64 {
+    let scores = cache.entry(term).or_default();
     let mut best: f64 = 0.0;
     for token in tokens {
-        let key = (term.to_owned(), token.clone());
-        let score = cache.get(&key).copied().unwrap_or_else(|| {
-            let v = dice(term, token);
-            if cache.len() < 8192 {
-                cache.insert(key, v);
+        // Even a perfect overlap of the shorter word's pairs cannot reach the
+        // threshold when the lengths differ too much.
+        let pairs = term.len().min(token.len()).saturating_sub(1);
+        let total = (term.len() + token.len()).saturating_sub(2);
+        if total == 0 || 2.0 * pairs as f64 / (total as f64) < FUZZY_THRESHOLD {
+            continue;
+        }
+        let score = scores.get(token.as_str()).copied().unwrap_or_else(|| {
+            let score = dice(term, token);
+            if *cached_count < 8192 {
+                scores.insert(token.clone(), score);
+                *cached_count += 1;
             }
-            v
+            score
         });
         best = best.max(score);
     }
@@ -462,6 +483,7 @@ impl<C: Clone> ToolRegistry<C> {
         let normalized = normalize(&search);
         let mut matches = vec![];
         let mut cache = HashMap::new();
+        let mut cached_count = 0;
         for tool in options.candidates.as_ref().unwrap_or(&self.tools) {
             let d = &tool.definition;
             if is_tool_disabled(field(d, "name", ""), &options.disabled_tools) {
@@ -481,8 +503,6 @@ impl<C: Clone> ToolRegistry<C> {
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
             .collect::<Vec<_>>();
             for key in ["aliases", "capabilities"] {
                 metadata.extend(
@@ -490,8 +510,7 @@ impl<C: Clone> ToolRegistry<C> {
                         .as_array()
                         .into_iter()
                         .flatten()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned),
+                        .filter_map(Value::as_str),
                 );
             }
             let metadata = metadata
@@ -501,16 +520,16 @@ impl<C: Clone> ToolRegistry<C> {
                 .join(" ");
             let meta_tokens: HashSet<_> =
                 terms(&bounded(&metadata, 16384), 256).into_iter().collect();
-            let mut descriptions = vec![field(d, "description", "").to_owned()];
+            let mut descriptions = vec![field(d, "description", "")];
             descriptions.extend(
                 d["discovery"]["examples"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned),
+                    .filter_map(Value::as_str),
             );
-            let description = bounded(&descriptions.join(" "), 16384);
+            let description = descriptions.join(" ");
+            let description = bounded(&description, 16384);
             let desc_tokens: HashSet<_> = terms(&description, 256).into_iter().collect();
             let corpus = normalize(&bounded(
                 &format!("{} {metadata} {description}", field(d, "name", "")),
@@ -534,10 +553,10 @@ impl<C: Clone> ToolRegistry<C> {
                     } else if corpus.contains(term) {
                         4.0
                     } else {
-                        let v = fuzzy(term, &name, &mut cache)
-                            .max(fuzzy(term, &meta_tokens, &mut cache))
-                            .max(fuzzy(term, &desc_tokens, &mut cache));
-                        if v >= 0.72 { v * 3.0 } else { 0.0 }
+                        let v = fuzzy(term, &name, &mut cache, &mut cached_count)
+                            .max(fuzzy(term, &meta_tokens, &mut cache, &mut cached_count))
+                            .max(fuzzy(term, &desc_tokens, &mut cache, &mut cached_count));
+                        if v >= FUZZY_THRESHOLD { v * 3.0 } else { 0.0 }
                     };
                     best = best.max(s * weight);
                 }

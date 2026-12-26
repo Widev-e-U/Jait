@@ -20,6 +20,7 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog'
 import type { ChatAttachment } from '@/hooks/useChat'
 import type { QueuedMessage as QueuedChatMessage } from '@/components/chat/message-queue'
 import { AppHeader } from '@/components/app-shell/app-header'
+import { GatewaySwitch } from '@/components/app-shell/gateway-switch'
 import { VoiceCallPanel } from '@/components/voice/voice-header-controls'
 import { LinuxWindowControls } from '@/components/desktop/linux-window-controls'
 import { WinCaptionButtons } from '@/components/desktop/win-caption-buttons'
@@ -2269,6 +2270,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     onFullState: handleFullState,
     onMessageStarted: handleMessageStarted,
     onMessageComplete: handleMessageComplete,
+    onSystemNotice: refreshMessages,
     onSessionStreamingChange: handleSessionStreamingChange,
     onSessionStreamingSnapshot: handleSessionStreamingSnapshot,
     onConsentEvent: handleConsentEvent,
@@ -5800,8 +5802,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
               <header
                 data-desktop-titlebar
                 aria-label="Desktop toolbar"
-                className="flex h-[var(--desktop-header-height)] shrink-0 items-center justify-end gap-2 bg-gradient-to-b from-muted/60 to-background dark:from-black"
+                className="relative z-[90] flex h-[var(--desktop-header-height)] shrink-0 items-center justify-end gap-2 bg-gradient-to-b from-muted/60 to-background dark:from-black"
               >
+                {isAuthenticated && <GatewaySwitch inline />}
                 <NotificationBell className="!size-9 last:mr-4 hover:bg-muted" />
                 {hasCustomCaption && (
                   desktopPlatform === 'win32' ? (
@@ -6254,6 +6257,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       <div className={activeTeamRoomId ? 'hidden' : 'contents'}>
                       <DeveloperChatWorkspace
                         readOnly={isReadOnlyChatSession(activeSessionRecord)}
+                        hideGatewaySwitch={showDesktopHeader}
                         chatAgent={activeChatAgent}
                         agentPanelOpen={showAgentSidePanel}
                         onToggleAgentPanel={activeChatAgent ? handleToggleAgentPanel : undefined}

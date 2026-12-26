@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 
 test('Muse shows its session allowance in the chat usage badge', async ({ page }) => {
@@ -152,6 +153,13 @@ test.describe('mobile chat spacing', () => {
       const micBox = (await mic.boundingBox())!
       const primaryWithMic = (await primary.boundingBox())!
       const micEdge = await mic.locator('svg').evaluate(iconRightEdge)
+      const attachWithMic = (await attach.boundingBox())!
+      const selectors = await composer.locator('button:has(svg.lucide-chevron-down)').evaluateAll(
+        buttons => buttons.slice(0, 2).map(button => button.getBoundingClientRect()),
+      )
+      const selectorSpacing = selectors[1].left - selectors[0].right
+      expect(micBox.x - attachWithMic.x - attachWithMic.width).toBeCloseTo(selectorSpacing, 0)
+      expect(primaryWithMic.x - micBox.x - micBox.width).toBeCloseTo(selectorSpacing, 0)
 
       await page.getByRole('button', { name: 'Hide microphone' }).click()
       await expect(attach).toBeVisible()
@@ -167,7 +175,92 @@ test.describe('mobile chat spacing', () => {
     })
   }
 
-  test('keeps selectors on one line with actions and spaces controls evenly', async ({ page }) => {
+  test('keeps dictation waveform inline and pushes attach left over selectors on mobile', async ({ page }) => {
+    await page.setViewportSize({ width: 384, height: 844 })
+    await mockMobileProvider(page)
+    await page.goto('/src/e2e-fixtures/index.html?mobile&idle&dictation')
+    await page.evaluate(() => import('/src/e2e-fixtures/chat-footer-controls.tsx'))
+
+    const composer = page.getByTestId('chat-composer')
+    const attach = composer.getByRole('button', { name: 'Attach files' })
+    const mic = composer.getByRole('button', { name: 'Voice input' })
+    const send = composer.getByRole('button', { name: 'Send message' })
+    const finish = composer.getByRole('button', { name: 'Finish dictation' })
+    const dictationSend = composer.getByRole('button', { name: 'Stop recording and send' })
+    const selectors = composer.locator('button:has(svg.lucide-chevron-down)')
+    const shots = process.env.JAIT_DICTATION_SCREENSHOT === '1' ? resolve(__dirname, '../../.jait/shots') : undefined
+
+    function iconLeftEdge(icon: SVGSVGElement) {
+      const matrix = icon.getScreenCTM()!
+      const halfStroke = Number.parseFloat(getComputedStyle(icon).strokeWidth) / 2
+      return matrix.e + (icon.getBBox().x - halfStroke) * matrix.a
+    }
+
+    await expect(mic).toBeVisible()
+    await expect(selectors).toHaveCount(4)
+    if (shots) await page.evaluate(() => document.documentElement.classList.add('dark'))
+    const composerIdle = (await composer.boundingBox())!
+    const idle = [(await attach.boundingBox())!, (await mic.boundingBox())!, (await send.boundingBox())!]
+    const lastSelectorIdle = (await selectors.last().boundingBox())!
+    const beforeMic = await mic.locator('svg').evaluate(iconLeftEdge) - await attach.locator('svg').evaluate(iconRightEdge)
+    const afterMic = idle[2].x - await mic.locator('svg').evaluate(iconRightEdge)
+    expect(Math.abs(beforeMic - afterMic)).toBeLessThanOrEqual(2)
+
+    if (shots) await composer.screenshot({ path: resolve(shots, 'composer-spacing-idle-mobile.png') })
+    await mic.click()
+    await expect(finish).toBeVisible()
+    await expect(dictationSend).toBeEnabled()
+    const composerActive = (await composer.boundingBox())!
+    const active = [(await attach.boundingBox())!, (await finish.boundingBox())!, (await dictationSend.boundingBox())!]
+    expect(composerActive.height).toBeCloseTo(composerIdle.height, 0)
+    // Finish dictation and Send keep their idle slots; Attach shifts left in the same row.
+    expect(active[1].x).toBeCloseTo(idle[1].x, 0)
+    expect(active[1].width).toBeCloseTo(idle[1].width, 0)
+    expect(active[2].x).toBeCloseTo(idle[2].x, 0)
+    expect(active[2].width).toBeCloseTo(idle[2].width, 0)
+    expect(active[0].y).toBeCloseTo(idle[0].y, 0)
+    expect(active[0].x).toBeLessThan(idle[0].x)
+    expect(active[0].x).toBeLessThan(lastSelectorIdle.x + lastSelectorIdle.width)
+
+    const meter = composer.getByTestId('composer-inline-voice-meter')
+    await expect(meter).toBeVisible()
+    const meterBox = (await meter.boundingBox())!
+    const attachCenterY = active[0].y + active[0].height / 2
+    const meterCenterY = meterBox.y + meterBox.height / 2
+    expect(Math.abs(meterCenterY - attachCenterY)).toBeLessThanOrEqual(2)
+    expect(meterBox.height).toBeGreaterThanOrEqual(24)
+    expect(meterBox.x).toBeGreaterThanOrEqual(active[0].x + active[0].width - 1)
+    expect(meterBox.x + meterBox.width).toBeLessThanOrEqual(active[1].x + 1)
+    const afterFinish = active[2].x - await finish.locator('svg').evaluate(iconRightEdge)
+    expect(Math.abs(afterFinish - afterMic)).toBeLessThanOrEqual(2)
+    if (shots) {
+      await page.mouse.move(0, 0)
+      await composer.screenshot({ path: resolve(shots, 'composer-spacing-dictating-mobile.png') })
+    }
+    for (const width of [320, 360, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      const [box, attachBox, meterBounds, finishBox, sendBox] = await Promise.all([
+        composer.boundingBox(),
+        attach.boundingBox(),
+        meter.boundingBox(),
+        finish.boundingBox(),
+        dictationSend.boundingBox(),
+      ])
+      expect(sendBox!.x + sendBox!.width).toBeLessThanOrEqual(box!.x + box!.width)
+      expect(attachBox!.x).toBeGreaterThanOrEqual(box!.x)
+      expect(attachBox!.y).toBeCloseTo(finishBox!.y, 0)
+      expect(Math.abs((meterBounds!.y + meterBounds!.height / 2) - (attachBox!.y + attachBox!.height / 2))).toBeLessThanOrEqual(2)
+      expect(meterBounds!.width).toBeGreaterThanOrEqual(80)
+      expect(meterBounds!.x).toBeGreaterThanOrEqual(attachBox!.x + attachBox!.width - 1)
+      expect(meterBounds!.x + meterBounds!.width).toBeLessThanOrEqual(finishBox!.x + 1)
+    }
+    await page.setViewportSize({ width: 384, height: 844 })
+    await finish.click()
+    await expect(mic).toBeVisible()
+    expect((await attach.boundingBox())!.x).toBeCloseTo(idle[0].x, 0)
+  })
+
+  test('keeps selectors on one line with actions and a fixed gap between them', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await mockMobileProvider(page)
     await page.route('**/api/provider-usage/summary*', route => route.fulfill({ json: {
@@ -191,6 +284,9 @@ test.describe('mobile chat spacing', () => {
       const gaps = boxes.slice(1).map((box, i) => box.left - boxes[i].right)
       expect(Math.min(...gaps)).toBeGreaterThanOrEqual(0)
       expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThanOrEqual(1)
+      // Fixed gap-px, not spread to fill the row: the gap must not grow with
+      // the free width, or it changes whenever a selector is added or removed.
+      for (const gap of gaps) expect(gap).toBeCloseTo(1, 0)
       const attach = (await composer.getByRole('button', { name: 'Attach files' }).boundingBox())!
       expect(boxes[3].top).toBeCloseTo(attach.y, 0)
       const overflow = await composer.locator('.overflow-x-auto').evaluate(el => el.scrollWidth - el.clientWidth)

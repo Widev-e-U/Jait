@@ -19,6 +19,21 @@ describe('AssistantBody message-part reveal', () => {
     expect(markup.match(/chat-message-part-reveal-inner/g)).toHaveLength(3)
   })
 
+  it('renders persisted text fragments together across Markdown tokens', () => {
+    const markup = renderToStaticMarkup(
+      <AssistantBody segments={[
+        { type: 'text', content: 'I' },
+        { type: 'text', content: '’ll **trace' },
+        { type: 'text', content: ' this**.' },
+        { type: 'terminal_notice', content: 'Command finished' },
+        { type: 'text', content: 'Done.' },
+      ]} />,
+    )
+
+    expect(markup).toContain('I’ll <strong>trace this</strong>.')
+    expect(markup.match(/data-message-from="assistant"/g)).toHaveLength(2)
+  })
+
   it('height-reveals the empty streaming indicator', () => {
     const markup = renderToStaticMarkup(
       <AssistantBody segments={[]} isStreaming />,
@@ -75,6 +90,22 @@ describe('AssistantBody provider retry notice', () => {
 })
 
 describe('AssistantBody long tool history', () => {
+  it('groups adjacent Jait tool rounds while preserving the boundary at assistant text', () => {
+    const calls = ['a', 'b', 'c', 'd'].map(callId => ({
+      callId, tool: 'file.read', args: { path: `${callId}.txt` }, startedAt: 1,
+      status: 'success' as const,
+    }))
+    const groups = calls.map(({ callId }) => ({ type: 'toolGroup' as const, callIds: [callId] }))
+    const markup = renderToStaticMarkup(
+      <AssistantBody provider="jait" toolCalls={calls} segments={[
+        ...groups.slice(0, 3), { type: 'text', content: 'Updated and verified.' }, groups[3],
+      ]} />,
+    )
+    expect(markup).toContain('3 read tool calls')
+    expect(markup).toContain('Updated and verified.')
+    expect(markup).toContain('d.txt')
+  })
+
   it('only defers older finished groups, keeping approvals, live calls and the newest three ready', () => {
     const calls = Array.from({ length: 7 }, (_, i) => ({
       callId: `call-${i}`, tool: 'file.read', args: { path: `${i}.ts` }, startedAt: 1,

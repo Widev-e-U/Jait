@@ -80,6 +80,17 @@ pub(crate) fn is_change(name: &str) -> bool {
     CHANGES.contains(&name) || outlook::find(name).is_some_and(|spec| !spec.read)
 }
 
+pub(crate) fn is_email_tool(name: &str) -> bool {
+    static NAMES: std::sync::LazyLock<std::collections::HashSet<String>> =
+        std::sync::LazyLock::new(|| {
+            definitions()
+                .into_iter()
+                .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+                .collect()
+        });
+    NAMES.contains(name)
+}
+
 pub(crate) fn definitions() -> Vec<Value> {
     standard()
         .into_iter()

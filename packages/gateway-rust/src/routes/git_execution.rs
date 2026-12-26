@@ -498,6 +498,84 @@ fn context() -> io::Result<Context> {
         })
 }
 
+/// Whether an authorized environment stays within the requested bounds.
+///
+/// Every requested variable must survive verbatim, except `GIT_CONFIG_*`
+/// entries: the Git authority rebuilds scoped config (its own base and
+/// pinned entries plus the caller's pairs) and renumbers the indices, so
+/// config must be compared as key/value pairs. Every requested pair must
+/// survive under some index, indices must be paired, and the authorized
+/// count must match its own entries and cover the requested pairs.
+fn environment_within_bounds(
+    requested: &HashMap<String, String>,
+    authorized: &HashMap<String, String>,
+) -> bool {
+    let indexed = |env: &HashMap<String, String>, prefix: &str| -> Vec<usize> {
+        env.keys()
+            .filter_map(|key| key.strip_prefix(prefix))
+            .filter_map(|index| index.parse::<usize>().ok())
+            .collect()
+    };
+    let pairs = |env: &HashMap<String, String>| -> Vec<(String, String)> {
+        indexed(env, "GIT_CONFIG_KEY_")
+            .into_iter()
+            .filter_map(|index| {
+                env.get(&format!("GIT_CONFIG_VALUE_{index}")).map(|value| {
+                    (
+                        env[&format!("GIT_CONFIG_KEY_{index}")].clone(),
+                        value.clone(),
+                    )
+                })
+            })
+            .collect()
+    };
+    let requested_pairs = pairs(requested);
+    let authorized_pairs = pairs(authorized);
+    let has_config = requested.contains_key("GIT_CONFIG_COUNT")
+        || requested.keys().any(|key| key.starts_with("GIT_CONFIG_"));
+    if has_config {
+        let mut key_indices = indexed(requested, "GIT_CONFIG_KEY_");
+        let mut value_indices = indexed(requested, "GIT_CONFIG_VALUE_");
+        key_indices.sort_unstable();
+        value_indices.sort_unstable();
+        if key_indices != value_indices {
+            return false;
+        }
+        if let Some(count) = requested.get("GIT_CONFIG_COUNT") {
+            match count.parse::<usize>() {
+                Ok(count) if count == requested_pairs.len() => {}
+                _ => return false,
+            }
+        }
+        let Some(count) = authorized
+            .get("GIT_CONFIG_COUNT")
+            .and_then(|count| count.parse::<usize>().ok())
+        else {
+            return false;
+        };
+        if count != authorized_pairs.len() || count < requested_pairs.len() {
+            return false;
+        }
+        if !requested_pairs
+            .iter()
+            .all(|pair| authorized_pairs.contains(pair))
+        {
+            return false;
+        }
+    }
+    requested.iter().all(|(key, value)| {
+        if has_config
+            && (key == "GIT_CONFIG_COUNT"
+                || key.starts_with("GIT_CONFIG_KEY_")
+                || key.starts_with("GIT_CONFIG_VALUE_"))
+        {
+            true
+        } else {
+            authorized.get(key) == Some(value)
+        }
+    })
+}
+
 pub(super) struct Command {
     program: String,
     cwd: Option<PathBuf>,
@@ -676,10 +754,7 @@ impl Command {
                 || !Path::new(&authorized.argv[0]).is_absolute()
                 || authorized.argv[1..] != self.args
                 || authorized.input != self.input
-                || self
-                    .environment
-                    .iter()
-                    .any(|(key, value)| authorized.environment.get(key) != Some(value))
+                || !environment_within_bounds(&self.environment, &authorized.environment)
                 || authorized.output_limit == 0
                 || authorized.output_limit > 512 * 1024
                 || authorized.timeout > timeout
@@ -1151,6 +1226,114 @@ mod tests {
         }
         assert!(output.contains("forge-auth"));
         assert!(output.contains("token-login"));
+    }
+
+    fn token_request_env() -> std::collections::HashMap<String, String> {
+        [
+            ("GIT_ALLOW_PROTOCOL", "https"),
+            ("GIT_CONFIG_COUNT", "5"),
+            (
+                "GIT_CONFIG_KEY_0",
+                "http.https://github.com/o/r.extraHeader",
+            ),
+            ("GIT_CONFIG_VALUE_0", "Authorization: Basic TOK"),
+            ("GIT_CONFIG_KEY_1", "credential.helper"),
+            ("GIT_CONFIG_VALUE_1", ""),
+            ("GIT_CONFIG_KEY_2", "core.askPass"),
+            ("GIT_CONFIG_VALUE_2", ""),
+            (
+                "GIT_CONFIG_KEY_3",
+                "http.https://github.com/o/r.followRedirects",
+            ),
+            ("GIT_CONFIG_VALUE_3", "false"),
+            ("GIT_CONFIG_KEY_4", "http.https://github.com/o/r.sslVerify"),
+            ("GIT_CONFIG_VALUE_4", "true"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect()
+    }
+
+    fn renumbered_authorized_env() -> std::collections::HashMap<String, String> {
+        // Base config at 0..5, pinned at 5..9, caller pairs renumbered to 9..14.
+        let mut env: std::collections::HashMap<String, String> = [
+            ("GIT_ALLOW_PROTOCOL", "https"),
+            ("GIT_CONFIG_COUNT", "14"),
+            ("GIT_CONFIG_KEY_0", "core.hooksPath"),
+            ("GIT_CONFIG_VALUE_0", "/dev/null"),
+            ("GIT_CONFIG_KEY_1", "core.fsmonitor"),
+            ("GIT_CONFIG_VALUE_1", "false"),
+            ("GIT_CONFIG_KEY_2", "core.sshCommand"),
+            ("GIT_CONFIG_VALUE_2", "false"),
+            ("GIT_CONFIG_KEY_3", "core.pager"),
+            ("GIT_CONFIG_VALUE_3", "cat"),
+            ("GIT_CONFIG_KEY_4", "diff.external"),
+            ("GIT_CONFIG_VALUE_4", ""),
+            ("GIT_CONFIG_KEY_5", "http.followRedirects"),
+            ("GIT_CONFIG_VALUE_5", "false"),
+            (
+                "GIT_CONFIG_KEY_9",
+                "http.https://github.com/o/r.extraHeader",
+            ),
+            ("GIT_CONFIG_VALUE_9", "Authorization: Basic TOK"),
+            ("GIT_CONFIG_KEY_10", "credential.helper"),
+            ("GIT_CONFIG_VALUE_10", ""),
+            ("GIT_CONFIG_KEY_11", "core.askPass"),
+            ("GIT_CONFIG_VALUE_11", ""),
+            (
+                "GIT_CONFIG_KEY_12",
+                "http.https://github.com/o/r.followRedirects",
+            ),
+            ("GIT_CONFIG_VALUE_12", "false"),
+            ("GIT_CONFIG_KEY_13", "http.https://github.com/o/r.sslVerify"),
+            ("GIT_CONFIG_VALUE_13", "true"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect();
+        for index in 6..9 {
+            env.insert(format!("GIT_CONFIG_KEY_{index}"), format!("pinned.{index}"));
+            env.insert(format!("GIT_CONFIG_VALUE_{index}"), "false".into());
+        }
+        env
+    }
+
+    #[test]
+    fn renumbered_git_config_pairs_stay_within_bounds() {
+        assert!(super::environment_within_bounds(
+            &token_request_env(),
+            &renumbered_authorized_env()
+        ));
+    }
+
+    #[test]
+    fn altered_or_dropped_git_config_pairs_are_rejected() {
+        let requested = token_request_env();
+        let mut altered = renumbered_authorized_env();
+        altered.insert(
+            "GIT_CONFIG_VALUE_9".into(),
+            "Authorization: Basic OTHER".into(),
+        );
+        assert!(!super::environment_within_bounds(&requested, &altered));
+
+        let mut dropped = renumbered_authorized_env();
+        dropped.remove("GIT_CONFIG_KEY_13");
+        dropped.remove("GIT_CONFIG_VALUE_13");
+        dropped.insert("GIT_CONFIG_COUNT".into(), "13".into());
+        assert!(!super::environment_within_bounds(&requested, &dropped));
+    }
+
+    #[test]
+    fn non_config_environment_still_needs_verbatim_match() {
+        let requested: std::collections::HashMap<String, String> =
+            [("GH_TOKEN".to_owned(), "secret".to_owned())]
+                .into_iter()
+                .collect();
+        let mut authorized = requested.clone();
+        authorized.insert("PATH".into(), "/usr/bin".into());
+        assert!(super::environment_within_bounds(&requested, &authorized));
+        authorized.insert("GH_TOKEN".into(), "other".into());
+        assert!(!super::environment_within_bounds(&requested, &authorized));
     }
     use super::*;
     use crate::security::http_auth::{AuthUser, sign_auth_token};

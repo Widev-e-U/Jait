@@ -554,6 +554,7 @@ function attachCliTurnMetrics(
   responseContent: string,
   toolCalls: PersistedToolCall[],
   durationMs: number,
+  thinking?: string,
 ): void {
   const round = flow.rounds[0];
   if (!round) return;
@@ -565,7 +566,7 @@ function attachCliTurnMetrics(
     const content = typeof m.content === "string" ? m.content : JSON.stringify(m.content);
     promptTokens += estimateMessageTokens({ role: String(m.role ?? "message"), content });
   }
-  let completionTokens = estimateTokens(responseContent || "");
+  let completionTokens = estimateTokens((responseContent || "") + (thinking || ""));
   if (toolCalls.length > 0) {
     completionTokens += estimateJsonTokens(toolCalls.map((tc) => tc.args ?? {}));
   }
@@ -607,6 +608,7 @@ function enrichLazyContextFlowMetrics(
   flow: LlmContextFlow,
   responseContent: string,
   toolCallsRaw: unknown,
+  thinking?: string | null,
 ): void {
   const round = flow.rounds[0];
   if (!round || round.metrics) return;
@@ -618,7 +620,7 @@ function enrichLazyContextFlowMetrics(
     promptTokens += estimateMessageTokens({ role: String(m.role ?? "message"), content });
   }
 
-  let completionTokens = estimateTokens(responseContent || "");
+  let completionTokens = estimateTokens((responseContent || "") + (thinking || ""));
   if (toolCallsRaw) {
     try {
       const calls = typeof toolCallsRaw === "string" ? JSON.parse(toolCallsRaw) : toolCallsRaw;
@@ -2093,6 +2095,9 @@ export function emitTurnDone(sessionId: string, doneEvent: StreamEvent) {
 // is a monotonic per-session counter; the trajectory SSE endpoint uses it to
 // dedup replay vs live delivery without relying on the per-turn `seq` field
 // (which resets on every turn and is only meaningful to live resume clients).
+// Rust stores durable model history alongside transient stream frames. Keep
+// those rows out of both Node replay and pruning. IDs still share one counter.
+const nodeSessionEvent = sql`${sessionEventsTable.type} NOT GLOB 'rust.chat.*'`;
 const MAX_PERSISTED_EVENTS_PER_SESSION = 3_000;
 // Stream events (thinking/token deltas especially) arrive in bursts of dozens
 // per second. Writing each one as its own SQLite transaction put a commit on
@@ -2150,6 +2155,7 @@ function flushPendingSessionEvents(sessionId: string): void {
       _dbRef.delete(sessionEventsTable)
         .where(and(
           eq(sessionEventsTable.sessionId, sessionId),
+          nodeSessionEvent,
           lt(sessionEventsTable.logId, lastLogId - MAX_PERSISTED_EVENTS_PER_SESSION),
         ))
         .run();
@@ -2247,7 +2253,7 @@ function loadSessionEvents(sessionId: string, minLogIdExclusive?: number): Sessi
           created_at: sessionEventsTable.createdAt,
         })
         .from(sessionEventsTable)
-        .where(where)
+        .where(and(where, nodeSessionEvent))
         .orderBy(asc(sessionEventsTable.logId))
         .all();
     } catch (e) {
@@ -2538,6 +2544,117 @@ function persistedPromptIndex(db: JaitDB, sessionId: string): SessionPromptIndex
       preview,
       ...(rowId.startsWith("user-") ? { clientMessageId: rowId } : {}),
     }));
+}
+
+interface SessionAggregatedMetrics {
+  completionTokens: number;
+  promptTokens: number;
+  totalDurationMs: number;
+  tokensPerSecond: number | null;
+  textWritten: number;
+  assistantTurns: number;
+  tokenUsageEstimated: boolean;
+}
+
+function aggregateSessionMetricEntries(
+  turns: Array<{
+    contentLength: number;
+    thinkingLength: number;
+    metricsEntries: Array<Partial<RoundMetrics> | null | undefined>;
+  }>,
+): SessionAggregatedMetrics {
+  let completionTokens = 0;
+  let promptTokens = 0;
+  let totalDurationMs = 0;
+  let textWritten = 0;
+  let assistantTurns = 0;
+  let tokenUsageEstimated = false;
+  let speedCompletionTokens = 0;
+  let speedDurationMs = 0;
+  let impliedTokens = 0;
+  let impliedDurationSeconds = 0;
+  const fallbackRates: number[] = [];
+
+  for (const turn of turns) {
+    if (turn.contentLength > 0 || turn.thinkingLength > 0) {
+      assistantTurns++;
+      textWritten += turn.contentLength + turn.thinkingLength;
+    }
+    for (const m of turn.metricsEntries) {
+      if (!m || typeof m !== "object") continue;
+      if (m.tokenUsageEstimated) tokenUsageEstimated = true;
+      const durationMs = typeof m.durationMs === "number" && Number.isFinite(m.durationMs) ? m.durationMs : 0;
+      const prompt = typeof m.promptTokens === "number" && Number.isFinite(m.promptTokens) ? m.promptTokens : 0;
+      const completion = typeof m.completionTokens === "number" && Number.isFinite(m.completionTokens) ? m.completionTokens : 0;
+      const reportedRate = typeof m.tokensPerSecond === "number" && Number.isFinite(m.tokensPerSecond) ? m.tokensPerSecond : 0;
+
+      if (durationMs > 0) totalDurationMs += durationMs;
+      if (prompt > 0) promptTokens += prompt;
+      if (completion > 0) completionTokens += completion;
+
+      if (durationMs > 0 && completion > 0) {
+        speedCompletionTokens += completion;
+        speedDurationMs += durationMs;
+      } else if (reportedRate > 0 && completion > 0) {
+        impliedTokens += completion;
+        impliedDurationSeconds += completion / reportedRate;
+      } else if (reportedRate > 0) {
+        fallbackRates.push(reportedRate);
+      }
+    }
+  }
+
+  let tokensPerSecond: number | null = null;
+  if (speedDurationMs > 0 && speedCompletionTokens > 0) {
+    tokensPerSecond = speedCompletionTokens / (speedDurationMs / 1000);
+  } else if (impliedDurationSeconds > 0 && impliedTokens > 0) {
+    tokensPerSecond = impliedTokens / impliedDurationSeconds;
+  } else if (fallbackRates.length > 0) {
+    tokensPerSecond = fallbackRates.reduce((a, b) => a + b, 0) / fallbackRates.length;
+  }
+
+  return {
+    completionTokens,
+    promptTokens,
+    totalDurationMs,
+    tokensPerSecond,
+    textWritten,
+    assistantTurns,
+    tokenUsageEstimated,
+  };
+}
+
+function persistedSessionMetrics(db: JaitDB, sessionId: string): SessionAggregatedMetrics {
+  const rows = db
+    .select({
+      contentLength: sql<number>`coalesce(length(${messagesTable.content}), 0)`,
+      thinkingLength: sql<number>`coalesce(length(${messagesTable.thinking}), 0)`,
+      usageSummaryJson: sql<string | null>`CASE WHEN ${messagesTable.contextFlow} IS NOT NULL AND json_valid(${messagesTable.contextFlow}) THEN json_extract(${messagesTable.contextFlow}, '$.usageSummary') ELSE NULL END`,
+      roundsMetricsJson: sql<string | null>`CASE WHEN ${messagesTable.contextFlow} IS NOT NULL AND json_valid(${messagesTable.contextFlow}) AND json_extract(${messagesTable.contextFlow}, '$.usageSummary') IS NULL THEN (SELECT json_group_array(json_extract(value, '$.metrics')) FROM json_each(${messagesTable.contextFlow}, '$.rounds') WHERE json_extract(value, '$.metrics') IS NOT NULL) ELSE NULL END`,
+    })
+    .from(messagesTable)
+    .where(and(visiblePersistedRows(sessionId), eq(messagesTable.role, "assistant")))
+    .all();
+
+  return aggregateSessionMetricEntries(rows.map((row) => {
+    const metricsEntries: Array<Partial<RoundMetrics> | null | undefined> = [];
+    if (row.usageSummaryJson) {
+      const parsed = parsePersistedJson(row.usageSummaryJson) as Partial<RoundMetrics> | undefined;
+      if (parsed && typeof parsed === "object") metricsEntries.push(parsed);
+    } else if (row.roundsMetricsJson) {
+      const parsed = parsePersistedJson(row.roundsMetricsJson);
+      if (Array.isArray(parsed)) {
+        for (const entry of parsed) {
+          if (entry && typeof entry === "object") metricsEntries.push(entry as Partial<RoundMetrics>);
+        }
+      }
+    }
+    return {
+      contentLength: Number(row.contentLength ?? 0),
+      thinkingLength: Number(row.thinkingLength ?? 0),
+      metricsEntries,
+    };
+  }));
 }
 
 function persistedStreamingMessageWindow(
@@ -2905,6 +3022,7 @@ export function notifySessionsOfGatewayRestart(
 
 /** Internals exposed for unit tests (reconnect-snapshot shape). */
 export const __chatTestUtils = {
+  nodeSessionEvent,
   activeStreams,
   activeAssistantCheckpointIds,
   activeCliTurns,
@@ -3176,10 +3294,12 @@ export function registerChatRoutes(
   const notifyLoopAttention = (sessionId: string, title: string, body: string): void => {
     const session = sessionService?.getById(sessionId);
     if (!session?.userId) return;
+    const identity = notificationAgentContext(teamChat?.profileForSession(session.userId, sessionId));
     const notification = {
       id: `chat-loop:${sessionId}:${randomUUID()}`, replaceId: `chat-complete:${sessionId}`,
-      kind: "attention" as const, sessionId, title, body: notificationPreview(body) || "Open the chat to review.",
+      kind: "attention" as const, sessionId, title: identity.agentName ?? title, body: notificationPreview(body) || "Open the chat to review.",
       link: chatNotificationLink(sessionId, session.projectId),
+      ...identity,
     };
     ws?.publishChatNotification(session.userId, notification);
     void mobilePush?.sendChatCompleted(session.userId, notification).catch(() => {});
@@ -5972,6 +6092,7 @@ export function registerChatRoutes(
 
         cleanupCliListeners();
         fullContent = contentChunks.join("");
+        const cliThinking = sessionStreamingState.get(sessionId)?.thinking;
 
         // Save reported usage or an estimate once the CLI turn finishes.
         if (contextFlowJson) {
@@ -5979,8 +6100,8 @@ export function registerChatRoutes(
             const flow = JSON.parse(contextFlowJson) as LlmContextFlow;
             const measuredUsage = usageAccumulator.metrics(Date.now() - turnStartedAt);
             if (measuredUsage && flow.rounds[0]) flow.rounds[0].metrics = measuredUsage;
-            else if (!sessionError || fullContent || cliToolCalls.length > 0) {
-              attachCliTurnMetrics(flow, fullContent, cliToolCalls, Date.now() - turnStartedAt);
+            else if (!sessionError || fullContent || cliThinking || cliToolCalls.length > 0) {
+              attachCliTurnMetrics(flow, fullContent, cliToolCalls, Date.now() - turnStartedAt, cliThinking);
             }
             flow.usageSummary = summarizeUsage(flow.rounds);
             contextFlowJson = serializePersistedContextFlow(flow);
@@ -5999,7 +6120,6 @@ export function registerChatRoutes(
 
         // Build persistence JSON
         const accumulatedCliSegments = sessionStreamingState.get(sessionId)?.segments;
-        const cliThinking = sessionStreamingState.get(sessionId)?.thinking;
         const finalCliSegments = accumulatedCliSegments && accumulatedCliSegments.length > 0
           ? [...accumulatedCliSegments]
           : cliSegments;
@@ -7126,6 +7246,38 @@ export function registerChatRoutes(
         ? [{ id: message.id, index, preview: message.content.slice(0, PROMPT_PREVIEW_LIMIT + 1) }]
         : []) };
     }
+    if (query.view === "metrics") {
+      reply.header("Cache-Control", "private, no-store");
+      if (!isOwner) {
+        return {
+          metrics: {
+            completionTokens: 0,
+            promptTokens: 0,
+            totalDurationMs: 0,
+            tokensPerSecond: null,
+            textWritten: 0,
+            assistantTurns: 0,
+            tokenUsageEstimated: false,
+          },
+        };
+      }
+      if (db) return { metrics: persistedSessionMetrics(db, sessionId) };
+      hydrateSession(sessionId);
+      const visible = buildVisibleHistoryEntries(sessionId, sessionHistory.get(sessionId) ?? []);
+      return {
+        metrics: aggregateSessionMetricEntries(
+          visible
+            .filter((entry) => entry.role === "assistant")
+            .map((entry) => ({
+              contentLength: entry.content?.length ?? 0,
+              thinkingLength: entry.thinking?.length ?? 0,
+              metricsEntries: entry.contextFlow?.usageSummary
+                ? [entry.contextFlow.usageSummary]
+                : (entry.contextFlow?.rounds ?? []).map((round) => round.metrics),
+            })),
+        ),
+      };
+    }
     const parsedStart = query.start === undefined ? undefined : Number(query.start);
     const start = parsedStart !== undefined && Number.isSafeInteger(parsedStart) && parsedStart >= 0 ? parsedStart : undefined;
     const limit = parseMessageLimit(query?.limit);
@@ -7252,27 +7404,34 @@ export function registerChatRoutes(
       const entry = visible[index];
       if (!entry) return reply.status(404).send({ error: "NOT_FOUND", details: "Message not found" });
       if (entry.contextFlow) {
-        enrichLazyContextFlowMetrics(entry.contextFlow, entry.content ?? "", entry.toolCalls ?? null);
+        enrichLazyContextFlowMetrics(entry.contextFlow, entry.content ?? "", entry.toolCalls ?? null, entry.thinking ?? null);
       }
       return { contextFlow: entry.contextFlow ?? null };
     }
 
-    // DB path: fetch rows in the same order the messages endpoint returns them
-    // (ordered by createdAt, id), then resolve the visible index.
-    const rows = db
-      .select({ contextFlow: messagesTable.contextFlow, role: messagesTable.role, content: messagesTable.content, toolCalls: messagesTable.toolCalls })
+    // DB path: resolve the exact visible transcript index using the same
+    // filter and ordering as `persistedMessageWindow`, without materializing
+    // contextFlow payloads for unrelated rows in the session.
+    const row = db
+      .select({
+        contextFlow: messagesTable.contextFlow,
+        role: messagesTable.role,
+        content: messagesTable.content,
+        toolCalls: messagesTable.toolCalls,
+        thinking: messagesTable.thinking,
+      })
       .from(messagesTable)
-      .where(eq(messagesTable.sessionId, sessionId))
+      .where(visiblePersistedRows(sessionId))
       .orderBy(messagesTable.createdAt, messagesTable.id)
-      .all();
-    const visibleRows = rows.filter((r) => !(r.role === "assistant" && !r.content && !r.toolCalls));
-    const row = visibleRows[index];
+      .limit(1)
+      .offset(index)
+      .get();
     if (!row) return reply.status(404).send({ error: "NOT_FOUND", details: "Message not found" });
     if (!row.contextFlow) return { contextFlow: null };
     try {
       const parsed = JSON.parse(row.contextFlow) as LlmContextFlow;
       if (parsed && typeof parsed === "object" && Array.isArray(parsed.rounds)) {
-        enrichLazyContextFlowMetrics(parsed, row.content ?? "", row.toolCalls ?? null);
+        enrichLazyContextFlowMetrics(parsed, row.content ?? "", row.toolCalls ?? null, row.thinking ?? null);
         return { contextFlow: parsed };
       }
     } catch { /* fall through to null */ }

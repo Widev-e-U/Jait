@@ -117,7 +117,7 @@ impl Binding {
                 Some(NodeCapability::Terminal),
                 "",
                 args,
-                timeout,
+                Some(timeout),
                 Some(Arc::new(move || {
                     let target = target.clone();
                     Box::pin(async move {

@@ -17,7 +17,7 @@ use crate::{
 };
 mod progress;
 use rusqlite::{Connection, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -100,6 +100,8 @@ pub struct ChatLoop {
     pub summary: Utf16Text,
     pub next_message: Utf16Text,
     pub evidence: Vec<Utf16Text>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub progress_updates: Vec<LoopProgressUpdate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_for_execution: Option<LoopExecutionWait>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -126,6 +128,16 @@ pub struct ChatLoop {
     pub monitor: Option<LoopMonitor>,
     pub updated_at: Utf16Text,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoopProgressUpdate {
+    pub revision: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress_id: Option<String>,
+    pub summary: Utf16Text,
+    pub updated_at: Utf16Text,
+}
+
 impl ChatLoop {
     fn milestone_count(&self) -> usize {
         self.milestones.as_ref().unwrap_or(&self.criteria).len()
@@ -370,6 +382,9 @@ fn parse_at(doc: &JsonDocument, id: usize) -> Option<ChatLoop> {
         summary: text(doc, get("summary")?, 0, 8000, false)?,
         next_message: text(doc, get("nextMessage")?, 0, 8000, false)?,
         evidence: texts(doc, get("evidence")?, 0, 20, 0, 2000, false)?,
+        progress_updates: get("progressUpdates")
+            .and_then(|v| serde_json::from_str(&doc.stringify_value(v)).ok())
+            .unwrap_or_default(),
         wait_for_execution: match get("waitForExecution") {
             Some(wait) => Some(LoopExecutionWait {
                 terminal_id: text(doc, field(doc, wait, "terminalId")?, 1, 200, false)?,
@@ -1126,11 +1141,24 @@ enum LoopCheckMode {
     PrepareGate,
 }
 
+fn execution_criterion(value: &Value, criteria_count: usize) -> Option<f64> {
+    value
+        .as_f64()
+        .filter(|index| index.fract() == 0.0 && *index >= 0.0 && *index < criteria_count as f64)
+}
+
+fn execution_ref_id<'a>(reference: &'a Value, key: &str) -> Option<&'a str> {
+    reference[key]
+        .as_str()
+        .filter(|id| !id.is_empty() && id.encode_utf16().count() <= 200)
+}
+
 struct ValidatedLoopCheck {
     wait_for_execution: Option<LoopExecutionWait>,
     state: ChatLoop,
     completed_milestones: Option<usize>,
     evidence: Vec<Utf16Text>,
+    execution_evidence: Vec<ExecutionEvidence>,
     verification: LoopVerification,
 }
 
@@ -1641,6 +1669,37 @@ impl<'a> ChatLoopService<'a> {
         milestones: Option<&Value>,
         source: Option<&Value>,
     ) -> Result<ChatLoop, String> {
+        self.goal_with_execution_criteria(
+            id,
+            goal,
+            criteria,
+            user,
+            checks,
+            project_root,
+            execution_node_id,
+            max_turns,
+            steering,
+            milestones,
+            source,
+            None,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn goal_with_execution_criteria(
+        &self,
+        id: &str,
+        goal: Option<&Value>,
+        criteria: Option<&Value>,
+        user: Option<&str>,
+        checks: Option<&Value>,
+        project_root: Option<&std::path::Path>,
+        execution_node_id: Option<&str>,
+        max_turns: Option<f64>,
+        steering: Option<&str>,
+        milestones: Option<&Value>,
+        source: Option<&Value>,
+        execution_criteria: Option<&Value>,
+    ) -> Result<ChatLoop, String> {
         if source.is_some_and(|s| !progress::valid(s)) {
             return Err("Invalid progress source".into());
         }
@@ -1669,6 +1728,15 @@ impl<'a> ChatLoopService<'a> {
             return Err("This goal has user-defined checks that have not passed. Ask the user to pause or stop it before setting a new goal.".into());
         }
         let criteria_count = criteria.and_then(Value::as_array).map_or(0, Vec::len);
+        let mut tracked = Vec::new();
+        if let Some(input) = execution_criteria {
+            for item in input.as_array().ok_or("Invalid execution criteria")? {
+                let index = execution_criterion(item, criteria_count)
+                    .filter(|index| !tracked.contains(index))
+                    .ok_or("Invalid execution criteria")?;
+                tracked.push(index);
+            }
+        }
         let checks = build_agent_checks(checks, criteria_count)?;
         let has_checks = checks.as_ref().is_some_and(|items| !items.is_empty());
         let workspace_root = project_root
@@ -1759,8 +1827,9 @@ impl<'a> ChatLoopService<'a> {
                 summary: Utf16Text(vec![]),
                 next_message: Utf16Text(vec![]),
                 evidence: vec![],
+                progress_updates: old.as_ref().map_or_else(Vec::new, |s| s.progress_updates.clone()),
                 wait_for_execution: None,
-                execution_criteria: Some(vec![]),
+                execution_criteria: Some(tracked),
                 execution_evidence: None,
                 budget_start_iteration: None,
                 // The reference always writes a steering mode and starts new
@@ -2067,6 +2136,7 @@ impl<'a> ChatLoopService<'a> {
         let ValidatedLoopCheck {
             state,
             verification,
+            execution_evidence,
             ..
         } = self.validate_check(id, input, user, mode)?;
         let monitor = LoopMonitor {
@@ -2084,6 +2154,7 @@ impl<'a> ChatLoopService<'a> {
             user: user.map(str::to_owned),
             input: input.clone(),
             state,
+            execution_evidence,
             verification,
             monitor,
             gate: None,
@@ -2100,6 +2171,7 @@ impl<'a> ChatLoopService<'a> {
             monitor,
             gate,
             gate_prepared: _,
+            execution_evidence: _,
         } = review;
         let mode = if gate.is_some() {
             LoopCheckMode::PrepareGate
@@ -2151,14 +2223,6 @@ impl<'a> ChatLoopService<'a> {
             .map(with_milestones)
             .filter(|s| s.status == "running" && Some(s.revision) == input["revision"].as_f64())
             .ok_or("Loop changed or is stopped. Read loop.status before checking again.")?;
-        if input.get("executionRefs").is_some_and(|refs| {
-            !refs.is_null() && refs.as_array().is_none_or(|values| !values.is_empty())
-        }) {
-            return Err(
-                "Execution evidence is unavailable or belongs to another chat; rerun the check"
-                    .into(),
-            );
-        }
         let outcome = input["outcome"].as_str().unwrap_or("");
         if !["continue", "complete", "waiting"].contains(&outcome) {
             return Err("Invalid loop outcome".into());
@@ -2293,19 +2357,14 @@ impl<'a> ChatLoopService<'a> {
             })
             .collect();
         schema_result(issues)?;
-        if outcome == "complete"
-            && state
-                .execution_criteria
-                .as_ref()
-                .is_some_and(|v| !v.is_empty())
-        {
-            return Err(if mode != LoopCheckMode::Direct {
-                "Completion requires a tracked execution for each execution criterion"
-            } else {
-                "Execution criteria require monitored verification"
-            }
-            .into());
-        }
+        let execution_evidence = self.check_execution_evidence(
+            id,
+            user,
+            &state,
+            mode,
+            outcome,
+            input.get("executionRefs"),
+        )?;
         let wait_for_execution = input
             .get("waitForExecution")
             .map(|wait| {
@@ -2360,9 +2419,84 @@ impl<'a> ChatLoopService<'a> {
             state,
             completed_milestones,
             evidence,
+            execution_evidence,
             verification: LoopVerification::read(&parsed),
         })
     }
+    fn check_execution_evidence(
+        &self,
+        session: &str,
+        user: Option<&str>,
+        state: &ChatLoop,
+        mode: LoopCheckMode,
+        outcome: &str,
+        refs: Option<&Value>,
+    ) -> Result<Vec<ExecutionEvidence>, String> {
+        let refs = match refs.filter(|value| !value.is_null()) {
+            Some(value) => value
+                .as_array()
+                .filter(|refs| refs.len() <= 20)
+                .ok_or("At most 20 execution references are allowed")?
+                .as_slice(),
+            None => &[],
+        };
+        let required = state.execution_criteria.as_deref().unwrap_or(&[]);
+        if mode == LoopCheckMode::Direct {
+            if outcome == "complete" && !required.is_empty() {
+                return Err("Execution criteria require monitored verification".into());
+            }
+            if !refs.is_empty() {
+                return Err("Execution evidence requires monitored verification".into());
+            }
+        }
+        let mut evidence = Vec::with_capacity(refs.len());
+        for reference in refs {
+            let invalid = "Invalid execution reference";
+            let criterion = execution_criterion(&reference["criterion"], state.criteria.len())
+                .ok_or(invalid)?;
+            let terminal = execution_ref_id(reference, "terminalId").ok_or(invalid)?;
+            let execution = execution_ref_id(reference, "executionId").ok_or(invalid)?;
+            let unavailable =
+                "Execution evidence is unavailable or belongs to another chat; rerun the check";
+            let owner = user.filter(|owner| !owner.is_empty()).ok_or(unavailable)?;
+            let tracked = self
+                .background_monitor
+                .and_then(|monitor| monitor.inspect_execution(session, terminal, execution));
+            let snapshot = match tracked {
+                Some(snapshot) => snapshot,
+                None => crate::runtime::chat_projection::read_terminal_output(
+                    self.db, owner, session, terminal, execution,
+                )
+                .map_err(|error| error.to_string())?
+                .ok_or(unavailable)?,
+            };
+            evidence.push(ExecutionEvidence {
+                criterion,
+                terminal_id: terminal.into(),
+                execution_id: execution.into(),
+                status: snapshot.status,
+                exit_code: snapshot.exit_code,
+            });
+        }
+        if outcome == "complete" {
+            if required
+                .iter()
+                .any(|criterion| !evidence.iter().any(|item| item.criterion == *criterion))
+            {
+                return Err(
+                    "Completion requires a tracked execution for each execution criterion".into(),
+                );
+            }
+            if evidence
+                .iter()
+                .any(|item| item.status != "completed" || item.exit_code != Some(0.0))
+            {
+                return Err("Completion cannot cite a running, failed, cancelled, timed-out, or unknown execution".into());
+            }
+        }
+        Ok(evidence)
+    }
+
     fn check_inner(
         &self,
         id: &str,
@@ -2376,6 +2510,7 @@ impl<'a> ChatLoopService<'a> {
             mut state,
             completed_milestones,
             evidence,
+            execution_evidence,
             verification,
         } = self.validate_check(id, input, user, mode)?;
         let reviewed = match review {
@@ -2396,6 +2531,35 @@ impl<'a> ChatLoopService<'a> {
         let outcome = input["outcome"].as_str().unwrap_or_default();
         let mut completion_accepted = outcome == "complete" && !monitored;
         let summary = crate::text::js_trim(input["summary"].as_str().unwrap_or_default());
+        if !summary.is_empty() {
+            let progress_id = input["progressId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned);
+            let previous = progress_id.as_deref().and_then(|pid| {
+                state
+                    .progress_updates
+                    .iter()
+                    .find(|u| u.progress_id.as_deref() == Some(pid))
+                    .cloned()
+            });
+            if let Some(pid) = &progress_id {
+                state
+                    .progress_updates
+                    .retain(|u| u.progress_id.as_deref() != Some(pid.as_str()));
+            }
+            let revision = previous.map_or(state.revision + 1.0, |p| p.revision);
+            state.progress_updates.push(LoopProgressUpdate {
+                revision,
+                progress_id,
+                summary: Utf16Text(summary.encode_utf16().collect()),
+                updated_at: Utf16Text::from(iso((self.runtime.clock)())?),
+            });
+            let excess = state.progress_updates.len().saturating_sub(1000);
+            if excess > 0 {
+                state.progress_updates.drain(..excess);
+            }
+        }
         let next = crate::text::js_trim(input["nextMessage"].as_str().unwrap_or_default());
         if outcome != "complete" && completed_milestones.is_some() {
             state.completed_milestones = completed_milestones;
@@ -2405,7 +2569,7 @@ impl<'a> ChatLoopService<'a> {
             check_results: None,
         };
         if monitored && outcome != "waiting" {
-            state.execution_evidence = Some(vec![]);
+            state.execution_evidence = Some(execution_evidence);
             let repeated = state.checked_iteration < state.iteration
                 && state.summary.0 == summary.encode_utf16().collect::<Vec<_>>()
                 && wire(&state.evidence) == wire(&evidence);
@@ -2773,6 +2937,7 @@ pub struct PreparedLoopCheck {
     user: Option<String>,
     input: Value,
     state: ChatLoop,
+    execution_evidence: Vec<ExecutionEvidence>,
     verification: LoopVerification,
     monitor: LoopMonitor,
     gate: Option<LoopGateOutcome>,
@@ -3330,7 +3495,7 @@ impl PreparedLoopCheck {
             )
         });
         let mut raw = format!(
-            r#"{{"goal":{},"criteria":{},"previous":{{"summary":{},"evidence":{}}},"proposed":{{"outcome":{},"summary":{},"evidence":{},"executionEvidence":[],"nextMessage":{}}}}}"#,
+            r#"{{"goal":{},"criteria":{},"previous":{{"summary":{},"evidence":{}}},"proposed":{{"outcome":{},"summary":{},"evidence":{},"executionEvidence":{},"nextMessage":{}}}}}"#,
             wire(&self.state.goal),
             wire(&self.state.criteria),
             wire(&self.state.summary),
@@ -3343,6 +3508,7 @@ impl PreparedLoopCheck {
                     .filter(|v| !v.is_null())
                     .unwrap_or(&json!([]))
             ),
+            wire(&self.execution_evidence),
             wire(
                 self.input
                     .get("nextMessage")
@@ -4136,6 +4302,7 @@ mod loop_budget_tests {
             summary: "half done".into(),
             next_message: "go".into(),
             evidence: Vec::new(),
+            progress_updates: Vec::new(),
             wait_for_execution: None,
             execution_criteria: Some(vec![0.0]),
             execution_evidence: None,
@@ -4263,6 +4430,99 @@ mod loop_budget_tests {
         )
         .unwrap();
         db
+    }
+
+    #[test]
+    fn monitored_completion_requires_successful_receipts_from_the_owned_chat() {
+        let db = service_db();
+        db.execute_batch(
+            "CREATE TABLE rust_chat_terminal_outputs (
+                session_id TEXT, owner_id TEXT, terminal_id TEXT, execution_id TEXT,
+                status TEXT, output BLOB, exit_code REAL, duration_ms REAL
+            );
+            INSERT INTO sessions(id,user_id,name,project_path,created_at,last_active_at,status)
+            VALUES('other-chat','owner','other','/fixture','now','now','active');
+            INSERT INTO rust_chat_terminal_outputs VALUES
+                ('chat','owner','terminal','success','completed',X'',0,1),
+                ('chat','owner','terminal','failure','failed',X'',1,1),
+                ('other-chat','owner','terminal','foreign','completed',X'',0,1);",
+        )
+        .unwrap();
+        let service = ChatLoopService::new(&db, Default::default());
+        let before = service
+            .goal_with_execution_criteria(
+                "chat",
+                Some(&json!("Verify the release")),
+                Some(&json!(["Check passed", "Second criterion"])),
+                Some("owner"),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(&json!([0])),
+            )
+            .unwrap();
+        let mut checkpoint = json!({
+            "revision": before.revision,
+            "outcome": "complete",
+            "summary": "The check passed.",
+            "evidence": ["Check output", "Second criterion"],
+            "executionRefs": [{"criterion": 0, "terminalId": "terminal", "executionId": "success"}],
+        });
+
+        assert_eq!(
+            service
+                .check("chat", &checkpoint, Some("owner"))
+                .unwrap_err(),
+            "Execution criteria require monitored verification",
+        );
+        assert!(
+            service
+                .prepare_check("chat", &checkpoint, Some("other-owner"))
+                .is_err()
+        );
+        for (execution, error) in [
+            (
+                "foreign",
+                "Execution evidence is unavailable or belongs to another chat; rerun the check",
+            ),
+            (
+                "failure",
+                "Completion cannot cite a running, failed, cancelled, timed-out, or unknown execution",
+            ),
+        ] {
+            checkpoint["executionRefs"][0]["executionId"] = json!(execution);
+            assert_eq!(
+                service
+                    .prepare_check("chat", &checkpoint, Some("owner"))
+                    .err()
+                    .unwrap(),
+                error,
+            );
+        }
+        checkpoint["executionRefs"][0]["executionId"] = json!("success");
+        checkpoint["executionRefs"][0]["criterion"] = json!(1);
+        assert_eq!(
+            service
+                .prepare_check("chat", &checkpoint, Some("owner"))
+                .err()
+                .unwrap(),
+            "Completion requires a tracked execution for each execution criterion",
+        );
+        checkpoint["executionRefs"][0]["criterion"] = json!(0);
+        let reviewed = service
+            .prepare_check("chat", &checkpoint, Some("owner"))
+            .unwrap();
+        let saved = service.commit_review(reviewed).unwrap();
+        assert_eq!(saved.status, "completed");
+        assert_eq!(
+            serde_json::to_value(service.get("chat", Some("owner")).unwrap().unwrap()).unwrap()["executionEvidence"],
+            json!([{"criterion": 0.0, "terminalId": "terminal", "executionId": "success",
+                    "status": "completed", "exitCode": 0.0}]),
+        );
     }
 
     #[tokio::test]

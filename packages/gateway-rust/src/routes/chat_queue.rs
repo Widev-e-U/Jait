@@ -318,6 +318,8 @@ mod tests {
             reasoning_effort: Some("medium".into()),
             response_style: Some("caveman".into()),
             ask_mode: true,
+            swarm_mode: false,
+            plan_mode: false,
             operator_acp: false,
             routed_backend: None,
             routed_label: None,

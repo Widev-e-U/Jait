@@ -750,7 +750,10 @@ describe("thread routes", () => {
     registerThreadRoutes(app, config, { threadService: service, providerRegistry: registry, userService: users });
     await (app as typeof app & { recoverInterruptedThreadTurns: () => Promise<number> }).recoverInterruptedThreadTurns();
     expect(provider.startSessionCalls).toHaveLength(0);
-    expect(service.getById(thread.id)).toMatchObject({ status: "error", error: expect.stringContaining("Automatic continuation stopped") });
+    expect(service.getById(thread.id)).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("Automatic continuation stopped after repeated execution blocks (fixture)"),
+    });
     expect(service.getRecovery(thread.id)).toBeUndefined();
     await app.close();
     sqlite.close();

@@ -130,6 +130,36 @@ describe("AttentionService", () => {
     service.raise({ ...baseItem, requestId: "req-2", userId: "user-b" });
     expect(service.list("user-a").map((item) => item.key)).toEqual(["consent:req-1"]);
   });
+
+  it("carries agent identity fields through WS broadcasts and push sinks", () => {
+    const { ws, raised } = makeWs(["mobile"]);
+    const sinkItems: AttentionItem[] = [];
+    const service = new AttentionService(ws, { resolveUserId: () => "user-a" });
+    service.addSink({ raised: (item) => { sinkItems.push(item); }, cleared: () => {} });
+
+    service.raise({
+      ...baseItem,
+      kind: "question",
+      title: "Sir Push-a-Lot",
+      body: "Can you raise memory.high to 10 GiB?",
+      agentId: "agent-sir",
+      agentName: "Sir Push-a-Lot",
+      agentAvatar: "Pixel",
+    });
+
+    expect(raised[0]?.payload).toMatchObject({
+      title: "Sir Push-a-Lot",
+      body: "Can you raise memory.high to 10 GiB?",
+      agentId: "agent-sir",
+      agentName: "Sir Push-a-Lot",
+      agentAvatar: "Pixel",
+    });
+    expect(sinkItems[0]).toMatchObject({
+      agentId: "agent-sir",
+      agentName: "Sir Push-a-Lot",
+      agentAvatar: "Pixel",
+    });
+  });
 });
 
 describe("shouldNotifyNatively", () => {

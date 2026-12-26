@@ -6,7 +6,7 @@
 //!   packages/gateway/src/db/{schema,migrations,sqlite-shim,index}.ts
 //! Native:
 //!   packages/gateway-rust/src/integrations/whatsapp.rs
-//!   packages/gateway-rust/src/db/{schema,migrations,sqlite_shim,mod}.rs
+//!   packages/gateway-rust/crates/db/src/db/{schema,migrations,sqlite_shim,mod}.rs
 //!
 //! No network, no credentials: every case is a pure mapping/validation call or a
 //! throw-away on-disk SQLite database under the OS temp dir.

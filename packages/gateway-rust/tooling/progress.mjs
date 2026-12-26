@@ -239,7 +239,7 @@ function checkpointPaths(root) {
 
 /** Shared by the native gate and freshness audit, including uninventoried runtime inputs. */
 export function validationRuntimePaths(root) {
-  return ['packages/gateway-rust/src', 'packages/shared/src', 'packages/gateway/src']
+  return ['packages/gateway-rust/src', 'packages/gateway-rust/crates', 'packages/shared/src', 'packages/gateway/src']
     .flatMap(path => runtimePaths(root, path));
 }
 

@@ -85,6 +85,7 @@ pub struct ToolSettingsInfo {
 }
 #[derive(Clone)]
 pub struct AuthState {
+    pub(crate) file_backups: super::project::Backups,
     db: DatabaseWorker,
     pub(crate) provider_usage: crate::services::provider_usage::ProviderUsageService,
     passwords: PasswordWorkers,
@@ -93,8 +94,8 @@ pub struct AuthState {
     pub(crate) auth_origin: Option<String>,
     oidc: Option<Arc<oidc::Provider>>,
     sign_in_attempts: sign_in::Attempts,
-    pub env_set: BTreeMap<String, bool>,
-    pub tools: Option<Vec<ToolSettingsInfo>>,
+    pub env_set: Arc<BTreeMap<String, bool>>,
+    pub tools: Option<Arc<Vec<ToolSettingsInfo>>>,
     auto_warm: Option<(
         Arc<crate::providers::registry_runtime::RegistryRuntime>,
         tokio::runtime::Handle,
@@ -128,7 +129,11 @@ impl AuthState {
 
     fn from_validated_worker(db: DatabaseWorker, secret: String) -> Self {
         Self {
-            provider_usage: crate::services::provider_usage::ProviderUsageService::new(db.clone(), None),
+            file_backups: super::project::Backups::default(),
+            provider_usage: crate::services::provider_usage::ProviderUsageService::new(
+                db.clone(),
+                None,
+            ),
             db,
             passwords: PasswordWorkers::new(),
             secret: Arc::new(secret),
@@ -136,7 +141,7 @@ impl AuthState {
             auth_origin: None,
             oidc: None,
             sign_in_attempts: sign_in::Attempts::default(),
-            env_set: BTreeMap::new(),
+            env_set: Arc::new(BTreeMap::new()),
             tools: None,
             auto_warm: None,
         }
@@ -158,7 +163,12 @@ impl AuthState {
         if let Some((runtime, handle)) = &self.auto_warm
             && settings.chat_provider == "auto"
         {
-            crate::runtime::auto_provider::warm_auto_routing(runtime, user_id, &settings.api_keys, handle);
+            crate::runtime::auto_provider::warm_auto_routing(
+                runtime,
+                user_id,
+                &settings.api_keys,
+                handle,
+            );
         }
     }
 
@@ -189,6 +199,16 @@ impl AuthState {
     ) -> Result<T, Error> {
         self.db
             .run(operation)
+            .await
+            .map_err(|error| Box::new(error) as Error)
+    }
+    /// Run a read-only SQLite operation on the WAL read pool (or primary worker for in-memory DBs).
+    pub async fn with_read_database<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&Connection) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        self.db
+            .run_read(operation)
             .await
             .map_err(|error| Box::new(error) as Error)
     }
@@ -270,7 +290,7 @@ pub(crate) async fn require_user(
         .ok_or_else(|| Box::new(denied()))?;
     let owner = user.id.clone();
     match state
-        .with_database(move |db| Ok(UserService::new(db).exists(&owner)?))
+        .with_read_database(move |db| Ok(UserService::new(db).exists(&owner)?))
         .await
     {
         Ok(true) => Ok(user),
@@ -469,6 +489,53 @@ fn settings_response(s: UserSettings) -> Value {
         "navigation_order":s.navigation_order.unwrap_or_default(),
         "model_favorites":s.model_favorites.unwrap_or_default(),
         "model_recents":s.model_recents.unwrap_or_default(),"updated_at":s.updated_at})
+}
+fn settings_http_response(s: UserSettings) -> Response {
+    #[derive(Serialize)]
+    struct SettingsResponse {
+        theme: String,
+        api_keys: BTreeMap<String, String>,
+        disabled_tools: Vec<String>,
+        stt_provider: String,
+        default_chat_runtime_mode: String,
+        default_agent_sandbox: bool,
+        chat_streaming_action: String,
+        chat_provider: String,
+        jait_backend: String,
+        recent_models: Vec<String>,
+        selected_model: Option<String>,
+        reasoning_effort: Option<String>,
+        project_picker_path: Option<String>,
+        project_picker_node_id: Option<String>,
+        navigation_order: Vec<String>,
+        model_favorites: Vec<ModelPin>,
+        model_recents: Vec<ModelRecent>,
+        updated_at: String,
+    }
+    (
+        StatusCode::OK,
+        Json(SettingsResponse {
+            theme: s.theme,
+            api_keys: s.api_keys,
+            disabled_tools: s.disabled_tools,
+            stt_provider: s.stt_provider,
+            default_chat_runtime_mode: s.default_chat_runtime_mode,
+            default_agent_sandbox: s.default_agent_sandbox,
+            chat_streaming_action: s.chat_streaming_action,
+            chat_provider: s.chat_provider,
+            jait_backend: s.jait_backend,
+            recent_models: s.recent_models,
+            selected_model: s.selected_model,
+            reasoning_effort: s.reasoning_effort,
+            project_picker_path: s.project_picker_path,
+            project_picker_node_id: s.project_picker_node_id,
+            navigation_order: s.navigation_order.unwrap_or_default(),
+            model_favorites: s.model_favorites.unwrap_or_default(),
+            model_recents: s.model_recents.unwrap_or_default(),
+            updated_at: s.updated_at,
+        }),
+    )
+        .into_response()
 }
 fn trimmed(body: &Value, key: &str) -> String {
     crate::text::js_trim(body[key].as_str().unwrap_or("")).into()
@@ -708,15 +775,13 @@ async fn password_work(
     Ok(PasswordWork::None)
 }
 async fn handle(State(state): State<AuthState>, request: Request) -> Response {
-    let path = request.uri().path().to_string();
-    let method = request.method().clone();
-    let headers = request.headers().clone();
     if !request_origin::is_allowed_request_origin(
-        headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()),
-        headers.get(header::HOST).and_then(|v| v.to_str().ok()),
+        request.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok()),
+        request.headers().get(header::HOST).and_then(|v| v.to_str().ok()),
         &state.cors_origin,
     ) && http_auth::extract_bearer_token(
-        headers
+        request
+            .headers()
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok()),
     )
@@ -724,27 +789,191 @@ async fn handle(State(state): State<AuthState>, request: Request) -> Response {
     {
         return response(403, json!({"error":"ORIGIN_FORBIDDEN"}));
     }
-    let user = state.resolve_user(&headers);
-    if !http_auth::is_public_api_path(&path) {
-        let Some(user) = &user else {
-            return denied();
-        };
-        // GET /me loads the account during dispatch, which also verifies it still exists.
-        if method != Method::GET || path != "/api/auth/me" {
-            let id = user.id.clone();
-            match state
-                .with_database(move |db| Ok(UserService::new(db).exists(&id)?))
-                .await
-            {
-                Ok(true) => {}
-                Ok(false) => return denied(),
-                Err(error) => return database_failure(&error),
+    let user = state.resolve_user(request.headers());
+    let is_public = http_auth::is_public_api_path(request.uri().path());
+    if !is_public && user.is_none() {
+        return denied();
+    }
+    // Fast single-hop read-only paths on the WAL read pool (zero writer contention).
+    if *request.method() == Method::GET && !is_public {
+        let user_get = user.clone().expect("checked above");
+        match request.uri().path() {
+            "/api/auth/me" => {
+                let id = user_get.id;
+                return match state
+                    .with_read_database(move |db| {
+                        #[derive(Serialize)]
+                        struct MeResponse {
+                            id: String,
+                            username: String,
+                        }
+                        let Some(stored) = UserService::new(db).find_by_id(&id)? else {
+                            return Ok(denied());
+                        };
+                        Ok((
+                            StatusCode::OK,
+                            Json(MeResponse {
+                                id: stored.id,
+                                username: stored.username,
+                            }),
+                        )
+                            .into_response())
+                    })
+                    .await
+                {
+                    Ok(result) => result,
+                    Err(error) => database_failure(&error),
+                };
             }
+            "/api/auth/settings" => {
+                let id = user_get.id.clone();
+                let worker_state = state.clone();
+                match state
+                    .with_read_database(move |db| {
+                        let users = UserService::new(db);
+                        if !users.exists(&id)? {
+                            return Ok(Some(denied()));
+                        }
+                        let Some(settings) = users.get_settings_if_present(&id)? else {
+                            return Ok(None);
+                        };
+                        worker_state.warm_auto(&id, &settings);
+                        Ok(Some(settings_http_response(settings)))
+                    })
+                    .await
+                {
+                    Ok(Some(result)) => return result,
+                    Ok(None) => {
+                        // First read for a user without a settings row: fall through to writer.
+                        let worker_state = state.clone();
+                        return match state
+                            .with_database(move |db| {
+                                dispatch(
+                                    &worker_state,
+                                    db,
+                                    "GET",
+                                    "/api/auth/settings",
+                                    Value::Null,
+                                    user,
+                                    PasswordWork::None,
+                                )
+                            })
+                            .await
+                        {
+                            Ok(result) => result,
+                            Err(error) => database_failure(&error),
+                        };
+                    }
+                    Err(error) => return database_failure(&error),
+                }
+            }
+            "/api/auth/settings/env-status" => {
+                let id = user_get.id;
+                return match state
+                    .with_read_database(move |db| {
+                        if !UserService::new(db).exists(&id)? {
+                            return Ok(denied());
+                        }
+                        Ok(response(
+                            200,
+                            json!({"env_set":ENV_KEYS.iter().map(|k|(k.to_string(), std::env::var(k).map(|v| !v.is_empty()).unwrap_or(false))).collect::<BTreeMap<_,_>>()}),
+                        ))
+                    })
+                    .await
+                {
+                    Ok(result) => result,
+                    Err(error) => database_failure(&error),
+                };
+            }
+            "/api/auth/settings/tools" => {
+                let id = user_get.id.clone();
+                let worker_state = state.clone();
+                match state
+                    .with_read_database(move |db| {
+                        let users = UserService::new(db);
+                        if !users.exists(&id)? {
+                            return Ok(Some(denied()));
+                        }
+                        let Some(tools) = &worker_state.tools else {
+                            return Ok(Some(response(
+                                503,
+                                json!({"detail":"tool registry not available"}),
+                            )));
+                        };
+                        let Some(settings) = users.get_settings_if_present(&id)? else {
+                            return Ok(None);
+                        };
+                        let disabled: HashSet<_> = settings.disabled_tools.into_iter().collect();
+                        let tools: Vec<_> = tools
+                            .iter()
+                            .map(|t| {
+                                json!({
+                                    "name": t.name,
+                                    "displayName": t.display_name.as_ref().unwrap_or(&t.name),
+                                    "description": t.description,
+                                    "tier": t.tier,
+                                    "category": t.category,
+                                    "source": t.source,
+                                    "enabled": !disabled.contains(&t.name),
+                                    "locked": t.tier == "core"
+                                })
+                            })
+                            .collect();
+                        Ok(Some(response(
+                            200,
+                            json!({"total":tools.len(),"tools":tools,"disabled_count":disabled.len()}),
+                        )))
+                    })
+                    .await
+                {
+                    Ok(Some(result)) => return result,
+                    Ok(None) => {
+                        let worker_state = state.clone();
+                        return match state
+                            .with_database(move |db| {
+                                dispatch(
+                                    &worker_state,
+                                    db,
+                                    "GET",
+                                    "/api/auth/settings/tools",
+                                    Value::Null,
+                                    user,
+                                    PasswordWork::None,
+                                )
+                            })
+                            .await
+                        {
+                            Ok(result) => result,
+                            Err(error) => database_failure(&error),
+                        };
+                    }
+                    Err(error) => return database_failure(&error),
+                }
+            }
+            _ => {}
         }
     }
+    let path = request.uri().path().to_string();
+    let method = request.method().clone();
+    let headers = request.headers().clone();
     let body = match parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(body) => body,
-        Err(result) => return *result,
+        Err(result) => {
+            if !is_public
+                && let Some(user) = &user
+            {
+                let id = user.id.clone();
+                match state
+                    .with_read_database(move |db| Ok(UserService::new(db).exists(&id)?))
+                    .await
+                {
+                    Ok(true) => {}
+                    Ok(false) => return denied(),
+                    Err(error) => return database_failure(&error),
+                }
+            }
+            return *result;
+        }
     };
     let password = match password_work(&state, &path, &body).await {
         Ok(password) => password,

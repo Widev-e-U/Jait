@@ -39,6 +39,7 @@ pub mod steering_dispatcher;
 
 pub(crate) mod account_process;
 pub mod acp_adapter;
+mod acp_code_mode;
 pub mod acp_provider;
 pub mod db_accounts;
 pub mod http_probes;

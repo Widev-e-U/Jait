@@ -95,6 +95,7 @@ export default defineConfig({
     'settings-api-footer-layout.spec.ts',
     'tool-approval-settings.spec.ts',
     'voice-settings.spec.ts',
+    'context-flow-dialog.spec.ts',
   ],
   workers: process.env.PLAYWRIGHT_WORKERS ? Number(process.env.PLAYWRIGHT_WORKERS) : 2,
   use: { ...base.use, baseURL: frontend },

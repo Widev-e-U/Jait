@@ -234,9 +234,79 @@ describe("bounded execution", () => {
     expect(stuck.stopReason).toContain("no new evidence");
   });
 
-  it("identifies internal Guardian Review telemetry events", () => {
+  it("resets non-family tool failures when that tool succeeds while still blocking consecutive retries", () => {
+    const guard = new ExecutionGuard();
+    // Repeated broad tool_search overflows recovered by narrower searches must not trip the guard.
+    for (let i = 0; i < 4; i++) {
+      guard.beforeCall();
+      expect(guard.record("search", {
+        ok: false,
+        message: "tool failed: tool_search result exceeded the model-visible output limit; narrow the query",
+      })).toBeUndefined();
+      guard.beforeCall();
+      expect(guard.record("search", {
+        ok: true,
+        message: `tool_search returned ${i + 1} tool(s)`,
+      })).toBeUndefined();
+    }
+    expect(guard.stopReason).toBeUndefined();
+
+    // Three consecutive identical failures without succeeding still block.
+    const stuck = new ExecutionGuard();
+    for (let i = 0; i < 3; i++) {
+      stuck.beforeCall();
+      stuck.record("search", {
+        ok: false,
+        message: "tool failed: tool_search result exceeded the model-visible output limit; narrow the query",
+      });
+    }
+    expect(stuck.stopReason).toContain("the same tool failure persisted after two retries");
+  });
+
+  it("treats stdout and stderr as evidence when command output is an empty string", () => {
+    const guard = new ExecutionGuard();
+    for (let i = 0; i < 25; i++) {
+      guard.beforeCall();
+      expect(guard.record("execute", {
+        ok: true,
+        message: `{"stdout":"commit ${i}","stderr":"","output":"","truncated":false}`,
+        data: { stdout: `commit ${i}\n`, stderr: "", output: "", truncated: false },
+      })).toBeUndefined();
+    }
+    expect(guard.stopReason).toBeUndefined();
+
+    // Truly empty command results across 20 calls still trigger the no-progress block.
+    const silent = new ExecutionGuard();
+    for (let i = 0; i < 20; i++) {
+      silent.beforeCall();
+      silent.record("execute", {
+        ok: true,
+        message: "ok",
+        data: { stdout: "", stderr: "", output: "", truncated: false },
+      });
+    }
+    expect(silent.stopReason).toContain("no new evidence");
+  });
+
+  it("detects snake_case exit_code failures and hidden infrastructure errors in stderr", () => {
+    const guard = new ExecutionGuard();
+    for (let i = 0; i < 3; i++) {
+      guard.beforeCall();
+      guard.record("execute", {
+        ok: true,
+        message: "finished",
+        data: { stdout: "", stderr: "bash: rg: command not found", output: "", exit_code: 127 },
+      });
+    }
+    expect(guard.stopReason).toContain("Required executable unavailable");
+  });
+
+  it("identifies internal Guardian Review and Context compacted telemetry events", () => {
     expect(isInternalTelemetryTool("unknown", "guardian_assessment:123")).toBe(true);
     expect(isInternalTelemetryTool("guardian_assessment", "call-1")).toBe(true);
+    expect(isInternalTelemetryTool("Context compacted", "call-compaction")).toBe(true);
+    expect(isInternalTelemetryTool("context_compaction", "call-compaction-2")).toBe(true);
+    expect(isInternalTelemetryTool("context.read", "call-read")).toBe(false);
     expect(isInternalTelemetryTool("team.chat", "call-2")).toBe(false);
   });
 });

@@ -248,7 +248,7 @@ export const NOTIFICATION_PLATFORM_MATRIX: readonly NotificationPlatformCapabili
     text: true,
     appIcon: "not-sent",
     agentIcon: true,
-    note: "The bridge sends the profile artwork key and Android resolves it against bundled images.",
+    note: "The bridge sends the profile artwork key and Android renders the matching bundled image as a conversation avatar.",
     fallback: IDENTITY_TOAST_FALLBACK,
   },
   {
@@ -268,7 +268,7 @@ export const NOTIFICATION_PLATFORM_MATRIX: readonly NotificationPlatformCapabili
     text: true,
     appIcon: "not-sent",
     agentIcon: true,
-    note: "FCM sends the profile artwork key. Android uses the matching bundled image as the large icon.",
+    note: "FCM sends the profile artwork key. Android renders the matching bundled image as the conversation avatar.",
     fallback: IDENTITY_TOAST_FALLBACK,
   },
 ] as const;

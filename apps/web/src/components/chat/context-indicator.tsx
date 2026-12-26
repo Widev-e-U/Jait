@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ContextUsage, ChatMessage } from '@/hooks/useChat'
-import { aggregateSessionMetrics } from '@/lib/chat-session-metrics'
+import { aggregateSessionMetrics, type SessionMetrics } from '@/lib/chat-session-metrics'
+import { getApiUrl } from '@/lib/gateway-url'
 import {
   Dialog,
   DialogContent,
@@ -18,6 +19,10 @@ interface ContextIndicatorProps {
   usage: ContextUsage | null
   /** Chat messages used to derive session-level performance metrics. */
   messages?: ChatMessage[]
+  /** Active session id — used to fetch persisted session metrics lazily when the dialog opens. */
+  sessionId?: string | null
+  /** Auth token for the lazy persisted session metrics request. */
+  authToken?: string | null
   /** Compact (mobile) sizing so the chat header stays uncluttered. */
   compact?: boolean
 }
@@ -27,17 +32,46 @@ interface ContextIndicatorProps {
  * breakdown. Clicking opens a detail dialog that also surfaces
  * session-level performance metrics (tokens written, speed, text volume).
  */
-export function ContextIndicator({ usage, messages, compact }: ContextIndicatorProps) {
+export function ContextIndicator({ usage, messages, sessionId, authToken, compact }: ContextIndicatorProps) {
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [persistedMetrics, setPersistedMetrics] = useState<SessionMetrics | null>(null)
   const pct = usage && usage.limit > 0 ? Math.round(usage.ratio * 100) : 0
 
   // Scanning message bodies is unnecessary during normal chat rendering and
   // becomes noticeable on long/streaming conversations. Do it only when the
   // user asks for the details dialog.
-  const sessionMetrics = useMemo(
+  const localSessionMetrics = useMemo(
     () => dialogOpen ? aggregateSessionMetrics(messages) : aggregateSessionMetrics(undefined),
     [dialogOpen, messages],
   )
+
+  // Message snapshots strip multi-MB `contextFlow` payloads, so `messages`
+  // usually lack per-turn token/timing metrics. Fetch lightweight aggregated
+  // metrics on demand when the dialog opens so Session Performance shows real
+  // token counts and average completion speed across the full session.
+  useEffect(() => {
+    if (!dialogOpen || !sessionId) {
+      setPersistedMetrics(null)
+      return
+    }
+    const controller = new AbortController()
+    const headers: Record<string, string> = {}
+    if (authToken) headers['Authorization'] = `Bearer ${authToken}`
+    fetch(`${getApiUrl()}/api/sessions/${encodeURIComponent(sessionId)}/messages?view=metrics`, {
+      headers,
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { metrics?: SessionMetrics } | null) => {
+        if (!controller.signal.aborted && data?.metrics) {
+          setPersistedMetrics(data.metrics)
+        }
+      })
+      .catch(() => { /* fall back to local message aggregation */ })
+    return () => controller.abort()
+  }, [dialogOpen, sessionId, authToken, messages?.length])
+
+  const sessionMetrics = persistedMetrics ?? localSessionMetrics
   const hasSessionMetrics = dialogOpen && (
     sessionMetrics.assistantTurns > 0 ||
     sessionMetrics.completionTokens > 0 ||

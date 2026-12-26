@@ -265,6 +265,8 @@ export async function triggerSystemNotification(input: SystemNotificationInput):
     id: notif.id,
     ...nativeContent,
     ...(iconUrl ? { iconUrl } : {}),
+    ...(notif.agentId ? { agentId: notif.agentId } : {}),
+    ...(notif.agentName ? { agentName: notif.agentName } : {}),
     ...(avatar ? { agentAvatar: avatar } : {}),
     ...(markReadLink ? { markReadLink } : {}),
     ...(link ? { link, scope: getApiUrl() || window.location?.origin || '' } : {}),

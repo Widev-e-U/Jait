@@ -2315,8 +2315,20 @@ async fn providers_list_the_registered_acp_adapters() {
     let status = ok.status();
     let body = ok.text().await.unwrap();
     assert_eq!(status, 200, "{body}");
-    for id in ["jait", "codex", "claude-code", "pi", "muse"] {
-        assert!(body.contains(&format!("\"{id}\"")), "{id} missing: {body}");
+    let payload: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let ids: Vec<&str> = payload["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["id"].as_str())
+        .collect();
+    assert!(ids.contains(&"jait"), "jait missing: {body}");
+    assert!(ids.contains(&"pi"), "pi missing: {body}");
+    for unconnected in ["codex", "claude-code", "muse"] {
+        assert!(
+            !ids.contains(&unconnected),
+            "unconnected auth-required provider {unconnected} should not be globally listed: {body}"
+        );
     }
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), task)

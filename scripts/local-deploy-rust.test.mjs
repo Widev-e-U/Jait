@@ -1,0 +1,326 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:net';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  activateRustLocal,
+  detectLiveRustGateway,
+  frontendSourcesChanged,
+  overrideUnitForRust,
+  publishStagedRustRelease,
+  runtimeTreeDigestExcludingBinary,
+  rustBuildCargoArgs,
+  rustVerificationSteps,
+  sha256File,
+  verifyRustBuild,
+} from './local-deploy-rust.mjs';
+import { runLogged } from './local-deploy.mjs';
+import {
+  GatewaySwitchController,
+  RUST_RELEASE_BINARY,
+  readPersistedGatewayTarget,
+  writePersistedGatewayTarget,
+} from '../packages/gateway/bin/gateway-switch-supervisor.mjs';
+
+const artifacts = fileURLToPath(new URL('../.jait/artifacts/local-deploy-tests/', import.meta.url));
+async function fixture(t) {
+  await fs.mkdir(artifacts, { recursive: true });
+  const root = await fs.mkdtemp(join(artifacts, 'rust-case-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  return root;
+}
+
+test('rustBuildCargoArgs defaults to release and allows debug override', () => {
+  const rel = rustBuildCargoArgs('/repo/packages/gateway-rust/Cargo.toml', {});
+  assert.equal(rel.profile, 'release');
+  assert(rel.args.includes('--release'));
+
+  const dbg = rustBuildCargoArgs('/repo/packages/gateway-rust/Cargo.toml', {
+    JAIT_RUST_BUILD_PROFILE: 'debug',
+  });
+  assert.equal(dbg.profile, 'debug');
+  assert(!dbg.args.includes('--release'));
+
+  assert.throws(
+    () => rustBuildCargoArgs('/repo/packages/gateway-rust/Cargo.toml', { JAIT_RUST_BUILD_PROFILE: 'bogus' }),
+    /Invalid JAIT_RUST_BUILD_PROFILE/,
+  );
+});
+
+test('Rust local deploy never invokes Bun in scripts or verification steps', async () => {
+  for (const skipTests of [true, false]) {
+    const steps = rustVerificationSteps(skipTests);
+    assert(steps.length >= 3);
+    for (const [id, command, args] of steps) {
+      assert.notEqual(command, 'bun', `step ${id} must not invoke bun`);
+      assert(!args.includes('bun'), `step ${id} args must not invoke bun`);
+    }
+  }
+  const deployJs = await fs.readFile(new URL('./local-deploy-rust.mjs', import.meta.url), 'utf8');
+  const deploySh = await fs.readFile(new URL('./deploy-rust.sh', import.meta.url), 'utf8');
+  assert(!/runStep\([^)]*'bun'/.test(deployJs), 'local-deploy-rust.mjs must not run bun steps');
+  assert(!/\bbun\s+(run|install|build|x)\b/.test(deploySh), 'deploy-rust.sh must not invoke bun');
+});
+
+test('overrideUnitForRust sets ExecStart, JAIT_GATEWAY_SWITCH_RUST_BIN, and initial target', () => {
+  const unit = overrideUnitForRust(
+    ['/usr/bin/node', '/old/bin/jait.mjs', '--env', '/home/user/.jait/.env'],
+    '/release/packages/gateway/bin/jait.mjs',
+    '/release/packages/gateway-rust/bin/jait-gateway',
+  );
+  assert.match(unit, /^\[Service\]\nExecStart=\nExecStart=/);
+  assert(unit.includes('"/release/packages/gateway/bin/jait.mjs"'));
+  assert(unit.includes('Environment="JAIT_GATEWAY_SWITCH_RUST_BIN=/release/packages/gateway-rust/bin/jait-gateway"'));
+  assert(unit.includes('Environment="JAIT_GATEWAY_SWITCH_INITIAL=rust"'));
+
+  const keepTsUnit = overrideUnitForRust(
+    ['/usr/bin/node', '/old/bin/jait.mjs'],
+    '/release/packages/gateway/bin/jait.mjs',
+    '/release/packages/gateway-rust/bin/jait-gateway',
+    'ts',
+  );
+  assert(keepTsUnit.includes('Environment="JAIT_GATEWAY_SWITCH_INITIAL=ts"'));
+
+  assert.throws(() =>
+    overrideUnitForRust(['/usr/bin/node', '/old/bin/jait.mjs'], '/new/bin/jait.mjs', '/bad\npath'),
+  );
+  assert.throws(() =>
+    overrideUnitForRust(['/usr/bin/node', '/old/bin/jait.mjs'], '/new/bin/jait.mjs', '/good', 'invalid'),
+  );
+});
+
+test('detectLiveRustGateway honors runtime env and persisted switch state', async (t) => {
+  const stateDir = await fixture(t);
+  assert.equal(detectLiveRustGateway({ env: { JAIT_GATEWAY_RUNTIME: 'rust' }, stateDir }), true);
+  assert.equal(detectLiveRustGateway({ env: { JAIT_RUST_APPLICATION: '1' }, stateDir }), true);
+  assert.equal(detectLiveRustGateway({ env: { JAIT_GATEWAY_RUNTIME: 'ts' }, stateDir }), false);
+
+  writePersistedGatewayTarget(stateDir, 'rust');
+  assert.equal(detectLiveRustGateway({ env: {}, stateDir }), true);
+  writePersistedGatewayTarget(stateDir, 'ts');
+  assert.equal(detectLiveRustGateway({ env: {}, stateDir }), false);
+});
+
+test('activateRustLocal persists target and restores both override and switch state on failure', async (t) => {
+  const stateDir = await fixture(t);
+  writePersistedGatewayTarget(stateDir, 'ts');
+  const events = [];
+  const plan = {
+    override: '/test/90-jait-local.conf',
+    unitText: 'rust-unit',
+    unit: 'jait-gateway.service',
+    activationTarget: 'rust',
+    port: 8000,
+    version: '0.2.18',
+    previousVersion: '0.2.18',
+    rustBinary: '/release/jait-gateway',
+    stateDir,
+  };
+  await assert.rejects(
+    activateRustLocal(plan, {
+      read: async () => 'previous-unit',
+      write: async (_path, text) => events.push(['write', text]),
+      remove: async (p) => events.push(['remove', p]),
+      command: async (program, args) => events.push([program, ...args]),
+      health: async () => {
+        assert.equal(readPersistedGatewayTarget(stateDir), 'rust');
+        throw new Error('rust unhealthy');
+      },
+      previousHealth: async (_port, version) => events.push(['previousHealth', version]),
+    }),
+    /Rust local activation failed; previous service configuration restored/,
+  );
+  assert.equal(readPersistedGatewayTarget(stateDir), 'ts');
+  assert.deepEqual(
+    events.filter((e) => e[0] === 'write'),
+    [['write', 'rust-unit'], ['write', 'previous-unit']],
+  );
+  assert.deepEqual(
+    events.filter((e) => e[0] === 'previousHealth'),
+    [['previousHealth', '0.2.18']],
+  );
+});
+
+test('verifyRustBuild stops on failure and rejects source drift', async () => {
+  const steps = rustVerificationSteps(true);
+  for (const [failure] of steps) {
+    let activated = false;
+    await assert.rejects(
+      verifyRustBuild({
+        skipTests: true,
+        fingerprint: async () => 'same',
+        runStep: async (id) => {
+          if (id === failure) throw new Error('failed');
+        },
+        activate: async () => { activated = true; },
+      }),
+    );
+    assert.equal(activated, false);
+  }
+  let counter = 0;
+  await assert.rejects(
+    verifyRustBuild({
+      skipTests: true,
+      fingerprint: async () => `hash-${counter++}`,
+      runStep: async () => {},
+      activate: async () => assert.fail('must not activate on drift'),
+    }),
+    /changed during checks/,
+  );
+});
+
+test('frontendSourcesChanged detects apps/web edits accurately', async (t) => {
+  const root = await fixture(t);
+  const base = join(root, 'base');
+  const next = join(root, 'next');
+  for (const dir of [base, next]) {
+    await fs.mkdir(join(dir, 'apps/web/src'), { recursive: true });
+    await fs.mkdir(join(dir, 'packages/gateway/web-dist'), { recursive: true });
+    await fs.writeFile(join(dir, 'apps/web/src/App.tsx'), 'export const x = 1;\n');
+    await fs.writeFile(join(dir, 'packages/gateway/web-dist/index.html'), '<!doctype html>');
+  }
+  assert.equal(await frontendSourcesChanged(base, next), false);
+  await fs.writeFile(join(next, 'apps/web/src/App.tsx'), 'export const x = 2;\n');
+  assert.equal(await frontendSourcesChanged(base, next), true);
+});
+
+test('runtimeTreeDigestExcludingBinary hashes runtime without the placed Rust binary and sha256File hashes the binary', async (t) => {
+  const dir = await fixture(t);
+  await fs.writeFile(join(dir, 'index.js'), 'console.log(1);\n');
+  const binDir = join(dir, 'packages/gateway-rust/bin');
+  await fs.mkdir(binDir, { recursive: true });
+  const binPath = join(binDir, 'jait-gateway');
+  await fs.writeFile(binPath, 'binary-v1');
+
+  const digest1 = await runtimeTreeDigestExcludingBinary(dir, binPath);
+  const hash1 = await sha256File(binPath);
+
+  await fs.writeFile(binPath, 'binary-v2');
+  const digest2 = await runtimeTreeDigestExcludingBinary(dir, binPath);
+  const hash2 = await sha256File(binPath);
+
+  assert.equal(digest1, digest2);
+  assert.notEqual(hash1, hash2);
+});
+
+test('deploy-rust.sh and local-deploy.sh dispatch --plan cleanly without Bun', () => {
+  const deployRustSh = fileURLToPath(new URL('./deploy-rust.sh', import.meta.url));
+  const rustPlan = JSON.parse(
+    execFileSync('bash', [deployRustSh, '--plan'], { encoding: 'utf8' }),
+  );
+  assert.equal(rustPlan.runtimeTarget, 'rust');
+  assert.equal(rustPlan.usesBun, false);
+  assert.equal(rustPlan.activationTarget, 'rust');
+  assert(rustPlan.checks.every((check) => check.command === 'node'));
+
+  const keepTsPlan = JSON.parse(
+    execFileSync('bash', [deployRustSh, '--keep-active', '--plan'], {
+      encoding: 'utf8',
+      env: { ...process.env, JAIT_GATEWAY_RUNTIME: 'ts', JAIT_RUST_APPLICATION: '1' },
+    }),
+  );
+  assert.equal(keepTsPlan.activationTarget, 'ts');
+
+  const sh = fileURLToPath(new URL('./local-deploy.sh', import.meta.url));
+  const autoRustPlan = JSON.parse(
+    execFileSync('bash', [sh, '--plan'], {
+      encoding: 'utf8',
+      env: { ...process.env, JAIT_GATEWAY_RUNTIME: 'rust' },
+    }),
+  );
+  assert.equal(autoRustPlan.runtimeTarget, 'rust');
+  assert.equal(autoRustPlan.usesBun, false);
+
+  const tsPlan = JSON.parse(
+    execFileSync('bash', [sh, '--ts', '--plan'], {
+      encoding: 'utf8',
+      env: { ...process.env, JAIT_GATEWAY_RUNTIME: 'rust' },
+    }),
+  );
+  assert.equal(tsPlan.runtimeTarget, undefined);
+});
+
+test('Rust activation refuses plans missing Rust binary checksum before touching systemd', async (t) => {
+  const root = await fixture(t);
+  const run = join(root, 'runs', 'one');
+  await fs.mkdir(run, { recursive: true });
+  const checks = rustVerificationSteps(true).map(([id, command, args]) => ({ id, command, args, passed: true }));
+  const plan = join(run, 'plan.json');
+  await fs.writeFile(
+    plan,
+    JSON.stringify({
+      runtimeTarget: 'rust',
+      skipTests: true,
+      artifactRoot: root,
+      runtime: join(root, 'release'),
+      runtimeHash: '0'.repeat(64),
+      proof: { fingerprint: '0'.repeat(64), checks },
+      unit: 'jait-gateway.service',
+      override: join(root, '90-jait-local.conf'),
+    }),
+  );
+  const log = join(root, 'controller.log');
+  await assert.rejects(
+    runLogged(
+      process.execPath,
+      [fileURLToPath(new URL('./local-deploy-rust.mjs', import.meta.url)), '--activate', plan],
+      { log },
+    ),
+  );
+  assert.match(await fs.readFile(log, 'utf8'), /Unexpected local deployment service target|Missing Rust gateway binary/);
+});
+
+
+test('publishing Rust leaves TypeScript running and the next switch launches the staged build', async (t) => {
+  const root = await fixture(t);
+  const listener = createServer();
+  await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve));
+  const backendPort = listener.address().port;
+  await new Promise((resolve, reject) => listener.close((error) => error ? reject(error) : resolve()));
+  const tsEntry = join(root, 'typescript.cjs');
+  const releases = join(root, 'releases');
+  const buildId = 'rust-0123456789abcdef-1798115628203';
+  const rustBinary = join(releases, buildId, RUST_RELEASE_BINARY);
+  await fs.mkdir(dirname(rustBinary), { recursive: true });
+  const fakeGateway = (version) => `#!/usr/bin/env node
+    if (process.argv.includes('--import-node-history')) {
+      console.log(JSON.stringify({ applied: true }));
+    } else {
+      import('node:http').then(({ createServer }) => {
+        createServer((_request, response) => {
+          response.end(JSON.stringify({ version: ${JSON.stringify(version)}, pid: process.pid }));
+        }).listen(Number(process.env.JAIT_RUST_PORT || process.env.PORT), '127.0.0.1');
+      });
+    }
+  `;
+  await fs.writeFile(tsEntry, fakeGateway('0.2.18'));
+  await fs.writeFile(rustBinary, fakeGateway('0.2.19'), { mode: 0o755 });
+  const controller = new GatewaySwitchController({
+    stateDir: root,
+    databasePath: join(root, 'unused.db'),
+    rustBin: join(root, 'unused-rust'),
+    rustReleasesRoot: releases,
+    tsArgs: [tsEntry],
+    backendPort,
+    loadAcpProviders: async () => null,
+    stdio: 'ignore',
+  });
+  try {
+    await controller.switchTo('ts');
+    const health = async () => (await fetch(`http://127.0.0.1:${backendPort}/health`)).json();
+    const before = await health();
+    await publishStagedRustRelease(releases, { buildId, version: '0.2.19' });
+    assert.deepEqual(await health(), before);
+    assert.deepEqual(controller.status().releases.stagedRust, { buildId, version: '0.2.19' });
+    await controller.switchTo('rust');
+    assert.equal((await health()).version, '0.2.19');
+    assert.deepEqual(controller.status().releases.rust, { buildId, version: '0.2.19' });
+    await controller.switchTo('ts');
+    assert.equal((await health()).version, '0.2.18');
+  } finally {
+    await controller.switchTo('off');
+  }
+});

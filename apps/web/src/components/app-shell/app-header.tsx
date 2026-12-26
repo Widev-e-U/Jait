@@ -1,3 +1,4 @@
+import { GatewaySwitch } from './gateway-switch'
 import { MeetingRecordingControl } from '@/components/meetings/MeetingRecordingControl'
 import type React from 'react'
 import { useState } from 'react'
@@ -196,6 +197,7 @@ export function AppHeader(props: AppHeaderProps) {
             {/* Mobile avatar + menu group */}
             {isMobile ? (
               <div className="contents">
+                {isAuthenticated && <GatewaySwitch mobile />}
                 {/* The update border fills its target. Match the 6px inset of the 32px avatar in its 44px target. */}
                 {isAuthenticated && <NotificationBell className={updateInfo?.hasUpdate ? 'ml-1.5 w-11' : 'w-11'} />}
                 {isAuthLoading ? (

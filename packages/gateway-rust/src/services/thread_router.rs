@@ -64,26 +64,42 @@ pub fn classify_intent(message: &str) -> (String, f64) {
     )
 }
 fn skill_slug(value: &str) -> String {
-    static SPACE: LazyLock<Regex> = LazyLock::new(|| re(r"[\s_]+", ""));
     let lower = value.to_lowercase();
     let value = js_trim(&lower);
-    let mut out = String::new();
-    let mut end = 0;
-    for m in SPACE.find_iter(value) {
-        out.push_str(&value[end..m.start()]);
-        out.push('-');
-        end = m.end();
+    let mut out = String::with_capacity(value.len());
+    let mut in_sep = false;
+    for c in value.chars() {
+        if c == '_' || c.is_whitespace() || c == '\u{feff}' {
+            if !in_sep {
+                out.push('-');
+                in_sep = true;
+            }
+        } else {
+            in_sep = false;
+            if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' {
+                out.push(c);
+            }
+        }
     }
-    out.push_str(&value[end..]);
-    out.retain(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
     out
 }
-pub fn match_explicit_skill_invocations(message: &str, skills: &[RoutingSkill]) -> Vec<String> {
+
+fn explicit_skill_tokens(message: &str) -> HashSet<String> {
+    if !message.contains('/') {
+        return HashSet::new();
+    }
     static TOKENS: LazyLock<Regex> = LazyLock::new(|| re(r"(?:^|\s)/([a-z0-9][a-z0-9-]*)", "i"));
-    let tokens: HashSet<String> = TOKENS
+    TOKENS
         .find_iter(message)
         .filter_map(|m| m.group(1).map(|r| message[r].to_lowercase()))
-        .collect();
+        .collect()
+}
+
+pub fn match_explicit_skill_invocations(message: &str, skills: &[RoutingSkill]) -> Vec<String> {
+    let tokens = explicit_skill_tokens(message);
+    if tokens.is_empty() {
+        return Vec::new();
+    }
     skills
         .iter()
         .filter(|s| {
@@ -94,21 +110,99 @@ pub fn match_explicit_skill_invocations(message: &str, skills: &[RoutingSkill]) 
         .map(|s| s.id.clone())
         .collect()
 }
-fn skill_words(text: &str) -> HashSet<String> {
-    static WORDS: LazyLock<Regex> = LazyLock::new(|| re("[a-z0-9]+", ""));
-    let lower = text.to_lowercase();
-    WORDS
-        .find_iter(&lower)
-        .map(|m| {
-            let word = &lower[m.range()];
-            if word.len() > 4 && word.ends_with('s') {
-                word[..word.len() - 1].to_owned()
-            } else {
-                word.to_owned()
+
+/// Precomputed routing tokens for a cached skill so per-turn checks avoid regex and allocation work.
+#[derive(Clone, Debug)]
+pub(crate) struct PrecomputedRoutingSkill {
+    pub id: String,
+    id_lower: String,
+    id_slug: String,
+    name_slug: String,
+    words: HashSet<String>,
+}
+
+impl PrecomputedRoutingSkill {
+    pub(crate) fn from_skill(id: &str, name: &str, description: &str) -> Self {
+        let mut words = skill_words(name);
+        words.extend(skill_words(description));
+        Self {
+            id: id.to_owned(),
+            id_lower: id.to_lowercase(),
+            id_slug: skill_slug(id),
+            name_slug: skill_slug(name),
+            words,
+        }
+    }
+}
+
+fn cleaned_message_words(message: &str) -> HashSet<String> {
+    if !message.contains('/') && !message.contains('\\') && !message.contains('.') {
+        return skill_words(message);
+    }
+    static PATHS: LazyLock<Regex> =
+        LazyLock::new(|| re(r"\S*[/\\]\S+|\b\S+\.(?:txt|json|jsonl|ts|js|mjs|md)\b", ""));
+    let mut clean = String::with_capacity(message.len());
+    let mut end = 0;
+    for m in PATHS.find_iter(message) {
+        clean.push_str(&message[end..m.start()]);
+        clean.push(' ');
+        end = m.end();
+    }
+    clean.push_str(&message[end..]);
+    skill_words(&clean)
+}
+
+/// O(words) check whether any enabled skill can match explicitly or via shortlist.
+pub(crate) fn precomputed_may_match_any<'a>(
+    message: &str,
+    skills: impl Iterator<Item = &'a PrecomputedRoutingSkill> + Clone,
+) -> bool {
+    let tokens = explicit_skill_tokens(message);
+    if !tokens.is_empty() {
+        for skill in skills.clone() {
+            if tokens.contains(&skill.id_lower)
+                || tokens.contains(&skill.id_slug)
+                || tokens.contains(&skill.name_slug)
+            {
+                return true;
             }
-        })
-        .filter(|w| w.len() > 2 && !DATA.generic.contains(w))
-        .collect()
+        }
+    }
+    let words = cleaned_message_words(message);
+    if words.is_empty() {
+        return false;
+    }
+    for skill in skills {
+        if words.iter().any(|w| skill.words.contains(w)) {
+            return true;
+        }
+    }
+    false
+}
+fn skill_words(text: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let lower = text.to_lowercase();
+    let bytes = lower.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        while i < bytes.len() && !(bytes[i].is_ascii_lowercase() || bytes[i].is_ascii_digit()) {
+            i += 1;
+        }
+        let start = i;
+        while i < bytes.len() && (bytes[i].is_ascii_lowercase() || bytes[i].is_ascii_digit()) {
+            i += 1;
+        }
+        if i > start {
+            let mut word = &lower[start..i];
+            if word.len() > 4 && word.ends_with('s') {
+                word = &word[..word.len() - 1];
+            }
+            if word.len() > 2 && !DATA.generic.contains(word) {
+                out.insert(word.to_owned());
+            }
+        }
+    }
+    out
 }
 /// Minimum keyword score for routing recommendations.
 pub const MIN_AUTO_SKILL_SCORE: usize = 2;
@@ -126,11 +220,18 @@ pub fn match_skills(message: &str, skills: &[RoutingSkill]) -> Vec<String> {
 /// Non-explicit skills sharing any keyword with the message: the shortlist System One judges.
 pub fn turn_skill_shortlist(message: &str, skills: &[RoutingSkill]) -> Vec<String> {
     let explicit = match_explicit_skill_invocations(message, skills);
+    let words = cleaned_message_words(message);
+    if words.is_empty() {
+        return Vec::new();
+    }
     skills
         .iter()
         .filter(|skill| !explicit.contains(&skill.id))
         .filter(|skill| {
-            match_skills_with_min(message, std::slice::from_ref(skill), 1).contains(&skill.id)
+            skill_words(&skill.name).iter().any(|w| words.contains(w))
+                || skill_words(&skill.description)
+                    .iter()
+                    .any(|w| words.contains(w))
         })
         .map(|skill| skill.id.clone())
         .collect()
@@ -165,18 +266,11 @@ pub fn match_skills_with_min(
     skills: &[RoutingSkill],
     min_score: usize,
 ) -> Vec<String> {
-    static PATHS: LazyLock<Regex> =
-        LazyLock::new(|| re(r"\S*[/\\]\S+|\b\S+\.(?:txt|json|jsonl|ts|js|mjs|md)\b", ""));
     let mut explicit = match_explicit_skill_invocations(message, skills);
-    let mut clean = String::new();
-    let mut end = 0;
-    for m in PATHS.find_iter(message) {
-        clean.push_str(&message[end..m.start()]);
-        clean.push(' ');
-        end = m.end();
+    let words = cleaned_message_words(message);
+    if words.is_empty() {
+        return explicit;
     }
-    clean.push_str(&message[end..]);
-    let words = skill_words(&clean);
     let mut scored = Vec::new();
     for skill in skills {
         if explicit.contains(&skill.id) {

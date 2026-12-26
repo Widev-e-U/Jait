@@ -22,10 +22,47 @@ use crate::services::thread_defaults::{
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, LazyLock};
 
+pub(crate) const NAME: &str = "thread.control";
+
 pub fn metadata() -> &'static Value {
     static DATA: LazyLock<Value> =
         LazyLock::new(|| serde_json::from_str(include_str!("thread-tools-metadata.json")).unwrap());
     &DATA
+}
+
+fn read_metadata() -> &'static Value {
+    static DATA: LazyLock<Value> = LazyLock::new(|| {
+        let mut definition = metadata().clone();
+        let properties = &metadata()["parameters"]["properties"];
+        definition["description"] =
+            json!("List your threads or read a thread and its recent activity.");
+        definition["parameters"]["properties"] = json!({
+            "action": {
+                "type": "string",
+                "description": "Action: list, get, activities.",
+                "enum": ["list", "get", "activities"],
+            },
+            "sessionId": {"type": "string", "description": "Optional session filter for list."},
+            "threadId": properties["threadId"],
+            "limit": properties["limit"],
+        });
+        definition
+    });
+    &DATA
+}
+
+pub(crate) fn native_metadata(control_available: bool) -> &'static Value {
+    static WITH_CONTROL: LazyLock<Value> = LazyLock::new(|| {
+        let mut definition = metadata().clone();
+        definition["description"] =
+            json!("List, create, start or drive your threads; stop or interrupt running turns; publish completed work as a pull request.");
+        definition
+    });
+    if control_available {
+        &WITH_CONTROL
+    } else {
+        read_metadata()
+    }
 }
 
 /// `PREVIEW_MAX_ITEMS` from `list-preview.ts`.
@@ -118,7 +155,11 @@ async fn accessible_thread<C: Send + Sync>(
 /// 'normalizeThreadProviderId': trim, lowercase, and map the two provider
 /// aliases the tool has always accepted.
 fn normalize_thread_provider_id(value: &Value) -> Option<String> {
-    match str_of(value).to_lowercase().as_str() {
+    // TS: non-string values normalize to null (absent), never to "null".
+    let Some(value) = value.as_str() else {
+        return None;
+    };
+    match value.trim().to_lowercase().as_str() {
         "" => None,
         "openai" => Some("codex".into()),
         "anthropic" => Some("claude-code".into()),
@@ -1589,13 +1630,17 @@ impl<C: Send + Sync> ThreadTools<C> {
         let Some(thread) = accessible_thread(&self.threads, &thread_id, user_id, host).await else {
             return Ok(fail("Thread not found."));
         };
-        let activities = (*self.threads)(
-            "getActivities",
-            vec![thread["id"].clone(), input["limit"].clone()],
-            host,
-        )
-        .await?
-        .unwrap_or(json!([]));
+        let limit = match input["limit"].as_f64() {
+            Some(limit) if limit < 1.0 => json!(1),
+            Some(limit) if limit > 500.0 => json!(500),
+            Some(_) => input["limit"].clone(),
+            None => json!(100),
+        };
+        let Some(activities) =
+            (*self.threads)("getActivities", vec![thread["id"].clone(), limit], host).await?
+        else {
+            return Ok(fail("Thread not found."));
+        };
         let activities = activities.as_array().cloned().unwrap_or_default();
         let lines: Vec<String> = activities
             .iter()
@@ -1608,7 +1653,7 @@ impl<C: Send + Sync> ThreadTools<C> {
             })
             .collect();
         let message = if lines.is_empty() {
-            format!("{} activities", activities.len())
+            "0 activities.".into()
         } else {
             format!(
                 "{} activit{}:\n{}",
@@ -1619,7 +1664,7 @@ impl<C: Send + Sync> ThreadTools<C> {
         };
         Ok(success_with_data(
             message,
-            json!({ "activities": activities }),
+            json!({ "activities": activities, "threadId": thread["id"] }),
         ))
     }
 
@@ -1647,11 +1692,15 @@ impl<C: Send + Sync> ThreadTools<C> {
             }
         }
         let cwd = {
-            let explicit = str_of(&input["cwd"]);
-            if explicit.is_empty() {
-                str_of(&thread["workingDirectory"])
-            } else {
-                explicit
+            // Absent/null cwd falls back to the thread's working directory
+            // (JS text conversion would read it as the string "null").
+            let explicit = input["cwd"]
+                .as_str()
+                .map(str::trim)
+                .filter(|value| !value.is_empty());
+            match explicit {
+                Some(value) => value.to_owned(),
+                None => thread["workingDirectory"].as_str().unwrap_or_default().to_owned(),
             }
         };
         if cwd.is_empty() {
@@ -1686,41 +1735,45 @@ impl<C: Send + Sync> ThreadTools<C> {
                         .unwrap_or(Value::Null)
                 }
             };
-            if str_of(&input["cwd"]) != str_of(&thread["workingDirectory"])
-                && !str_of(&input["cwd"]).is_empty()
-            {
-                return Ok(fail(
-                    "Agent publishing must use its assigned thread working directory.",
-                ));
-            }
-            let caller_agent = str_of(&caller["personaAgentId"]);
-            if !caller_agent.is_empty() && caller_agent != str_of(&thread["personaAgentId"]) {
-                return Ok(fail(
-                    "Agents must publish through their own GitHub App identity.",
-                ));
-            }
-            if self.agent_github.is_none() {
-                return Ok(fail(
-                    "Agent GitHub App service unavailable; personal credentials cannot substitute.",
-                ));
-            }
-            github_token = self
-                .optional_call(
-                    &self.agent_github,
-                    "mintInstallationToken",
-                    vec![
-                        json!(user_id),
-                        thread["personaAgentId"].clone(),
-                        thread["id"].clone(),
-                    ],
-                    host,
-                )
-                .await?
-                .unwrap_or(Value::Null);
-            if github_token.is_null() || str_of(&github_token).is_empty() {
-                return Ok(fail(
-                    "Agent GitHub App token unavailable; personal credentials cannot substitute.",
-                ));
+            // Only saved-agent threads publish under a GitHub App identity
+            // (TS parity); owner threads run the git action directly.
+            if thread["personaAgentId"].as_str().is_some_and(|id| !id.trim().is_empty()) {
+                if input["cwd"].as_str().is_some_and(|value| !value.trim().is_empty())
+                    && input["cwd"].as_str() != thread["workingDirectory"].as_str()
+                {
+                    return Ok(fail(
+                        "Agent publishing must use its assigned thread working directory.",
+                    ));
+                }
+                let caller_agent = caller["personaAgentId"].as_str().unwrap_or_default();
+                if !caller_agent.is_empty() && caller_agent != str_of(&thread["personaAgentId"]) {
+                    return Ok(fail(
+                        "Agents must publish through their own GitHub App identity.",
+                    ));
+                }
+                if self.agent_github.is_none() {
+                    return Ok(fail(
+                        "Agent GitHub App service unavailable; personal credentials cannot substitute.",
+                    ));
+                }
+                github_token = self
+                    .optional_call(
+                        &self.agent_github,
+                        "mintInstallationToken",
+                        vec![
+                            json!(user_id),
+                            thread["personaAgentId"].clone(),
+                            thread["id"].clone(),
+                        ],
+                        host,
+                    )
+                    .await?
+                    .unwrap_or(Value::Null);
+                if github_token.is_null() || str_of(&github_token).is_empty() {
+                    return Ok(fail(
+                        "Agent GitHub App token unavailable; personal credentials cannot substitute.",
+                    ));
+                }
             }
         }
         if self.git.is_none() {
@@ -1747,11 +1800,11 @@ impl<C: Send + Sync> ThreadTools<C> {
             .await?
             .unwrap_or(Value::Null);
         let pr_url = {
-            let url = str_of(&result["pr"]["url"]);
+            let url = result["pr"]["url"].as_str().unwrap_or_default();
             if url.is_empty() {
-                str_of(&result["push"]["createPrUrl"])
+                result["push"]["createPrUrl"].as_str().unwrap_or_default().to_owned()
             } else {
-                url
+                url.to_owned()
             }
         };
 
@@ -1789,7 +1842,7 @@ impl<C: Send + Sync> ThreadTools<C> {
                 .await?
                 .unwrap_or(Value::Null);
             if !pr_url.is_empty() {
-                let summary = if str_of(&result["pr"]["url"]).is_empty() {
+                let summary = if result["pr"]["url"].as_str().unwrap_or_default().is_empty() {
                     format!("Open pull request: {pr_url}")
                 } else {
                     format!("Pull request created: {pr_url}")
@@ -1809,8 +1862,8 @@ impl<C: Send + Sync> ThreadTools<C> {
             }
         }
 
-        let message = if !str_of(&result["pr"]["url"]).is_empty() {
-            format!("Pull request ready: {}", str_of(&result["pr"]["url"]))
+        let message = if !result["pr"]["url"].as_str().unwrap_or_default().is_empty() {
+            format!("Pull request ready: {}", result["pr"]["url"].as_str().unwrap_or_default())
         } else if !pr_url.is_empty() {
             format!("Create pull request here: {pr_url}")
         } else {
@@ -1935,6 +1988,48 @@ mod batch_validation_tests {
             git: None,
             agent_github: None,
         }
+    }
+
+    #[tokio::test]
+    async fn activity_reads_use_the_reference_limits_and_return_the_thread_id() {
+        let mut tools = tools();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let seen = requests.clone();
+        tools.threads = Arc::new(move |method, args, _| {
+            let seen = seen.clone();
+            Box::pin(async move {
+                match method {
+                    "getById" => Ok(Some(json!({"id":"thread","userId":"alice"}))),
+                    "getActivities" => {
+                        seen.lock().unwrap().push(args);
+                        Ok(Some(json!([])))
+                    }
+                    _ => panic!("unexpected thread method {method}"),
+                }
+            })
+        });
+        let host = Host::default();
+        let context = json!({"userId":"alice"});
+        for limit in [Value::Null, json!(0), json!(501), json!(37)] {
+            let mut input = json!({"action":"activities","threadId":"thread"});
+            if !limit.is_null() {
+                input["limit"] = limit;
+            }
+            let result = tools.execute(&input, &context, &host).await;
+            assert_eq!(result["ok"], true);
+            assert_eq!(result["message"], "0 activities.");
+            assert_eq!(result["data"], json!({"activities":[],"threadId":"thread"}));
+        }
+        let foreign = tools
+            .execute(
+                &json!({"action":"activities","threadId":"thread"}),
+                &json!({"userId":"other"}),
+                &host,
+            )
+            .await;
+        assert_eq!(foreign["message"], "Thread not found.");
+        let expected = [100, 1, 500, 37].map(|limit| vec![json!("thread"), json!(limit)]);
+        assert_eq!(requests.lock().unwrap().as_slice(), expected.as_slice());
     }
 
     #[tokio::test]

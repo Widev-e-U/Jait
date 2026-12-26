@@ -105,7 +105,11 @@ export function MeetingRecordingSurface() {
         }
       }
     })
-    void send('prepare').then(() => { if (!disposed) return send('message', { type: 'connect' }) }).catch(fail)
+    void send('prepare').then(async () => {
+      if (disposed) return
+      await send('message', { type: 'connect' })
+      if (!disposed) await send('message', { type: 'chatConnect' })
+    }).catch(fail)
     return () => {
       disposed = true
       ready.current = false
@@ -150,6 +154,7 @@ function MeetingChatWindow({ send, startDrag }: NonNullable<Window['jaitMeetingW
   const invoke = (action: MeetingWindowAction) => post({ type: 'action', action })
   useEffect(() => {
     const unlisten = listen(data => {
+      if (data?.type === 'chatConnect') post({ type: 'chatReady' })
       if (data?.type === 'chatReset') { setState(undefined); setVoice(undefined) }
       if (data?.type === 'chatState') {
         if ('voice' in data) { setVoice(data.voice); return }

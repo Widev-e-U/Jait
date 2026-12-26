@@ -55,6 +55,8 @@ it('only disables the native Muse sandbox in full-access mode', () => {
 
   expect((provider as any).spawnArgs('supervised')).toEqual([launcher, encodedSpec]);
   expect((provider as any).spawnArgs('full-access')).toEqual([launcher, encodedSpec, '--disable-sandbox']);
+  expect((provider as any).spawnArgs('supervised', { hasMcpServers: true })).toEqual([launcher, encodedSpec, '--trust-workspace']);
+  expect((provider as any).spawnArgs('full-access', { hasMcpServers: true })).toEqual([launcher, encodedSpec, '--disable-sandbox', '--trust-workspace']);
 
   const direct = new AcpProvider({
     id: 'muse-code-direct',
@@ -65,6 +67,7 @@ it('only disables the native Muse sandbox in full-access mode', () => {
     args: ['acp'],
   });
   expect((direct as any).spawnArgs('full-access')).toEqual(['acp', '--disable-sandbox']);
+  expect((direct as any).spawnArgs('full-access', { hasMcpServers: true })).toEqual(['acp', '--disable-sandbox', '--trust-workspace']);
 
   const nodeHosted = new AcpProvider({
     id: 'muse-code-node-hosted',

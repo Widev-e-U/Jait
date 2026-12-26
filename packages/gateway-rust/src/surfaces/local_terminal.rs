@@ -47,8 +47,6 @@ use std::time::{Duration, Instant};
 #[path = "local_terminal_spawn.rs"]
 mod fast_spawn;
 
-/// How often a running command re-checks the PTY buffer.
-const POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// Absolute upper bound on a single command, matching the route's 24h cap.
 const MAX_TIMEOUT_MS: f64 = 86_400_000.0;
 /// Largest chunk pulled from the PTY per read.
@@ -70,6 +68,7 @@ const BACKGROUND_DESCENDANT_GRACE: Duration = Duration::from_millis(100);
 struct OutputBuffer {
     // Wake pending agent writes on the first prompt or when this terminal stops.
     startup_finished: tokio::sync::watch::Sender<bool>,
+    changed: Arc<tokio::sync::Notify>,
     bytes: Vec<u8>,
     /// Bytes dropped from the front by retention; absolute offset of `bytes[0]`.
     dropped_bytes: usize,
@@ -83,6 +82,7 @@ impl Default for OutputBuffer {
     fn default() -> Self {
         Self {
             startup_finished: tokio::sync::watch::Sender::new(false),
+            changed: Arc::new(tokio::sync::Notify::new()),
             bytes: Vec::new(),
             dropped_bytes: 0,
             closed: false,
@@ -122,6 +122,7 @@ impl OutputBuffer {
             self.bytes.drain(..cut);
             self.dropped_bytes += cut;
         }
+        self.changed.notify_waiters();
     }
 }
 
@@ -226,18 +227,6 @@ impl LocalTerminalHandle {
             .map_err(|err| format!("write to terminal failed: {err}"))
     }
 
-    fn snapshot_bytes(&self, from: usize) -> Vec<u8> {
-        let output = self.output.lock().expect("pty output");
-        // `from` is an absolute offset; bytes before the retained window
-        // have been dropped and clamp to the window start.
-        let local_from = from.saturating_sub(output.dropped_bytes);
-        output.bytes.get(local_from..).unwrap_or_default().to_vec()
-    }
-
-    fn output_closed(&self) -> bool {
-        self.output.lock().expect("pty output").closed
-    }
-
     fn shell_pid(&self) -> Option<i32> {
         self.child
             .lock()
@@ -274,7 +263,7 @@ impl LocalTerminalHandle {
         else {
             return;
         };
-        let snapshot: Vec<JobProcess> = session_descendant_pids(Some(shell))
+        let snapshot: Vec<JobProcess> = descendant_pids(&procs, shell, session)
             .into_iter()
             .map(|pid| JobProcess { pid, session })
             .collect();
@@ -295,12 +284,12 @@ impl LocalTerminalHandle {
             .startup_finished
             .subscribe();
         let _ = tokio::time::timeout(DEFAULT_PROMPT_TIMEOUT, startup.wait_for(|done| *done)).await;
-        let start = {
+        let (start, changed) = {
             let output = self.output.lock().expect("pty output");
             if output.closed || output.stopping {
                 return Err("terminal stopped before command input".into());
             }
-            output.absolute_len()
+            (output.absolute_len(), Arc::clone(&output.changed))
         };
         let _baseline = self.capture_command_baseline();
         self.write_all(posix_frame(&command, &marker).as_bytes())?;
@@ -310,32 +299,27 @@ impl LocalTerminalHandle {
         } else {
             MAX_TIMEOUT_MS
         };
-        let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms as u64);
 
         loop {
-            let pending = self.snapshot_bytes(start);
-            if let Some(exit_code) = parse_exit_marker(&pending, &marker) {
-                return Ok(TerminalRunOutcome {
-                    raw_output: String::from_utf8_lossy(&pending).into_owned(),
-                    exit_code: Some(exit_code),
-                    timed_out: false,
-                });
+            // Subscribe before checking the buffer so output arriving between
+            // the check and the wait also wakes this command.
+            let update = changed.notified();
+            {
+                let output = self.output.lock().expect("pty output");
+                let local_start = start.saturating_sub(output.dropped_bytes);
+                let pending = output.bytes.get(local_start..).unwrap_or_default();
+                let exit_code = parse_exit_marker(pending, &marker);
+                let timed_out = tokio::time::Instant::now() >= deadline;
+                if exit_code.is_some() || output.closed || timed_out {
+                    return Ok(TerminalRunOutcome {
+                        raw_output: String::from_utf8_lossy(pending).into_owned(),
+                        exit_code,
+                        timed_out: exit_code.is_none() && !output.closed && timed_out,
+                    });
+                }
             }
-            if self.output_closed() {
-                return Ok(TerminalRunOutcome {
-                    raw_output: String::from_utf8_lossy(&pending).into_owned(),
-                    exit_code: None,
-                    timed_out: false,
-                });
-            }
-            if Instant::now() >= deadline {
-                return Ok(TerminalRunOutcome {
-                    raw_output: String::from_utf8_lossy(&pending).into_owned(),
-                    exit_code: None,
-                    timed_out: true,
-                });
-            }
-            tokio::time::sleep(POLL_INTERVAL).await;
+            let _ = tokio::time::timeout_at(deadline, update).await;
         }
     }
 
@@ -1545,6 +1529,18 @@ fn configure_prompt_hook(
     Ok(None)
 }
 
+fn inherit_bash_rc(command: &mut Command, rc: File) {
+    // SAFETY: this child-only callback touches only the owned descriptor.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::fcntl(rc.as_raw_fd(), libc::F_SETFD, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
 fn spawn_shell(
     shell: &str,
     project_root: &str,
@@ -1601,15 +1597,10 @@ fn spawn_shell(
     {
         return Ok(ShellChild::Spawned(child));
     }
+    if let Some(rc) = bash_rc {
+        inherit_bash_rc(&mut command, rc);
+    }
     unsafe {
-        if let Some(rc) = bash_rc {
-            command.pre_exec(move || {
-                if libc::fcntl(rc.as_raw_fd(), libc::F_SETFD, 0) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
         command.pre_exec(move || {
             if libc::setsid() < 0 {
                 return Err(std::io::Error::last_os_error());
@@ -1669,6 +1660,7 @@ fn start_reader(
             if let Ok(mut output) = output.lock() {
                 output.closed = true;
                 output.startup_finished.send_replace(true);
+                output.changed.notify_waiters();
             }
             if let Some(link) = forward
                 && link.send(Some(utf8.finish()))
@@ -1786,7 +1778,10 @@ mod shell_tests {
             .env_clear()
             .env("HOME", "/dev/null")
             .env("PATH", "/usr/bin:/bin");
-        configure_bash_rc(&mut command, shell, false).unwrap();
+        let rc = configure_bash_rc(&mut command, shell, false)
+            .unwrap()
+            .expect("Bash rc descriptor");
+        inherit_bash_rc(&mut command, rc);
         let rc_path = command
             .get_args()
             .nth(1)
@@ -2185,8 +2180,7 @@ mod tests {
             .output
             .lock()
             .unwrap()
-            .bytes
-            .extend_from_slice(b"\n__JAIT_EXIT__second__0\n");
+            .append(b"\n__JAIT_EXIT__second__0\n");
         assert_eq!(second.await.unwrap().exit_code, Some(0));
         assert!(handle.idle_for(Instant::now()).unwrap() >= threshold);
         assert!(handle.claim_idle(Instant::now(), threshold));

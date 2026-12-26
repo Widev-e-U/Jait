@@ -139,8 +139,8 @@ export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, 
           if (halted) throw new AgentHaltedError(undefined, "team_delivery");
         }
         if (response.statusCode >= 400) throw new Error("Thread delivery failed (" + response.statusCode + "): " + response.body.slice(0, 500));
-        const invited = message.sender.kind === "chat" && message.kind === "question" && Boolean(message.targetSessionId);
-        if (operation === "steer" && !invited) return { content: "", delivered: true };
+        const expectsAnswer = message.sender.kind === "chat" && message.kind === "question" && Boolean(message.targetSessionId);
+        if (operation === "steer" && !expectsAnswer) return { content: "", delivered: true };
         // /start returns as soon as execution is scheduled. Completion must reflect the real turn.
         let blockedSince: number | undefined;
         let restarts = 0;

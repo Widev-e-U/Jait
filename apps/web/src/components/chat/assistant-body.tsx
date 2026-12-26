@@ -178,7 +178,7 @@ export function AssistantToolCalls({
 
 export function AssistantBody({
   sessionId,
-  segments,
+  segments: rawSegments,
   toolCalls,
   isStreaming = false,
   hasStreamingText = false,
@@ -196,6 +196,18 @@ export function AssistantBody({
   isContinuing = false,
   className,
 }: AssistantBodyProps) {
+  // Reopened Rust turns can contain separate segments for text fragments and each round of tool calls.
+  const segments: MessageSegment[] = []
+  for (const segment of rawSegments) {
+    const previous = segments.at(-1)
+    if (previous?.type === 'text' && segment.type === 'text') {
+      segments[segments.length - 1] = { type: 'text', content: previous.content + segment.content }
+    } else if (provider === 'jait' && previous?.type === 'toolGroup' && segment.type === 'toolGroup') {
+      segments[segments.length - 1] = { type: 'toolGroup', callIds: [...previous.callIds, ...segment.callIds] }
+    } else {
+      segments.push(segment)
+    }
+  }
   const hasText = segments.some((s) => s.type === 'text' && typeof s.content === 'string' && s.content.trim())
 
   const visibleToolCalls = coalesceQuestionCalls(toolCalls ?? [])

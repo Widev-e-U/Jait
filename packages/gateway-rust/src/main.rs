@@ -17,8 +17,20 @@ const WS_MAX_CONNECTIONS: usize = 512;
 /// Deadline for the per-attempt database user check; expiry denies.
 const WS_AUTHORITY_TIMEOUT: Duration = Duration::from_secs(2);
 
+fn main() -> ExitCode {
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(jait_gateway_code_mode::WORKER_ARG))
+    {
+        return match jait_gateway_code_mode::worker_main() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        };
+    }
+    gateway_main()
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
+async fn gateway_main() -> ExitCode {
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

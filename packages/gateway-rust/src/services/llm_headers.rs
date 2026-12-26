@@ -12,6 +12,20 @@ pub struct LlmRequestConfig {
     generated_session: OnceLock<String>,
 }
 impl LlmRequestConfig {
+    pub fn new(
+        openai_api_key: String,
+        openai_base_url: String,
+        backend: Option<String>,
+        session_id: Option<String>,
+    ) -> Self {
+        Self {
+            openai_api_key,
+            openai_base_url,
+            backend,
+            session_id,
+            generated_session: OnceLock::new(),
+        }
+    }
     pub fn headers(&self, session: Option<&str>) -> BTreeMap<String, String> {
         let mut headers = BTreeMap::from([
             ("Content-Type".into(), "application/json".into()),

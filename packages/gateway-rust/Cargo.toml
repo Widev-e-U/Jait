@@ -1,18 +1,64 @@
 [workspace]
-members = ["."]
+members = [
+    ".",
+    "crates/code-mode",
+    "crates/core",
+    "crates/db",
+    "crates/evaluation",
+    "crates/execution",
+    "crates/security",
+]
+default-members = [
+    ".",
+    "crates/code-mode",
+    "crates/core",
+    "crates/db",
+    "crates/evaluation",
+    "crates/execution",
+    "crates/security",
+]
 resolver = "3"
 
-[package]
-name = "jait-gateway"
-default-run = "jait-gateway"
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.98"
 publish = false
 
+[workspace.dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+futures-util = { version = "0.3", features = ["sink"] }
+getrandom = "0.4"
+hex = "0.4"
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
+libc = "0.2"
+regex = "1"
+rusqlite = { version = "0.43", features = ["bundled", "backup", "hooks"] }
+ryu-js = "1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["raw_value", "preserve_order", "float_roundtrip"] }
+sha2 = "0.10"
+tokio = { version = "1.0", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time", "process", "io-util", "fs"] }
+url = "2.5"
+uuid = { version = "1.0", features = ["v4"] }
+
+[package]
+name = "jait-gateway"
+default-run = "jait-gateway"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
 [dependencies]
-wasmtime = { version = "=51.0.1", default-features = false, features = ["runtime", "cranelift", "std", "async"] }
-agent-client-protocol = "5.9.0"
+jait-gateway-code-mode = { path = "crates/code-mode" }
+jait-gateway-core = { path = "crates/core" }
+jait-gateway-db = { path = "crates/db" }
+jait-gateway-evaluation = { path = "crates/evaluation" }
+jait-gateway-execution = { path = "crates/execution" }
+jait-gateway-security = { path = "crates/security" }
+agent-client-protocol = "5.10.0"
 webauthn-kit = "=1.0.0"
 serde-saphyr = "3.0"
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
@@ -21,47 +67,47 @@ ed25519-dalek = "3"
 icu_collator = "2"
 icu_normalizer = "2"
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "tiff", "webp"] }
-libc = "0.2"
+libc.workspace = true
 rpassword = "7.5.5"
 # Stream HTML text for the agent mail format rules. Draft MIME is built in memory.
 html5ever = "0.40.1"
 mail-builder = { version = "2.0.1", default-features = false }
 mail-parser = { version = "1.0.5", default-features = false }
 imap-codec = { version = "1.0.0", default-features = false }
-ryu-js = "1"
+ryu-js.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["json", "multipart", "rustls", "stream", "gzip", "brotli", "deflate", "zstd"] }
-futures-util = { version = "0.3", features = ["sink"] }
+futures-util.workspace = true
 sse-stream = "0.3.0"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-regex = "1"
+chrono.workspace = true
+regex.workspace = true
 # Local workflow worktrees and scope checks only. Network transports stay disabled.
 git2 = { version = "0.21.0", default-features = false }
 wildmatch = "2.7.0"
 # Local-only plan output checks. Do not fetch file or network references.
 jsonschema = { version = "0.66.1", default-features = false }
 ruma = { version = "0.18.0", features = ["client-api-c"] }
-url = "2.5"
+url.workspace = true
 percent-encoding = "2.3"
 scrypt = { version = "0.11", default-features = false }
-getrandom = "0.4"
-sha2 = "0.10"
+getrandom.workspace = true
+sha2.workspace = true
 aes-gcm = "0.10"
-hex = "0.4"
+hex.workspace = true
 subtle = "2.6"
 rsa = "0.10"
 aws-lc-rs = { version = "1.18", default-features = false, features = ["non-fips"] }
-jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
-base64 = "0.22"
+jsonwebtoken.workspace = true
+base64.workspace = true
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 rustls-native-certs = "0.8.5"
-rusqlite = { version = "0.43", features = ["bundled", "backup", "hooks"] }
-uuid = { version = "1.0", features = ["v4"] }
+rusqlite.workspace = true
+uuid.workspace = true
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 hyper = { version = "1", features = ["http1", "client", "server"] }
 hyper-util = { version = "0.1", features = ["service", "tokio"] }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = { version = "1.0.157", features = ["raw_value", "preserve_order", "float_roundtrip"] }
-tokio = { version = "1.0", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time", "process", "io-util", "fs"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
 regress = { version = "0.12.0", features = ["utf16"] }
 tower-http = { version = "0.7.1", features = ["cors", "fs"] }
 tower = { version = "0.5", features = ["util"] }
@@ -72,10 +118,6 @@ rmcp = { version = "3.15.0", default-features = false, features = ["client", "tr
 
 [target."cfg(unix)".dependencies]
 ferridriver-cdp-proto = "0.9.0"
-
-[build-dependencies]
-sha2 = "0.10"
-serde_json = { version = "1.0.157", features = ["raw_value", "preserve_order", "float_roundtrip"] }
 
 [profile.dev]
 debug = 0
@@ -93,7 +135,12 @@ codegen-units = 1
 strip = "debuginfo"
 panic = "unwind"
 
+# Parallelize LLVM for the monolith main crate; thin LTO still runs.
+[profile.release.package.jait-gateway]
+codegen-units = 16
+
 [dev-dependencies]
+jait-gateway-db = { path = "crates/db", features = ["test-support"] }
 reqwest = { version = "0.13", default-features = false, features = ["query"] }
 tokio = { version = "1.0", features = ["test-util"] }
 

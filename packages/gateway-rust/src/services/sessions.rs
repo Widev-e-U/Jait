@@ -208,11 +208,9 @@ impl<'a> SessionService<'a> {
         }
     }
     fn now(&self) -> rusqlite::Result<String> {
-        self.time.map(|v| Ok(v.to_owned())).unwrap_or_else(|| {
-            self.db
-                .query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |r| {
-                    r.get(0)
-                })
+        Ok(match self.time {
+            Some(v) => v.to_owned(),
+            None => chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         })
     }
     fn millis(&self, value: &str) -> rusqlite::Result<Option<i64>> {
@@ -235,10 +233,24 @@ impl<'a> SessionService<'a> {
     pub fn create(&self, data: CreateSession) -> rusqlite::Result<SessionRecord> {
         let id = crate::db::identifiers::uuidv7().to_string();
         let now = self.now()?;
+        let name = data.name.unwrap_or_else(|| "New Chat".into());
         let metadata = data.metadata.map(|v| Value::Object(v).to_string());
-        self.db.execute("INSERT INTO sessions(id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata) VALUES(?,?,?,?,?,?,?,?,'active',?)",
-            params![id,data.user_id,data.project_id,data.name.unwrap_or_else(||"New Chat".into()),data.project_path,now,now,now,metadata])?;
-        Ok(self.get(&id, None)?.expect("inserted session"))
+        self.db
+            .prepare_cached("INSERT INTO sessions(id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata) VALUES(?,?,?,?,?,?,?,?,'active',?)")?
+            .execute(params![id,data.user_id,data.project_id,name,data.project_path,now,now,now,metadata])?;
+        Ok(SessionRecord {
+            id,
+            user_id: data.user_id,
+            project_id: data.project_id,
+            shared_with_project: false,
+            name: Some(name),
+            project_path: data.project_path,
+            created_at: now.clone(),
+            last_active_at: now.clone(),
+            viewed_at: Some(now),
+            status: Some("active".into()),
+            metadata,
+        })
     }
     /// Create a session and save its requested posture as UI state in the same transaction.
     pub fn create_with_runtime_mode(
@@ -292,58 +304,117 @@ impl<'a> SessionService<'a> {
     /// Active chats that were touched after the user last saw them and whose loop is not running
     /// (`isSessionUnread` in packages/shared/src/session-unread.ts).
     pub fn count_unread(&self, user: &str) -> rusqlite::Result<u64> {
-        let mut statement = self.db.prepare(
+        // Canonical UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SS.fffZ`) sorts identically by bytes and epoch ms.
+        fn canonical_utc_iso(s: &str) -> bool {
+            let b = s.as_bytes();
+            b.len() == 24
+                && b[4] == b'-'
+                && b[7] == b'-'
+                && b[10] == b'T'
+                && b[13] == b':'
+                && b[16] == b':'
+                && b[19] == b'.'
+                && b[23] == b'Z'
+                && b[0..4].iter().all(u8::is_ascii_digit)
+                && b[5..7].iter().all(u8::is_ascii_digit)
+                && b[8..10].iter().all(u8::is_ascii_digit)
+                && b[11..13].iter().all(u8::is_ascii_digit)
+                && b[14..16].iter().all(u8::is_ascii_digit)
+                && b[17..19].iter().all(u8::is_ascii_digit)
+                && b[20..23].iter().all(u8::is_ascii_digit)
+        }
+        fn text_ref<'r>(row: &'r rusqlite::Row<'r>, col: usize) -> rusqlite::Result<Option<&'r str>> {
+            match row.get_ref(col)? {
+                rusqlite::types::ValueRef::Null => Ok(None),
+                rusqlite::types::ValueRef::Text(bytes) => {
+                    std::str::from_utf8(bytes).map(Some).map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            col,
+                            rusqlite::types::Type::Text,
+                            Box::new(e),
+                        )
+                    })
+                }
+                other => Err(rusqlite::Error::InvalidColumnType(
+                    col,
+                    "TEXT".into(),
+                    other.data_type(),
+                )),
+            }
+        }
+        let mut statement = self.db.prepare_cached(
             "SELECT last_active_at,viewed_at,created_at,metadata FROM sessions WHERE user_id=?1 AND status='active'",
         )?;
-        let rows = statement.query_map([user], |r| {
-            Ok((
-                r.get::<_, Option<String>>(0)?,
-                r.get::<_, Option<String>>(1)?,
-                r.get::<_, Option<String>>(2)?,
-                r.get::<_, Option<String>>(3)?,
-            ))
-        })?;
-        let parse = |value: Option<&str>| {
-            value.and_then(crate::services::subscription_usage_fetchers::js_date_parse)
-        };
-        let mut count = 0;
-        for row in rows {
-            let (last, viewed, created, metadata) = row?;
-            let Some(last) = parse(last.as_deref()) else {
+        let mut rows = statement.query([user])?;
+        let mut count = 0u64;
+        while let Some(row) = rows.next()? {
+            let Some(last_str) = text_ref(row, 0)? else {
                 continue;
             };
-            let unread = match viewed.as_deref().filter(|v| !v.is_empty()) {
-                Some(viewed) => parse(Some(viewed)).is_some_and(|v| last > v),
-                None => match created.as_deref().filter(|v| !v.is_empty()) {
-                    None => true,
-                    Some(created) => parse(Some(created)).is_some_and(|c| last > c),
-                },
+            let viewed = text_ref(row, 1)?.filter(|v| !v.is_empty());
+            let created = text_ref(row, 2)?.filter(|v| !v.is_empty());
+            let baseline = match viewed {
+                Some(v) => Some(v),
+                None => created,
             };
-            let running = crate::services::chat_loops::read_chat_loop(metadata.as_deref())
+            let unread = match baseline {
+                None => crate::services::subscription_usage_fetchers::js_date_parse(last_str)
+                    .is_some(),
+                Some(base_str) => {
+                    if canonical_utc_iso(last_str) && canonical_utc_iso(base_str) {
+                        last_str > base_str
+                    } else {
+                        let Some(last) =
+                            crate::services::subscription_usage_fetchers::js_date_parse(last_str)
+                        else {
+                            continue;
+                        };
+                        crate::services::subscription_usage_fetchers::js_date_parse(base_str)
+                            .is_some_and(|b| last > b)
+                    }
+                }
+            };
+            if !unread {
+                continue;
+            }
+            let metadata = text_ref(row, 3)?;
+            let running = metadata
+                .filter(|raw| raw.contains("\"loop\""))
+                .and_then(|raw| crate::services::chat_loops::read_chat_loop(Some(raw)))
                 .is_some_and(|l| l.status == "running");
-            if unread && !running {
+            if !running {
                 count += 1;
             }
         }
         Ok(count)
     }
     pub fn get(&self, id: &str, user: Option<&str>) -> rusqlite::Result<Option<SessionRecord>> {
-        self.db
-            .query_row(
-                &format!(
-                    "SELECT {COLUMNS} FROM sessions WHERE id=?1 AND (?2 IS NULL OR user_id=?2)"
-                ),
-                params![id, nonempty(user)],
-                record,
-            )
-            .optional()
+        const SQL_BY_ID_USER: &str = "SELECT id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata,shared_with_project FROM sessions WHERE id=?1 AND user_id=?2";
+        const SQL_BY_ID: &str = "SELECT id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata,shared_with_project FROM sessions WHERE id=?1";
+        match nonempty(user) {
+            Some(user) => self
+                .db
+                .prepare_cached(SQL_BY_ID_USER)?
+                .query_row(params![id, user], record)
+                .optional(),
+            None => self
+                .db
+                .prepare_cached(SQL_BY_ID)?
+                .query_row([id], record)
+                .optional(),
+        }
     }
     pub fn count(&self, status: Option<&str>) -> rusqlite::Result<u64> {
-        self.db.query_row(
-            "SELECT count(*) FROM sessions WHERE ?1 IS NULL OR status=?1",
-            [nonempty(status)],
-            |r| r.get::<_, i64>(0).map(|n| n as u64),
-        )
+        match nonempty(status) {
+            Some(status) => self
+                .db
+                .prepare_cached("SELECT count(*) FROM sessions WHERE status=?1")?
+                .query_row([status], |r| r.get::<_, i64>(0).map(|n| n as u64)),
+            None => self
+                .db
+                .prepare_cached("SELECT count(*) FROM sessions")?
+                .query_row([], |r| r.get::<_, i64>(0).map(|n| n as u64)),
+        }
     }
     pub fn list(&self, filter: SessionFilter<'_>) -> rusqlite::Result<Vec<SessionRecord>> {
         let limit = filter
@@ -351,19 +422,49 @@ impl<'a> SessionService<'a> {
             .filter(|v| v.is_finite() && *v >= 1.0)
             .map(|v| v.floor() as i64)
             .unwrap_or(-1);
-        let mut statement = self.db.prepare(&format!("SELECT {COLUMNS} FROM sessions WHERE (?1 IS NULL OR status=?1) AND (?2 IS NULL OR user_id=?2) AND (?3 IS NULL OR project_id=?3) AND (?4=0 OR project_id IS NULL) ORDER BY last_active_at DESC LIMIT ?5"))?;
-        statement
-            .query_map(
-                params![
-                    nonempty(filter.status),
-                    nonempty(filter.user_id),
-                    filter.project_id,
-                    filter.personal_only,
-                    limit
-                ],
-                record,
-            )?
-            .collect()
+        let status = nonempty(filter.status);
+        let user_id = nonempty(filter.user_id);
+        // Dispatch common index-backed combinations directly so SQLite uses
+        // idx_sessions_user_status(user_id, status, last_active_at DESC) without a temp sort.
+        const SQL_UID_ST: &str = "SELECT id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata,shared_with_project FROM sessions WHERE user_id=?1 AND status=?2 ORDER BY last_active_at DESC LIMIT ?3";
+        const SQL_UID_ST_PERSONAL: &str = "SELECT id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata,shared_with_project FROM sessions WHERE user_id=?1 AND status=?2 AND project_id IS NULL ORDER BY last_active_at DESC LIMIT ?3";
+        const SQL_UID: &str = "SELECT id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata,shared_with_project FROM sessions WHERE user_id=?1 ORDER BY last_active_at DESC LIMIT ?2";
+        const SQL_UID_ST_PID: &str = "SELECT id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata,shared_with_project FROM sessions WHERE user_id=?1 AND status=?2 AND project_id=?3 ORDER BY last_active_at DESC LIMIT ?4";
+        const SQL_GENERIC: &str = "SELECT id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata,shared_with_project FROM sessions WHERE (?1 IS NULL OR status=?1) AND (?2 IS NULL OR user_id=?2) AND (?3 IS NULL OR project_id=?3) AND (?4=0 OR project_id IS NULL) ORDER BY last_active_at DESC LIMIT ?5";
+        match (user_id, status, filter.project_id, filter.personal_only) {
+            (Some(uid), Some(st), None, false) => {
+                let mut stmt = self.db.prepare_cached(SQL_UID_ST)?;
+                stmt.query_map(params![uid, st, limit], record)?.collect()
+            }
+            (Some(uid), Some(st), None, true) => {
+                let mut stmt = self.db.prepare_cached(SQL_UID_ST_PERSONAL)?;
+                stmt.query_map(params![uid, st, limit], record)?.collect()
+            }
+            (Some(uid), None, None, false) => {
+                let mut stmt = self.db.prepare_cached(SQL_UID)?;
+                stmt.query_map(params![uid, limit], record)?.collect()
+            }
+            (Some(uid), Some(st), Some(pid), false) => {
+                let mut stmt = self.db.prepare_cached(SQL_UID_ST_PID)?;
+                stmt.query_map(params![uid, st, pid, limit], record)?
+                    .collect()
+            }
+            _ => {
+                let mut statement = self.db.prepare_cached(SQL_GENERIC)?;
+                statement
+                    .query_map(
+                        params![
+                            status,
+                            user_id,
+                            filter.project_id,
+                            filter.personal_only,
+                            limit
+                        ],
+                        record,
+                    )?
+                    .collect()
+            }
+        }
     }
     pub fn last_active(&self, user: Option<&str>) -> rusqlite::Result<Option<SessionRecord>> {
         Ok(self
@@ -482,11 +583,19 @@ impl<'a> SessionService<'a> {
     }
 
     pub fn touch(&self, id: &str) -> rusqlite::Result<()> {
-        let previous = self.get(id, None)?;
+        self.touch_and_get_activity(id).map(|_| ())
+    }
+
+    pub(crate) fn touch_and_get_activity(&self, id: &str) -> rusqlite::Result<String> {
+        let previous: Option<String> = self
+            .db
+            .prepare_cached("SELECT last_active_at FROM sessions WHERE id=?1")?
+            .query_row([id], |row| row.get(0))
+            .optional()?;
         let now = self.millis(&self.now()?)?.expect("valid clock");
         let parsed = previous
-            .as_ref()
-            .map(|v| self.millis(&v.last_active_at))
+            .as_deref()
+            .map(|v| self.millis(v))
             .transpose()?;
         if parsed == Some(None) {
             return Err(rusqlite::Error::InvalidQuery);
@@ -495,11 +604,11 @@ impl<'a> SessionService<'a> {
             Some(last) if last >= now => last + 1,
             _ => now,
         };
-        self.db.execute(
-            "UPDATE sessions SET last_active_at=?1 WHERE id=?2",
-            params![self.iso(next)?, id],
-        )?;
-        Ok(())
+        let activity = self.iso(next)?;
+        self.db
+            .prepare_cached("UPDATE sessions SET last_active_at=?1 WHERE id=?2")?
+            .execute(params![activity, id])?;
+        Ok(activity)
     }
     pub fn mark_viewed(
         &self,
@@ -507,10 +616,24 @@ impl<'a> SessionService<'a> {
         user: Option<&str>,
         observed: Option<&str>,
     ) -> rusqlite::Result<()> {
-        let Some(existing) = self.get(id, user)? else {
+        let existing: Option<(String, Option<String>)> = match nonempty(user) {
+            Some(user) => self
+                .db
+                .prepare_cached(
+                    "SELECT last_active_at, viewed_at FROM sessions WHERE id=?1 AND user_id=?2",
+                )?
+                .query_row(params![id, user], |row| Ok((row.get(0)?, row.get(1)?)))
+                .optional()?,
+            None => self
+                .db
+                .prepare_cached("SELECT last_active_at, viewed_at FROM sessions WHERE id=?1")?
+                .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+                .optional()?,
+        };
+        let Some((last_active_at, viewed_at)) = existing else {
             return Ok(());
         };
-        let Some(last) = self.millis(&existing.last_active_at)? else {
+        let Some(last) = self.millis(&last_active_at)? else {
             return Err(rusqlite::Error::InvalidQuery);
         };
         let Some(observed) = observed
@@ -521,8 +644,7 @@ impl<'a> SessionService<'a> {
             return Ok(());
         };
         let next = last.min(observed);
-        let previous = existing
-            .viewed_at
+        let previous = viewed_at
             .as_deref()
             .map(|v| self.millis(v))
             .transpose()?
@@ -530,10 +652,11 @@ impl<'a> SessionService<'a> {
         if previous.is_some_and(|v| v >= next) {
             return Ok(());
         }
-        self.db.execute(
-            "UPDATE sessions SET viewed_at=?1 WHERE id=?2 AND (?3 IS NULL OR user_id=?3)",
-            params![self.iso(next)?, id, nonempty(user)],
-        )?;
+        self.db
+            .prepare_cached(
+                "UPDATE sessions SET viewed_at=?1 WHERE id=?2 AND (?3 IS NULL OR user_id=?3)",
+            )?
+            .execute(params![self.iso(next)?, id, nonempty(user)])?;
         Ok(())
     }
     pub fn set_status(&self, id: &str, status: &str, user: Option<&str>) -> rusqlite::Result<()> {
@@ -678,6 +801,27 @@ impl<'a> SessionService<'a> {
         error: Option<&str>,
         user: Option<&str>,
     ) -> rusqlite::Result<()> {
+        // Fast path: clearing error on a session with no metadata or no recorded error fields.
+        if error.filter(|v| !v.is_empty()).is_none() {
+            let raw: Option<Option<String>> = match nonempty(user) {
+                Some(user) => self
+                    .db
+                    .prepare_cached("SELECT metadata FROM sessions WHERE id=?1 AND user_id=?2")?
+                    .query_row(params![id, user], |r| r.get(0))
+                    .optional()?,
+                None => self
+                    .db
+                    .prepare_cached("SELECT metadata FROM sessions WHERE id=?1")?
+                    .query_row([id], |r| r.get(0))
+                    .optional()?,
+            };
+            let Some(Some(text)) = raw else {
+                return Ok(());
+            };
+            if !text.contains("lastError") {
+                return Ok(());
+            }
+        }
         let Some(mut metadata) = self.metadata(id, user)? else {
             return Ok(());
         };
@@ -702,8 +846,11 @@ impl<'a> SessionService<'a> {
                 raw_json(&serde_json::to_string(&self.now()?).expect("time")),
             );
         } else {
-            chat.remove("lastError");
-            chat.remove("lastErrorAt");
+            let cleared_error = chat.remove("lastError").is_some();
+            let cleared_at = chat.remove("lastErrorAt").is_some();
+            if !cleared_error && !cleared_at {
+                return Ok(());
+            }
         }
         raw_property(
             &mut metadata,

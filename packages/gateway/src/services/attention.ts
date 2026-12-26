@@ -17,7 +17,7 @@
  * later address.
  */
 
-import { attentionKey, type AttentionKind } from "@jait/shared";
+import { attentionKey, type AttentionKind, type NotificationContext } from "@jait/shared";
 import type { ClientSurface, WsControlPlane } from "../ws.js";
 
 export { attentionKey };
@@ -33,7 +33,7 @@ export interface AttentionAction {
   kind: AttentionActionKind;
 }
 
-export interface AttentionItem {
+export interface AttentionItem extends Pick<NotificationContext, "agentId" | "agentName" | "agentRole" | "agentAvatar"> {
   /** Stable native-notification identity, unique per open request. */
   key: string;
   kind: AttentionKind;

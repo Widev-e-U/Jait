@@ -604,7 +604,7 @@ export function SettingsPage({
   const [visible, setVisible] = useState<Record<string, boolean>>({})
   // Provider data comes from the shared store so this page, the chat pickers
   // and the automation hook never disagree about what exists.
-  const { providers: allProviders, remoteProviders: remoteProviderNodes, error: providerSnapshotError, refresh: refreshProviderSnapshot } = useProviders()
+  const { providers: allProviders, remoteProviders: remoteProviderNodes, loading: providerSnapshotLoading, error: providerSnapshotError, refresh: refreshProviderSnapshot } = useProviders()
   // Device accounts are rendered from `remoteProviderNodes` further down, so the
   // gateway list must exclude them to avoid listing the same account twice.
   const [configuredProviderAccounts, setConfiguredProviderAccounts] = useState<ProviderAccount[]>([])
@@ -1722,7 +1722,7 @@ const providerAccountsCard = (
               )}
             </div>
             <div className="flex max-w-full flex-wrap items-center gap-2">
-              {!isOpenCode && shouldShowProviderLoginAction(auth) && (
+              {!isOpenCode && shouldShowProviderLoginAction(auth, providerSnapshotLoading || providerAccountsLoading) && (
                 <Button className="[@media(pointer:coarse)]:h-11" variant="outline" size="sm" onClick={() => { void handleProviderLogin(providerId) }} disabled={busy || providerLogoutBusy !== null}>
                   {loginBusy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <LogIn className="mr-1.5 h-3.5 w-3.5" />}
                   Login

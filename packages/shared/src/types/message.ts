@@ -122,6 +122,7 @@ export type WsEventType =
   | "message.delta"
   | "message.started"
   | "message.complete"
+  | "message.system-notice"
   | "session.streaming"
   | "session.streaming-snapshot"
   | "tool.call"

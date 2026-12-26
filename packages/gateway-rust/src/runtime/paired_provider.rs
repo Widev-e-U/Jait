@@ -92,8 +92,18 @@ impl PairedProviderHost {
 
         let config = provider_config(&provider_type, &provider_id)?;
         let env = env_params(params);
-        let (mut transport, mut events, _cancel) =
-            AcpTransport::spawn_configured(&config, &cwd, &env, None, None)
+        let (mut transport, mut events, _cancel) = AcpTransport::spawn_configured(
+            &config,
+            &cwd,
+            &env,
+            None,
+            None,
+            string_param(params, "mode").as_deref() == Some("full-access"),
+            params
+                .get("mcpServers")
+                .and_then(Value::as_array)
+                .is_some_and(|servers| !servers.is_empty()),
+        )
                 .map_err(|error| format!("Failed to start {provider_type}: {error}"))?;
         transport
             .initialize(&provider_type)

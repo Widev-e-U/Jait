@@ -11,6 +11,7 @@ import {
   providerIconFor,
   providerRemoteIconUrl,
   isProvidersReprobingVisible,
+  shouldShowProviderLoginAction,
   resolveInitialModelScroll,
   resolveProviderModelReconciliation,
 } from './provider-model-selector'
@@ -165,5 +166,17 @@ describe('provider selector loading state', () => {
     expect(isProvidersReprobingVisible({ providersLoaded: true, providersLoading: false, providersError: null })).toBe(false)
     expect(isProvidersReprobingVisible({ providersLoaded: false, providersLoading: true, providersError: null })).toBe(false)
     expect(isProvidersReprobingVisible({ providersLoaded: true, providersLoading: true, providersError: new Error('boom') })).toBe(false)
+  })
+
+  it('hides provider login buttons while a probe is running so they cannot flash on open', () => {
+    // Auth not settled yet (unknown/null while probing): no login button.
+    expect(shouldShowProviderLoginAction({ login: true, authenticated: null, loading: true })).toBe(false)
+    expect(shouldShowProviderLoginAction({ login: true, authenticated: false, loading: true })).toBe(false)
+    expect(shouldShowProviderLoginAction({ login: true, authenticated: undefined, loading: true })).toBe(false)
+    // Settled states keep their previous behaviour.
+    expect(shouldShowProviderLoginAction({ login: true, authenticated: false, loading: false })).toBe(true)
+    expect(shouldShowProviderLoginAction({ login: true, authenticated: null, loading: false })).toBe(true)
+    expect(shouldShowProviderLoginAction({ login: true, authenticated: true, loading: false })).toBe(false)
+    expect(shouldShowProviderLoginAction({ login: false, authenticated: false, loading: false })).toBe(false)
   })
 })

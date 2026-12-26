@@ -50,7 +50,6 @@ impl OllamaHttp {
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(600))
             .build()
             .map_err(|_| "Ollama client initialization failed")?;
         let config: crate::services::llm_headers::LlmRequestConfig = serde_json::from_value(

@@ -200,6 +200,27 @@ impl EventBus {
         Ok(())
     }
 
+    pub(crate) fn publish_serialized_batch(
+        &self,
+        session: &str,
+        frames: Vec<(i64, String)>,
+    ) -> Result<(), String> {
+        if frames.is_empty() {
+            return Ok(());
+        }
+        let sender = {
+            let state = self.state.lock().map_err(|_| "Event bus poisoned")?;
+            match state.sessions.get(session) {
+                Some(sender) if sender.receiver_count() > 0 => sender.clone(),
+                _ => return Ok(()),
+            }
+        };
+        for (log_id, data) in frames {
+            let _ = sender.send(Message::Durable(Frame { log_id, data }));
+        }
+        Ok(())
+    }
+
     /// The profile message is already durable in messages. Live delivery has no
     /// stream cursor and no retained failure or replay state.
     pub(crate) fn publish_invited_reply(&self, session: &str, owner: &str, data: String) {

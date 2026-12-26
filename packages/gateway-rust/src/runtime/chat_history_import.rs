@@ -34,6 +34,34 @@ pub(super) fn installed(db: &Connection) -> rusqlite::Result<bool> {
     has_table(db, "rust_chat_imports")
 }
 
+// A stopped Rust gateway can hand its visible transcript to TypeScript. Never
+// use another owner's boundary or silently replay a partially pruned native log.
+pub(super) fn boundary(db: &Connection, session: &str) -> Result<i64, Error> {
+    if !has_table(db, "rust_chat_handoff")? {
+        return Ok(0);
+    }
+    let row = db
+        .query_row(
+            "SELECT h.through_log,h.owner_id=s.user_id,EXISTS(SELECT 1 FROM session_events e
+         WHERE e.session_id=h.session_id AND e.log_id=h.through_log AND e.type GLOB 'rust.chat.*')
+         FROM rust_chat_handoff h JOIN sessions s ON s.id=h.session_id WHERE h.session_id=?1",
+            [session],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, bool>(1)?,
+                    r.get::<_, bool>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    match row {
+        None => Ok(0),
+        Some((log, true, true)) if log > 0 => Ok(log),
+        _ => Err("Invalid gateway handoff boundary".into()),
+    }
+}
+
 pub(super) fn run(db: &mut Connection, apply: bool) -> Result<Value, Error> {
     let tx = db.transaction_with_behavior(if apply {
         TransactionBehavior::Immediate
@@ -50,7 +78,6 @@ pub(super) fn run(db: &mut Connection, apply: bool) -> Result<Value, Error> {
         "rust_chat_fork_messages",
         "rust_chat_client_ids",
         "rust_chat_briefings",
-        "rust_chat_imports",
     ] {
         if has_table(&tx, table)? {
             existing.push_str(&format!(
@@ -58,6 +85,7 @@ pub(super) fn run(db: &mut Connection, apply: bool) -> Result<Value, Error> {
             ));
         }
     }
+    let registered = installed(&tx)?;
     if apply {
         tx.execute_batch(TABLE)?;
     }
@@ -82,7 +110,13 @@ pub(super) fn run(db: &mut Connection, apply: bool) -> Result<Value, Error> {
                 unowned += 1;
                 continue;
             };
-            if marked.query_row([&session], |r| r.get::<_, bool>(0))? {
+            let through = boundary(&tx, &session)?;
+            let native_history = if through > 0 {
+                tx.query_row("SELECT EXISTS(SELECT 1 FROM session_events WHERE session_id=?1 AND log_id>?2 AND type GLOB 'rust.chat.*')", params![session,through], |r| r.get::<_,bool>(0))?
+            } else {
+                marked.query_row([&session], |r| r.get::<_, bool>(0))?
+            };
+            if native_history {
                 if has_foreign_history(&tx, &session)? {
                     conflicts += 1;
                 } else {
@@ -90,10 +124,45 @@ pub(super) fn run(db: &mut Connection, apply: bool) -> Result<Value, Error> {
                 }
                 continue;
             }
+            // Offline refresh is safe only while the whole transcript is still
+            // Node-authored. Native events above require ordered replay instead.
+            let previous: i64 = if registered {
+                let (total, owned): (i64, i64) = tx.query_row(
+                    "SELECT count(*), count(CASE WHEN owner_id=?2 THEN 1 END)
+                     FROM rust_chat_imports WHERE session_id=?1",
+                    params![session, owner],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                if total != owned {
+                    conflicts += 1;
+                    continue;
+                }
+                if total > 0 && !tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM messages m WHERE m.session_id=?1 AND NOT EXISTS(
+                     SELECT 1 FROM rust_chat_imports i WHERE i.session_id=?1 AND i.message_id=m.id AND i.owner_id=?2))",
+                    params![session,owner], |r| r.get::<_,bool>(0),
+                )? {
+                    native += 1;
+                    continue;
+                }
+                total
+            } else {
+                0
+            };
             let (n, invalid): (i64, i64) = counts
                 .query_row(params![session, format!("rust-chat:{session}:")], |r| {
                     Ok((r.get(0)?, r.get(1)?))
                 })?;
+            let invalid = if through > 0 && registered {
+                // Reserved native IDs are legal only in the sealed prefix.
+                tx.query_row("SELECT count(*) FROM messages m WHERE m.session_id=?1 AND
+                    (id IS NULL OR id='' OR instr(id,char(0))>0 OR role NOT IN ('user','assistant','system') OR
+                    (substr(id,1,length(?2))=?2 AND NOT EXISTS(SELECT 1 FROM rust_chat_imports i
+                     WHERE i.session_id=?1 AND i.message_id=m.id AND i.owner_id=?3)))",
+                    params![session,format!("rust-chat:{session}:"),owner], |r| r.get(0))?
+            } else {
+                invalid
+            };
             if invalid != 0 || session.is_empty() || session.contains('\0') {
                 conflicts += 1;
                 continue;
@@ -111,15 +180,18 @@ pub(super) fn run(db: &mut Connection, apply: bool) -> Result<Value, Error> {
             if apply {
                 let inserted = tx.execute(
                     "INSERT INTO rust_chat_imports(session_id,owner_id,message_id)
-                    SELECT session_id,?2,id FROM messages WHERE session_id=?1",
+                    SELECT session_id,?2,id FROM messages WHERE session_id=?1
+                    AND id NOT IN (SELECT message_id FROM rust_chat_imports WHERE session_id=?1)",
                     params![session, owner],
                 )?;
-                if i64::try_from(inserted)? != n || has_foreign_history(&tx, &session)? {
+                if i64::try_from(inserted)? != n - previous || has_foreign_history(&tx, &session)? {
                     return Err("Chat transcript changed during import".into());
                 }
             }
             sessions += 1;
-            messages = messages.checked_add(n).ok_or("Import count overflow")?;
+            messages = messages
+                .checked_add(n - previous)
+                .ok_or("Import count overflow")?;
         }
     }
     if apply && conflicts > 0 {
@@ -206,7 +278,8 @@ pub(super) fn checkpoint(
             AND p.id IN (SELECT message_id FROM rust_chat_imports WHERE session_id=?1 AND owner_id=?2)");
     }
     let Some(mut item) = db
-        .query_row(&sql, params![session, owner], |r| {
+        .prepare_cached(&sql)?
+        .query_row(params![session, owner], |r| {
             Ok(Checkpoint {
                 first: r.get(0)?,
                 stamp: r.get(1)?,

@@ -9,9 +9,15 @@ function isTodoStatus(value: unknown): value is TodoResultItem["status"] {
 }
 
 function normalizeTodoToolName(toolName: string | null | undefined): string {
-  const normalized = toolName?.trim().toLowerCase() ?? "";
+  const normalized = (toolName?.trim().toLowerCase() ?? "").replace(/^run\s+/, "");
   if (!normalized) return "";
-  if (normalized === "todo" || normalized === "todowrite") return "todo";
+  if (
+    normalized === "todo"
+    || normalized === "todowrite"
+    || normalized === "todo_write"
+    || normalized === "update_steps"
+    || normalized === "write_todos"
+  ) return "todo";
   if (normalized.endsWith("__todo")) return "todo";
   if (normalized.endsWith("manage_todo_list")) return "todo";
   return normalized;
@@ -50,23 +56,29 @@ export function extractTodoResultItems(
     return normalizeTodoItems((args as { todoList?: unknown }).todoList);
   }
 
-  if (normalizedToolName === "todo" && args && typeof args === "object" && "todos" in args) {
-    const rawTodos = (args as { todos?: unknown }).todos;
-    if (!Array.isArray(rawTodos)) return null;
-    const mapped = rawTodos.map((item, index) => {
-      const record = item && typeof item === "object" ? item as Record<string, unknown> : {};
-      const rawStatus = String(record.status ?? "pending");
-      const status: TodoResultItem["status"] =
-        rawStatus === "completed" ? "completed"
-          : rawStatus === "in_progress" || rawStatus === "in-progress" ? "in-progress"
-            : "not-started";
-      return {
-        id: typeof record.id === "number" ? record.id : index,
-        title: String(record.content ?? record.title ?? ""),
-        status,
-      };
-    });
-    return normalizeTodoItems(mapped);
+  if (normalizedToolName === "todo" && args && typeof args === "object") {
+    const recordArgs = args as { todos?: unknown; steps?: unknown };
+    const rawList = Array.isArray(recordArgs.todos)
+      ? recordArgs.todos
+      : Array.isArray(recordArgs.steps)
+        ? recordArgs.steps
+        : null;
+    if (rawList) {
+      const mapped = rawList.map((item, index) => {
+        const record = item && typeof item === "object" ? item as Record<string, unknown> : {};
+        const rawStatus = String(record.status ?? "pending").trim().toLowerCase();
+        const status: TodoResultItem["status"] =
+          rawStatus === "completed" || rawStatus === "done" ? "completed"
+            : rawStatus === "in_progress" || rawStatus === "in-progress" ? "in-progress"
+              : "not-started";
+        return {
+          id: typeof record.id === "number" ? record.id : index,
+          title: String(record.content ?? record.title ?? record.text ?? ""),
+          status,
+        };
+      });
+      return normalizeTodoItems(mapped);
+    }
   }
 
   return null;

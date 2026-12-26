@@ -210,8 +210,6 @@ pub struct ProjectRoutes {
     filesystem: crate::runtime::blocking::BlockingLane,
     scoped: crate::services::project_search::scoped::ScopedProjectSearch,
     surfaces: crate::surfaces::registry::SurfaceRegistry,
-    /// Original content (None = file did not exist) captured before the first write.
-    backups: Backups,
     open_locks: OpenLocks,
     pub(crate) project_activity: Option<crate::services::projects::ProjectActivitySink>,
 }
@@ -236,7 +234,38 @@ fn session_open_lock(
     lock
 }
 
-type Backups = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<PathBuf, Option<String>>>>;
+type BackupEntries = std::collections::HashMap<(String, PathBuf), Option<String>>;
+
+/// The first original contents for each owner and path until the edit is accepted or undone.
+#[derive(Clone, Default)]
+pub(crate) struct Backups(std::sync::Arc<std::sync::Mutex<BackupEntries>>);
+
+impl Backups {
+    pub(crate) fn write<T>(
+        &self,
+        owner: &str,
+        path: &Path,
+        read: impl FnOnce() -> std::io::Result<String>,
+        write: impl FnOnce() -> std::io::Result<T>,
+    ) -> std::io::Result<T> {
+        let mut entries = self.0.lock().unwrap();
+        let entry = entries.entry((owner.to_owned(), path.to_path_buf()));
+        if let std::collections::hash_map::Entry::Vacant(entry) = entry {
+            let original = match read() {
+                Ok(text) => Some(Some(text)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
+                Err(_) => None,
+            };
+            let result = write()?;
+            if let Some(original) = original {
+                entry.insert(original);
+            }
+            Ok(result)
+        } else {
+            write()
+        }
+    }
+}
 
 /// Makes the gateway-local filesystem surface kind available on `surfaces`.
 /// Registration is atomic, so a factory the caller already supplied wins.
@@ -269,7 +298,6 @@ impl ProjectRoutes {
             surfaces,
             root: std::sync::Arc::new(PathBuf::new()),
             filesystem,
-            backups: Backups::default(),
             open_locks: OpenLocks::default(),
             project_activity: None,
         }
@@ -692,8 +720,12 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
             if let Some(parent) = target.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            record_backup(&state.backups, &target);
-            match std::fs::write(&target, content.as_bytes()) {
+            match state.auth.file_backups.write(
+                &uid,
+                &target,
+                || std::fs::read_to_string(&target),
+                || std::fs::write(&target, content.as_bytes()),
+            ) {
                 Ok(()) => response(
                     200,
                     json!({ "ok": true, "path": relative, "bytes": content.len() }),
@@ -828,7 +860,14 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
             let Some(target) = confine(&root, &relative) else {
                 return fail(400, "INVALID_PATH", "Path is outside the project root");
             };
-            let backup = state.backups.lock().unwrap().get(&target).cloned();
+            let backup = state
+                .auth
+                .file_backups
+                .0
+                .lock()
+                .unwrap()
+                .get(&(uid.clone(), target.clone()))
+                .cloned();
             let Some(original) = backup else {
                 return fail(404, "NO_BACKUP", "No backup found for this file");
             };
@@ -854,7 +893,7 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
             let Some(target) = confine(&root, &relative) else {
                 return fail(400, "INVALID_PATH", "Path is outside the project root");
             };
-            match restore_backup(&state.backups, &target) {
+            match restore_backup(&state.auth.file_backups, &uid, &target) {
                 Ok(true) => response(200, json!({ "ok": true, "path": relative })),
                 Ok(false) => fail(404, "NO_BACKUP", "No backup found for this file"),
                 Err(_) => fail(500, "UNDO_FAILED", "Failed to undo file change"),
@@ -880,7 +919,7 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
                 .iter()
                 .map(|p| {
                     let restored = confine(&root, p)
-                        .and_then(|t| restore_backup(&state.backups, &t).ok())
+                        .and_then(|t| restore_backup(&state.auth.file_backups, &uid, &t).ok())
                         .unwrap_or(false);
                     json!({ "path": p, "restored": restored })
                 })
@@ -899,7 +938,6 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
                 return fail(400, "VALIDATION_ERROR", "Path is outside the project root");
             };
             if let Some(content) = body.get("content").and_then(Value::as_str) {
-                record_backup(&state.backups, &target);
                 if let Some(parent) = target.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
@@ -907,24 +945,24 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
                     return fail(500, "APPLY_FAILED", "Failed to apply diff");
                 }
             }
-            state.backups.lock().unwrap().remove(&target);
+            state
+                .auth
+                .file_backups
+                .0
+                .lock()
+                .unwrap()
+                .remove(&(uid.clone(), target));
             response(200, json!({ "ok": true, "path": relative }))
         }
         (_, _) => fail(405, "METHOD_NOT_ALLOWED", "Method not allowed"),
     }
 }
 
-/// Keeps the first pre-modification state of `target` (None when it did not exist).
-fn record_backup(backups: &Backups, target: &Path) {
-    let mut map = backups.lock().unwrap();
-    if !map.contains_key(target) {
-        map.insert(target.to_path_buf(), std::fs::read_to_string(target).ok());
-    }
-}
-
 /// Restores `target` from its backup; Ok(false) when none exists.
-fn restore_backup(backups: &Backups, target: &Path) -> std::io::Result<bool> {
-    let Some(original) = backups.lock().unwrap().get(target).cloned() else {
+fn restore_backup(backups: &Backups, owner: &str, target: &Path) -> std::io::Result<bool> {
+    let mut entries = backups.0.lock().unwrap();
+    let key = (owner.to_owned(), target.to_path_buf());
+    let Some(original) = entries.get(&key) else {
         return Ok(false);
     };
     match original {
@@ -934,7 +972,7 @@ fn restore_backup(backups: &Backups, target: &Path) -> std::io::Result<bool> {
             _ => {}
         },
     }
-    backups.lock().unwrap().remove(target);
+    entries.remove(&key);
     Ok(true)
 }
 

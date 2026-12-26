@@ -89,7 +89,29 @@ pub(super) async fn check(
         .filter_map(|row| row["name"].as_str())
         .collect::<Vec<_>>();
     names.sort_unstable();
-    assert_eq!(names, ["settings_get", "settings_update"]);
+    {
+        assert_eq!(names, ["settings_get", "settings_update", "tools_execute"]);
+        let scripted = signed()
+            .json(&request(
+                "tools_execute",
+                json!({"code":r#"return call("settings.get", #{});"#}),
+            ))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(scripted["result"]["isError"], true, "{scripted}");
+        assert!(
+            scripted
+                .to_string()
+                .contains("Unavailable tool: settings.get"),
+            "{scripted}"
+        );
+    }
     let mut theme = String::new();
     for authorized in [signed(), account().header("x-jait-session-id", session)] {
         let body = authorized

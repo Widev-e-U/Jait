@@ -87,10 +87,8 @@ pub(crate) type SettlementHandler =
 pub(crate) struct TerminalSettlement {
     pub owner_id: String,
     pub session_id: String,
-    pub terminal_id: String,
-    pub execution_id: String,
+    pub snapshot: ExecutionSnapshot,
     pub outcome: TerminalOutcome,
-    pub duration_ms: f64,
 }
 
 pub(crate) enum TerminalOutcome {
@@ -1007,8 +1005,6 @@ impl ExternalWatch {
             result.as_ref().and_then(|result| result.exit_code),
             result.as_ref().map(|result| result.output.clone()),
         );
-        let duration_ms = snapshot.duration_ms;
-        let execution_id = snapshot.execution_id.clone();
         let handler = core.settlement_handler.lock().unwrap().clone();
         if self.owner_id.is_some() && handler.is_some() {
             core.settling.lock().unwrap().insert(
@@ -1016,17 +1012,16 @@ impl ExternalWatch {
                 (
                     self.options.session_id.clone(),
                     self.options.terminal_id.clone(),
-                    execution_id.clone(),
+                    snapshot.execution_id.clone(),
                 ),
             );
         }
-        core.remember(&self.options.session_id, snapshot);
+        core.remember(&self.options.session_id, snapshot.clone());
         if let (Some(owner_id), Some(handler)) = (&self.owner_id, handler) {
             let settlement = TerminalSettlement {
                 owner_id: owner_id.clone(),
                 session_id: self.options.session_id.clone(),
-                terminal_id: self.options.terminal_id.clone(),
-                execution_id,
+                snapshot,
                 outcome: match result {
                     Some(completion) => TerminalOutcome::Exited {
                         command: self.options.command.clone(),
@@ -1034,7 +1029,6 @@ impl ExternalWatch {
                     },
                     None => TerminalOutcome::Closed,
                 },
-                duration_ms,
             };
             let weak = Arc::downgrade(&core);
             let id = self.id;
@@ -1072,7 +1066,7 @@ impl ExternalWatch {
                     command: self.options.command.clone(),
                     exit_code: result.exit_code,
                     output: result.output,
-                    duration_ms,
+                    duration_ms: snapshot.duration_ms,
                     timed_out: result.timed_out,
                 });
             }
@@ -1161,8 +1155,8 @@ mod tests {
                 MAX_CONCURRENT_WATCHERS
             );
             assert_eq!(receipt.owner_id, "user");
-            assert_eq!(receipt.execution_id, execution);
-            assert_eq!(receipt.terminal_id, "terminal");
+            assert_eq!(receipt.snapshot.execution_id, execution);
+            assert_eq!(receipt.snapshot.terminal_id, "terminal");
             assert_eq!(matches!(receipt.outcome, TerminalOutcome::Closed), cancel);
             assert_eq!(
                 monitor
@@ -1219,7 +1213,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(receipt.execution_id, "shutdown-execution");
+        assert_eq!(receipt.snapshot.execution_id, "shutdown-execution");
         assert!(matches!(receipt.outcome, TerminalOutcome::Closed));
         assert!(cancelled.load(Ordering::Acquire));
         assert_eq!(monitor.active_count(), 0);

@@ -15,6 +15,12 @@ export interface SessionMetricsMessage {
   }
 }
 
+export interface TokenSpeedMetricEntry {
+  durationMs?: number
+  completionTokens?: number
+  tokensPerSecond?: number
+}
+
 export interface SessionMetrics {
   /** Sum of completion (generated) tokens across all assistant rounds. */
   completionTokens: number
@@ -23,10 +29,12 @@ export interface SessionMetrics {
   /** Sum of per-round durations (ms) for rounds that report a positive duration. */
   totalDurationMs: number
   /**
-   * Weighted average of completion tokens / wall-clock seconds across rounds
-   * that have both a positive duration and completion token count. Falls back
-   * to the arithmetic mean of each round's reported `tokensPerSecond`. `null`
-   * when there is no usable timing data.
+   * True aggregate completion speed (`totalCompletionTokens / totalDurationSeconds`)
+   * across rounds that have both a positive duration and completion token count.
+   * When duration data is absent, falls back to implied-duration harmonic mean
+   * (`sum(tokens) / sum(tokens / rate)`) if token counts are available, or the
+   * arithmetic mean of reported `tokensPerSecond` otherwise. `null` when there
+   * is no usable timing data.
    */
   tokensPerSecond: number | null
   /** Total characters written (content + thinking) across assistant messages. */
@@ -35,6 +43,73 @@ export interface SessionMetrics {
   assistantTurns: number
   /** True when any included provider supplied estimated rather than reported token counts. */
   tokenUsageEstimated: boolean
+}
+
+/**
+ * Computes completion tokens/sec for a single round, falling back to
+ * `completionTokens / (durationMs / 1000)` when `tokensPerSecond` wasn't
+ * stored explicitly (for example, CLI providers with reported usage).
+ */
+export function computeRoundTokensPerSecond(metrics?: TokenSpeedMetricEntry | null): number | null {
+  if (!metrics) return null
+  if (typeof metrics.tokensPerSecond === 'number' && Number.isFinite(metrics.tokensPerSecond) && metrics.tokensPerSecond > 0) {
+    return metrics.tokensPerSecond
+  }
+  if (
+    typeof metrics.durationMs === 'number' && Number.isFinite(metrics.durationMs) && metrics.durationMs > 0
+    && typeof metrics.completionTokens === 'number' && Number.isFinite(metrics.completionTokens) && metrics.completionTokens > 0
+  ) {
+    return Math.round((metrics.completionTokens / (metrics.durationMs / 1000)) * 10) / 10
+  }
+  return null
+}
+
+/**
+ * Computes true average completion token speed across a sequence of round
+ * metrics or turn usage summaries: `sum(completionTokens) / sum(durationSeconds)`
+ * over entries that have both positive duration and positive completion tokens.
+ *
+ * Weighting per-round rates by token count is mathematically invalid because
+ * `tokens/sec` has time in the denominator; dividing total completion tokens by
+ * total duration (equivalent to weighting rates by duration) yields the exact
+ * average speed across all generated tokens.
+ */
+export function computeAverageTokensPerSecond(
+  entries: ReadonlyArray<TokenSpeedMetricEntry | null | undefined>,
+): number | null {
+  let speedCompletionTokens = 0
+  let speedDurationMs = 0
+  let impliedTokens = 0
+  let impliedDurationSeconds = 0
+  const fallbackRates: number[] = []
+
+  for (const m of entries) {
+    if (!m) continue
+    const durationMs = typeof m.durationMs === 'number' && Number.isFinite(m.durationMs) ? m.durationMs : 0
+    const completionTokens = typeof m.completionTokens === 'number' && Number.isFinite(m.completionTokens) ? m.completionTokens : 0
+    const reportedRate = typeof m.tokensPerSecond === 'number' && Number.isFinite(m.tokensPerSecond) ? m.tokensPerSecond : 0
+
+    if (durationMs > 0 && completionTokens > 0) {
+      speedCompletionTokens += completionTokens
+      speedDurationMs += durationMs
+    } else if (reportedRate > 0 && completionTokens > 0) {
+      impliedTokens += completionTokens
+      impliedDurationSeconds += completionTokens / reportedRate
+    } else if (reportedRate > 0) {
+      fallbackRates.push(reportedRate)
+    }
+  }
+
+  if (speedDurationMs > 0 && speedCompletionTokens > 0) {
+    return speedCompletionTokens / (speedDurationMs / 1000)
+  }
+  if (impliedDurationSeconds > 0 && impliedTokens > 0) {
+    return impliedTokens / impliedDurationSeconds
+  }
+  if (fallbackRates.length > 0) {
+    return fallbackRates.reduce((a, b) => a + b, 0) / fallbackRates.length
+  }
+  return null
 }
 
 /**
@@ -50,14 +125,7 @@ export function aggregateSessionMetrics(messages: SessionMetricsMessage[] | unde
   let textWritten = 0
   let assistantTurns = 0
   let tokenUsageEstimated = false
-
-  // Weighted-average inputs derived from rounds that have both completion
-  // tokens and a positive duration (completion tokens / seconds).
-  let speedCompletionTokens = 0
-  let speedDurationMs = 0
-  let hasUsableTiming = false
-  // Fallback: rounds that only report a `tokensPerSecond` value directly.
-  const fallbackTokSec: number[] = []
+  const speedEntries: TokenSpeedMetricEntry[] = []
 
   for (const msg of messages ?? []) {
     const isAssistant = msg.role === 'assistant'
@@ -83,30 +151,15 @@ export function aggregateSessionMetrics(messages: SessionMetricsMessage[] | unde
       if (m.completionTokens && m.completionTokens > 0) {
         completionTokens += m.completionTokens
       }
-
-      if (m.durationMs > 0 && m.completionTokens && m.completionTokens > 0) {
-        // completion tokens per second, weighted by completion token count
-        speedCompletionTokens += m.completionTokens
-        speedDurationMs += m.durationMs
-        hasUsableTiming = true
-      } else if (m.tokensPerSecond && m.tokensPerSecond > 0) {
-        fallbackTokSec.push(m.tokensPerSecond)
-      }
+      speedEntries.push(m)
     }
-  }
-
-  let tokensPerSecond: number | null = null
-  if (hasUsableTiming && speedDurationMs > 0 && speedCompletionTokens > 0) {
-    tokensPerSecond = (speedCompletionTokens / (speedDurationMs / 1000))
-  } else if (fallbackTokSec.length > 0) {
-    tokensPerSecond = fallbackTokSec.reduce((a, b) => a + b, 0) / fallbackTokSec.length
   }
 
   return {
     completionTokens,
     promptTokens,
     totalDurationMs,
-    tokensPerSecond,
+    tokensPerSecond: computeAverageTokensPerSecond(speedEntries),
     textWritten,
     assistantTurns,
     tokenUsageEstimated,

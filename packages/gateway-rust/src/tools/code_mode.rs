@@ -1,15 +1,17 @@
-//! Provider-only JavaScript. The guest can exchange JSON with the caller but
+//! Provider-only Rune. The guest can exchange JSON with the caller but
 //! cannot obtain a registry handle or construct an execution context.
-mod guest;
 use crate::security::consent_executor::ToolResult;
 use crate::tools::{
     model_result,
     registry::{SearchOptions, ToolRegistry},
     validate::{ToolInput, validate_tool_input},
 };
+use jait_gateway_code_mode as guest;
 use serde_json::{Value, json};
-use std::{future::Future, pin::Pin, rc::Rc, time::Duration};
+use std::{future::Future, pin::Pin, process::Stdio, rc::Rc, time::Duration};
 use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::Command,
     sync::Semaphore,
     time::{Instant, timeout},
 };
@@ -27,22 +29,12 @@ pub(crate) trait Invoke {
 }
 static SLOTS: Semaphore = Semaphore::const_new(8);
 const DEADLINE: &str = "Execution time limit reached";
-const BOOT: &str = r#"
-const __requests = [];
-let __outcome;
-function call(name,args={}) {return new Promise(resolve=>__requests.push({kind:'call',name,args,resolve}))}
-function search({query,limit=5}) {return new Promise(resolve=>__requests.push({kind:'search',name:query,args:limit,resolve}))}
-const tools = new Proxy(Object.create(null),{get:(_,name)=>args=>call(name,args)});
-function __next(){
- if (__outcome && __requests.length) return JSON.stringify({kind:'error',value:'Await all tool calls before returning'});
- return JSON.stringify(__outcome || __requests[0] || {kind:'error',value:'Code left an unresolved promise'});
-}
-"#;
+const WORKER_FAILED: &str = "Rune worker exited or returned an invalid response";
 
-pub(crate) fn definition() -> Option<Value> {
-    guest::AVAILABLE.then(|| json!({"name":NAME,"tier":"core","category":"meta","source":"builtin","risk":"high",
-        "description":"Prefer Code Mode for multi-step work or filtering large results. Supply an async JavaScript body. Discover this server's tools with return await search({query:'files'}). Use exact returned names with await tools[name](args) or await call(name,args). Results have ok, message, data. Await each call. Up to 16 operations, no host APIs. Return a concise JSON value to the model. Each tool retains normal approvals. Use direct tools for images and user interaction.",
-        "parameters":{"type":"object","properties":{"code":{"type":"string","description":"JavaScript function body with await and return"}},"required":["code"]}}))
+pub(crate) fn definition() -> Value {
+    json!({"name":NAME,"tier":"core","category":"meta","source":"builtin","risk":"high",
+        "description":"Run a Rune script body (Rust-like syntax) to batch tool calls or filter results. Example: let hits = search(\"files\", 5); return hits; Use call(\"file.read\", #{path: \"README.md\"}) or pass hits[0].name as the tool name. Use #{} for empty arguments and double quotes for strings. Calls are synchronous. Each result has ok, message and optional data. Up to 16 operations. Each tool retains normal approvals. Use direct tools for images and user interaction.",
+        "parameters":{"type":"object","properties":{"code":{"type":"string","description":"Rune function body using search(query, limit), call(name, args), and return"}},"required":["code"]}})
 }
 
 /// Avoid recursion, nested batches and tools requiring private or interactive UI.
@@ -59,12 +51,12 @@ pub(crate) fn candidate(name: &str) -> bool {
     )
 }
 
-fn search(catalog: &[Value], query: &str, args: &Value) -> Value {
+fn search(catalog: &[Value], query: &str, limit: i64) -> Value {
     let mut registry = ToolRegistry::<()>::new(Rc::new(String::new));
     for tool in catalog {
         registry.register(tool.clone(), Rc::new(|_, _, _| unreachable!("search only")));
     }
-    let limit = args.as_i64().unwrap_or(5).clamp(1, 20) as f64;
+    let limit = limit.clamp(1, 20) as f64;
     let options = SearchOptions {
         candidates: None,
         disabled_tools: Default::default(),
@@ -117,7 +109,7 @@ pub(crate) async fn run(
         .as_str()
         .filter(|s| !s.trim().is_empty() && s.encode_utf16().count() <= 32768)
     else {
-        return ToolResult::message(false, "Supply 1–32768 characters of JavaScript.");
+        return ToolResult::message(false, "Supply 1–32768 characters of Rune.");
     };
     let Ok(_slot) = SLOTS.try_acquire() else {
         return ToolResult::message(false, "Code Mode is busy.");
@@ -146,76 +138,111 @@ async fn execute(
     actions: &mut Vec<String>,
 ) -> Result<Option<Value>, String> {
     catalog.retain(|d| d["name"].as_str().is_some_and(candidate));
-    guest::Guest::runtime().await?;
+    let executable = std::env::current_exe().map_err(|_| WORKER_FAILED)?;
+    let mut command = Command::new(executable);
+    #[cfg(not(test))]
+    command.arg(guest::WORKER_ARG);
+    #[cfg(test)]
+    command.args([
+        "--exact",
+        "tools::code_mode::tests::worker_entry",
+        "--ignored",
+        "--nocapture",
+        "--quiet",
+    ]);
+    let mut child = command
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| WORKER_FAILED)?;
+    let mut input = child.stdin.take().ok_or(WORKER_FAILED)?;
+    let mut output = BufReader::new(child.stdout.take().ok_or(WORKER_FAILED)?);
+    let mut reply = serde_json::to_string(code).map_err(|_| WORKER_FAILED)?;
     let mut remaining = Duration::from_secs(3);
-    let start = Instant::now();
-    let mut vm = timeout(remaining, guest::Guest::new())
-        .await
-        .map_err(|_| DEADLINE)??;
-    remaining = remaining.saturating_sub(start.elapsed());
-    let mut source = format!(
-        "{BOOT}\n(async()=>{{\n{code}\n}})().then(value=>__outcome={{kind:'done',value}},e=>__outcome={{kind:'error',value:String(e)}})"
-    );
     for count in 0..=16 {
         let start = Instant::now();
-        let text = timeout(remaining, vm.advance(&source))
-            .await
-            .map_err(|_| DEADLINE)??;
+        reply.push('\n');
+        let operation = timeout(remaining, async {
+            input
+                .write_all(reply.as_bytes())
+                .await
+                .map_err(|_| WORKER_FAILED)?;
+            let mut bytes = Vec::new();
+            loop {
+                (&mut output)
+                    .take(guest::MAX_FRAME as u64)
+                    .read_until(b'\n', &mut bytes)
+                    .await
+                    .map_err(|_| WORKER_FAILED)?;
+                if bytes.last() != Some(&b'\n') {
+                    return Err(WORKER_FAILED);
+                }
+                // Unit tests use the same executable; libtest prints a short preamble.
+                #[cfg(test)]
+                if bytes == b"\n" || bytes == b"running 1 test\n" {
+                    bytes.clear();
+                    continue;
+                }
+                break;
+            }
+            serde_json::from_slice::<guest::Message>(&bytes).map_err(|_| WORKER_FAILED)
+        })
+        .await
+        .map_err(|_| DEADLINE)??;
         remaining = remaining.checked_sub(start.elapsed()).ok_or(DEADLINE)?;
-        let mut op: Value =
-            serde_json::from_str(&text).map_err(|_| "Invalid Code Mode response")?;
-        let kind = match op["kind"].as_str() {
-            Some("done") => return Ok(op.get_mut("value").map(Value::take)),
-            Some("error") => {
-                return Err(op["value"]
-                    .as_str()
-                    .unwrap_or("JavaScript error")
-                    .to_owned());
+        let value = match operation {
+            guest::Message::Done { value } => return Ok(value),
+            guest::Message::Error { message } => return Err(message),
+            _ if count == 16 => return Err("Code Mode operation limit reached".into()),
+            guest::Message::Search { query, limit } => {
+                validate_name(&query)?;
+                search(&catalog, &query, limit)
             }
-            Some(k @ ("search" | "call")) => k,
-            _ => return Err("Invalid Code Mode operation".into()),
-        };
-        if count == 16 {
-            return Err("Code Mode operation limit reached".into());
-        }
-        let name = op["name"]
-            .as_str()
-            .filter(|s| !s.is_empty() && s.encode_utf16().count() <= 512)
-            .ok_or("Invalid tool name or query")?;
-        let reply = if kind == "search" {
-            search(&catalog, name, &op["args"])
-        } else {
-            let mut matching = catalog.iter().filter(|d| d["name"] == name);
-            let Some(tool) = matching.next().filter(|_| matching.next().is_none()) else {
-                return Err(format!("Unavailable tool: {name}"));
-            };
-            let input = validate(tool, &op["args"])?;
-            actions.push(name.to_owned());
-            let mut result = invoke.invoke(name.to_owned(), input).await?;
-            if !result.ok
-                && let Some(last) = actions.last_mut()
-            {
-                last.push_str(" failed");
+            guest::Message::Call { name, args } => {
+                validate_name(&name)?;
+                let mut matching = catalog.iter().filter(|d| d["name"] == name);
+                let Some(tool) = matching.next().filter(|_| matching.next().is_none()) else {
+                    return Err(format!("Unavailable tool: {name}"));
+                };
+                let input = validate(tool, &args)?;
+                actions.push(name.clone());
+                let mut result = invoke.invoke(name, input).await?;
+                if !result.ok
+                    && let Some(last) = actions.last_mut()
+                {
+                    last.push_str(" failed");
+                }
+                result.data = result.data.as_ref().map(model_result::project_model_data);
+                serde_json::to_value(result).map_err(|_| "Invalid tool response")?
             }
-            result.data = result.data.as_ref().map(model_result::project_model_data);
-            serde_json::to_value(result).map_err(|_| "Invalid tool response")?
         };
-        let json = reply.to_string();
-        if json.encode_utf16().count() > 1024 * 1024 {
+        reply = value.to_string();
+        if reply.encode_utf16().count() > 1024 * 1024 {
             return Err("Tool result too large for Code Mode. Request a smaller page.".into());
         }
-        // Encode JSON as a string literal, never as executable source or an object literal.
-        source = format!(
-            "__requests.shift().resolve(JSON.parse({}))",
-            Value::String(json)
-        );
     }
     unreachable!()
 }
 
-#[cfg(all(test, jait_code_mode))]
+fn validate_name(name: &str) -> Result<(), &'static str> {
+    if name.is_empty() || name.encode_utf16().count() > 512 {
+        return Err("Invalid tool name or query");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "spawned as a Rune worker by Code Mode tests"]
+    fn worker_entry() {
+        std::process::exit(if guest::worker_main().is_ok() { 0 } else { 1 });
+    }
 
     fn catalog() -> Vec<Value> {
         vec![
@@ -250,23 +277,18 @@ mod tests {
             }
         }
         let mut calls = 0;
-        let result=run(&json!({"code":r#"
-            const hits = await search({query:'file.read'});
-            const r = await tools[hits[0].name]({path:'notes'});
-            return [hits.length, r.data.value, r.data.terminalOutputAnsi, typeof process, typeof fetch, typeof require];
-        "#}),catalog(),Invoker(&mut calls)).await;
+        let result = run(
+            &json!({"code":r#"
+            let hits = search("file.read", 5);
+            let result = call(hits[0].name, #{path: "notes"});
+            return [hits.len(), result.data.value];
+        "#}),
+            catalog(),
+            Invoker(&mut calls),
+        )
+        .await;
         assert_eq!(calls, 1, "{}", result.message);
-        assert_eq!(
-            result.data,
-            Some(json!([
-                1,
-                "');throw 1;//",
-                null,
-                "undefined",
-                "undefined",
-                "undefined"
-            ]))
-        );
+        assert_eq!(result.data, Some(json!([1, "');throw 1;//"])));
     }
 
     #[tokio::test]
@@ -278,22 +300,20 @@ mod tests {
             }
         }
         for code in [
-            "return await call('tools.execute',{})",
-            "return await call('user.ask')",
-            "return await call('browser.handoff')",
-            "return await call('file.batch')",
-            "return await call('file.write_secret')",
-            "return await call('image.view')",
-            "return await call('browser.screenshot')",
-            "return await call('screenshot.capture')",
-            "return await call('missing')",
-            "return await call('file.read',{})",
-            "return await call('file.read',[])",
-            "return new Promise(()=>{})",
-            "call('file.read',{path:'unawaited'})",
-            "return 'x'.repeat(65537)",
-            "while(true){}",
-            "while(true) await Promise.resolve()",
+            r#"return call("tools.execute", #{});"#,
+            r#"return call("user.ask", #{});"#,
+            r#"return call("browser.handoff", #{});"#,
+            r#"return call("file.batch", #{});"#,
+            r#"return call("file.write_secret", #{});"#,
+            r#"return call("image.view", #{});"#,
+            r#"return call("browser.screenshot", #{});"#,
+            r#"return call("screenshot.capture", #{});"#,
+            r#"return call("missing", #{});"#,
+            r#"return call("file.read", #{});"#,
+            r#"return call("file.read", []);"#,
+            r#"return std::fs::read("README.md");"#,
+            r#"return std::process::exit(0);"#,
+            "loop {}",
         ] {
             let result = run(&json!({"code":code}), catalog(), Never).await;
             assert!(!result.ok, "{code}");
@@ -310,7 +330,7 @@ mod tests {
         }
         let mut calls = 0;
         let result = run(
-            &json!({"code":"for(let n=0;n<17;n++)await tools['file.read']({path:'a'})"}),
+            &json!({"code":r#"for n in 0..17 { call("file.read", #{path: "a"}); }"#}),
             catalog(),
             Counting(&mut calls),
         )

@@ -1,5 +1,7 @@
 import type { UserQuestionService } from "../services/user-questions.js";
 import { CODE_MODE, runCodeMode } from "../tools/code-mode.js";
+import { LOOP_TOOL_NAMES } from "../tools/loop-tools.js";
+import { intersectTeamTools, teamProfileToolScope } from "../services/team-handoff-authority.js";
 import { isToolDisabled } from "../tools/tool-names.js";
 import { isRecord } from "../lib/small-utils.js";
 import { projectToolEvidence } from "../tools/context-evidence.js";
@@ -70,6 +72,8 @@ interface McpResponse {
 interface McpToolContextOverrides {
   signal?: AbortSignal;
   disabledTools?: Set<string>;
+  allowedTools?: ReadonlySet<string>;
+  personaAgentId?: string;
   sessionId?: string;
   /** Legacy unbound MCP clients may infer a chat; interactive browsers must not. */
   sessionIdInferred?: boolean;
@@ -239,6 +243,18 @@ function resolveMcpToolContextOverrides(
   };
 }
 
+function readSessionAgentId(metadata: string | null | undefined): string | undefined {
+  if (!metadata) return undefined;
+  try {
+    const parsed = JSON.parse(metadata) as { teamWork?: { agentId?: unknown }; chatPersonaAgentId?: unknown };
+    if (typeof parsed.teamWork?.agentId === "string" && parsed.teamWork.agentId) return parsed.teamWork.agentId;
+    if (typeof parsed.chatPersonaAgentId === "string" && parsed.chatPersonaAgentId) return parsed.chatPersonaAgentId;
+  } catch {
+    /* ignore malformed legacy metadata */
+  }
+  return undefined;
+}
+
 async function resolveMcpToolContext(
   request: FastifyRequest | null,
   config: AppConfig,
@@ -251,7 +267,50 @@ async function resolveMcpToolContext(
   const resolved = await resolveMcpIdentityContext(request, config, sessionService, userService, sessionState, threadService, params);
   // Native chats load user API keys per request; MCP tools (System One, Home Assistant, ...) need the same.
   const settings = resolved.userId ? userService?.getSettings(resolved.userId) : undefined;
-  return settings ? { ...resolved, apiKeys: settings.apiKeys, disabledTools: new Set(settings.disabledTools) } : resolved;
+  const disabledTools = new Set(settings?.disabledTools ?? []);
+
+  let personaAgentId: string | undefined;
+  let allowedTools: ReadonlySet<string> | undefined;
+  if (resolved.userId && resolved.sessionId) {
+    const ownedThread = resolved.threadId ? threadService?.getById(resolved.threadId) : undefined;
+    const session = sessionService?.getById(resolved.sessionId, resolved.userId);
+    const activeTurn = sessionState?.get(resolved.sessionId, ["chat.activeTurn"])["chat.activeTurn"] as { personaAgentId?: string | null } | undefined;
+    const metadataAgentId = readSessionAgentId(session?.metadata);
+    let agentId: string | undefined = ownedThread?.personaAgentId
+      ?? (typeof activeTurn?.personaAgentId === "string" ? activeTurn.personaAgentId : undefined)
+      ?? metadataAgentId;
+    if (!agentId && activeTurn?.personaAgentId !== null && session && typeof threadService?.listPersonaAgents === "function") {
+      const directProfile = threadService.listPersonaAgents(resolved.userId)
+        .find((candidate) => candidate.chatSessionId === resolved.sessionId);
+      if (typeof directProfile?.id === "string" && directProfile.id) agentId = directProfile.id;
+    }
+    const profile = agentId && typeof threadService?.getPersonaAgent === "function"
+      ? threadService.getPersonaAgent(agentId, resolved.userId)
+      : null;
+    personaAgentId = (typeof profile?.id === "string" && profile.id) || agentId || undefined;
+
+    // Threads and saved-agent chats never advertise or run chat-only loop tools.
+    if (ownedThread || personaAgentId) {
+      for (const name of LOOP_TOOL_NAMES) disabledTools.add(name);
+    }
+
+    const handoff = ownedThread && typeof threadService?.handoffAuthority === "function"
+      ? threadService.handoffAuthority(resolved.userId, ownedThread.id)
+      : undefined;
+    const scopedTools = intersectTeamTools(
+      teamProfileToolScope(profile?.allowedTools),
+      handoff?.allowedTools ?? null,
+    );
+    if (scopedTools) allowedTools = new Set(scopedTools);
+  }
+
+  return {
+    ...resolved,
+    ...(settings ? { apiKeys: settings.apiKeys } : {}),
+    ...(disabledTools.size > 0 ? { disabledTools } : {}),
+    ...(personaAgentId ? { personaAgentId } : {}),
+    ...(allowedTools ? { allowedTools } : {}),
+  };
 }
 
 async function resolveMcpIdentityContext(
@@ -783,6 +842,14 @@ export async function handleMcpRequest(
   // The split catalogs are a provider presentation detail. A session's
   // scripted calls use the same filtered catalog that tools.search exposes.
   const codeToolSet = contextOverrides.ownsExplicitSession ? "all" : toolSet;
+  const effectiveDisabledTools = contextOverrides.allowedTools
+    ? new Set([
+        ...(contextOverrides.disabledTools ?? []),
+        ...toolRegistry.list()
+          .map((candidate) => candidate.name)
+          .filter((name) => !contextOverrides.allowedTools!.has(name)),
+      ])
+    : contextOverrides.disabledTools;
   switch (request.method) {
     case "initialize":
       return {
@@ -806,7 +873,7 @@ export async function handleMcpRequest(
         jsonrpc: "2.0",
         id: request.id ?? null,
         result: {
-          tools: listAdvertisedMcpTools(toolRegistry, toolSet, contextOverrides.disabledTools, contextOverrides.userId)
+          tools: listAdvertisedMcpTools(toolRegistry, toolSet, effectiveDisabledTools, contextOverrides.userId)
             .map((tool) => {
               const hasProperties = Object.keys(tool.parameters.properties ?? {}).length > 0;
               const isReadOnly = tool.risk === "low" || tool.category === "gateway" || tool.name === "gateway.status";
@@ -838,8 +905,18 @@ export async function handleMcpRequest(
       const resolved = resolveMcpTool(toolRegistry, rawToolName, toolSet, contextOverrides.userId);
       let tool = resolved.tool;
       if (tool) {
+        if (contextOverrides.allowedTools && !contextOverrides.allowedTools.has(tool.name)) {
+          return {
+            jsonrpc: "2.0",
+            id: request.id ?? null,
+            result: {
+              content: [{ type: "text", text: `The active profile or team handoff does not allow tool ${tool.name}.` }],
+              isError: true,
+            },
+          };
+        }
         const isCoreTool = MCP_EXPOSED_CORE_TOOL_NAMES.has(tool.name);
-        if (isToolDisabled(tool.name, contextOverrides.disabledTools)
+        if (isToolDisabled(tool.name, effectiveDisabledTools)
           || (toolSet === "core" && !isCoreTool)
           || (toolSet === "deferred" && isCoreTool && tool.name !== CODE_MODE)) {
           tool = undefined;
@@ -895,6 +972,7 @@ export async function handleMcpRequest(
       const context: ToolContext = {
         sessionId: contextOverrides.sessionId,
         threadId: contextOverrides.threadId,
+        personaAgentId: contextOverrides.personaAgentId,
         actionId: uuidv7(),
         projectRoot: contextOverrides.projectRoot ?? process.cwd(),
         requestedBy: "mcp-client",
@@ -904,7 +982,7 @@ export async function handleMcpRequest(
         model: contextOverrides.model,
         settingsAccess: contextOverrides.settingsAccess,
         authenticatedMcpSession: contextOverrides.settingsAccess && !contextOverrides.sessionIdInferred,
-        disabledTools: contextOverrides.disabledTools,
+        disabledTools: effectiveDisabledTools,
         runtimeMode: tool.name === SETTINGS_UPDATE
           ? contextOverrides.settingsFullAccess ? "full-access" : "supervised"
           : contextOverrides.runtimeMode,
@@ -918,7 +996,7 @@ export async function handleMcpRequest(
               registry: toolRegistry,
               signal: contextOverrides.signal,
               encodeName: encodeMcpToolName,
-              candidates: listToolsForMcp(toolRegistry, codeToolSet, contextOverrides.disabledTools, contextOverrides.userId),
+              candidates: listToolsForMcp(toolRegistry, codeToolSet, effectiveDisabledTools, contextOverrides.userId),
               async invoke(name, input) {
                 if (!toolExecutor) throw Error("Code Mode requires the gateway tool executor");
                 if (needsExplicitSession(name, input)) throw Error("Browser tools require an explicit sessionId");

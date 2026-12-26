@@ -19,7 +19,12 @@ function setup(
   const state = {
     contextControl: control,
     session: { status: "idle" },
-    connection: { prompt, cancel },
+    connection: {
+      agent: {
+        request: (_method: string, params: unknown) => prompt(params),
+        notify: (_method: string, params: unknown) => cancel(params),
+      },
+    },
     acpSessionId: "acp",
     approvals: new Map(),
     activeSteeringPrompts: new Set(),

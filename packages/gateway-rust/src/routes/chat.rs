@@ -29,7 +29,10 @@ use crate::{
     execution::process_runner::ProcessCancellation,
     providers::{
         acp_provider::AcpSteeringMessage,
-        openai_stream::{EventSink, credential_failure_message},
+        openai_stream::{
+            ACTIVE_BATCH_SINK, BatchEventSink, EventSink, ScopedBatchSink,
+            credential_failure_message,
+        },
     },
     runtime::{
         chat_events::{EventBus, client_stream_frame},
@@ -73,7 +76,7 @@ use futures_util::{
     Stream, StreamExt,
     future::{BoxFuture, join_all},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -112,6 +115,12 @@ pub struct TurnSelection {
     /// A turn may opt into the read-only chat tool policy.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) ask_mode: bool,
+    /// Swarm mode: the coordinator delegates to specialist sub-agents.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) swarm_mode: bool,
+    /// Plan mode: read-only analysis with the plan system prompt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) plan_mode: bool,
     /// A synthetic turn can pin the operator's ACP provider independently of user defaults.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) operator_acp: bool,
@@ -194,8 +203,8 @@ impl Default for ChatLimits {
     fn default() -> Self {
         Self {
             body_bytes: 64 * 1024,
-            stream_bytes: 1024 * 1024,
-            event_bytes: 128 * 1024,
+            stream_bytes: 64 * 1024 * 1024,
+            event_bytes: 512 * 1024,
             channel_capacity: 8,
             max_active: NonZeroU16::new(8).unwrap(),
             send_timeout: Duration::from_secs(5),
@@ -205,8 +214,8 @@ impl Default for ChatLimits {
 impl ChatLimits {
     fn valid(&self) -> bool {
         (1024..=1024 * 1024).contains(&self.body_bytes)
-            && (4096..=8 * 1024 * 1024).contains(&self.stream_bytes)
-            && (256..=256 * 1024).contains(&self.event_bytes)
+            && (4096..=256 * 1024 * 1024).contains(&self.stream_bytes)
+            && (256..=2 * 1024 * 1024).contains(&self.event_bytes)
             && self.event_bytes <= self.stream_bytes
             && (1..=32).contains(&self.channel_capacity)
             && self.max_active.get() <= 128
@@ -214,6 +223,7 @@ impl ChatLimits {
             && self.send_timeout <= Duration::from_secs(5)
     }
 }
+#[derive(Clone)]
 enum SteeringSender {
     Acp(mpsc::Sender<AcpSteeringMessage>),
     Native(mpsc::Sender<NativeSteeringMessage>),
@@ -717,6 +727,105 @@ impl ChatRoutes {
         turn.cancellation.cancel();
         Some(turn.done.subscribe())
     }
+
+    /// Admits one thread turn for the mounted `thread.control` tool. This is
+    /// the same admission the HTTP thread routes run, minus request parsing:
+    /// `kind` is `start`, `send`, `resume` or `steer`, and `payload` carries
+    /// the turn body (`message`, optional selection fields, `detach`).
+    /// Resolves with the admission response body; a refusal (400/409/…)
+    /// resolves as `Err` carrying the response's error detail.
+    pub(crate) async fn mounted_admit_thread_turn(
+        &self,
+        owner: &str,
+        thread_id: &str,
+        kind: &str,
+        payload: Value,
+    ) -> Result<Value, String> {
+        let action = match kind {
+            "send" => ThreadAction::Send,
+            "resume" => ThreadAction::Resume,
+            "steer" => ThreadAction::Steer,
+            _ => ThreadAction::Start,
+        };
+        let owner_lookup = owner.to_owned();
+        let username = self
+            .auth
+            .with_database(move |db| {
+                use rusqlite::OptionalExtension;
+                db.query_row(
+                    "SELECT username FROM users WHERE id = ?1",
+                    rusqlite::params![&owner_lookup],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map(|name| name.unwrap_or_default())
+                .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { Box::new(error) })
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+        let user = AuthUser {
+            id: owner.to_owned(),
+            username,
+        };
+        // A thread created without a chat session gets one now (the TS
+        // runner creates the provider session at start); admission requires
+        // an owned chat session to run the turn on.
+        {
+            let (owner_db, id_db) = (owner.to_owned(), thread_id.to_owned());
+            let ensured = self
+                .auth
+                .with_database(move |db| -> Result<Option<String>, Box<dyn std::error::Error + Send + Sync>> {
+                    let thread = crate::routes::threads::select_owned_thread(db, &id_db, &owner_db)?;
+                    let Some(thread) = thread else {
+                        return Ok(None);
+                    };
+                    let existing = thread["sessionId"].as_str().filter(|id| !id.trim().is_empty());
+                    if let Some(id) = existing {
+                        return Ok(Some(id.to_owned()));
+                    }
+                    let session = SessionService::new(db).create(crate::services::sessions::CreateSession {
+                        user_id: Some(owner_db.clone()),
+                        project_id: None,
+                        name: thread["title"].as_str().filter(|title| !title.trim().is_empty()).map(str::to_owned),
+                        project_path: thread["workingDirectory"].as_str().map(str::to_owned),
+                        metadata: None,
+                    })?;
+                    db.execute(
+                        "UPDATE agent_threads SET session_id = ?2, updated_at = ?3 WHERE id = ?1 AND user_id = ?4",
+                        rusqlite::params![id_db, session.id, crate::routes::threads::now_iso(), owner_db],
+                    )?;
+                    Ok(Some(session.id))
+                })
+                .await;
+            if let Err(_) = ensured {
+                return Err("Could not prepare a chat session for this thread".into());
+            }
+        }
+        let response = admit_thread_turn(
+            self.clone(),
+            user,
+            thread_id.to_owned(),
+            action,
+            payload,
+            None,
+            None,
+        )
+        .await;
+        let status = response.status().as_u16();
+        let bytes = axum::body::to_bytes(response.into_body(), 16 * 1024 * 1024)
+            .await
+            .map_err(|error| error.to_string())?;
+        let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        if status >= 400 {
+            let detail = parsed["details"]
+                .as_str()
+                .or_else(|| parsed["error"].as_str())
+                .or_else(|| parsed["message"].as_str())
+                .unwrap_or("Thread turn was refused");
+            return Err(detail.to_owned());
+        }
+        Ok(parsed)
+    }
     pub fn with_thread_events(mut self, events: ThreadEventSink) -> Self {
         self.thread_events = Some(events);
         self
@@ -786,6 +895,7 @@ impl ChatRoutes {
             },
         );
         self.active.changed(session);
+
         Ok(TurnLease {
             routes: self.clone(),
             session: session.into(),
@@ -881,6 +991,7 @@ impl TurnLease {
 }
 impl Drop for TurnLease {
     fn drop(&mut self) {
+
         self.cancellation.cancel();
         let waiters = {
             let mut turns = self.routes.active.turns.lock().unwrap();
@@ -933,8 +1044,9 @@ struct ChatBody {
     // `202 loop-changed` (`chat.ts:4233`). Kept raw because the reference compares it strictly.
     #[serde(skip)]
     loop_revision: Option<Value>,
+    // Internal follow-up from the terminal dispatcher. It does not start a goal-loop turn.
     #[serde(skip)]
-    require_no_loop: bool,
+    background_terminal_continuation: bool,
     #[serde(skip)]
     admission_scope: Option<crate::services::input_requests::QuestionResume>,
     #[serde(skip)]
@@ -978,7 +1090,7 @@ pub(crate) async fn owned_session(
     let session = session.to_owned();
     match state
         .auth
-        .with_database(move |db| {
+        .with_read_database(move |db| {
             Ok(SessionService::new(db)
                 .get(&session, Some(&owner))?
                 .filter(|session| session.status.as_deref() == Some("active")))
@@ -993,31 +1105,48 @@ pub(crate) async fn owned_session(
         Err(_) => Err(Box::new(auth::internal_error())),
     }
 }
-// Check session ownership and project authority together on the database worker.
-// A later project change is not synchronized with an already running turn.
 async fn local_turn_session(
     state: &ChatRoutes,
     owner: &str,
     session: &str,
 ) -> Result<SessionRecord, Box<Response>> {
+    Ok(local_turn_session_and_mode(state, owner, session, false)
+        .await?
+        .0)
+}
+
+// Check session ownership, project authority, and saved runtime posture together on the read pool.
+// A later project change is not synchronized with an already running turn.
+async fn local_turn_session_and_mode(
+    state: &ChatRoutes,
+    owner: &str,
+    session: &str,
+    load_runtime_mode: bool,
+) -> Result<(SessionRecord, Option<String>), Box<Response>> {
     let owner = owner.to_owned();
     let session = session.to_owned();
     match state
         .auth
-        .with_database(move |db| {
-            let session = SessionService::new(db)
+        .with_read_database(move |db| {
+            let session_rec = SessionService::new(db)
                 .get(&session, Some(&owner))?
                 .filter(|session| session.status.as_deref() == Some("active"));
-            let Some(session) = session else {
+            let Some(session_rec) = session_rec else {
                 return Ok(None);
             };
-            let local = session.allows_local_execution(db, &owner)?;
-            Ok(Some((session, local)))
+            let local = session_rec.allows_local_execution(db, &owner)?;
+            let saved_mode = if local && load_runtime_mode {
+                resolve_chat_selection(Some(&session), Some(&SessionStateService::new(db)))?
+                    .runtime_mode
+            } else {
+                None
+            };
+            Ok(Some((session_rec, local, saved_mode)))
         })
         .await
     {
-        Ok(Some((session, true))) => Ok(session),
-        Ok(Some((_, false))) => Err(Box::new(response(
+        Ok(Some((session, true, saved_mode))) => Ok((session, saved_mode)),
+        Ok(Some((_, false, _))) => Err(Box::new(response(
             503,
             json!({"error":"REMOTE_NODE_UNAVAILABLE"}),
         ))),
@@ -1102,10 +1231,12 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
     let loop_revision = object.remove("_loopRevision");
     let persona = persona::Choice::parse(object.remove("personaAgentId"))?;
     let mut take = |key: &str| object.remove(key).filter(|v| !v.is_null());
-    let ask_mode = match take("mode") {
-        None => false,
-        Some(Value::String(mode)) if mode == "agent" => false,
-        Some(Value::String(mode)) if mode == "ask" => true,
+    let (ask_mode, swarm_mode, plan_mode) = match take("mode") {
+        None => (false, false, false),
+        Some(Value::String(mode)) if mode == "agent" => (false, false, false),
+        Some(Value::String(mode)) if mode == "ask" => (true, false, false),
+        Some(Value::String(mode)) if mode == "swarm" => (false, true, false),
+        Some(Value::String(mode)) if mode == "plan" => (true, false, true),
         Some(_) => {
             return Err(Box::new(response(
                 400,
@@ -1183,6 +1314,8 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
             reasoning_effort,
             response_style,
             ask_mode,
+            swarm_mode,
+            plan_mode,
             operator_acp: false,
             routed_backend: None,
             routed_label: None,
@@ -1261,72 +1394,91 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
     {
         return response(400, json!({"error":"INVALID_CHAT_REQUEST"}));
     }
-    if let Err(error) = owned_session(&state, &user.id, &input.session_id).await {
-        return *error;
-    }
-    // A queued send whose entry already ran is answered before anything else. It neither starts a
-    // turn nor joins the queue again, so a client that retries a delivered message gets no duplicate.
-    if let Some(id) = input.queued_message_id.clone() {
-        match state.queue_id_consumed(&input.session_id, &id).await {
-            Ok(false) => {}
-            Ok(true) => return skipped_queued_send(&id),
-            Err(()) => return auth::internal_error(),
-        }
-    }
     let client_id = client_message_id(&input);
-    if let Some(id) = client_id.clone() {
-        let taken = state
-            .auth
-            .with_database(move |db| {
-                // SQLite resolves table names at prepare time, so the table must exist.
-                db.execute_batch(crate::runtime::chat_projection::CLIENT_IDS_SCHEMA)?;
-                let known: bool = db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM messages WHERE id=?1) OR EXISTS(SELECT 1 FROM rust_chat_client_ids WHERE client_id=?1)",
-                    [&id],
-                    |row| row.get(0),
-                )?;
-                Ok(known)
-            })
-            .await;
-        match taken {
-            Ok(false) => {}
-            Ok(true) => return response(409, json!({"error":"MESSAGE_ID_ALREADY_EXISTS"})),
-            Err(_) => return auth::internal_error(),
-        }
-    }
-    // chat.ts:4233-4237: a continuation built against a stale loop revision is dropped, not failed.
-    // The answer is a 202 with no error key, so the sender neither retries nor pauses the loop.
-    if let Some(revision) = input.loop_revision.as_ref() {
-        let session_id = input.session_id.clone();
-        let owner_id = user.id.clone();
-        let live = state
-            .auth
-            .with_database(move |db| {
-                Ok(crate::services::chat_loops::ChatLoopService::new(
-                    db,
-                    crate::services::chat_loops::LoopRuntime::default(),
-                )
-                .get(&session_id, Some(&owner_id)))
-            })
-            .await;
-        let live = match live {
-            Ok(Ok(record)) => record,
-            Ok(Err(error)) => {
-                eprintln!("chat loop revision check failed: {error}");
-                None
-            }
-            Err(_) => return auth::internal_error(),
-        };
-        let running = live
-            .as_ref()
-            .is_some_and(|record| record.status == "running");
-        if input.system_notification.is_none()
-            || !running
-            || live.as_ref().map(|record| record.revision) != revision.as_f64()
+    let can_preload = input.queued_message_id.is_none()
+        && client_id.is_none()
+        && input.loop_revision.is_none();
+    let preloaded = if can_preload {
+        match preload_chat_session(
+            &state,
+            &user.id,
+            &input.session_id,
+            input.selection.handoff.is_none(),
+            &input.selection.persona,
+        )
+        .await
         {
-            return response(202, json!({"ok": true, "skipped": "loop-changed"}));
+            Ok(preloaded) => Some(preloaded),
+            Err(error) => return *error,
         }
-    }
+    } else {
+        if let Err(error) = owned_session(&state, &user.id, &input.session_id).await {
+            return *error;
+        }
+        // A queued send whose entry already ran is answered before anything else. It neither starts a
+        // turn nor joins the queue again, so a client that retries a delivered message gets no duplicate.
+        if let Some(id) = input.queued_message_id.clone() {
+            match state.queue_id_consumed(&input.session_id, &id).await {
+                Ok(false) => {}
+                Ok(true) => return skipped_queued_send(&id),
+                Err(()) => return auth::internal_error(),
+            }
+        }
+        if let Some(id) = client_id.clone() {
+            let taken = state
+                .auth
+                .with_database(move |db| {
+                    // SQLite resolves table names at prepare time, so the table must exist.
+                    db.execute_batch(crate::runtime::chat_projection::CLIENT_IDS_SCHEMA)?;
+                    let known: bool = db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM messages WHERE id=?1) OR EXISTS(SELECT 1 FROM rust_chat_client_ids WHERE client_id=?1)",
+                        [&id],
+                        |row| row.get(0),
+                    )?;
+                    Ok(known)
+                })
+                .await;
+            match taken {
+                Ok(false) => {}
+                Ok(true) => return response(409, json!({"error":"MESSAGE_ID_ALREADY_EXISTS"})),
+                Err(_) => return auth::internal_error(),
+            }
+        }
+        // chat.ts:4233-4237: a continuation built against a stale loop revision is dropped, not failed.
+        // The answer is a 202 with no error key, so the sender neither retries nor pauses the loop.
+        if let Some(revision) = input.loop_revision.as_ref() {
+            let session_id = input.session_id.clone();
+            let owner_id = user.id.clone();
+            let live = state
+                .auth
+                .with_database(move |db| {
+                    Ok(crate::services::chat_loops::ChatLoopService::new(
+                        db,
+                        crate::services::chat_loops::LoopRuntime::default(),
+                    )
+                    .get(&session_id, Some(&owner_id)))
+                })
+                .await;
+            let live = match live {
+                Ok(Ok(record)) => record,
+                Ok(Err(error)) => {
+                    eprintln!("chat loop revision check failed: {error}");
+                    None
+                }
+                Err(_) => return auth::internal_error(),
+            };
+            let running = live
+                .as_ref()
+                .is_some_and(|record| record.status == "running");
+            if input.system_notification.is_none()
+                || !running
+                || live.as_ref().map(|record| record.revision) != revision.as_f64()
+            {
+                return response(202, json!({"ok": true, "skipped": "loop-changed"}));
+            }
+        }
+        None
+    };
     let lease = match state.try_admit(&user.id, &input.session_id, false) {
         Ok(lease) => lease,
         Err(AdmitError::Busy { chat_turn: true }) if carries_notification => {
@@ -1344,7 +1496,7 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
     } else {
         Admission::Direct
     };
-    start_turn(&state, user, input, lease, admission).await
+    start_scoped_turn_inner(&state, user, input, lease, admission, None, preloaded).await
 }
 
 /// How a turn was admitted. A direct send is checked against the queue and claims its entry before
@@ -1587,19 +1739,106 @@ async fn start_turn(
     start_scoped_turn(state, user, input, lease, admission, None).await
 }
 
+struct PreloadedChatSession {
+    session: SessionRecord,
+    local: bool,
+    saved_runtime_mode: Option<String>,
+    resolved_persona: Option<Result<persona::Choice, (u16, Value)>>,
+}
+
+async fn preload_chat_session(
+    state: &ChatRoutes,
+    owner: &str,
+    session: &str,
+    load_runtime_mode: bool,
+    persona_choice: &persona::Choice,
+) -> Result<PreloadedChatSession, Box<Response>> {
+    let owner = owner.to_owned();
+    let session = session.to_owned();
+    let choice = persona_choice.clone();
+    match state
+        .auth
+        .with_read_database(move |db| {
+            let session_rec = SessionService::new(db)
+                .get(&session, Some(&owner))?
+                .filter(|session| session.status.as_deref() == Some("active"));
+            let Some(session_rec) = session_rec else {
+                return Ok(None);
+            };
+            let local = session_rec.allows_local_execution(db, &owner)?;
+            let saved_runtime_mode = if local && load_runtime_mode {
+                resolve_chat_selection(Some(&session), Some(&SessionStateService::new(db)))?
+                    .runtime_mode
+            } else {
+                None
+            };
+            let resolved_persona = if local {
+                Some(persona::resolve_on_db(db, &owner, &session_rec, &choice)?)
+            } else {
+                None
+            };
+            Ok(Some(PreloadedChatSession {
+                session: session_rec,
+                local,
+                saved_runtime_mode,
+                resolved_persona,
+            }))
+        })
+        .await
+    {
+        Ok(Some(preloaded)) => Ok(preloaded),
+        Ok(None) => Err(Box::new(response(
+            404,
+            json!({"error":"SESSION_NOT_FOUND"}),
+        ))),
+        Err(_) => Err(Box::new(auth::internal_error())),
+    }
+}
+
 async fn start_scoped_turn(
+    state: &ChatRoutes,
+    user: AuthUser,
+    input: ChatBody,
+    lease: TurnLease,
+    admission: Admission,
+    relay: Option<DirectRelay>,
+) -> Response {
+    start_scoped_turn_inner(state, user, input, lease, admission, relay, None).await
+}
+
+async fn start_scoped_turn_inner(
     state: &ChatRoutes,
     user: AuthUser,
     mut input: ChatBody,
     lease: TurnLease,
     admission: Admission,
     relay: Option<DirectRelay>,
+    preloaded: Option<PreloadedChatSession>,
 ) -> Response {
     let client_id = client_message_id(&input);
     let owner = user.id.clone();
-    let session = match local_turn_session(state, &user.id, &input.session_id).await {
-        Ok(session) => session,
-        Err(error) => return *error,
+    let (session, saved_runtime_mode, preloaded_persona) = match preloaded {
+        Some(preloaded) => {
+            if !preloaded.local {
+                return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
+            }
+            (
+                preloaded.session,
+                preloaded.saved_runtime_mode,
+                preloaded.resolved_persona,
+            )
+        }
+        None => match local_turn_session_and_mode(
+            state,
+            &user.id,
+            &input.session_id,
+            input.selection.handoff.is_none(),
+        )
+        .await
+        {
+            Ok((session, saved_mode)) => (session, saved_mode, None),
+            Err(error) => return *error,
+        },
     };
     let project_root = session
         .project_path
@@ -1620,7 +1859,13 @@ async fn start_scoped_turn(
     {
         return response(409, json!({"error":"SESSION_PROJECT_CHANGED"}));
     }
-    if let Err(error) = persona::apply(state, &user.id, &session, &mut input.selection).await {
+    if let Some(resolved) = preloaded_persona {
+        match resolved {
+            Ok(choice) => persona::apply_resolved(&session.id, choice, &mut input.selection),
+            Err((status, body)) => return response(status, body),
+        }
+    } else if let Err(error) = persona::apply(state, &user.id, &session, &mut input.selection).await
+    {
         return *error;
     }
     if let Some(guard) = input.controlled.clone() {
@@ -1629,7 +1874,7 @@ async fn start_scoped_turn(
             || !matches!(
                 state
                     .auth
-                    .with_database(move |db| Ok(guard.current(db, &who, &id)))
+                    .with_read_database(move |db| Ok(guard.current(db, &who, &id)))
                     .await,
                 Ok(true)
             )
@@ -1649,20 +1894,7 @@ async fn start_scoped_turn(
     let saved_runtime_mode = if input.selection.handoff.is_some() {
         None
     } else {
-        let session_id = session.id.clone();
-        let saved = state
-            .auth
-            .with_database(move |db| {
-                Ok(
-                    resolve_chat_selection(Some(&session_id), Some(&SessionStateService::new(db)))?
-                        .runtime_mode,
-                )
-            })
-            .await;
-        match saved {
-            Ok(mode) => mode,
-            Err(_) => return auth::internal_error(),
-        }
+        saved_runtime_mode
     };
     let resolved_runtime_mode = match &input.selection.handoff {
         Some(grant) if grant.requires_supervision() => {
@@ -1706,7 +1938,7 @@ async fn start_scoped_turn(
     }
     input.selection.runtime_mode = Some(resolved_runtime_mode);
     let loop_at_start = crate::services::chat_loops::read_chat_loop(session.metadata.as_deref());
-    if input.require_no_loop && loop_at_start.is_some() {
+    if input.background_terminal_continuation && loop_at_start.is_some() {
         return response(202, json!({"ok": true, "skipped": "loop-changed"}));
     }
     if let Some(revision) = input.loop_revision.as_ref()
@@ -1782,6 +2014,7 @@ async fn start_scoped_turn(
             .with_events(state.events.clone())
             .with_database_owner(state.active.database_owner.clone())
             .with_turn()
+            .with_chat_activity(state.user_events.clone())
             .with_submission(input.controlled.clone())
             .with_persona(input.selection.persona.clone());
         if admission == Admission::Synthetic || relay.is_some() {
@@ -1798,9 +2031,6 @@ async fn start_scoped_turn(
         Ok(store) => store,
         Err(_) => return auth::internal_error(),
     };
-    if store.check_stream_capacity().await.is_err() {
-        return response(503, json!({"error":"CHAT_STREAM_CAPACITY_UNAVAILABLE"}));
-    }
     let context = ToolExecutionContext {
         user_id: user.id,
         session_id: input.session_id.clone(),
@@ -1816,17 +2046,103 @@ async fn start_scoped_turn(
         on_output: None,
         on_nested_event: None,
     };
-    let mut admitted = match state
-        .manager
-        .prepare(&prepared.config, &store, &context)
-        .await
-    {
-        Ok(admitted) => admitted,
-        Err(SessionTurnError::SessionBusy) => return response(409, json!({"error":"CHAT_BUSY"})),
-        Err(SessionTurnError::Turn(TurnError::Cancelled)) => {
-            return response(409, json!({"error":"CHAT_CANCELLED"}));
+    let check_empty_queue = relay.is_none()
+        && admission == Admission::Direct
+        && input.controlled.is_none()
+        && input.queued_message_id.is_none();
+    // Combine stream capacity check, history load, and empty-queue check into one read-pool hop.
+    enum TurnPreflight {
+        NeedsInit,
+        CapacityErr,
+        HistoryErr,
+        Ready {
+            history: crate::runtime::chat_turn::TurnHistory<crate::runtime::chat_turn::TurnEvent>,
+            queue_empty: bool,
+        },
+    }
+    let preflight_owner = owner.clone();
+    let preflight_session = input.session_id.clone();
+    let preflight = state
+        .auth
+        .with_read_database(move |db| {
+            let tx = db.unchecked_transaction()?;
+            match chat_store::check_stream_capacity_on_db(&tx, &preflight_owner, &preflight_session)
+            {
+                Ok(chat_store::StreamCapacityRead::NeedsInit) => return Ok(TurnPreflight::NeedsInit),
+                Ok(chat_store::StreamCapacityRead::Ok) => {}
+                Err(error) => {
+                    eprintln!("[chat_store] stream capacity check failed: {error}");
+                    return Ok(TurnPreflight::CapacityErr);
+                }
+            }
+            let history = match chat_store::load_history_on_db(
+                &tx,
+                &preflight_owner,
+                &preflight_session,
+                true,
+            ) {
+                Ok(history) => history,
+                Err(_) => return Ok(TurnPreflight::HistoryErr),
+            };
+            let queue_empty = if check_empty_queue {
+                chat_queue::read(&tx, &preflight_session)?.0.is_empty()
+            } else {
+                false
+            };
+            Ok(TurnPreflight::Ready {
+                history,
+                queue_empty,
+            })
+        })
+        .await;
+    let (mut admitted, preflight_queue_empty) = match preflight {
+        Ok(TurnPreflight::Ready {
+            history,
+            queue_empty,
+        }) => {
+            let admitted = match state.manager.prepare_with_loaded_history(
+                &prepared.config,
+                &store,
+                &context,
+                history,
+            ) {
+                Ok(admitted) => admitted,
+                Err(SessionTurnError::SessionBusy) => {
+                    return response(409, json!({"error":"CHAT_BUSY"}));
+                }
+                Err(SessionTurnError::Turn(TurnError::Cancelled)) => {
+                    return response(409, json!({"error":"CHAT_CANCELLED"}));
+                }
+                Err(_) => return response(503, json!({"error":"CHAT_ADMISSION_UNAVAILABLE"})),
+            };
+            (admitted, queue_empty)
         }
-        Err(_) => return response(503, json!({"error":"CHAT_ADMISSION_UNAVAILABLE"})),
+        Ok(TurnPreflight::CapacityErr) => {
+            return response(503, json!({"error":"CHAT_STREAM_CAPACITY_UNAVAILABLE"}));
+        }
+        Ok(TurnPreflight::HistoryErr) => {
+            return response(503, json!({"error":"CHAT_ADMISSION_UNAVAILABLE"}));
+        }
+        Ok(TurnPreflight::NeedsInit) | Err(_) => {
+            if store.check_stream_capacity().await.is_err() {
+                return response(503, json!({"error":"CHAT_STREAM_CAPACITY_UNAVAILABLE"}));
+            }
+            let admitted = match state
+                .manager
+                .prepare(&prepared.config, &store, &context)
+                .await
+            {
+                Ok(admitted) => admitted,
+                Err(SessionTurnError::SessionBusy) => {
+                    return response(409, json!({"error":"CHAT_BUSY"}));
+                }
+                Err(SessionTurnError::Turn(TurnError::Cancelled)) => {
+                    return response(409, json!({"error":"CHAT_CANCELLED"}));
+                }
+                Err(_) => return response(503, json!({"error":"CHAT_ADMISSION_UNAVAILABLE"})),
+            };
+            (admitted, false)
+        }
     };
     if !input.uploads.is_empty() {
         match upload_event(&state, input.uploads.clone(), input.content.clone()).await {
@@ -1856,25 +2172,29 @@ async fn start_scoped_turn(
             return response(409, json!({"error":"DIRECT_CHAT_CHANGED"}));
         }
     } else if admission == Admission::Direct && input.controlled.is_none() {
-        match state
-            .claim_send(
-                &input.session_id,
-                input.queued_message_id.as_deref(),
-                &input.content,
-                &input.uploads,
-                input.selection.persona.id(),
-            )
-            .await
-        {
-            Ok(Claim::Claimed(queue)) => {
-                if let Some(queue) = queue {
-                    state.publish_queue(&owner, &input.session_id, &queue);
+        if !preflight_queue_empty {
+            match state
+                .claim_send(
+                    &input.session_id,
+                    input.queued_message_id.as_deref(),
+                    &input.content,
+                    &input.uploads,
+                    input.selection.persona.id(),
+                )
+                .await
+            {
+                Ok(Claim::Claimed(queue)) => {
+                    if let Some(queue) = queue {
+                        state.publish_queue(&owner, &input.session_id, &queue);
+                    }
                 }
+                Ok(Claim::Consumed) => {
+                    return skipped_queued_send(
+                        input.queued_message_id.as_deref().unwrap_or_default(),
+                    );
+                }
+                Err(()) => return auth::internal_error(),
             }
-            Ok(Claim::Consumed) => {
-                return skipped_queued_send(input.queued_message_id.as_deref().unwrap_or_default());
-            }
-            Err(()) => return auth::internal_error(),
         }
     }
     // Keep the previous failure visible if preparation or capacity checks fail.
@@ -1912,6 +2232,10 @@ async fn start_scoped_turn(
         },
         Some(steering),
     );
+    let ws_session_events = state
+        .session_events
+        .clone()
+        .map(|sink| (sink, owner.clone(), input.session_id.clone()));
     let sink = event_sink(
         sender.clone(),
         cancellation.clone(),
@@ -1919,10 +2243,16 @@ async fn start_scoped_turn(
         store.clone(),
         serial.clone(),
         flags.clone(),
-        state
-            .session_events
-            .clone()
-            .map(|sink| (sink, owner.clone(), input.session_id.clone())),
+        ws_session_events.clone(),
+    );
+    let batch_sink = event_batch_sink(
+        sender.clone(),
+        cancellation.clone(),
+        state.limits.clone(),
+        store.clone(),
+        serial.clone(),
+        flags.clone(),
+        ws_session_events,
     );
     let manager = state.manager.clone();
     let events = state.events.clone();
@@ -1940,8 +2270,7 @@ async fn start_scoped_turn(
         });
         let user_content = input.system_notification.unwrap_or(input.content);
         let store = if let Some(skills) = &drain.turn_skills
-            && let Some(loaded) = tokio::time::timeout_at(
-                admitted.deadline(),
+            && let Some(loaded) = crate::runtime::chat_turn::bounded(
                 skills.load(
                     &drain.auth,
                     &context.user_id,
@@ -1949,6 +2278,8 @@ async fn start_scoped_turn(
                     &task,
                     &cancellation,
                 ),
+                &cancellation,
+                admitted.deadline(),
             )
             .await
             .ok()
@@ -1964,20 +2295,27 @@ async fn start_scoped_turn(
         } else {
             store
         };
-        let result = manager
-            .run_prepared(
-                SessionTurn {
-                    config: prepared.config,
-                    provider: &*prepared.provider,
-                    tools: &*prepared.tools,
-                    store: &store,
-                    context: &context,
-                    user_content,
-                    synthetic,
-                    sink,
+        let sink_ptr = Arc::as_ptr(&sink) as *const () as usize;
+        let result = ACTIVE_BATCH_SINK
+            .scope(
+                ScopedBatchSink {
+                    sink_ptr,
+                    batch: batch_sink,
                 },
-                admitted,
-                native_input,
+                manager.run_prepared(
+                    SessionTurn {
+                        config: prepared.config,
+                        provider: &*prepared.provider,
+                        tools: &*prepared.tools,
+                        store: &store,
+                        context: &context,
+                        user_content,
+                        synthetic,
+                        sink,
+                    },
+                    admitted,
+                    native_input,
+                ),
             )
             .await;
         let _serial = serial.lock().await;
@@ -2011,7 +2349,7 @@ async fn start_scoped_turn(
                 Err(error) => public_error_event(error),
             }
         };
-        let persisted = store.append_stream_terminal(event.clone()).await.is_ok();
+        let persisted = store.append_stream_terminal(event).await;
         // Reference chat.ts:6446 (guarded by isGoalLoopTurn): the loop records the
         // finished turn — iteration, duration, summary, budget pause, error or pause —
         // before the completion notification reads the updated loop.
@@ -2121,17 +2459,26 @@ async fn start_scoped_turn(
         }
         // Only a turn that finished normally notifies; a cancelled turn also ends in `done`.
         let completed = match result {
-            Ok(outcome) if persisted && event["type"] == "done" => Some(outcome.content),
+            Ok(outcome)
+                if persisted
+                    .as_ref()
+                    .is_ok_and(|event| event["type"] == "done") =>
+            {
+                Some(outcome.content)
+            }
             _ => None,
         };
-        let terminal = if !persisted {
-            let failure = json!({"type":"error","message":"Chat stream could not be persisted"});
-            events.publish_failure(&session_id, &context.user_id, failure.to_string());
-            failure
-        } else if flags.delivery_failed.load(Ordering::Acquire) {
-            json!({"type":"replay_required"})
-        } else {
-            event
+        let terminal = match persisted {
+            Ok(_) if flags.delivery_failed.load(Ordering::Acquire) => {
+                json!({"type":"replay_required"})
+            }
+            Ok(event) => event,
+            Err(_) => {
+                let failure =
+                    json!({"type":"error","message":"Chat stream could not be persisted"});
+                events.publish_failure(&session_id, &context.user_id, failure.to_string());
+                failure
+            }
         };
         let _ = terminal_sender.send(format!("data: {terminal}\n\n"));
         drop(sender);
@@ -2139,7 +2486,11 @@ async fn start_scoped_turn(
         drop(_lease);
         // As in the reference, the notification decision reads the queue before the drain
         // takes the next message from it.
-        if let (Some(content), Some(completion)) = (completed, &drain.completion) {
+        // Each finished command can start its own follow-up. Keep those replies in chat
+        // without sending a separate completion alert for each background command.
+        if let (Some(content), Some(completion)) = (completed, &drain.completion)
+            && !input.background_terminal_continuation
+        {
             completion(crate::runtime::chat_completion::CompletedChatTurn {
                 owner: owner.clone(),
                 session: session_id.clone(),
@@ -2321,6 +2672,22 @@ impl ChatRoutes {
         uploads: &crate::runtime::chat_attachments::Uploads,
         persona: Option<&str>,
     ) -> Result<Claim, ()> {
+        // Common fast path: when no queuedMessageId is supplied and the session has no
+        // queued entries, verify via the read pool without taking the SQLite writer lane.
+        if queued.is_none() {
+            let session_read = session.to_owned();
+            let empty = self
+                .auth
+                .with_read_database(move |db| {
+                    let (stored, _) = chat_queue::read(db, &session_read)?;
+                    Ok(stored.is_empty())
+                })
+                .await
+                .map_err(|_| ())?;
+            if empty {
+                return Ok(Claim::Claimed(None));
+            }
+        }
         let persona = persona.map(str::to_owned);
         let uploads = uploads.clone();
         let (session_db, queued_db, content_db) = (
@@ -2767,6 +3134,37 @@ impl ChatRoutes {
     /// Drops the entries that already ran, then reports whether the head could start now: its owner
     /// exists and nothing holds it. It takes no lease, so an idle session is never held for this check.
     async fn head_startable(&self, owner: &str, session: &str) -> bool {
+        let (owner_read, session_read) = (owner.to_owned(), session.to_owned());
+        let fast = self
+            .auth
+            .with_read_database(move |db| {
+                if !UserService::new(db).exists(&owner_read)? {
+                    return Ok(Some(false));
+                }
+                let (stored, consumed) = chat_queue::read(db, &session_read)?;
+                if stored.is_empty() {
+                    return Ok(Some(false));
+                }
+                let stored_len = stored.len();
+                let queue = chat_queue::without_consumed(stored, &consumed);
+                if queue.len() != stored_len {
+                    // Consumed entries need pruning on the writer lane.
+                    return Ok(None);
+                }
+                Ok(Some(
+                    queue
+                        .iter()
+                        .find(|entry| entry.get("pendingSteer") != Some(&Value::Bool(true)))
+                        .is_some_and(|head| {
+                            head.get("held") != Some(&Value::Bool(true))
+                                && queued_request(&session_read, head).is_some()
+                        }),
+                ))
+            })
+            .await;
+        if let Ok(Some(result)) = fast {
+            return result;
+        }
         let (owner_db, session_db) = (owner.to_owned(), session.to_owned());
         self.auth
             .with_database(move |db| {
@@ -3342,7 +3740,7 @@ impl ChatRoutes {
                 system_notification: None,
                 system_notice: None,
                 loop_revision: None,
-                require_no_loop: false,
+                background_terminal_continuation: false,
                 admission_scope: None,
                 controlled: None,
             },
@@ -4504,6 +4902,8 @@ async fn admit_thread_turn(
                 reasoning_effort: effective_effort.clone(),
                 response_style: None,
                 ask_mode: false,
+                swarm_mode: false,
+                plan_mode: false,
                 operator_acp: false,
                 routed_backend: None,
                 routed_label: None,
@@ -5135,6 +5535,7 @@ async fn admit_thread_turn(
             synthetic: None,
             sink,
         };
+
         let result = match admitted_upload {
             Some(admitted) => manager.run_prepared(turn, admitted, None).await,
             None => manager.run(turn).await,
@@ -5168,6 +5569,7 @@ async fn admit_thread_turn(
                 Some(public_error(error)),
             ),
         };
+
         let _ = store.append_stream_terminal(event).await;
         let assistant_activity = match &result {
             Ok(outcome) if status == "completed" && !outcome.content.trim().is_empty() => Some((
@@ -5178,6 +5580,7 @@ async fn admit_thread_turn(
             _ => None,
         };
         // A stop fences both the final status and the activities that precede it.
+
         if let Ok(Some(update)) = write_thread_status(
             &auth_state,
             &context.user_id,
@@ -5233,6 +5636,7 @@ async fn admit_thread_turn(
         }
         team_wake.notify_one();
         drop(sender);
+
     });
     if action == ThreadAction::Steer {
         return response(200, json!({"ok":true,"steered":true,"status":"running"}));
@@ -5277,6 +5681,11 @@ fn public_error(error: &SessionTurnError) -> &'static str {
             || message.contains("FreeUsageLimitError") =>
         {
             crate::providers::openai_stream::FREE_USAGE_LIMIT
+        }
+        SessionTurnError::Turn(TurnError::Provider(message))
+            if message.to_ascii_lowercase().contains("your workspace is out of credits") =>
+        {
+            "The provider workspace is out of credits."
         }
         SessionTurnError::Turn(TurnError::ProviderHttp { status, .. }) => {
             credential_failure_message(*status).unwrap_or(DEFAULT_MESSAGE)
@@ -5351,6 +5760,382 @@ impl ReceiptStream {
     }
 }
 
+const STREAM_TRUNCATION_MARKER: &str = "\n… [truncated for stream persistence]";
+
+fn stream_event_fits(event: &Value, budget: usize) -> bool {
+    let Ok(raw) = serde_json::to_string(event) else {
+        return false;
+    };
+    if raw.len() > budget {
+        return false;
+    }
+    match client_stream_frame(event) {
+        Some(client) => serde_json::to_string(&client).is_ok_and(|s| s.len() <= budget),
+        None => true,
+    }
+}
+
+fn floor_utf8_boundary(text: &str, max_bytes: usize) -> usize {
+    let mut end = max_bytes.min(text.len());
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
+}
+
+fn truncate_utf8_marker(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    if max_bytes <= STREAM_TRUNCATION_MARKER.len() {
+        let end = floor_utf8_boundary(text, max_bytes);
+        return text[..end].to_owned();
+    }
+    let keep = floor_utf8_boundary(text, max_bytes - STREAM_TRUNCATION_MARKER.len());
+    let mut out = String::with_capacity(keep + STREAM_TRUNCATION_MARKER.len());
+    out.push_str(&text[..keep]);
+    out.push_str(STREAM_TRUNCATION_MARKER);
+    out
+}
+
+fn shrink_string_field_to_fit(event: &mut Value, field: &str, budget: usize) {
+    let Some(original) = event.get(field).and_then(Value::as_str).map(str::to_owned) else {
+        return;
+    };
+    if stream_event_fits(event, budget) {
+        return;
+    }
+    let mut lo = 0usize;
+    let mut hi = original.len();
+    let mut best = String::new();
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2;
+        let candidate = truncate_utf8_marker(&original, mid);
+        event[field] = Value::String(candidate.clone());
+        if stream_event_fits(event, budget) {
+            best = candidate;
+            if mid == original.len() {
+                break;
+            }
+            lo = mid + 1;
+        } else if mid == 0 {
+            best.clear();
+            break;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    event[field] = Value::String(best);
+}
+
+/// Bound oversized tool/activity stream frames so a single large file read or
+/// command output never exceeds the durable stream event ceiling and aborts an
+/// otherwise healthy turn.
+fn bound_stream_event(mut event: Value, budget: usize) -> Value {
+    let kind = match event.get("type").and_then(Value::as_str) {
+        Some(
+            kind @ ("tool.start"
+            | "tool_start"
+            | "tool.output"
+            | "tool_output"
+            | "tool.result"
+            | "tool_result"
+            | "activity"),
+        ) => kind.to_owned(),
+        _ => return event,
+    };
+    if stream_event_fits(&event, budget) {
+        return event;
+    }
+    match kind.as_str() {
+        "tool.output" | "tool_output" => {
+            shrink_string_field_to_fit(&mut event, "content", budget);
+        }
+        "tool.result" | "tool_result" => {
+            if let Some(data) = event.get("data")
+                && !data.is_null()
+            {
+                let original_bytes = serde_json::to_string(data).map(|s| s.len()).unwrap_or(0);
+                event["data"] = json!({"truncated": true, "originalBytes": original_bytes});
+                if stream_event_fits(&event, budget) {
+                    return event;
+                }
+                if let Some(map) = event.as_object_mut() {
+                    map.remove("data");
+                }
+            }
+            shrink_string_field_to_fit(&mut event, "message", budget);
+        }
+        "tool.start" | "tool_start" => {
+            if let Some(args_len) = event
+                .get("args")
+                .and_then(|v| serde_json::to_string(v).ok())
+                .map(|s| s.len())
+            {
+                if let Some(args) = event.get_mut("args").and_then(Value::as_object_mut) {
+                    let mut keys: Vec<(String, usize)> = args
+                        .iter()
+                        .map(|(k, v)| {
+                            (
+                                k.clone(),
+                                serde_json::to_string(v).map(|s| s.len()).unwrap_or(0),
+                            )
+                        })
+                        .collect();
+                    // Drop bulky payload blobs (like ACP embedded file content) first.
+                    keys.sort_by(|a, b| {
+                        let prio = |k: &str| {
+                            matches!(k, "content" | "rawOutput" | "rawInput" | "Content")
+                        };
+                        prio(&b.0).cmp(&prio(&a.0)).then_with(|| b.1.cmp(&a.1))
+                    });
+                    for (key, size) in keys {
+                        if size <= 1024 {
+                            continue;
+                        }
+                        if let Some(args) = event.get_mut("args").and_then(Value::as_object_mut) {
+                            let replacement = match args.get(&key) {
+                                Some(Value::String(text)) => {
+                                    Value::String(truncate_utf8_marker(text, 2048))
+                                }
+                                _ => json!({"truncated": true, "originalBytes": size}),
+                            };
+                            args.insert(key, replacement);
+                        }
+                        if stream_event_fits(&event, budget) {
+                            return event;
+                        }
+                    }
+                }
+                if !stream_event_fits(&event, budget) {
+                    let mut kept = serde_json::Map::new();
+                    if let Some(args) = event.get("args").and_then(Value::as_object) {
+                        for key in [
+                            "path",
+                            "Path",
+                            "command",
+                            "CommandLine",
+                            "title",
+                            "query",
+                            "url",
+                        ] {
+                            if let Some(Value::String(v)) = args.get(key) {
+                                kept.insert(
+                                    key.to_owned(),
+                                    Value::String(truncate_utf8_marker(v, 512)),
+                                );
+                            }
+                        }
+                    }
+                    kept.insert("truncated".into(), Value::Bool(true));
+                    kept.insert("originalBytes".into(), json!(args_len));
+                    event["args"] = Value::Object(kept);
+                }
+            }
+        }
+        "activity" => {
+            if let Some(payload) = event.get("payload") {
+                let original_bytes = serde_json::to_string(payload).map(|s| s.len()).unwrap_or(0);
+                event["payload"] = json!({"truncated": true, "originalBytes": original_bytes});
+                if stream_event_fits(&event, budget) {
+                    return event;
+                }
+            }
+            shrink_string_field_to_fit(&mut event, "summary", budget);
+        }
+        _ => {}
+    }
+    event
+}
+
+fn encode_stream_frame(event: &Value) -> Result<(String, Option<String>), serde_json::Error> {
+    // Fast zero-Map-clone path for ordinary streamed token/thinking frames carrying providerAttemptId.
+    if let Some(obj) = event.as_object()
+        && obj.len() == 3
+        && let Some(kind @ ("token" | "thinking")) = obj.get("type").and_then(Value::as_str)
+        && let Some(content) = obj.get("content").and_then(Value::as_str)
+        && let Some(attempt) = obj.get("providerAttemptId").and_then(Value::as_str)
+    {
+        #[derive(Serialize)]
+        struct StoredTextFrame<'a> {
+            #[serde(rename = "type")]
+            kind: &'a str,
+            content: &'a str,
+            #[serde(rename = "providerAttemptId")]
+            attempt: &'a str,
+        }
+        #[derive(Serialize)]
+        struct ClientTextFrame<'a> {
+            #[serde(rename = "type")]
+            kind: &'a str,
+            content: &'a str,
+        }
+        let stored = serde_json::to_string(&StoredTextFrame { kind, content, attempt })?;
+        let client = serde_json::to_string(&ClientTextFrame { kind, content })?;
+        return Ok((stored, Some(client)));
+    }
+    let client_frame = client_stream_frame(event);
+    let encoded_event = serde_json::to_string(event)?;
+    let encoded_client = match client_frame.as_ref() {
+        Some(frame) => Some(serde_json::to_string(frame)?),
+        None => None,
+    };
+    Ok((encoded_event, encoded_client))
+}
+
+fn event_batch_sink(
+    sender: mpsc::Sender<String>,
+    cancellation: ProcessCancellation,
+    limits: ChatLimits,
+    store: SqliteTurnStore,
+    serial: Arc<tokio::sync::Mutex<()>>,
+    flags: StreamFlags,
+    ws_session_events: Option<(SessionEventSink, String, String)>,
+) -> BatchEventSink {
+    Arc::new(move |events| {
+        let sender = sender.clone();
+        let cancellation = cancellation.clone();
+        let limits = limits.clone();
+        let store = store.clone();
+        let serial = serial.clone();
+        let flags = flags.clone();
+        let ws_session_events = ws_session_events.clone();
+        Box::pin(async move {
+            if events.is_empty() {
+                return Ok(());
+            }
+            let serial_guard = serial.lock_owned().await;
+            tokio::spawn(async move {
+                let _serial = serial_guard;
+                let _panic_failure = StreamTaskFailure(flags.stream_failed.clone());
+                if flags.closed.load(Ordering::Acquire) || cancellation.is_cancelled() {
+                    return Err("Chat stream cancelled".into());
+                }
+                let frame_budget = limits
+                    .event_bytes
+                    .saturating_sub(8)
+                    .min(chat_store::MAX_STREAM_EVENT_BYTES);
+                let mut to_persist = Vec::with_capacity(events.len());
+                let mut sse_chunk = String::with_capacity(events.len() * 64);
+                let mut ws_mirrors = Vec::new();
+                let mut any_timed_out = false;
+                for event in events {
+                    if event["type"] == "tool.approval-response" {
+                        if !to_persist.is_empty() {
+                            let batch = std::mem::take(&mut to_persist);
+                            if let Err(error) = store.append_stream_events_batch(batch).await {
+                                eprintln!(
+                                    "[chat] append_stream_events_batch failed (session={}): {error}",
+                                    store.identity().1,
+                                );
+                                flags.stream_failed.store(true, Ordering::Release);
+                                cancellation.cancel();
+                                return Err("Chat stream could not be persisted".into());
+                            }
+                        }
+                        store.record_thread_approval_response(event).await?;
+                        continue;
+                    }
+                    let event = bound_stream_event(event, frame_budget);
+                    let (encoded_event, encoded_client) = match encode_stream_frame(&event) {
+                        Ok(pair) => pair,
+                        Err(_) => {
+                            flags.stream_failed.store(true, Ordering::Release);
+                            cancellation.cancel();
+                            return Err("Chat stream could not be encoded".into());
+                        }
+                    };
+                    let sse_json = encoded_client.as_deref().unwrap_or(&encoded_event);
+                    let sse_len = sse_json.len() + 8;
+                    if !flags.reserve_frame(&limits, sse_len) {
+                        flags.stream_failed.store(true, Ordering::Release);
+                        cancellation.cancel();
+                        return Err("Chat stream limit reached".into());
+                    }
+                    sse_chunk.push_str("data: ");
+                    sse_chunk.push_str(sse_json);
+                    sse_chunk.push_str("\n\n");
+                    if ws_session_events.is_some() {
+                        let mirror = match event.get("type").and_then(Value::as_str) {
+                            Some("token") => Some((
+                                "message.delta",
+                                json!({
+                                    "content": event.get("content").cloned().unwrap_or(Value::Null),
+                                }),
+                            )),
+                            Some("tool_start") => Some((
+                                "tool.call",
+                                json!({
+                                    "callId": event.get("call_id").cloned().unwrap_or(Value::Null),
+                                    "tool": event.get("tool").cloned().unwrap_or(Value::Null),
+                                    "args": event.get("args").cloned().unwrap_or(Value::Null),
+                                }),
+                            )),
+                            Some("file_changed") => Some((
+                                "ui.state-sync",
+                                json!({
+                                    "key": "file_changed",
+                                    "value": {"path": event["path"], "name": event["name"]},
+                                }),
+                            )),
+                            _ => None,
+                        };
+                        if let Some(m) = mirror {
+                            ws_mirrors.push(m);
+                        }
+                    }
+                    if event["type"] == "tool_result"
+                        && event["ok"] == false
+                        && event["message"]
+                            .as_str()
+                            .is_some_and(|message| message.contains("timed out"))
+                    {
+                        any_timed_out = true;
+                    }
+                    let already_persisted =
+                        flags.persists_steering_in_turn && event["type"] == "steering";
+                    if !already_persisted {
+                        to_persist.push((event, encoded_event, encoded_client));
+                    }
+                }
+                if !to_persist.is_empty()
+                    && let Err(error) = store.append_stream_events_batch(to_persist).await
+                {
+                    eprintln!(
+                        "[chat] append_stream_events_batch failed (session={}): {error}",
+                        store.identity().1,
+                    );
+                    flags.stream_failed.store(true, Ordering::Release);
+                    cancellation.cancel();
+                    return Err("Chat stream could not be persisted".into());
+                }
+                if any_timed_out {
+                    flags.has_timed_out_tools.store(true, Ordering::Release);
+                }
+                if let Some((ws_sink, owner, session)) = &ws_session_events {
+                    for (kind, payload) in ws_mirrors {
+                        ws_sink(owner, session, kind, payload);
+                    }
+                }
+                if !sse_chunk.is_empty() && !flags.delivery_failed.load(Ordering::Acquire) {
+                    let delivered = tokio::select! {
+                        biased;
+                        _ = cancellation.wait_cancelled() => return Err("Chat stream cancelled".into()),
+                        result = tokio::time::timeout(limits.send_timeout, sender.send(sse_chunk)) =>
+                            matches!(result, Ok(Ok(()))),
+                    };
+                    if !delivered {
+                        flags.delivery_failed.store(true, Ordering::Release);
+                    }
+                }
+                Ok(())
+            })
+            .await
+            .map_err(|_| "Chat stream storage task failed".to_string())?
+        })
+    })
+}
+
 fn event_sink(
     sender: mpsc::Sender<String>,
     cancellation: ProcessCancellation,
@@ -5383,10 +6168,35 @@ fn event_sink(
                 if event["type"] == "tool.approval-response" {
                     return store.record_thread_approval_response(event).await;
                 }
-                let client_frame = client_stream_frame(&event);
-                let data = format!("data: {}\n\n", client_frame.as_ref().unwrap_or(&event));
+                let frame_budget = limits
+                    .event_bytes
+                    .saturating_sub(8)
+                    .min(chat_store::MAX_STREAM_EVENT_BYTES);
+                let event = bound_stream_event(event, frame_budget);
+                let (encoded_event, encoded_client) = match encode_stream_frame(&event) {
+                    Ok(pair) => pair,
+                    Err(_) => {
+                        flags.stream_failed.store(true, Ordering::Release);
+                        cancellation.cancel();
+                        return Err("Chat stream could not be encoded".into());
+                    }
+                };
+                let sse_json = encoded_client.as_deref().unwrap_or(&encoded_event);
+                let mut data = String::with_capacity(sse_json.len() + 8);
+                data.push_str("data: ");
+                data.push_str(sse_json);
+                data.push_str("\n\n");
                 if !flags.reserve_frame(&limits, data.len())
                 {
+                    eprintln!(
+                        "[chat] stream frame budget exceeded (session={}, kind={:?}, frame_bytes={}, total_bytes={}, limit_event={}, limit_stream={})",
+                        store.identity().1,
+                        event.get("type").and_then(Value::as_str),
+                        data.len(),
+                        flags.bytes.load(Ordering::Acquire),
+                        limits.event_bytes,
+                        limits.stream_bytes,
+                    );
                     flags.stream_failed.store(true, Ordering::Release);
                     cancellation.cancel();
                     return Err("Chat stream limit reached".into());
@@ -5407,6 +6217,13 @@ fn event_sink(
                                 "args": event.get("args").cloned().unwrap_or(Value::Null),
                             }),
                         )),
+                        Some("file_changed") => Some((
+                            "ui.state-sync",
+                            json!({
+                                "key": "file_changed",
+                                "value": {"path": event["path"], "name": event["name"]},
+                            }),
+                        )),
                         _ => None,
                     }
                 });
@@ -5417,7 +6234,15 @@ fn event_sink(
                         .as_str()
                         .is_some_and(|message| message.contains("timed out"));
                 let already_persisted = flags.persists_steering_in_turn && event["type"] == "steering";
-                if !already_persisted && store.append_stream_event(event).await.is_err() {
+                if !already_persisted
+                    && let Err(error) = store
+                        .append_stream_event_serialized(event, encoded_event, encoded_client)
+                        .await
+                {
+                    eprintln!(
+                        "[chat] append_stream_event failed (session={}): {error}",
+                        store.identity().1,
+                    );
                     flags.stream_failed.store(true, Ordering::Release);
                     cancellation.cancel();
                     return Err("Chat stream could not be persisted".into());
@@ -6880,44 +7705,37 @@ async fn messages(
     Path(session): Path<String>,
     request: Request,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, request.headers()).await {
-        Ok(user) => user,
-        Err(error) => return *error,
+    if !state.auth.origin_allowed(request.headers()) {
+        return response(403, json!({"error":"ORIGIN_FORBIDDEN"}));
+    }
+    let Some(user) = state.auth.resolve_user(request.headers()) else {
+        return auth::denied();
     };
     if !valid_session(&session) {
-        return response(400, json!({"error":"INVALID_SESSION"}));
+        let owner = user.id.clone();
+        return match state
+            .auth
+            .with_read_database(move |db| Ok(UserService::new(db).exists(&owner)?))
+            .await
+        {
+            Ok(true) => response(400, json!({"error":"INVALID_SESSION"})),
+            Ok(false) => auth::denied(),
+            Err(error) => auth::database_failure(&error),
+        };
     }
-    // Preserve the route's authorization-before-validation behavior. The
-    // projection independently rechecks access in its own data transaction.
-    let session_id = session.clone();
-    let reader_id = user.id.clone();
-    let owner = match state
-        .auth
-        .with_database(move |db| {
-            use rusqlite::OptionalExtension;
-            Ok(db
-                .query_row(
-                    "SELECT s.user_id FROM sessions s WHERE s.id=?1 AND s.status='active' AND (s.user_id=?2 OR (s.shared_with_project=1 AND EXISTS (SELECT 1 FROM projects p WHERE p.id=s.project_id AND p.status='active' AND (p.user_id=?2 OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=?2)))))",
-                    rusqlite::params![session_id, reader_id],
-                    |row| row.get::<_, Option<String>>(0),
-                )
-                .optional()?
-                .flatten())
-        })
-        .await
-    {
-        Ok(Some(owner)) => owner,
-        Ok(None) => return response(404, json!({"error":"SESSION_NOT_FOUND"})),
-        Err(_) => return auth::internal_error(),
-    };
     let mut window = MessageWindow::default();
     let mut prompt_index = false;
+    let mut metrics_view = false;
+    let mut invalid_query = false;
     for (key, value) in url::form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes())
     {
         match key.as_ref() {
             "limit" if window.limit.is_none() => match value.parse::<usize>() {
                 Ok(value) if (1..=100).contains(&value) => window.limit = Some(value),
-                _ => return response(400, json!({"error":"INVALID_QUERY"})),
+                _ => {
+                    invalid_query = true;
+                    break;
+                }
             },
             "before"
                 if window.before.is_none()
@@ -6933,14 +7751,65 @@ async fn messages(
             {
                 match value.parse::<usize>() {
                     Ok(value) => window.start = Some(value),
-                    Err(_) => return response(400, json!({"error":"INVALID_QUERY"})),
+                    Err(_) => {
+                        invalid_query = true;
+                        break;
+                    }
                 }
             }
-            "view" if !prompt_index && value == "prompt-index" => prompt_index = true,
-            _ => return response(400, json!({"error":"INVALID_QUERY"})),
+            "view" if !prompt_index && !metrics_view && value == "prompt-index" => prompt_index = true,
+            "view" if !prompt_index && !metrics_view && value == "metrics" => metrics_view = true,
+            _ => {
+                invalid_query = true;
+                break;
+            }
         }
     }
-    if prompt_index {
+    if invalid_query || prompt_index || metrics_view {
+        // Preserve authorization-before-validation behavior.
+        let session_id = session.clone();
+        let reader_id = user.id.clone();
+        match state
+            .auth
+            .with_read_database(move |db| {
+                use rusqlite::OptionalExtension;
+                if !UserService::new(db).exists(&reader_id)? {
+                    return Ok(Err(()));
+                }
+                let owner = db
+                    .prepare_cached(
+                        "SELECT s.user_id FROM sessions s WHERE s.id=?1 AND s.status='active' AND (s.user_id=?2 OR (s.shared_with_project=1 AND EXISTS (SELECT 1 FROM projects p WHERE p.id=s.project_id AND p.status='active' AND (p.user_id=?2 OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=?2)))))",
+                    )?
+                    .query_row(rusqlite::params![session_id, reader_id], |row| {
+                        row.get::<_, Option<String>>(0)
+                    })
+                    .optional()?
+                    .flatten();
+                Ok(Ok(owner))
+            })
+            .await
+        {
+            Ok(Err(())) => return auth::denied(),
+            Ok(Ok(None)) => return response(404, json!({"error":"SESSION_NOT_FOUND"})),
+            Ok(Ok(Some(_))) => {}
+            Err(error) => return auth::database_failure(&error),
+        }
+        if invalid_query {
+            return response(400, json!({"error":"INVALID_QUERY"}));
+        }
+        if metrics_view {
+            return match crate::runtime::chat_projection::project_session_metrics(
+                state.auth.clone(),
+                user.id,
+                session,
+            )
+            .await
+            {
+                Ok(Some(value)) => private_history_response(value),
+                Ok(None) => response(404, json!({"error":"SESSION_NOT_FOUND"})),
+                Err(_) => auth::internal_error(),
+            };
+        }
         return match crate::runtime::chat_projection::project_prompt_index(
             state.auth.clone(),
             user.id,
@@ -6966,31 +7835,73 @@ async fn messages(
                 .next()
                 .is_some_and(|media_type| media_type.trim() == SUMMARY_MEDIA_TYPE)
         });
-    match consistent_snapshot(&state.active, &owner, &session, || async {
-        crate::runtime::chat_projection::project_message_window(
+    // Single-hop read-pool snapshot guarded by the active-turn revision counter.
+    let snapshot = state.active.snapshot(&session);
+    for _ in 0..3 {
+        let (revision, streaming_owner) = {
+            let turns = state.active.turns.lock().unwrap();
+            (
+                snapshot.revision.as_ref().unwrap().load(Ordering::Relaxed),
+                turns.get(&session).map(|turn| turn.owner.clone()),
+            )
+        };
+        let loaded = crate::runtime::chat_projection::project_message_window_for_http(
             state.auth.clone(),
             user.id.clone(),
             session.clone(),
             window.clone(),
             true,
             state.consent.clone(),
+            streaming_owner,
         )
-        .await
-        .map(|result| result.unwrap_or(Value::Null))
-    })
-    .await
-    {
-        Ok(Some(Value::Null)) => response(404, json!({"error":"SESSION_NOT_FOUND"})),
-        Ok(Some(value)) => private_history_response(value),
-        Ok(None) => response(503, json!({"error":"CHAT_SNAPSHOT_BUSY"})),
-        Err(_) => auth::internal_error(),
+        .await;
+        match loaded {
+            Ok(crate::runtime::chat_projection::HttpWindowResult::Unauthorized) => {
+                return auth::denied();
+            }
+            Ok(crate::runtime::chat_projection::HttpWindowResult::NotFound) => {
+                return response(404, json!({"error":"SESSION_NOT_FOUND"}));
+            }
+            Ok(crate::runtime::chat_projection::HttpWindowResult::ReadyBytes { bytes }) => {
+                let _turns = state.active.turns.lock().unwrap();
+                if snapshot.revision.as_ref().unwrap().load(Ordering::Relaxed) != revision {
+                    continue;
+                }
+                return private_history_bytes_response(bytes);
+            }
+            Ok(crate::runtime::chat_projection::HttpWindowResult::Ready {
+                owner,
+                mut value,
+            }) => {
+                let turns = state.active.turns.lock().unwrap();
+                if snapshot.revision.as_ref().unwrap().load(Ordering::Relaxed) != revision {
+                    continue;
+                }
+                value["streaming"] =
+                    json!(turns.get(&session).is_some_and(|turn| turn.owner == owner));
+                return private_history_response(value);
+            }
+            Err(_) => return auth::internal_error(),
+        }
     }
+    response(503, json!({"error":"CHAT_SNAPSHOT_BUSY"}))
 }
 
 fn private_history_response(body: Value) -> Response {
     (
         [(header::CACHE_CONTROL, "private, no-store")],
         axum::Json(body),
+    )
+        .into_response()
+}
+
+fn private_history_bytes_response(bytes: Vec<u8>) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CACHE_CONTROL, "private, no-store"),
+        ],
+        bytes,
     )
         .into_response()
 }

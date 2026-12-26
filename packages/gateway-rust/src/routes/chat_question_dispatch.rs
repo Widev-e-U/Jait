@@ -116,7 +116,7 @@ async fn continue_chat(
         system_notification: Some(notification),
         system_notice: Some(notice.to_owned()),
         loop_revision: None,
-        require_no_loop: false,
+        background_terminal_continuation: false,
         admission_scope: Some(question.resume.clone()),
         controlled: None,
     };

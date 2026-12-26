@@ -3,6 +3,14 @@ import { getApiUrl } from '@/lib/gateway-url'
 const SCREENSHOT_PATH = '/api/browser/screenshot'
 const IMAGE_FILE_RE = /\.(?:png|jpe?g|gif|webp)$/i
 
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
 function parseUrl(source: string): URL | null {
   try {
     return new URL(source, typeof window === 'undefined' ? undefined : window.location.href)
@@ -40,6 +48,18 @@ export function resolveChatImageUrl(src: string, apiUrl = getApiUrl(), sessionId
     const url = new URL(source)
     if (!url.searchParams.get('sessionId')) url.searchParams.set('sessionId', sessionId)
     return url.href
+  }
+
+  // Agents often embed project images as file:// links. The browser cannot
+  // load those, but the gateway screenshot route can serve the same path
+  // when it stays inside the chat project, so route them through it instead
+  // of dropping the image.
+  if (/^file:/i.test(trimmed)) {
+    const localPath = parseUrl(trimmed)
+      ? safeDecode(parseUrl(trimmed)!.pathname)
+      : trimmed.replace(/^file:\/\//i, '')
+    if (!localPath || !IMAGE_FILE_RE.test(localPath)) return null
+    return `${apiUrl}${SCREENSHOT_PATH}?path=${encodeURIComponent(localPath)}${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ''}`
   }
 
   if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) || !IMAGE_FILE_RE.test(trimmed)) return null

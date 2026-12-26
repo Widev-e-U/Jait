@@ -496,6 +496,7 @@ impl PlanWorker {
         let scoped = ScopedTools { executor, access };
         let coordinator = TurnCoordinator {
             config: TurnConfig {
+                spawn_host: None,
                 initial_tool_names: None,
                 model: model.openai_model,
                 tools,
@@ -503,7 +504,7 @@ impl PlanWorker {
                 max_tool_calls: 32,
                 max_history_bytes: 1024 * 1024,
                 max_tool_result_bytes: 64 * 1024,
-                timeout: Duration::from_secs(attempt.task.timeout_seconds.clamp(1, 3600)),
+                timeout: Some(Duration::from_secs(attempt.task.timeout_seconds.clamp(1, 3600))),
             },
             provider: &provider,
             tools: &scoped,

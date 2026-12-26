@@ -62,7 +62,14 @@ describe('resolveChatImageUrl', () => {
     expect(getChatImageSource('https://user@example.com/shot.png', apiUrl)).toBeNull()
   })
 
+  it('routes file:// project images through the gateway screenshot route', () => {
+    expect(resolveChatImageUrl('file:///home/user/project/.jait/shots/a.png', apiUrl, 'chat-1')).toBe(
+      'http://localhost:8000/api/browser/screenshot?path=%2Fhome%2Fuser%2Fproject%2F.jait%2Fshots%2Fa.png&sessionId=chat-1',
+    )
+    expect(resolveChatImageUrl('file:///home/user/project/notes.txt', apiUrl)).toBeNull()
+  })
+
   it('rejects non-image custom schemes', () => {
-    expect(resolveChatImageUrl('file:///tmp/shot.png', apiUrl)).toBeNull()
+    expect(resolveChatImageUrl('custom://example.com/shot.png', apiUrl)).toBeNull()
   })
 })

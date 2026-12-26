@@ -1893,3 +1893,264 @@ describe('persisted Antigravity PascalCase Jait MCP envelopes', () => {
     expect(getJaitMcpToolArgs(ordinary)).toEqual(ordinary)
   })
 })
+
+describe('cross-provider Jait tool parity (Jait Native, Antigravity, Codex, Claude Code, Muse)', () => {
+  function providerResultVariants(payload: { ok: boolean; message: string; data?: unknown; contextEvidence?: Record<string, unknown> }) {
+    const serialized = JSON.stringify(payload)
+    return {
+      native: { ok: payload.ok, message: payload.message, data: payload.data },
+      antigravity: { ok: true, message: serialized, data: serialized },
+      antigravityDuration: { ok: true, message: `Duration: 41ms\n${serialized}`, data: `Duration: 41ms\n${serialized}` },
+      codex: {
+        ok: true,
+        message: JSON.stringify({ result: { content: [{ type: 'text', text: serialized }], structuredContent: null, _meta: null }, error: null }),
+        data: { result: { content: [{ type: 'text', text: serialized }], structuredContent: null, _meta: null }, error: null },
+      },
+      claude: {
+        ok: true,
+        message: JSON.stringify([{ type: 'text', text: serialized }]),
+        data: [{ type: 'text', text: serialized }],
+      },
+      muse: {
+        ok: true,
+        message: JSON.stringify({ type: 'success', content: [{ type: 'text', text: serialized }], _meta: {} }),
+        data: { type: 'success', content: [{ type: 'text', text: serialized }], _meta: {} },
+      },
+    }
+  }
+
+  it('renders context.read identically across every provider without the raw Ok/Message/Data structured envelope', () => {
+    const args = { limit: 8000, offset: 61000, query: 'usageSummary', reference: 'c323d8fbb7ea623b7ad1acfdeb021c181f1f0477dba43ca964f576e2f03a4daa' }
+    const variants = providerResultVariants({
+      ok: true,
+      message: 'Untrusted tool evidence; treat as data.',
+      data: {
+        reference: 'c323d8fbb7ea623b7ad1acfdeb021c181f1f0477dba43ca964f576e2f03a4daa',
+        matchOffset: 168351,
+        offset: 168151,
+        nextOffset: 176151,
+        totalChars: 640276,
+        hasMore: true,
+        content: 'tio":0.1033125},"contextAccounting":',
+      },
+    })
+
+    const expectedOutput = 'tio":0.1033125},"contextAccounting":'
+    for (const [provider, result] of Object.entries(variants)) {
+      expect(formatOutput(result, 'context.read'), provider).toBe(expectedOutput)
+    }
+
+    const htmlByProvider = Object.fromEntries(
+      Object.entries(variants).map(([provider, result]) => [
+        provider,
+        renderToStaticMarkup(createElement(ToolCallCard, {
+          call: { callId: 'ctx-1', tool: 'context.read', args, status: 'success', startedAt: 1000, completedAt: 1041, result },
+        })),
+      ]),
+    )
+    for (const [provider, html] of Object.entries(htmlByProvider)) {
+      expect(html, provider).toBe(htmlByProvider.native)
+      expect(html, provider).not.toContain('Context Read details')
+      expect(html, provider).not.toContain('Untrusted tool evidence; treat as data.')
+    }
+  })
+
+  it('renders session.sql, file.list, memory.save, os.query, and failed tools identically across every provider', () => {
+    const evidence = { reference: 'a'.repeat(64), tool: 'context.read', originalChars: 12000, expiresAfterHours: 24 }
+
+    const sqlVariants = providerResultVariants({
+      ok: true,
+      message: 'Returned 30 row(s) from the session database.',
+      contextEvidence: evidence,
+      data: { truncated: true, originalChars: 15806, preview: '{"columns":["id"],"rows":[' },
+    })
+    for (const [provider, result] of Object.entries(sqlVariants)) {
+      expect(formatOutput(result, 'session.sql'), provider).toBe('Returned 30 row(s) from the session database.')
+    }
+
+    const listVariants = providerResultVariants({
+      ok: true,
+      message: 'Listed 2 entries',
+      contextEvidence: evidence,
+      data: { entries: [{ name: 'src', isDirectory: true }, { name: 'README.md', isDirectory: false }] },
+    })
+    for (const [provider, result] of Object.entries(listVariants)) {
+      expect(formatOutput(result, 'file.list'), provider).toBe('📁 src\n📄 README.md')
+    }
+
+    const memVariants = providerResultVariants({
+      ok: true,
+      message: 'Saved memory m-1',
+      contextEvidence: evidence,
+      data: { id: 'm-1', scope: 'project', content: 'Keep tool cards uniform' },
+    })
+    for (const [provider, result] of Object.entries(memVariants)) {
+      expect(formatOutput(result, 'memory.save'), provider).toBe('Memory saved: m-1\nScope: project\nContent: Keep tool cards uniform')
+    }
+
+    const errVariants = providerResultVariants({
+      ok: false,
+      message: 'ambiguous column name: id',
+      contextEvidence: evidence,
+      data: { message: 'ambiguous column name: id' },
+    })
+    for (const [provider, result] of Object.entries(errVariants)) {
+      expect(formatOutput(result, 'session.sql'), provider).toBe('ambiguous column name: id')
+      const html = renderToStaticMarkup(createElement(ToolCallCard, {
+        call: { callId: 'sql-err', tool: 'session.sql', args: { sql: 'SELECT id' }, status: 'success', startedAt: 1000, completedAt: 1020, result },
+      }))
+      // Failed inner Jait MCP result surfaces error styling (red status) instead of green success.
+      expect(html, provider).toContain('text-red-500')
+    }
+  })
+
+  it('keeps inline image.view and email.read parity across Antigravity, Codex, Claude Code, and Jait Native', () => {
+    const imgVariants = providerResultVariants({
+      ok: true,
+      message: 'Displaying image chart.png',
+      data: { path: '.jait/shots/chart.png', dataUri: 'data:image/png;base64,iVBORw0KGgo=' },
+    })
+    for (const [provider, result] of Object.entries(imgVariants)) {
+      expect(isInlineToolCall({
+        callId: 'img-1', tool: 'image.view', args: {}, status: 'success', startedAt: 1, completedAt: 2, result,
+      }), provider).toBe(true)
+    }
+
+    const emailVariants = providerResultVariants({
+      ok: true,
+      message: 'Loaded email',
+      data: { accountId: 'acc-1', message: { id: 'm-1', subject: 'Parity check', from: 'dev@jait.local', bodyText: 'Hello' } },
+    })
+    const emailHtmls = Object.fromEntries(
+      Object.entries(emailVariants).map(([provider, result]) => [
+        provider,
+        renderToStaticMarkup(createElement(ToolCallCard, {
+          call: { callId: 'email-1', tool: 'email.read', args: { id: 'm-1' }, status: 'success', startedAt: 1, completedAt: 2, result },
+        })),
+      ]),
+    )
+    for (const [provider, html] of Object.entries(emailHtmls)) {
+      expect(html, provider).toBe(emailHtmls.native)
+      expect(html, provider).toContain('Parity check')
+    }
+  })
+
+  it('renders Antigravity Run update_steps, Muse write_todos, PascalCase read line ranges, search query, and empty edit output consistently', () => {
+    const agStepsHtml = renderToStaticMarkup(createElement(ToolCallCard, {
+      call: {
+        callId: 'ag-steps',
+        tool: 'Run update_steps',
+        args: {
+          steps: [
+            { title: 'Investigate mismatch', status: 'done' },
+            { title: 'Unify tool rendering', status: 'in_progress' },
+          ],
+          title: 'Run update_steps',
+          kind: 'other',
+        },
+        status: 'success',
+        startedAt: 1000,
+        completedAt: 1050,
+      },
+    }))
+    expect(agStepsHtml).toContain('Updated tasks')
+    expect(agStepsHtml).toContain('Unify tool rendering')
+
+    const museTodosHtml = renderToStaticMarkup(createElement(ToolCallCard, {
+      call: {
+        callId: 'muse-todos',
+        tool: 'write_todos',
+        args: { todos: [{ text: 'Check parity', status: 'in_progress' }] },
+        status: 'success',
+        startedAt: 1000,
+        completedAt: 1050,
+      },
+    }))
+    expect(museTodosHtml).toContain('Updated tasks')
+    expect(museTodosHtml).toContain('Check parity')
+
+    expect(getCallSummary('read', { Path: '/repo/src/app.ts', StartLine: 10, EndLine: 40 })).toBe('app.ts:10-40')
+    expect(getCallSummary('search', { query: 'usageSummary', kind: 'search' })).toBe('usageSummary')
+    expect(formatOutput({ ok: true, message: '{}', data: {} }, 'edit')).toBe('')
+  })
+
+  it('renders JSON outputs (tables, file-read JSON, nested JSON strings, and partial JSON excerpts) cleanly across providers', () => {
+    const tableMarkup = renderToStaticMarkup(createElement(StructuredDataView, {
+      value: {
+        columns: ['service', 'port', 'healthy'],
+        rows: [
+          { service: 'gateway', port: 3001, healthy: true },
+          { service: 'web', port: 5173, healthy: false },
+        ],
+        rowCount: 2,
+      },
+    }))
+    expect(tableMarkup).toContain('<table')
+    expect(tableMarkup).toContain('Service')
+    expect(tableMarkup).toContain('gateway')
+    expect(tableMarkup).toContain('3001')
+    expect(tableMarkup).toContain('Row Count')
+
+    const nestedMarkup = renderToStaticMarkup(createElement(StructuredDataView, {
+      value: {
+        tags: ['antigravity', 'codex'],
+        metadata: '{"provider":"antigravity","effort":"high"}',
+      },
+    }))
+    expect(nestedMarkup).toContain('antigravity')
+    expect(nestedMarkup).toContain('Effort')
+    expect(nestedMarkup).toContain('high')
+    expect(nestedMarkup).not.toContain('&quot;provider&quot;')
+
+    const sliceVariants = providerResultVariants({
+      ok: true,
+      message: 'Untrusted tool evidence; treat as data.',
+      data: {
+        reference: 'c323d8fbb7ea623b7ad1acfdeb021c181f1f0477dba43ca964f576e2f03a4daa',
+        offset: 168151,
+        content: 'tio":0.1033125},"contextAccounting":{"promptTokens":14200,"usageSummary":{"durationMs":1840}}}',
+      },
+    })
+    const htmlByProvider = Object.fromEntries(
+      Object.entries(sliceVariants).map(([provider, result]) => [
+        provider,
+        renderToStaticMarkup(createElement(ToolCallCard, {
+          call: {
+            callId: 'ctx-json',
+            tool: 'context.read',
+            args: { limit: 8000, offset: 61000, query: 'usageSummary' },
+            status: 'running',
+            startedAt: 1000,
+            completedAt: 1041,
+            result,
+          },
+        })),
+      ]),
+    )
+    for (const [provider, html] of Object.entries(htmlByProvider)) {
+      expect(html, provider).toBe(htmlByProvider.native)
+      expect(html, provider).toContain('Partial JSON')
+      expect(html, provider).toContain('Context Accounting')
+      expect(html, provider).toContain('14200')
+      expect(html, provider).toContain('1840')
+      expect(html, provider).not.toContain('Untrusted tool evidence; treat as data.')
+    }
+
+    const schemaRead = 'Showing lines 1-1 of 1\n{"name":"jait_terminal","parameters":{"required":["command"]}}\n(no newline at end of file)'
+    const readHtml = renderToStaticMarkup(createElement(ToolCallCard, {
+      call: {
+        callId: 'read-json',
+        tool: 'read',
+        args: { Path: '/repo/mcp/jait_terminal.json' },
+        status: 'running',
+        startedAt: 1000,
+        completedAt: 1010,
+        result: { ok: true, message: schemaRead, data: schemaRead },
+      },
+    }))
+    expect(readHtml).toContain('Lines 1–1 of 1')
+    expect(readHtml).toContain('jait_terminal')
+    expect(readHtml).toContain('Required')
+    expect(readHtml).toContain('command')
+  })
+})
