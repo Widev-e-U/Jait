@@ -252,11 +252,6 @@ impl Drop for AbortTimer {
         self.0.abort();
     }
 }
-impl Drop for AbortTimer {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
 struct TemporarySessionCleanup {
     provider: RemoteCliProvider,
     session_id: String,

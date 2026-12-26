@@ -1197,10 +1197,7 @@ impl AcpModel {
                                         result = sink(update.to_value()) => result.map_err(failure)?,
                                     }
                                 }
-                                AcpOwnerEvent::Steering(steering) => {
-                                    let crate::providers::acp_provider::AcpSteeringReceipt {
-                                        receipt, ticket: _delivery,
-                                    } = steering;
+                                AcpOwnerEvent::Steering(receipt) => {
                                     emitted_output = true;
                                     tokio::select! {
                                         biased;

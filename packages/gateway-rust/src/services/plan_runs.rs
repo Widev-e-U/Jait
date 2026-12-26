@@ -365,6 +365,11 @@ pub(super) struct CompletedDependency {
 }
 
 #[derive(Clone)]
+pub(super) struct PreviousAttempt {
+    pub error: String,
+    pub verification: Vec<Value>,
+}
+
 pub(super) struct TextAttempt {
     pub completed_dependencies: Vec<CompletedDependency>,
     pub provider_key: String,
@@ -376,6 +381,7 @@ pub(super) struct TextAttempt {
     pub number: u32,
     pub repo_id: Option<String>,
     pub repo_path: Option<std::path::PathBuf>,
+    pub previous_attempt: Option<PreviousAttempt>,
     pub workspace: Option<crate::runtime::plan_integration::workspace::Workspace>,
 }
 
