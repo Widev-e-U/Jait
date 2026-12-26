@@ -153,17 +153,8 @@ impl ProviderRuntime for RegistryRuntime {
                 {
                     rows.push(row);
                 }
-                // An adapter can change while the paired probes or account read are pending.
-                for (provider, row) in accounts {
-                    if registry
-                        .get_for_user(provider.id(), &user)
-                        .is_some_and(|active| Arc::ptr_eq(&active, &provider))
-                    {
-                        rows.push(row);
-                    }
-                }
-                rows
-            });
+            }
+            let listing: GatewayProviderListing = Box::new(move || rows);
             listing
         })
     }
