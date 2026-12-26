@@ -17,9 +17,6 @@ use crate::security::consent_manager::{
     ConsentManager, ConsentQueueEvent, ConsentRequest, ConsentStatus, DecisionVia, PendingIdentity,
 };
 use crate::security::contracts::Risk;
-use crate::security::control_access::{
-    REPOSITORY_GENERATION_CONSENT_PREFIX, is_virtual_consent_session,
-};
 use crate::services::attention::{
     AttentionActionKind, AttentionClearedReason, AttentionData, AttentionKind, AttentionQuestion,
     AttentionService, AttentionSink, AttentionTransport, RaiseInput, SinkFuture,
@@ -79,24 +76,13 @@ fn attention_link(session: &str, param: &str, request_id: &str) -> String {
 /// The consent attention item `index.ts` raises in `ConsentManager.onRequest`.
 fn consent_attention(request: &ConsentRequest, target: ConsentAttentionTarget) -> RaiseInput {
     let mut actions = consent_attention_actions();
-    if request.individual_approval == Some(true) || request.session_id.starts_with("workflow:") {
+    if request.session_id.starts_with("workflow:") {
         actions.retain(|action| action.kind != AttentionActionKind::ApproveAll);
     }
-    let link = if request
-        .session_id
-        .starts_with(REPOSITORY_GENERATION_CONSENT_PREFIX)
-    {
-        format!(
-            "/?consent={}",
-            percent_encoding::utf8_percent_encode(&request.id, URI_COMPONENT)
-        )
-    } else {
-        let session = target
-            .origin_session_id
-            .as_deref()
-            .unwrap_or(&request.session_id);
-        attention_link(session, "consent", &request.id)
-    };
+    let link_session = target
+        .origin_session_id
+        .as_deref()
+        .unwrap_or(&request.session_id);
     RaiseInput {
         data: AttentionData {
             kind: AttentionKind::Consent,
@@ -111,7 +97,7 @@ fn consent_attention(request: &ConsentRequest, target: ConsentAttentionTarget) -
             // High-risk actions block the agent on a timer, so they get heads-up treatment.
             urgent: request.risk == Risk::High,
             actions,
-            link,
+            link: attention_link(link_session, "consent", &request.id),
             detail: Some(json!(request)),
             expires_at: Some(request.expires_at.clone()),
         },
@@ -518,7 +504,7 @@ impl SessionWaits {
                 Some(owner) => owner(request.session_id.clone()).await,
                 None => ConsentAttentionTarget::default(),
             };
-            if is_virtual_consent_session(&request.session_id) && target.user_id.is_none() {
+            if request.session_id.starts_with("workflow:") && target.user_id.is_none() {
                 continue;
             }
             rebuilt.push((
@@ -554,9 +540,7 @@ impl SessionWaits {
                             Some(owner) => owner(request.session_id.clone()).await,
                             None => ConsentAttentionTarget::default(),
                         };
-                        if is_virtual_consent_session(&request.session_id)
-                            && target.user_id.is_none()
-                        {
+                        if request.session_id.starts_with("workflow:") && target.user_id.is_none() {
                             continue;
                         }
                         // A request resolved before this event was read stays cleared.
@@ -695,36 +679,6 @@ mod tests {
                 .map(|action| &action.kind)
                 .collect::<Vec<_>>(),
             [&AttentionActionKind::Approve, &AttentionActionKind::Reject]
-        );
-    }
-
-    #[tokio::test]
-    async fn repository_consent_links_to_request_and_omits_bulk_attention_action() {
-        let consent = ConsentManager::default();
-        let pending = consent
-            .request_individual_consent(crate::security::consent_manager::RequestConsent {
-                session_id: "repository-generation:owner:repo:turn".into(),
-                ..consent_request("generate")
-            })
-            .unwrap();
-        let request = consent.get_request(&pending.id).unwrap().snapshot();
-        let attention = consent_attention(
-            &request,
-            ConsentAttentionTarget {
-                user_id: Some("owner".into()),
-                origin_session_id: None,
-            },
-        );
-        assert_eq!(attention.user_id.as_deref(), Some("owner"));
-        assert_eq!(attention.data.link, format!("/?consent={}", pending.id));
-        assert_eq!(
-            attention
-                .data
-                .actions
-                .into_iter()
-                .map(|action| action.kind)
-                .collect::<Vec<_>>(),
-            [AttentionActionKind::Approve, AttentionActionKind::Reject]
         );
     }
 

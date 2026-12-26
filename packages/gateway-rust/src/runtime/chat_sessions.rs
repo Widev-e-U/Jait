@@ -12,7 +12,6 @@ use super::{
 use crate::{
     execution::process_runner::ProcessCancellation, providers::openai_stream::EventSink,
     security::consent_executor::ToolExecutionContext,
-    services::execution_guard::{ExecutionCheckpoint, ExecutionGuard},
 };
 use futures_util::future::BoxFuture;
 use std::{
@@ -45,9 +44,6 @@ pub trait SessionTurnStore: TurnPersistence + Send + Sync + 'static {
     fn admission_key(&self) -> TurnStoreKey;
     fn owned_handle(&self) -> Arc<dyn SessionTurnStore>;
     fn load(&self) -> BoxFuture<'_, Result<Vec<TurnEvent>, String>>;
-    fn is_thread_turn(&self) -> bool {
-        false
-    }
 
     fn load_for_turn(&self) -> BoxFuture<'_, Result<TurnHistory<TurnEvent>, String>> {
         Box::pin(async move { Ok(TurnHistory::new(self.load().await?)) })
@@ -66,9 +62,6 @@ impl SessionTurnStore for SqliteTurnStore {
     }
     fn load(&self) -> BoxFuture<'_, Result<Vec<TurnEvent>, String>> {
         Box::pin(SqliteTurnStore::load(self))
-    }
-    fn is_thread_turn(&self) -> bool {
-        SqliteTurnStore::is_thread_turn(self)
     }
 
     fn load_for_turn(&self) -> BoxFuture<'_, Result<TurnHistory<TurnEvent>, String>> {
@@ -225,7 +218,6 @@ impl SessionTurnManager {
             deadline,
             system_context: None,
             upload_event: None,
-            execution_checkpoint: None,
         })
     }
 
@@ -254,7 +246,6 @@ impl SessionTurnManager {
             deadline,
             system_context,
             upload_event,
-            execution_checkpoint,
         } = prepared;
         let (owner, session) = store.store.identity();
         if owner != request.context.user_id
@@ -353,7 +344,6 @@ pub(crate) struct PreparedSessionTurn {
     deadline: Option<Instant>,
     system_context: Option<(serde_json::Value, SkillCard)>,
     pub(crate) upload_event: Option<TurnEvent>,
-    pub(crate) execution_checkpoint: Option<ExecutionCheckpoint>,
 }
 
 impl PreparedSessionTurn {

@@ -68,7 +68,6 @@ pub mod email;
 pub mod intervention_run_resume;
 pub mod persona_profiles;
 pub mod persona_self_check;
-pub mod persona_profiles;
 
 pub mod floorplan;
 

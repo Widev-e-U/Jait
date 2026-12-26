@@ -2,7 +2,6 @@
 //! Teams bridge status, and Teams re-authentication (`packages/gateway/src/routes/messenger.ts`).
 mod assistant;
 mod attachment;
-mod bridge_status;
 mod collage;
 mod reactions;
 mod room_state;
@@ -12,7 +11,6 @@ pub(crate) mod teams_login;
 mod teams_token;
 mod typing;
 
-use bridge_status::is_valid_teams_email;
 use room_state::RoomArtworkState;
 use teams_invites::{JoinResult, TeamsInvites};
 use typing::RoomTyping;
@@ -2764,12 +2762,57 @@ impl NativeMessengerService {
                 return cached.bridges.clone();
             }
         }
+        let checked_at = now_iso();
         let status = match std::env::var("JAIT_TEAMS_STATUS_CMD") {
             Ok(cmd) if !cmd.trim().is_empty() => match teams_host::probe(cmd.trim()).await {
-                Ok(stdout) => bridge_status::from_probe(&stdout),
-                Err(()) => bridge_status::fallback("error", "Teams bridge status probe failed."),
+                Ok(stdout) => {
+                    let parsed = serde_json::from_slice::<Value>(&stdout).ok();
+                    if let Some(mut val) = parsed {
+                        if val.is_object() {
+                            if val.get("platform").is_none() {
+                                val["platform"] = json!("teams");
+                            }
+                            if val.get("label").is_none() {
+                                val["label"] = json!("Microsoft Teams");
+                            }
+                            if val.get("checkedAt").is_none() {
+                                val["checkedAt"] = json!(checked_at);
+                            }
+                            val
+                        } else {
+                            json!({
+                                "platform": "teams",
+                                "label": "Microsoft Teams",
+                                "state": "unknown",
+                                "checkedAt": checked_at,
+                                "detail": "Bridge probe returned non-object payload."
+                            })
+                        }
+                    } else {
+                        json!({
+                            "platform": "teams",
+                            "label": "Microsoft Teams",
+                            "state": "error",
+                            "checkedAt": checked_at,
+                            "detail": "Bridge probe returned invalid JSON."
+                        })
+                    }
+                }
+                _ => json!({
+                    "platform": "teams",
+                    "label": "Microsoft Teams",
+                    "state": "error",
+                    "checkedAt": checked_at,
+                    "detail": "Teams bridge status probe failed."
+                }),
             },
-            _ => bridge_status::fallback("unknown", "No Teams bridge probe configured."),
+            _ => json!({
+                "platform": "teams",
+                "label": "Microsoft Teams",
+                "state": "unknown",
+                "checkedAt": checked_at,
+                "detail": "No Teams bridge probe configured."
+            }),
         };
         let bridges = vec![status];
         let mut guard = self.bridge_cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -3660,6 +3703,13 @@ fn is_valid_matrix_user_id(value: &str) -> bool {
         && value.len() <= 512
 }
 
+fn is_valid_teams_email(value: &str) -> bool {
+    value.len() <= 254
+        && !value.to_ascii_lowercase().contains("#ext#")
+        && value.contains('@')
+        && !value.chars().any(char::is_whitespace)
+}
+
 fn query_param(raw: &str, key: &str) -> Option<String> {
     url::form_urlencoded::parse(raw.as_bytes())
         .find(|(k, _)| k == key)
@@ -4257,32 +4307,18 @@ async fn teams_reauth_passkey(
     if obj.keys().any(|k| !allowed.contains(&k.as_str())) {
         return no_store_json(400, json!({"error": "Invalid Teams sign-in."}));
     }
-    // Match the request schema's UTC datetime and canonical UUID formats.
-    static UTC_TIMESTAMP: OnceLock<Regex> = OnceLock::new();
-    static REFERENCE_UUID: OnceLock<Regex> = OnceLock::new();
-    let utc_timestamp = UTC_TIMESTAMP.get_or_init(|| {
-        Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-5][0-9](?:\.[0-9]+)?Z$")
-            .expect("Teams UTC timestamp regex")
-    });
     let Some(started_at) = obj
         .get("startedAt")
         .and_then(Value::as_str)
-        .filter(|s| utc_timestamp.is_match(s) && chrono::DateTime::parse_from_rfc3339(s).is_ok())
+        .filter(|s| chrono::DateTime::parse_from_rfc3339(s).is_ok())
     else {
         return no_store_json(400, json!({"error": "Invalid Teams sign-in."}));
     };
-    let reference_uuid = REFERENCE_UUID.get_or_init(|| {
-        Regex::new(concat!(
-            r"^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}",
-            r"|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-        ))
-        .expect("Teams reference UUID regex")
-    });
     let reference_id = match obj.get("referenceId") {
         None => None,
         Some(v) => match v
             .as_str()
-            .filter(|s| reference_uuid.is_match(s))
+            .filter(|s| uuid::Uuid::parse_str(s).is_ok())
             .map(str::to_owned)
         {
             Some(id) => Some(id),

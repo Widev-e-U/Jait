@@ -6,7 +6,6 @@
 //! delivery worker admits those threads through the same provider and consent path as chat.
 #[path = "team_chat_tool.rs"]
 mod tool;
-pub(crate) use tool::notify::{ProfileChatReply, store_private_profile_reply};
 use crate::routes::auth::{self, AuthState, response};
 use crate::routes::team_chat::{self as handlers, AuthUser as TeamUser};
 use crate::services::json_state::SessionStateService;
@@ -32,27 +31,25 @@ pub struct TeamChatRoutes {
     pub(crate) wake: Option<std::sync::Arc<tokio::sync::Notify>>,
 }
 
-/// A pending thread restart owns its next turn. Keep a guarded retry's exact
-/// delivery attached to it and settle other interrupted deliveries before dispatch.
-pub(crate) fn recover_deliveries(db: &mut Connection) -> rusqlite::Result<()> {
+/// A pending thread restart owns its next turn. Settle the interrupted delivery
+/// before the worker can consume the pending flag, so it cannot be dispatched twice.
+pub(super) fn recover_deliveries(db: &mut Connection) -> rusqlite::Result<()> {
     let tx = db.transaction()?;
-    let retained = crate::services::thread_recovery::reconcile_local_deliveries(&tx)?;
-    let retained = serde_json::json!(retained).to_string();
     tx.execute(
         "UPDATE team_room_deliveries AS d SET status = 'delivered', error = NULL
-         WHERE d.status = 'running' AND d.id NOT IN (SELECT value FROM json_each(?1)) AND EXISTS (
+         WHERE d.status = 'running' AND EXISTS (
             SELECT 1 FROM agent_threads t
             JOIN team_rooms r ON r.id = d.room_id AND r.user_id = t.user_id
             LEFT JOIN thread_recovery q ON q.thread_id = t.id
             WHERE t.id = d.session_id AND (t.status = 'running'
               OR (t.status = 'interrupted' AND q.pending = 1)))",
-        [&retained],
+        [],
     )?;
     tx.execute(
         "UPDATE team_room_deliveries SET status = 'interrupted',
          error = 'Gateway restarted. Review the work chat before retrying.'
-         WHERE status = 'running' AND id NOT IN (SELECT value FROM json_each(?1))",
-        [&retained],
+         WHERE status = 'running'",
+        [],
     )?;
     tx.commit()
 }

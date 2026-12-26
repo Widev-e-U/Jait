@@ -6,7 +6,7 @@ use super::{
 use crate::{
     execution::process_runner::ProcessCancellation,
     providers::openai_stream::{EventSink, OpenAiHttp, ParsedStream, StreamFailure},
-    routes::chat::{ChatFactory, ChatNotificationModel, PreparedChat},
+    routes::chat::{ChatFactory, PreparedChat},
     security::{
         consent_executor::{ToolExecutionContext, ToolResult},
         http_auth::AuthUser,
@@ -146,14 +146,14 @@ impl ChatFactory for ChatConfiguration {
             };
             Ok(PreparedChat {
                 steering: None,
-                notification_model: Some(ChatNotificationModel::Jait(ResolvedJaitLlmConfig {
+                notification_model: Some(ResolvedJaitLlmConfig {
                     backend: JaitBackend::OpenAi,
                     openai_api_key: self.api_key.clone(),
                     openai_base_url: self.base_url.clone(),
                     openai_model: self.model.clone(),
                     context_window: infer_context_window(&self.model),
                     num_ctx: None,
-                })),
+                }),
                 config: TurnConfig {
                     spawn_host: None,
                     initial_tool_names: None,

@@ -18,11 +18,10 @@ use crate::ws::WsHub;
 use crate::{
     db::worker::DatabaseWorker,
     execution::process_runner::ProcessCancellation,
-    routes::chat::ChatNotificationModel,
     services::{
         chat_loops::{ChatLoop, read_chat_loop},
         chat_notification::{NotificationOptions, generate_chat_notification_detail},
-        jait_llm::call_jait_llm_completion,
+        jait_llm::{ResolvedJaitLlmConfig, call_jait_llm_completion},
         mobile_push::MobilePushService,
     },
 };
@@ -36,7 +35,6 @@ pub(crate) struct CompletedChatTurn {
     pub model: Option<ResolvedJaitLlmConfig>,
     pub profile_selected: bool,
     pub loop_at_start: Option<ChatLoop>,
-    pub cancellation: ProcessCancellation,
 }
 
 /// Called once per completed chat turn. The future settles once the notification decision
@@ -119,12 +117,10 @@ pub(crate) fn completion_sink(
                 model,
                 profile_selected,
                 loop_at_start,
-                cancellation,
             } = turn;
-            if cancellation.is_cancelled()
-                || loop_at_start
-                    .as_ref()
-                    .is_some_and(|state| state.status == "running")
+            if loop_at_start
+                .as_ref()
+                .is_some_and(|state| state.status == "running")
             {
                 return;
             }
@@ -160,33 +156,35 @@ pub(crate) fn completion_sink(
             if summarize && let Some(model) = model {
                 let model = &model;
                 let session_id = &session;
-                let detail = tokio::select! {
-                    biased;
-                    _ = cancellation.wait_cancelled() => return,
-                    detail = generate_chat_notification_detail(&options, |request| async move {
-                        match model {
-                            ChatNotificationModel::Provider(complete) => {
-                                complete(request, completion_cancel).await
-                            }
-                            ChatNotificationModel::Jait(model) => {
-                                let messages = request.messages.into_iter().map(|message| {
-                                    json!({
-                                        "role": message.role,
-                                        "content": String::from_utf16_lossy(&message.content.0),
-                                    })
-                                }).collect();
-                                call_jait_llm_completion(
-                                    model,
-                                    messages,
-                                    Some(request.max_tokens.into()),
-                                    Some(request.temperature),
-                                    session_id,
-                                    &completion_cancel,
-                                ).await
-                            }
-                        }
-                    }) => detail,
-                };
+                let detail = generate_chat_notification_detail(
+                    &NotificationOptions {
+                        task,
+                        response: content,
+                        llm: json!(model),
+                    },
+                    |request| async move {
+                        let messages = request
+                            .messages
+                            .into_iter()
+                            .map(|message| {
+                                json!({
+                                    "role": message.role,
+                                    "content": String::from_utf16_lossy(&message.content.0),
+                                })
+                            })
+                            .collect();
+                        call_jait_llm_completion(
+                            model,
+                            messages,
+                            Some(request.max_tokens.into()),
+                            Some(request.temperature),
+                            session_id,
+                            &ProcessCancellation::default(),
+                        )
+                        .await
+                    },
+                )
+                .await;
                 if let Some(detail) = detail {
                     notification["title"] = json!(String::from_utf16_lossy(&detail.title.0));
                     notification["body"] = json!("");
@@ -194,7 +192,6 @@ pub(crate) fn completion_sink(
                 }
             }
             let store_owner = owner.clone();
-            let store_cancel = cancellation.clone();
             let state = json!({
                 "id": notification["id"],
                 "sessionId": session,
@@ -204,9 +201,6 @@ pub(crate) fn completion_sink(
             let Ok(Ok(true)) = tokio::time::timeout(
                 std::time::Duration::from_secs(5),
                 database.run(move |db| {
-                    if store_cancel.is_cancelled() {
-                        return Ok(false);
-                    }
                     let session_id = state["sessionId"].as_str().unwrap_or_default();
                     let current = crate::services::sessions::SessionService::new(db)
                         .get(session_id, Some(&store_owner))?;
@@ -225,9 +219,6 @@ pub(crate) fn completion_sink(
             else {
                 return;
             };
-            if cancellation.is_cancelled() {
-                return;
-            }
             let hub = hub.lock().ok().and_then(|slot| slot.clone());
             if let Some(hub) = hub {
                 hub.broadcast_to_user_session(

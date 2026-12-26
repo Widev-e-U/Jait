@@ -1742,16 +1742,11 @@ pub(crate) fn parse_legacy_inventory(
             .filter_map(|line| {
                 // Verbose branch output uses two status columns before the name.
                 let tail = line.get(2..)?;
-                let (name, rest) = tail.split_once(crate::text::js_whitespace)?;
-                let head = rest
-                    .trim_start_matches(crate::text::js_whitespace)
-                    .split(crate::text::js_whitespace)
-                    .next()?;
-                if name.is_empty()
-                    || !(7..=64).contains(&head.len())
-                    || !head
-                        .bytes()
-                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+                let mut fields = tail.split_whitespace();
+                let name = fields.next()?;
+                let head = fields.next()?;
+                if !(7..=64).contains(&head.len())
+                    || !head.bytes().all(|byte| byte.is_ascii_hexdigit())
                 {
                     return None;
                 }
@@ -1765,9 +1760,6 @@ pub(crate) fn parse_legacy_inventory(
         .filter_map(|record| {
             let fields: Vec<&str> = record.split('\0').collect();
             let path = fields.first()?.strip_prefix("worktree ")?;
-            if path.is_empty() {
-                return None;
-            }
             Some(json!({
                 "path": path,
                 "head": fields

@@ -11,7 +11,7 @@
 //! executing the real TypeScript through
 //! `.jait/artifacts/gateway-rust/team-chat-w2/probe_team_chat.ts`.
 
-use crate::{db::identifiers::uuidv7, text::js_trim};
+use crate::db::identifiers::uuidv7;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -957,7 +957,7 @@ impl<'a> TeamChatService<'a> {
         user_id: &str,
         input: CreateRoomInput,
     ) -> TeamChatResult<TeamRoom> {
-        let name = js_trim(&input.name).to_owned();
+        let name = input.name.trim().to_string();
         let member_ids = dedupe(&input.member_ids);
         if name.is_empty()
             || name.encode_utf16().count() > 100
@@ -1959,8 +1959,7 @@ impl<'a> TeamChatService<'a> {
         coordination_event: Option<Value>,
     ) -> TeamChatResult<TeamRoomMessage> {
         let room = self.get(user_id, room_id)?;
-        let content = js_trim(&input.content);
-        if content.is_empty() || input.content.encode_utf16().count() > 20_000 {
+        if input.content.trim().is_empty() || input.content.encode_utf16().count() > 20_000 {
             return Err(TeamChatError::InvalidMessage);
         }
         if input.client_key.is_empty() || input.client_key.encode_utf16().count() > 200 {
@@ -2030,7 +2029,7 @@ impl<'a> TeamChatService<'a> {
                 .kind
                 .clone()
                 .unwrap_or_else(|| "discussion".to_string()),
-            content: content.to_owned(),
+            content: input.content.trim().to_string(),
             attachments: match input.attachments.as_ref() {
                 Some(value) if value.as_array().map(|a| !a.is_empty()) == Some(true) => {
                     Some(value.clone())

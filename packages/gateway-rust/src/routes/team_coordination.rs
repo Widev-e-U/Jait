@@ -1,12 +1,9 @@
 //! Manager review and recovery are ordinary room deliveries. The gateway supplies
 //! their purpose, links them to the source turn and carries its permission limits.
 use super::{ThreadHandoff, halted, team_handoff_authority, with_service};
-use crate::services::{
-    team_chat::{
-        PersonaAgentProfile, PostInput, TeamDelivery, TeamRoom, TeamRoomMessage, TeamSender,
-        team_goal_milestones, team_root,
-    },
-    thread_recovery::{BLOCKED_ATTEMPTS_EXHAUSTED, LocalDelivery},
+use crate::services::team_chat::{
+    PersonaAgentProfile, PostInput, TeamDelivery, TeamRoom, TeamRoomMessage, TeamSender,
+    team_goal_milestones, team_root,
 };
 use rusqlite::{Connection, OptionalExtension, Result, params};
 use serde_json::{Value, json};
@@ -309,7 +306,7 @@ fn queue_goal_follow_up(db: &Connection, owner: &str, room_id: &str) -> Result<(
 /// Loads the exact source turn, never the latest queued message for that thread.
 /// Called within the settlement transaction, after recording any visible result.
 pub(super) fn review(db: &Connection, owner: &str, id: &str) -> Result<()> {
-    review_delivery(db, owner, id, None)?;
+    review_delivery(db, owner, id)?;
     let room: Option<String> = db
         .query_row(
             "SELECT room_id FROM team_room_deliveries WHERE id=?1",
@@ -323,22 +320,7 @@ pub(super) fn review(db: &Connection, owner: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Called only after settling this exact guard recovery at its attempt cap.
-pub(super) fn review_exhausted(
-    db: &Connection,
-    owner: &str,
-    delivery: &LocalDelivery,
-    guard_reason: &str,
-) -> Result<()> {
-    review_delivery(db, owner, &delivery.id, Some((delivery, guard_reason)))
-}
-
-fn review_delivery(
-    db: &Connection,
-    owner: &str,
-    id: &str,
-    exhaustion: Option<(&LocalDelivery, &str)>,
-) -> Result<()> {
+fn review_delivery(db: &Connection, owner: &str, id: &str) -> Result<()> {
     if halted(db, owner)? {
         return Ok(());
     }
@@ -349,12 +331,8 @@ fn review_delivery(
          JOIN agent_threads t ON t.id=d.session_id AND t.user_id=r.user_id AND t.persona_agent_id=d.agent_id
          JOIN persona_agents p ON p.id=d.agent_id AND p.user_id=r.user_id
          JOIN team_room_messages m ON m.id=d.message_id AND m.room_id=d.room_id
-         WHERE d.id=?2 AND (
-             (NOT ?3 AND d.status IN ('completed','failed')) OR
-             (?3 AND d.status='blocked' AND d.error=?4 AND t.status='error' AND t.error=?4
-                 AND NOT EXISTS (SELECT 1 FROM thread_recovery q WHERE q.thread_id=t.id AND q.pending=1))
-         )",
-        params![owner,id,exhaustion.is_some(),BLOCKED_ATTEMPTS_EXHAUSTED],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,row.get::<_,Option<String>>(5)?,row.get::<_,String>(6)?,row.get::<_,String>(7)?)),
+         WHERE d.id=?2 AND d.status IN ('completed','failed')",
+        params![owner,id],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,row.get::<_,Option<String>>(5)?,row.get::<_,String>(6)?,row.get::<_,String>(7)?)),
     ).optional()? else{return Ok(())};
     let Some((room_state, agent, manager)) = with_service(db, |service| {
         let current = service.get(owner, &room).ok()?;
@@ -371,30 +349,11 @@ fn review_delivery(
         return Ok(());
     };
     let goal = room_state.goal.as_ref().and_then(|v| v["status"].as_str());
-    if exhaustion.is_some()
-        && let Some(current) = &room_state.goal
-    {
-        if goal != Some("active") {
-            return Ok(());
-        }
-        let anchor = current["verificationAfterId"].as_str();
-        let current_assignment = with_service(db, |service| {
-            service
-                .history_after(owner, &room, anchor)
-                .is_ok_and(|messages| messages.iter().any(|message| message.id == request))
-        })?;
-        if !current_assignment {
-            return Ok(());
-        }
-    }
-    let (purpose, key, parent, content) = if matches!(status.as_str(), "failed" | "blocked") {
-        let failure = exhaustion
-            .map(|(_, stop_reason)| stop_reason)
-            .or(reason.as_deref());
+    let (purpose, key, parent, content) = if status == "failed" {
         if goal == Some("completed")
             || (agent.provider_id == manager.provider_id
                 && agent.model == manager.model
-                && failure.is_some_and(backend_failure))
+                && reason.as_deref().is_some_and(backend_failure))
         {
             return Ok(());
         }

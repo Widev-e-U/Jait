@@ -10,7 +10,6 @@ import { openNotification, subscribeNotificationNavigation, retryNotificationNav
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, type FocusEvent } from 'react'
 import { Capacitor } from '@capacitor/core'
 import { AuthOverlays } from '@/components/auth/auth-overlays'
-import { ConsentReview } from '@/components/consent/consent-review'
 import { useHotkeyActions } from '@/components/hotkeys'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -463,7 +462,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   // ── Sync currentView ↔ URL path (+ jait:// deep links) ─────────
   useViewRouting(currentView, setCurrentView)
   const [chatPanel, setChatPanel] = useUrlSearchState('chat', 'panel')
-  const [consentReviewId, setConsentReviewId] = useUrlSearchState('chat', 'consent')
   const [teamRoom, setTeamRoom] = useUrlSearchState('chat', 'teamRoom')
   const showTeamChats = currentView === 'chat' && chatPanel === 'team-chats'
   const showTeamChatDirectory = showTeamChats && !teamRoom
@@ -5311,10 +5309,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     saveFirstProjectSetupDone(firstProjectSetupScope)
     setCompletedFirstProjectScope(firstProjectSetupScope)
   }
-  const routeParams = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search)
-  const standaloneConsentId = currentView === 'chat'
-    && !routeParams.has('session') && !routeParams.has('sessionId') && !routeParams.has('threadId') ? consentReviewId : ''
-  const hasRoutedDestination = routeParams.has('sessionId') || routeParams.has('threadId') || Boolean(standaloneConsentId)
+  const hasRoutedDestination = typeof window !== 'undefined'
+    && (new URLSearchParams(window.location.search).has('sessionId') || new URLSearchParams(window.location.search).has('threadId'))
   const showFirstProjectSetup = shouldOfferFirstProjectSetup({
     gatewayStep,
     gatewayReachable,
@@ -6667,14 +6663,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
           provider={managerProvider}
           model={managerCliModel}
         />
-
-        {isAuthenticated && !authLoading && nodePermissionSetupReady && standaloneConsentId && (
-          <ConsentReview
-            key={`${user?.id}:${standaloneConsentId}`}
-            requestId={standaloneConsentId}
-            onClose={() => setConsentReviewId('')}
-          />
-        )}
 
         {secretInput.backgroundRequest && (
           <BackgroundSecretPrompt

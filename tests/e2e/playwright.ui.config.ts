@@ -16,7 +16,6 @@ export default defineConfig({
     'provider-selector-model-list.spec.ts',
     'notification-deck.spec.ts',
     'notification-center.spec.ts',
-    'repository-approval-review.spec.ts',
     'message-links.spec.ts',
     'openui-chat.spec.ts',
     'codex-agent.spec.ts',

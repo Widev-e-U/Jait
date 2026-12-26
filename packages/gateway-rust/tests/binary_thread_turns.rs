@@ -3337,7 +3337,7 @@ async fn busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binar
 }
 
 #[tokio::test]
-async fn thread_finish_broadcasts_status_without_notifying_the_owner() {
+async fn thread_completion_notification_survives_reconnect_and_is_owned_by_the_runner() {
     let (model_base, model_task) = serve_model(Model::default()).await;
     let gateway = Gateway::start();
     let client = client();
@@ -3345,38 +3345,86 @@ async fn thread_finish_broadcasts_status_without_notifying_the_owner() {
     let owner = register(&client, base).await;
     configure_model(&client, base, &owner, &model_base).await;
     let (thread, _) = new_thread(&client, base, &owner, &gateway.directory).await;
+    let stranger = register_stranger(&client, base, &owner).await;
     let mut socket = WsClient::connect(base, &owner).await;
+    let mut stranger_socket = WsClient::connect(base, &stranger).await;
     let subscribe =
         json!({"type":"resource.subscribe","payload":{"resource":"root:/chat-notifications"}});
+    let mut previous_id = None;
 
-    for (message, terminal_status) in [
-        ("follow up please", "completed"),
-        ("trigger provider failure", "error"),
-    ] {
+    for _ in 0..2 {
         let (status, body) = post_json(
             &client,
             base,
             &owner,
             &format!("/api/threads/{thread}/start"),
-            json!({"message":message}),
+            json!({"message":"follow up please"}),
         )
         .await;
         assert_eq!(status, 200, "{body}");
-        socket.activities_before_status(&thread, terminal_status).await;
+        let activities = socket.activities_before_status(&thread, "completed").await;
+        let started_at = activities
+            .iter()
+            .find(|activity| activity["activity"]["payload"]["role"] == "user")
+            .expect("a new run must append a user activity")["activity"]["createdAt"]
+            .as_str()
+            .unwrap();
+        let id = format!("thread-complete:{thread}:{started_at}");
+        assert_ne!(previous_id.as_deref(), Some(id.as_str()));
+        let live = socket.until("notification", WAIT).await.unwrap();
+        let expected = json!({
+            "id": id, "synchronized": true, "kind": "completion", "includeToast": true,
+            "link": format!("/threads?threadId={thread}"), "title": "Thread finished",
+            "body": "thread turn", "level": "success",
+        });
+        assert_eq!(live["sessionId"], "");
+        assert_eq!(live["payload"], expected);
         assert!(
-            socket
+            stranger_socket
                 .until("notification", Duration::from_millis(250))
                 .await
-                .is_none(),
-            "{terminal_status} should publish thread status without an owner notification"
+                .is_none()
         );
+
         let mut reconnected = WsClient::connect(base, &owner).await;
+        let read = json!({"type":"notification.read","payload":{"id":id}});
+        stranger_socket.send(read.clone()).await;
+        stranger_socket.send(subscribe.clone()).await;
+        let stranger_snapshot = stranger_socket
+            .until("notification.snapshot", WAIT)
+            .await
+            .unwrap();
+        assert_eq!(stranger_snapshot["payload"]["deliveries"], json!([]));
         reconnected.send(subscribe.clone()).await;
         let snapshot = reconnected
             .until("notification.snapshot", WAIT)
             .await
             .unwrap();
-        assert_eq!(snapshot["payload"]["deliveries"], json!([]));
+        let deliveries = snapshot["payload"]["deliveries"].as_array().unwrap();
+        assert_eq!(
+            deliveries.iter().filter(|entry| entry["id"] == id).count(),
+            1
+        );
+        assert_eq!(deliveries[0]["notification"], expected);
+
+        reconnected.send(read).await;
+        let cleared = socket.until("notification.cleared", WAIT).await.unwrap();
+        assert_eq!(
+            cleared["payload"],
+            json!({"id":id,"sessionId":"","replaceId":id,"read":true})
+        );
+        reconnected.send(subscribe.clone()).await;
+        let snapshot = reconnected
+            .until("notification.snapshot", WAIT)
+            .await
+            .unwrap();
+        assert_eq!(snapshot["payload"]["deliveries"][0]["id"], id);
+        assert!(
+            snapshot["payload"]["deliveries"][0]
+                .get("notification")
+                .is_none()
+        );
+        previous_id = Some(id);
     }
     model_task.abort();
 }
@@ -4730,11 +4778,7 @@ while IFS= read -r line; do
   case "$line" in
     *'"method":"initialize"'*)
       printf '%s\n' "$$" >> acp-agent.pids
-      if [ "$2" = steering ]; then
-        printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"_meta":{"steering":{"supported":true}}}}\n' "$id"
-      else
-        printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}\n' "$id"
-      fi ;;
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}\n' "$id" ;;
     *'"method":"session/new"'*)
       if [ "$2" = none ]; then
         printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"agent"}}\n' "$id"
@@ -4772,7 +4816,7 @@ while IFS= read -r line; do
         printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"mcp-calendar","name":"mcp__jait__calendar_events","title":"Run calendar lookup","rawInput":{"calendarId":"fixture"}}}}'
         printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"mcp-calendar","status":"completed"}}}'
       fi
-      if [ "$2" = approval ] || [ "$2" = steering ]; then
+      if [ "$2" = approval ]; then
         case "$line" in
           *'after approval'*)
             printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Follow-up complete."}}}}'
@@ -4807,16 +4851,6 @@ while IFS= read -r line; do
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"inspect-2","status":"failed","rawOutput":{"items":[]}}}}\n'
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ACP answered."}}}}\n'
       printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
-    *'"method":"_session/steering"'*)
-      [ "$2" = steering ] || exit 1
-      : > acp-steering-received
-      attempts=0
-      until [ -f acp-steering-accept ]; do
-        [ "$attempts" -lt 1000 ] || exit 1
-        attempts=$((attempts + 1))
-        sleep 0.02
-      done
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"outcome":"injected"}}\n' "$id" ;;
     *'"id":"permission"'*'"optionId":"yes"'*)
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ACP approved."}}}}'
       if [ "$hold_prompt" != yes ]; then
@@ -5818,121 +5852,6 @@ async fn read_chat_sse_turn(mut response: reqwest::Response) -> Vec<Value> {
         }
     }
     panic!("Chat stream ended before done: {events:?}");
-}
-
-#[tokio::test]
-async fn acp_steer_consumes_the_linked_queue_entry_after_provider_acknowledgement() {
-    let gateway = Gateway::start_with(&[(
-        "JAIT_ACP_PROVIDERS",
-        fake_acp_providers("steering").to_string(),
-    )]);
-    let client = client();
-    let base = &gateway.base;
-    let owner = register(&client, base).await;
-    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
-    let mut ws = WsClient::connect(base, &owner).await;
-    ws.until("session.created", WAIT).await.unwrap();
-    ws.send(json!({"type":"subscribe", "sessionId":session}))
-        .await;
-    ws.until_where(WAIT, |event| {
-        event["type"] == "session.created" && event["sessionId"] == session
-    })
-    .await
-    .expect("socket subscribes to this session");
-
-    let turn = acp_turn(
-        &client,
-        base,
-        &owner,
-        &session,
-        "inspect fixture",
-        "user-steering-fixture",
-        json!({}),
-    );
-    let steer = async {
-        let pending = ws.until("consent.required", WAIT).await.unwrap();
-        let consent_id = pending["payload"]["id"].as_str().unwrap();
-        let unrelated = json!({"id":"q-unrelated", "content":"narrow the scope", "held":true});
-        let queue = json!([
-            {"id":"q-selected", "content":"narrow the scope", "pendingSteer":true,
-             "steerQueuedMessageId":"receipt-key"},
-            unrelated
-        ]);
-        let (status, body) = send_json(
-            client
-                .patch(format!("{base}/api/sessions/{session}/state"))
-                .bearer_auth(&owner)
-                .json(&json!({"queued_messages":queue})),
-        )
-        .await;
-        assert_eq!(status, 200, "{body}");
-        let (status, body) = post_json(
-            &client,
-            base,
-            &owner,
-            &format!("/api/sessions/{session}/steer"),
-            json!({"message":"narrow the scope", "queuedMessageId":"receipt-key"}),
-        )
-        .await;
-        assert_eq!(status, 200, "{body}");
-        assert_eq!(body["queuedMessageId"], "receipt-key");
-        assert_eq!(body["deferred"], true);
-
-        tokio::time::timeout(WAIT, async {
-            while !gateway.directory.join("acp-steering-received").is_file() {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .expect("provider receives the steer without acknowledging it yet");
-        let (status, body) = post_json(
-            &client,
-            base,
-            &owner,
-            &format!("/api/sessions/{session}/cancel"),
-            json!({"queuedMessageId":"q-selected"}),
-        )
-        .await;
-        assert_eq!(status, 409, "{body}");
-        assert_eq!(body["details"], "The active turn is delivering this message");
-        let state = session_state(&client, base, &owner, &session).await;
-        assert_eq!(state["queued_messages"], queue);
-
-        std::fs::write(gateway.directory.join("acp-steering-accept"), b"").unwrap();
-        let remaining = json!([unrelated]);
-        ws.until_where(WAIT, |event| {
-            event["type"] == "ui.state-sync"
-                && event["sessionId"] == session
-                && event["payload"] == json!({"key":"queued_messages", "value":remaining})
-        })
-        .await
-        .expect("provider acknowledgement publishes the committed queue");
-        let state = session_state(&client, base, &owner, &session).await;
-        assert_eq!(state["queued_messages"], remaining);
-        let (status, body) = post_json(
-            &client,
-            base,
-            &owner,
-            &format!("/api/consent/{consent_id}/approve"),
-            json!({}),
-        )
-        .await;
-        assert_eq!(status, 200, "{body}");
-    };
-    let ((status, events), ()) = tokio::join!(turn, steer);
-    assert_eq!(status, 200);
-    let receipts: Vec<_> = events
-        .iter()
-        .filter(|event| event["type"] == "steering")
-        .collect();
-    assert_eq!(receipts.len(), 1, "{events:?}");
-    assert_eq!(receipts[0]["queuedMessageId"], "receipt-key");
-    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
-    assert!(
-        events
-            .iter()
-            .any(|event| event["content"] == "ACP approved.")
-    );
 }
 
 #[tokio::test]

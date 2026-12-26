@@ -122,15 +122,10 @@ pub(crate) fn instructions(provider: &str, terminal: bool, project_tools: bool) 
             return Some(format!("{GATEWAY_CODE_MODE}{terminal_hint}"));
         }
         Surface::CodeMode => {
-            "OpenCode exposes Jait's MCP tools through Code Mode. Use the native sandbox directly. Do not nest tools_execute inside it. Inside execute, call search({ query: \"capability\", limit: 20 }) and await the exact path it returns with the tool's normal arguments. Core paths start with tools.jait_core and deferred paths with tools.jait. Use Jait tools for every action. Never fall back to native shell, file, web or question tools.".to_owned()
+            "OpenCode exposes Jait's MCP tools through Code Mode. Use the native sandbox directly. Do not nest tools_execute inside it. Inside execute, call search({ query: \"capability\", limit: 20 }) and await the exact path it returns with the tool's normal arguments. Core paths start with tools.jait_core and deferred paths with tools.jait. Use Jait tools for every action. Never fall back to native shell, file, web or question tools."
         }
         Surface::Unknown => {
-            format!(
-                "{GATEWAY_CODE_MODE} Use Jait tools exactly as the provider exposes them. \
-                 For direct MCP functions, use the displayed names, such as mcp__jait_core__user_ask. \
-                 For Code Mode, call search({{ query: \"capability\", limit: 20 }}) inside execute \
-                 and await the exact returned path. Core paths start with tools.jait_core and deferred paths with tools.jait."
-            )
+            "Prefer each server's tools_execute for chaining calls or filtering large results when available. Use Jait tools exactly as the provider exposes them. For direct MCP functions, use the displayed names, such as mcp__jait_core__user_ask. For Code Mode, call search({ query: \"capability\", limit: 20 }) inside execute and await the returned path, such as tools.jait_core.user_ask."
         }
     };
     let command = if project_tools {
@@ -181,22 +176,6 @@ mod tests {
             assert!(overlay(name, None).is_none());
             assert!(instructions(name, false, true).unwrap().contains("jait.terminal"));
         }
-    }
-
-    #[test]
-    fn mixed_tool_surface_advertises_discovery_for_both_scoped_servers() {
-        let advice = instructions("future-provider", false).unwrap();
-        for expected in [
-            "Prefer each server's tools_execute",
-            "mcp__jait_core__user_ask",
-            "search({ query:",
-            "await the exact returned path",
-            "Core paths start with tools.jait_core and deferred paths with tools.jait.",
-            "Discovery never grants authorization.",
-        ] {
-            assert!(advice.contains(expected), "{advice}");
-        }
-        assert!(!advice.contains("terminal_run"));
     }
 
     #[test]

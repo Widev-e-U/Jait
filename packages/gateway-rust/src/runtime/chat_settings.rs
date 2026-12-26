@@ -8,26 +8,22 @@
 //!
 //! A request may name a model, an effort or a registered provider. Each choice is checked against
 //! this owner's configuration, and a choice that cannot be honored is refused, never replaced.
+use super::chat_compaction::INPUT_WINDOW_SHARE;
 use super::chat_turn::{
     MAX_CHECKPOINT_INTERVAL, MAX_TOOL_CALLS_PER_ROUND, TurnConfig, TurnProvider, TurnRounds,
     TurnTools,
-};
-use super::{
-    chat_acp::{AcpModel, Authority},
-    chat_compaction::INPUT_WINDOW_SHARE,
 };
 use crate::{
     execution::process_runner::ProcessCancellation,
     providers::{
         acp_adapter::AcpLaunch,
         acp_provider::AcpProviderConfig,
-        contracts::RuntimeMode,
         model_fetchers::ModelFetchers,
         openai_stream::{EventSink, OpenAiHttp, ParsedStream, StreamFailure},
-        registry::{ProviderAdapter, ProviderRegistry, local_acp_launch},
+        registry::ProviderRegistry,
     },
     routes::auth::AuthState,
-    routes::chat::{ChatFactory, ChatNotificationModel, PrepareError, PreparedChat, TurnSelection},
+    routes::chat::{ChatFactory, PrepareError, PreparedChat, TurnSelection},
     security::{
         consent_executor::{ConsentAwareExecutor, ToolExecutionContext, ToolResult},
         consent_manager::ConsentManager,
@@ -38,8 +34,7 @@ use crate::{
         jait_llm::{JaitLlmConfig, ResolveJaitLlmOptions, resolve_jait_llm_config},
         jait_models::JaitBackend,
         model_context_limit::{MODEL_CONTEXT_LIMITS, effective_context_window, model_context_key},
-        projects::ProjectService,
-        sessions::{SessionRecord, SessionService},
+        sessions::SessionRecord,
         system_one::{Cancellation, HttpDecisionTransport, SystemOne},
         users::UserService,
     },
@@ -105,7 +100,6 @@ pub struct SettingsChatFactory {
     messenger: Option<Arc<crate::services::messenger_bridge::MessengerBridge>>,
     calendar: Option<Arc<crate::tools::calendar::CalendarTools>>,
     team_tools: Option<super::team_chat_mount::TeamTools>,
-    thread_control: Option<Arc<crate::routes::threads::ThreadRoutes>>,
     browser_tools: Option<super::browser_tools::BrowserTools>,
     query_tools: Option<super::query_tools::QueryTools>,
     floorplan: Option<Arc<crate::services::floorplan::FloorplanService>>,
@@ -262,7 +256,6 @@ impl SettingsChatFactory {
             messenger: None,
             calendar: None,
             team_tools: None,
-            thread_control: None,
             browser_tools: None,
             query_tools: None,
             floorplan: None,
@@ -443,7 +436,12 @@ impl SettingsChatFactory {
         question_branch: bool,
         delivery_allowed_tools: Option<HashSet<String>>,
     ) -> Result<PreparedChat, PrepareError> {
-        let cwd = self.acp_cwd(session);
+        let cwd = session
+            .project_path
+            .as_deref()
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| self.project_root.clone());
         let handoff = selection.handoff.as_ref();
         let handoff_allowed: Option<HashSet<String>> = handoff
             .and_then(|grant| grant.allowed_tools.clone())
@@ -479,8 +477,6 @@ impl SettingsChatFactory {
                 meeting_notes_db: Some(self.auth.worker()),
                 messenger: self.messenger.clone(),
                 calendar: self.calendar.clone(),
-                thread_read_db: Some(self.auth.worker()),
-                thread_control: self.thread_control.clone(),
                 team_tools: self.team_tools.clone(),
                 thread_read_db: Some(self.auth.worker()),
                 thread_control: self.thread_control.clone(),
@@ -493,7 +489,7 @@ impl SettingsChatFactory {
                 allowed_tools: handoff_allowed.as_ref(),
                 consent_session_id: handoff_consent,
                 supervised_team_handoff: supervised_handoff,
-                unattended_project_read: false,
+                persona_read: false,
                 question_resume: None,
             },
         )?;
@@ -554,146 +550,6 @@ impl SettingsChatFactory {
         })
     }
 
-    fn acp_cwd(&self, session: &SessionRecord) -> PathBuf {
-        session
-            .project_path
-            .as_deref()
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .unwrap_or_else(|| self.project_root.clone())
-    }
-
-    fn acp_notification_model(
-        &self,
-        user: &AuthUser,
-        session: &SessionRecord,
-        selection: &TurnSelection,
-        launch: AcpLaunch,
-        registration: Option<(ProviderRegistry, Arc<dyn ProviderAdapter>)>,
-    ) -> ChatNotificationModel {
-        let owner = user.id.clone();
-        let cwd = self.acp_cwd(session);
-        let authority: Authority = {
-            let auth = self.auth.clone();
-            let owner = owner.clone();
-            let session_id = session.id.clone();
-            let project_id = session.project_id.clone();
-            let project_path = session.project_path.clone();
-            let default_root = self.project_root.clone();
-            let cwd = cwd.clone();
-            let provider_tool = format!("acp.{}", launch.config.id);
-            Arc::new(move || {
-                let (
-                    auth,
-                    owner,
-                    session_id,
-                    project_id,
-                    project_path,
-                    default_root,
-                    cwd,
-                    provider_tool,
-                ) = (
-                    auth.clone(),
-                    owner.clone(),
-                    session_id.clone(),
-                    project_id.clone(),
-                    project_path.clone(),
-                    default_root.clone(),
-                    cwd.clone(),
-                    provider_tool.clone(),
-                );
-                let registration = registration.clone();
-                Box::pin(async move {
-                    if let Some((registry, adapter)) = registration
-                        && !registry
-                            .get_for_user(adapter.id(), &owner)
-                            .is_some_and(|registered| Arc::ptr_eq(&registered, &adapter))
-                    {
-                        return false;
-                    }
-                    let root = auth
-                        .with_database(move |db| {
-                            let current = SessionService::new(db).get(&session_id, Some(&owner))?;
-                            let Some(current) = current.filter(|session| {
-                                session.user_id.as_deref() == Some(&owner)
-                                    && session.status.as_deref() == Some("active")
-                                    && session.project_id == project_id
-                                    && session.project_path == project_path
-                            }) else {
-                                return Ok(None);
-                            };
-                            if !current.allows_local_execution(db, &owner)? {
-                                return Ok(None);
-                            }
-                            let disabled =
-                                UserService::new(db).get_settings(&owner)?.disabled_tools;
-                            if is_tool_disabled(&provider_tool, &disabled.into_iter().collect()) {
-                                return Ok(None);
-                            }
-                            let Some(project_id) = project_id else {
-                                return Ok(Some(default_root));
-                            };
-                            Ok(ProjectService::new(db)
-                                .get(&project_id, Some(&owner))?
-                                .filter(|row| row.status.as_deref() == Some("active"))
-                                .and_then(|row| row.root_path)
-                                .map(PathBuf::from)
-                                .filter(|path| path.is_absolute()))
-                        })
-                        .await;
-                    let Ok(Some(root)) = root else {
-                        return false;
-                    };
-                    let (cwd, root) =
-                        tokio::join!(tokio::fs::canonicalize(cwd), tokio::fs::canonicalize(root));
-                    matches!((cwd, root), (Ok(cwd), Ok(root)) if cwd.starts_with(&root))
-                })
-            })
-        };
-        let runner = Arc::new(AcpModel {
-            text_only: Some(authority.clone()),
-            workflow: None,
-            account: launch.account,
-            pool: None,
-            owner_id: Some(owner),
-            config: launch.config,
-            env: launch.env,
-            cwd,
-            consent: self.consent.clone(),
-            session_id: crate::db::identifiers::uuidv7().to_string(),
-            model: selection.model.clone().filter(|model| !model.is_empty()),
-            reasoning_effort: None,
-            response_style: None,
-            runtime_mode: Some(RuntimeMode::Supervised),
-            persona: None,
-            question_branch: false,
-            mcp: None,
-            steering: Mutex::new(None),
-        });
-        ChatNotificationModel::Provider(Arc::new(move |request, cancellation| {
-            let (runner, authority) = (runner.clone(), authority.clone());
-            Box::pin(async move {
-                let messages = request.messages.into_iter().map(|message| {
-                    json!({"role": message.role, "content": String::from_utf16_lossy(&message.content.0)})
-                }).collect::<Vec<_>>();
-                let result = runner
-                    .stream(
-                        json!({"messages": messages}),
-                        &cancellation,
-                        Arc::new(|_| Box::pin(async { Ok(()) })),
-                    )
-                    .await
-                    .map_err(|_| "Notification provider did not finish its turn".to_owned())?;
-                if result.interrupted || cancellation.is_cancelled() || !authority().await {
-                    return Err(
-                        "Notification provider authority changed or the turn was cancelled".into(),
-                    );
-                }
-                Ok(result.content_text)
-            })
-        }))
-    }
-
     /// A provider the owner can use on this gateway, chosen by its id. It must be an ACP agent the
     /// operator defined, visible to this owner, and available now.
     async fn registered_acp_turn(
@@ -707,15 +563,16 @@ impl SettingsChatFactory {
         delivery_allowed_tools: Option<HashSet<String>>,
     ) -> Result<PreparedChat, PrepareError> {
         let not_configured = || PrepareError::refused(400, "PROVIDER_NOT_CONFIGURED");
-        let registry = self.providers.as_ref().ok_or_else(not_configured)?;
-        let adapter = registry
-            .get_for_user(provider, &user.id)
+        let adapter = self
+            .providers
+            .as_ref()
+            .and_then(|registry| registry.get_for_user(provider, &user.id))
             .ok_or_else(not_configured)?;
         let launch = adapter.acp_launch().ok_or_else(not_configured)?;
         if adapter.check_availability().await.is_err() {
             return Err(PrepareError::refused(409, "PROVIDER_UNAVAILABLE"));
         }
-        let mut prepared = self.acp_turn(
+        self.acp_turn(
             user,
             session,
             launch,
@@ -723,18 +580,7 @@ impl SettingsChatFactory {
             disabled_tools,
             question_branch,
             delivery_allowed_tools,
-        )?;
-        if let Some(launch) = local_acp_launch(adapter.as_ref(), &user.id, RuntimeMode::Supervised)
-        {
-            prepared.notification_model = Some(self.acp_notification_model(
-                user,
-                session,
-                selection,
-                launch,
-                Some((registry.clone(), adapter)),
-            ));
-        }
-        Ok(prepared)
+        )
     }
 }
 
@@ -1049,6 +895,25 @@ impl ChatFactory for SettingsChatFactory {
             let jait_backend = selection
                 .routed_backend
                 .or_else(|| JaitBackend::parse(&settings.jait_backend));
+            let with_acp_summary = |mut prepared: PreparedChat| {
+                // A CLI model choice belongs to the ACP agent. Summaries use the owner's
+                // configured Jait backend defaults, like other one-shot model utilities.
+                prepared.notification_model = resolve_jait_llm_config(ResolveJaitLlmOptions {
+                    config: &llm_defaults,
+                    api_keys: &api_keys,
+                    requested_model: None,
+                    jait_backend,
+                    strict_model: false,
+                })
+                .ok()
+                // Avoid sending a CLI transcript to the default public endpoint without a key.
+                .filter(|model| {
+                    !model.openai_api_key.is_empty()
+                        || model.openai_base_url.trim_end_matches('/')
+                            != llm_defaults.openai_base_url
+                });
+                prepared
+            };
             if let Some(provider) = external_provider {
                 return self
                     .registered_acp_turn(
@@ -1060,38 +925,29 @@ impl ChatFactory for SettingsChatFactory {
                         question_branch,
                         delivery_allowed_tools,
                     )
-                    .await;
+                    .await
+                    .map(with_acp_summary);
             }
             if default_acp {
                 let config = self
                     .acp
                     .clone()
                     .ok_or("ACP chat is not enabled by the gateway operator")?;
-                let mut prepared = self.acp_turn(
-                    &user,
-                    &session,
-                    AcpLaunch {
-                        account: None,
-                        config: config.clone(),
-                        env: Vec::new(),
-                    },
-                    &selection,
-                    disabled_tools,
-                    question_branch,
-                    delivery_allowed_tools,
-                )?;
-                prepared.notification_model = Some(self.acp_notification_model(
-                    &user,
-                    &session,
-                    &selection,
-                    AcpLaunch {
-                        account: None,
-                        config,
-                        env: Vec::new(),
-                    },
-                    None,
-                ));
-                return Ok(prepared);
+                return self
+                    .acp_turn(
+                        &user,
+                        &session,
+                        AcpLaunch {
+                            account: None,
+                            config,
+                            env: Vec::new(),
+                        },
+                        &selection,
+                        disabled_tools,
+                        question_branch,
+                        delivery_allowed_tools,
+                    )
+                    .map(with_acp_summary);
             }
             let allowed_tools = if read_only {
                 Some(
@@ -1211,8 +1067,6 @@ impl ChatFactory for SettingsChatFactory {
                     meeting_notes_db: Some(self.auth.worker()),
                     messenger: self.messenger.clone(),
                     calendar: self.calendar.clone(),
-                    thread_read_db: Some(self.auth.worker()),
-                    thread_control: self.thread_control.clone(),
                     team_tools: self.team_tools.clone(),
                 thread_read_db: Some(self.auth.worker()),
                 thread_control: self.thread_control.clone(),
@@ -1228,7 +1082,7 @@ impl ChatFactory for SettingsChatFactory {
                     allowed_tools: allowed_tools.as_ref(),
                     consent_session_id,
                     supervised_team_handoff,
-                    unattended_project_read: unattended_project_read(&selection),
+                    persona_read: selection.persona.id().is_some(),
                     question_resume: None,
                 },
             )?;
@@ -1391,7 +1245,7 @@ impl ChatFactory for SettingsChatFactory {
                 } else {
                     turn_tools
                 },
-                notification_model: Some(ChatNotificationModel::Jait(resolved)),
+                notification_model: Some(resolved),
             })
         })
     }
@@ -1409,16 +1263,6 @@ fn mounted_loop_tools(
             .then(|| super::chat_tools::borrowed_turn_tool(definition, name))
         })
         .collect()
-}
-
-// Only gateway-resolved profiles and recorded self-checks can inherit the
-// project read policy. A self-check can outlive its profile.
-fn unattended_project_read(selection: &TurnSelection) -> bool {
-    selection.persona.id().is_some()
-        || selection
-            .handoff
-            .as_ref()
-            .is_some_and(|grant| grant.self_check)
 }
 
 #[cfg(test)]
@@ -1452,7 +1296,7 @@ mod tests {
             .collect();
         assert_eq!(allowed_names, vec!["loop.goal"]);
         let disabled = HashSet::from(["loop.resume".to_owned()]);
-        let mut enabled: Vec<String> = mounted_loop_tools(None, &disabled)
+        let enabled: Vec<String> = mounted_loop_tools(None, &disabled)
             .into_iter()
             .map(|tool| tool.name)
             .collect();
@@ -1484,213 +1328,6 @@ mod tests {
             loops.gate.is_some(),
             "composed loop tools must evaluate terminal verification checks"
         );
-    }
-
-    #[cfg(target_os = "linux")]
-    #[tokio::test]
-    async fn stored_self_check_reads_only_project_without_a_persona() {
-        use super::{TurnSelection, unattended_project_read};
-        use crate::{
-            runtime::chat_tools::{ProjectToolOptions, project_tools_with_terminals},
-            security::{
-                consent_executor::{
-                    ExecuteOptions, ExecutionOrigin, RuntimeMode, ToolExecutionContext,
-                },
-                consent_manager::ConsentManager,
-            },
-            services::team_handoff_authority::ThreadHandoff,
-        };
-        use serde_json::json;
-
-        let mut grant = ThreadHandoff::relay(false, None, "origin", None);
-        let ordinary_handoff = TurnSelection {
-            handoff: Some(grant.clone()),
-            ..Default::default()
-        };
-        assert!(!unattended_project_read(&ordinary_handoff));
-        grant.self_check = true;
-        let selection = TurnSelection {
-            handoff: Some(grant),
-            ..Default::default()
-        };
-        assert!(selection.persona.id().is_none());
-        let consent = ConsentManager::default();
-        let allowed = HashSet::from(["read".to_owned()]);
-        let (_, executor) = project_tools_with_terminals(
-            "owner",
-            "self-check",
-            consent.clone(),
-            ProjectToolOptions {
-                allowed_tools: Some(&allowed),
-                consent_session_id: Some("origin".into()),
-                supervised_team_handoff: true,
-                unattended_project_read: unattended_project_read(&selection),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let context = ToolExecutionContext {
-            user_id: "owner".into(),
-            session_id: "self-check".into(),
-            action_id: "read".into(),
-            project_root: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")),
-            origin: ExecutionOrigin::Agent,
-            runtime_mode: RuntimeMode::Supervised,
-            cancellation: Default::default(),
-            on_output: None,
-            on_nested_event: None,
-        };
-        let input = json!({"path":"."});
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs(3),
-            executor.execute("read", &input, &context, ExecuteOptions::default()),
-        )
-        .await
-        .expect("a project read should finish without prompting")
-        .unwrap();
-        assert!(result.ok, "{}", result.message);
-        let data = result.data.unwrap();
-        assert!(
-            data["entries"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|entry| entry == "Cargo.toml")
-        );
-        assert_eq!(consent.pending_count(), 0);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[tokio::test]
-    async fn stored_self_check_refuses_device_bound_project_in_composed_chat() {
-        use super::{AuthUser, ChatFactory, SettingsChatFactory, TurnSelection, UserService};
-        use crate::{
-            db,
-            routes::auth::AuthState,
-            security::{
-                consent_executor::{ExecutionOrigin, RuntimeMode, ToolExecutionContext},
-                consent_manager::ConsentManager,
-            },
-            services::{sessions::SessionService, team_handoff_authority},
-        };
-        use serde_json::json;
-        use std::{path::PathBuf, time::Duration};
-
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let db = db::open_database(std::path::Path::new(":memory:")).unwrap();
-        db::migrate_database(&db).unwrap();
-        db.execute_batch(
-            "INSERT INTO users (id, username, password_hash, created_at, updated_at)
-                VALUES ('owner', 'owner', 'fixture', 'old', 'old');
-             INSERT INTO nodes (node_id, user_id, first_seen_at, last_seen_at, created_at, updated_at)
-                VALUES ('fixture-device', 'owner', 'old', 'old', 'old', 'old');
-             INSERT INTO agent_threads (id, user_id, title, provider_id, model, runtime_mode,
-                                        kind, skill_ids, status, created_at, updated_at)
-                VALUES ('check', 'owner', 'Check', 'jait', 'fixture-model', 'full-access',
-                        'delivery', '[]', 'idle', 1, 1);",
-        )
-        .unwrap();
-        db.execute(
-            "INSERT INTO projects (id, user_id, title, root_path, created_at, last_active_at, status)
-             VALUES ('project', 'owner', 'Fixture', ?1, 'old', 'old', 'active')",
-            [root.to_str().unwrap()],
-        )
-        .unwrap();
-        db.execute(
-            "INSERT INTO sessions (id, user_id, project_id, project_path, created_at, last_active_at, status)
-             VALUES ('check', 'owner', 'project', ?1, 'old', 'old', 'active')",
-            [root.to_str().unwrap()],
-        )
-        .unwrap();
-        db.execute(
-            "INSERT INTO session_state (session_id, key, value, updated_at)
-             VALUES ('check', 'thread.personaSelfCheck', ?1, 1)",
-            [json!(["read"]).to_string()],
-        )
-        .unwrap();
-        UserService::new(&db).get_settings("owner").unwrap();
-        db.execute(
-            "UPDATE user_settings SET api_keys=?1 WHERE user_id='owner'",
-            [
-                json!({"OPENAI_API_KEY":"fixture-key", "OPENAI_BASE_URL":"http://127.0.0.1:9/v1"})
-                    .to_string(),
-            ],
-        )
-        .unwrap();
-
-        let session = SessionService::new(&db)
-            .get("check", Some("owner"))
-            .unwrap()
-            .unwrap();
-        let handoff = team_handoff_authority::for_thread(&db, "owner", "check")
-            .unwrap()
-            .unwrap();
-        assert!(handoff.self_check);
-        let auth = AuthState::new(db, "fixture-secret".into()).unwrap();
-        let consent = ConsentManager::default();
-        let prepared = SettingsChatFactory::new(auth.clone(), consent.clone(), root.clone())
-            .prepare(
-                AuthUser {
-                    id: "owner".into(),
-                    username: "owner".into(),
-                },
-                session,
-                TurnSelection {
-                    provider: Some("jait".into()),
-                    handoff: Some(handoff),
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-        assert!(prepared.config.tools.iter().any(|tool| tool.name == "read"));
-        let context = ToolExecutionContext {
-            user_id: "owner".into(),
-            session_id: "check".into(),
-            action_id: "read".into(),
-            project_root: root,
-            origin: ExecutionOrigin::Agent,
-            runtime_mode: RuntimeMode::Supervised,
-            cancellation: Default::default(),
-            on_output: None,
-            on_nested_event: None,
-        };
-        let input = json!({"path":"."});
-        let read = || async {
-            tokio::time::timeout(
-                Duration::from_secs(3),
-                prepared.tools.execute("read", &input, &context),
-            )
-            .await
-            .expect("project read must settle without prompting")
-            .unwrap()
-        };
-        let local = read().await;
-        assert!(local.ok, "{}", local.message);
-        assert!(
-            local.data.unwrap()["entries"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|entry| entry == "Cargo.toml")
-        );
-        auth.with_database(|db| {
-            db.execute(
-                "UPDATE projects SET node_id='fixture-device' WHERE id='project'",
-                [],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-        let remote = read().await;
-        assert!(!remote.ok);
-        assert_eq!(
-            remote.message,
-            "Project execution authority is no longer available"
-        );
-        assert!(remote.data.is_none());
-        assert_eq!(consent.pending_count(), 0);
     }
 
     #[test]

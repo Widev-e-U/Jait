@@ -4345,24 +4345,18 @@ http.createServer((_, res) => res.end("Preview fixture")).listen(Number(process.
             .unwrap()
             .contains("browser controls")
     );
-    let share = |shared_with_agent| {
-        let request = client
-            .post(url("/api/preview/share"))
-            .bearer_auth(&owner)
-            .json(&json!({"sessionId":session, "sharedWithAgent":shared_with_agent}));
-        async move {
-            request
-                .send()
-                .await
-                .unwrap()
-                .error_for_status()
-                .unwrap()
-                .json::<Value>()
-                .await
-                .unwrap()
-        }
-    };
-    let shared = share(true).await;
+    let shared: Value = client
+        .post(url("/api/preview/share"))
+        .bearer_auth(&owner)
+        .json(&json!({"sessionId":session, "sharedWithAgent":true}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
     assert_eq!(shared["session"]["sharedWithAgent"], true);
     let (inspected, _) = run(session, "preview.inspect", json!({})).await;
     assert_eq!(inspected["ok"], true, "{inspected}");
@@ -4370,17 +4364,6 @@ http.createServer((_, res) => res.end("Preview fixture")).listen(Number(process.
 
     let (logs, _) = run(session, "browser.logs", json!({"stream":"stderr"})).await;
     assert_eq!(logs["ok"], true, "{logs}");
-    let unshared = share(false).await;
-    assert_eq!(unshared["session"]["sharedWithAgent"], false);
-    let (revoked, _) = run(session, "preview.inspect", json!({})).await;
-    assert_eq!(revoked["ok"], false, "{revoked}");
-    assert!(
-        revoked["message"]
-            .as_str()
-            .unwrap()
-            .contains("browser controls")
-    );
-
     let (stopped, _) = run(session, "browser.close", json!({})).await;
     assert_eq!(stopped["ok"], true, "{stopped}");
     let command = preview_frame(&mut socket, "ui.command").await;

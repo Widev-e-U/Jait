@@ -16,8 +16,6 @@ use crate::execution::process_runner::ProcessCancellation;
 use crate::providers::todo_result::extract_todo_result_items;
 use crate::routes::{
     auth::{AuthState, Error},
-    chat::SessionEventSink,
-    chat_queue,
     repositories::RepositoryEventSink,
 };
 use crate::security::consent_executor::ToolResult;
@@ -280,7 +278,6 @@ pub struct SqliteTurnStore {
     owner: String,
     session: String,
     events: Arc<EventBus>,
-    queue_events: Option<SessionEventSink>,
     turn_id: Option<String>,
     recovery: Option<(String, i64)>,
     database_owner: Option<Arc<dyn Send + Sync>>,
@@ -303,7 +300,6 @@ impl SqliteTurnStore {
             owner,
             session,
             events: EventBus::new(),
-            queue_events: None,
             turn_id: None,
             recovery: None,
             database_owner: None,
@@ -427,10 +423,6 @@ impl SqliteTurnStore {
             events,
         });
         self.with_turn()
-    }
-
-    pub(crate) fn is_thread_turn(&self) -> bool {
-        self.thread_activity.is_some()
     }
 
     pub(crate) fn turn_id(&self) -> Option<&str> {
@@ -1456,6 +1448,19 @@ impl SqliteTurnStore {
                     state.set(&session, &[(key, Value::Array(files))].into_iter().collect())?;
                 }
             }
+            if event["type"] == "file_changed" && let Some(path) = event["path"].as_str() {
+                let state = crate::services::json_state::SessionStateService::new(&tx);
+                let key = "changed_files".to_owned();
+                let mut saved = state.get(&session, Some(std::slice::from_ref(&key)))?;
+                let mut files = match saved.remove(&key) {
+                    Some(Value::Array(files)) => files,
+                    _ => Vec::new(),
+                };
+                if !files.iter().any(|file| file["path"].as_str() == Some(path)) {
+                    files.push(json!({"path":path,"name":event["name"],"state":"undecided"}));
+                    state.set(&session, &[(key, Value::Array(files))].into_iter().collect())?;
+                }
+            }
             // A provider frame and its manager-thread activity become visible together.
             let activity = match thread_activity {
                 Some((thread, event_type)) => {
@@ -1464,7 +1469,6 @@ impl SqliteTurnStore {
                 }
                 None => None,
             };
-            let queue = steer_id.as_deref().map(|id| chat_queue::consume_steer(&tx, &session, id)).transpose()?.flatten();
             tx.commit()?;
             if let Some(sink) = chat_activity.as_ref()
                 && let Ok(Some(row)) = crate::services::sessions::SessionService::new(db)
@@ -1512,13 +1516,6 @@ impl SqliteTurnStore {
             TurnEvent::Steering { receipt, .. } if !receipt.is_null() => Some(receipt.to_string()),
             _ => None,
         };
-        let steering = receipt.map(Value::to_string);
-        let steer_id = receipt
-            .and_then(|event| event["queuedMessageId"].as_str())
-            .map(crate::text::js_trim)
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned);
-        let queue_events = self.queue_events.clone();
         if start
             .as_ref()
             .or(steering.as_ref())
@@ -1787,9 +1784,6 @@ impl SqliteTurnStore {
                 super::chat_projection::project_log(&tx, &session)?;
             }
             tx.commit()?;
-            if let (Some(sink), Some(queue)) = (&queue_events, queue) {
-                chat_queue::publish(sink, &owner, &session, &queue);
-            }
             if let Some(guard)=submission {guard.confirm_commit();}
             if let Some(sink) = chat_activity
                 && let Ok(Some(row)) = crate::services::sessions::SessionService::new(db)
@@ -2072,74 +2066,8 @@ pub(crate) fn record_interrupted_tools(db: &Connection, session: &str) -> Result
     Ok(())
 }
 
-const STABLE_RECOVERY_MS: i64 = 5 * 60_000;
-
-fn reset_restart_attempts_after_progress(
-    db: &Connection,
-    session: &str,
-    turn: &str,
-    now: i64,
-) -> rusqlite::Result<()> {
-    let Some((history_start, started_at)) = db
-        .query_row(
-            "SELECT t.request_log_id - 1, e.created_at
-             FROM rust_chat_recovery r
-             JOIN rust_chat_turns t ON t.turn_id=r.turn_id AND t.session_id=r.session_id
-             JOIN session_events e ON e.session_id=t.session_id AND e.log_id=t.request_log_id
-             WHERE r.session_id=?1 AND r.turn_id=?2 AND r.attempts > 0
-               AND e.type=?3 AND typeof(e.created_at)='integer'",
-            params![session, turn, STREAM_EVENT_TYPE],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-        )
-        .optional()?
-    else {
-        return Ok(());
-    };
-    let Some(stable_at) = started_at
-        .checked_add(STABLE_RECOVERY_MS)
-        .filter(|&stable_at| stable_at <= now)
-    else {
-        return Ok(());
-    };
-    let tool_calls = db
-        .query_row(
-            "SELECT tool_calls FROM messages WHERE session_id=?1 AND id=?2 AND role='assistant'
-               AND length(CAST(tool_calls AS BLOB)) <= ?3",
-            params![
-                session,
-                projected_assistant_id(session, history_start),
-                MAX_HISTORY_BYTES as i64,
-            ],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?;
-    let made_progress = tool_calls
-        .and_then(|calls| serde_json::from_str::<Vec<Value>>(&calls).ok())
-        .is_some_and(|calls| {
-            calls.iter().any(|call| {
-                let (Some(tool_started), Some(completed)) =
-                    (call["startedAt"].as_i64(), call["completedAt"].as_i64())
-                else {
-                    return false;
-                };
-                call["ok"] == true
-                    && call.get("status").is_none_or(|status| status == "success")
-                    && tool_started >= started_at
-                    && completed >= tool_started
-                    && (stable_at..=now).contains(&completed)
-            })
-        });
-    if made_progress {
-        db.execute(
-            "UPDATE rust_chat_recovery SET attempts=0 WHERE session_id=?1 AND turn_id=?2",
-            params![session, turn],
-        )?;
-    }
-    Ok(())
-}
-
-/// Resolve abandoned turns before accepting requests. The attempt counter,
-/// interruption frame and turn state commit together for the current owner.
+/// Resolve abandoned turns before accepting requests. Each bounded transaction commits
+/// an interruption frame and state together; no provider or tool is invoked.
 #[cfg(test)]
 async fn reconcile_startup(auth: &AuthState) -> Result<(), crate::routes::auth::Error> {
     reconcile_startup_inner(auth, None).await
@@ -2171,9 +2099,6 @@ async fn reconcile_startup_inner(
                 // A transferred, archived or deleted session must not receive the old owner's frame.
                 let owned: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND user_id=? AND status='active')", params![session,owner], |row| row.get(0))?;
                 let terminal = if owned {
-                    let now = chrono::Utc::now().timestamp_millis();
-                    // Read the same turn's durable results before adding startup records.
-                    reset_restart_attempts_after_progress(&tx, session, turn, now)?;
                     record_interrupted_tools(&tx, session)?;
                     let next: i64 = tx.query_row("SELECT COALESCE(MAX(log_id),0)+1 FROM session_events WHERE session_id=?", [session], |row| row.get(0))?;
                     let data = json!({"type":"error","message":"Chat turn interrupted by gateway restart"}).to_string();

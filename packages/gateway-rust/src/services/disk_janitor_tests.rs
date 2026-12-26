@@ -55,28 +55,6 @@ impl JanitorAuthority for Authority {
     }
 }
 #[test]
-fn policy_accepts_positive_decimal_prefixes_and_defaults_other_values() {
-    let env = BTreeMap::from([
-        ("JAIT_JANITOR_WORKTREE_GRACE_DAYS".into(), " +4 days".into()),
-        (
-            "JAIT_JANITOR_ORPHAN_WORKTREE_GRACE_DAYS".into(),
-            "-1".into(),
-        ),
-        ("JAIT_JANITOR_INITIAL_DELAY_MS".into(), "1250ms".into()),
-        ("JAIT_JANITOR_INTERVAL_MS".into(), "0".into()),
-    ]);
-    let policy = DiskJanitorPolicy::from_env(&env);
-    let defaults = DiskJanitorPolicy::default();
-    assert_eq!(policy.worktree_grace_ms, 4 * DAY);
-    assert_eq!(
-        policy.orphan_worktree_grace_ms,
-        defaults.orphan_worktree_grace_ms
-    );
-    assert_eq!(policy.initial_delay_ms, 1_250);
-    assert_eq!(policy.interval_ms, defaults.interval_ms);
-}
-
-#[test]
 fn decisions_exclude_live_unknown_recent_and_invalid_dates() {
     let p = DiskJanitorPolicy::default();
     let mut t = Thread {

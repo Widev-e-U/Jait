@@ -90,7 +90,7 @@ fn controlled_queue_keeps_native_provider_and_rejects_mismatched_selection() {
 
 #[test]
 fn free_provider_limits_are_actionable_without_echoing_upstream_details() {
-    use crate::providers::openai_stream::format_llm_error;
+    use crate::providers::openai_stream::{FREE_USAGE_LIMIT, format_llm_error};
     let body = r#"{"error":{"type":"FreeUsageLimitError","message":"private account details"}}"#;
     let message = format_llm_error(429, body);
     assert_eq!(message, FREE_USAGE_LIMIT);
@@ -1130,86 +1130,6 @@ async fn full_access_chat_turn_is_accepted_and_inherited_from_saved_preference()
 }
 
 #[tokio::test]
-async fn chat_recovery_keeps_the_stricter_access_mode_and_preserves_choices() {
-    use crate::runtime::chat_turn::TurnPersistence;
-    use ProviderRuntimeMode::{FullAccess, Supervised};
-
-    for (recorded, preference, expected) in [
-        (None, FullAccess, Supervised),
-        (Some(Supervised), FullAccess, Supervised),
-        (Some(FullAccess), Supervised, Supervised),
-        (Some(FullAccess), FullAccess, FullAccess),
-    ] {
-        let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
-        let mut selection = json!({
-            "provider": "configured-provider",
-            "model": "other-configured-model",
-            "response_style": "simple",
-        });
-        if let Some(recorded) = recorded {
-            selection["runtime_mode"] = json!(recorded);
-        }
-        SqliteTurnStore::new(fixture.auth.clone(), "owner".into(), "session".into())
-            .unwrap()
-            .with_turn()
-            .with_recovery(selection.to_string(), 0)
-            .append(TurnEvent::User {
-                content: "Interrupted work".into(),
-            })
-            .await
-            .unwrap();
-        fixture
-            .auth
-            .with_database(move |db| {
-                let settings = json!({"chat.providerRuntimeMode": preference});
-                SessionStateService::new(db).set("session", settings.as_object().unwrap())?;
-                Ok(())
-            })
-            .await
-            .unwrap();
-        chat_store::reconcile_startup_owned(&fixture.auth, Arc::new(()))
-            .await
-            .unwrap();
-        fixture
-            .routes
-            .recover_interrupted_chats(&ProcessCancellation::default())
-            .await;
-        wait_for_running_turn(&fixture, RECOVERY_PROMPT).await;
-        {
-            let calls = fixture.factory.selections.lock().unwrap();
-            assert_eq!(calls.len(), 1);
-            let recovery = &calls[0];
-            assert_eq!(recovery.provider.as_deref(), Some("configured-provider"));
-            assert_eq!(recovery.model.as_deref(), Some("other-configured-model"));
-            assert_eq!(recovery.response_style.as_deref(), Some("simple"));
-            assert_eq!(recovery.runtime_mode, Some(expected));
-        }
-        let (saved, attempts, current): (String, i64, Option<String>) = fixture
-            .auth
-            .with_database(|db| {
-                let (saved, attempts) = db.query_row(
-                    "SELECT selection, attempts FROM rust_chat_recovery WHERE session_id='session'",
-                    [],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )?;
-                let current =
-                    resolve_chat_selection(Some("session"), Some(&SessionStateService::new(db)))?
-                        .runtime_mode;
-                Ok((saved, attempts, current))
-            })
-            .await
-            .unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(&saved).unwrap()["runtime_mode"],
-            json!(expected)
-        );
-        assert_eq!(attempts, 1);
-        assert_eq!(current.as_deref(), Some(preference.as_str()));
-        fixture.finish().await;
-    }
-}
-
-#[tokio::test]
 async fn request_limits_and_execution_configuration_fields_are_rejected() {
     let limits = ChatLimits {
         body_bytes: 1024,
@@ -1389,7 +1309,7 @@ async fn queued_turn_resumes_after_another_session_releases_capacity() {
         ..ChatLimits::default()
     };
     let fixture = Fixture::new(true, 1, limits).await;
-    let blocker = match fixture.routes.try_admit("owner", "other-session", None) {
+    let blocker = match fixture.routes.try_admit("owner", "other-session", false) {
         Ok(lease) => lease,
         Err(_) => panic!("capacity blocker should be admitted"),
     };
@@ -1423,7 +1343,7 @@ async fn queued_turn_resumes_when_capacity_lease_drops_outside_runtime() {
     let fixture = Fixture::new(true, 1, limits).await;
     let blocker = fixture
         .routes
-        .try_admit("owner", "other-session", None)
+        .try_admit("owner", "other-session", false)
         .unwrap_or_else(|_| panic!("capacity blocker should be admitted"));
     fixture
         .auth
@@ -2783,7 +2703,7 @@ async fn shared_stream_receives_real_turn_events() {
 #[tokio::test]
 async fn snapshot_retries_when_session_lease_completes_during_projection() {
     let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
-    let lease = fixture.routes.admit("owner", "session", None).unwrap();
+    let lease = fixture.routes.admit("owner", "session", false).unwrap();
     let started = Arc::new(tokio::sync::Barrier::new(2));
     let resume = Arc::new(tokio::sync::Barrier::new(2));
     let attempts = Arc::new(AtomicUsize::new(0));
@@ -2850,7 +2770,7 @@ async fn independent_session_activity_does_not_retry_snapshot() {
         drop(
             fixture
                 .routes
-                .admit("owner", "other-session", None)
+                .admit("owner", "other-session", false)
                 .unwrap(),
         );
     }
@@ -2891,7 +2811,7 @@ async fn snapshot_detects_a_complete_lease_between_projection_boundaries() {
         })
     };
     started.wait().await;
-    drop(fixture.routes.admit("owner", "session", None).unwrap());
+    drop(fixture.routes.admit("owner", "session", false).unwrap());
     resume.wait().await;
     let value = task.await.unwrap();
     assert_eq!(attempts.load(Ordering::SeqCst), 2);
@@ -2907,7 +2827,7 @@ async fn repeated_same_session_changes_exhaust_snapshot_retries() {
     let attempts = AtomicUsize::new(0);
     let result = consistent_snapshot(&fixture.routes.active, "owner", "session", || {
         attempts.fetch_add(1, Ordering::SeqCst);
-        drop(routes.admit("owner", "session", None).unwrap());
+        drop(routes.admit("owner", "session", false).unwrap());
         async { Ok::<_, ()>(json!({"seq": 0})) }
     })
     .await
@@ -2921,47 +2841,16 @@ async fn repeated_same_session_changes_exhaust_snapshot_retries() {
 #[tokio::test]
 async fn close_cancels_admitted_turn_and_rejects_new_turns() {
     let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
-    let lease = fixture.routes.admit("owner", "session", None).unwrap();
+    let lease = fixture.routes.admit("owner", "session", false).unwrap();
     let cancellation = lease.cancellation.clone();
     fixture.routes.close();
     assert!(cancellation.is_cancelled());
-    assert!(fixture.routes.admit("owner", "other", None).is_err());
+    assert!(fixture.routes.admit("owner", "other", false).is_err());
     drop(lease);
     fixture.routes.shutdown().await.unwrap();
     let _ = fixture.shutdown.send(());
     fixture.server.await.unwrap().unwrap();
     fixture.auth.shutdown().await.unwrap();
-}
-
-#[tokio::test]
-async fn a_new_chat_turn_cancels_the_previous_notification_only() {
-    let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
-    let first = fixture.routes.admit("owner", "session", None).unwrap();
-    let pending = first.pending_notification();
-    drop(first);
-    assert!(!pending.cancellation.is_cancelled());
-
-    let (sender, _) = mpsc::channel(1);
-    let stream = ReceiptStream {
-        sender: sender.downgrade(),
-        serial: Arc::new(tokio::sync::Mutex::new(())),
-        flags: StreamFlags::default(),
-    };
-    let other = fixture.routes.admit("owner", "other", None).unwrap();
-    other.start_streaming(Admission::Direct, "other-turn", stream.clone(), None);
-    assert!(!pending.cancellation.is_cancelled());
-    drop(other);
-
-    let next = fixture.routes.admit("owner", "session", None).unwrap();
-    next.start_streaming(Admission::Direct, "next-turn", stream, None);
-    assert!(pending.cancellation.is_cancelled());
-    let replacement = next.pending_notification();
-    drop(pending);
-    drop(next);
-    fixture.routes.close();
-    assert!(replacement.cancellation.is_cancelled());
-    drop(replacement);
-    fixture.finish().await;
 }
 
 #[tokio::test]
@@ -2979,11 +2868,11 @@ async fn device_change_and_turn_admission_are_exclusive_per_session() {
     assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
     let other = fixture
         .routes
-        .admit("owner", "other-session", None)
+        .admit("owner", "other-session", false)
         .unwrap();
     drop(other);
     drop(change);
-    let turn = fixture.routes.admit("owner", "session", None).unwrap();
+    let turn = fixture.routes.admit("owner", "session", false).unwrap();
     assert!(fixture.routes.device_change_lease("session").is_none());
     drop(turn);
     assert!(fixture.routes.device_change_lease("session").is_some());
@@ -2993,42 +2882,15 @@ async fn device_change_and_turn_admission_are_exclusive_per_session() {
 #[tokio::test]
 async fn halt_cancels_only_the_owners_thread_leases() {
     let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
-    let thread = fixture
-        .routes
-        .admit("owner", "thread", Some("thread"))
-        .unwrap();
-    let chat = fixture.routes.admit("owner", "chat", None).unwrap();
-    let other = fixture
-        .routes
-        .admit("other", "other-thread", Some("other-thread"))
-        .unwrap();
+    let thread = fixture.routes.admit("owner", "thread", true).unwrap();
+    let chat = fixture.routes.admit("owner", "chat", false).unwrap();
+    let other = fixture.routes.admit("other", "other-thread", true).unwrap();
     fixture.routes.cancel_owner_threads("owner");
     assert!(thread.cancellation.is_cancelled());
     assert!(!chat.cancellation.is_cancelled());
     assert!(!other.cancellation.is_cancelled());
     drop((thread, chat, other));
     assert!(fixture.routes.active.turns.lock().unwrap().is_empty());
-    fixture.finish().await;
-}
-
-#[tokio::test]
-async fn stop_cancels_only_the_exact_thread_turn_in_the_session() {
-    let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
-    let turn = fixture
-        .routes
-        .admit("owner", "session", Some("thread"))
-        .unwrap();
-    let cancel = fixture.routes.active.thread_turn_canceller();
-    assert!(cancel("foreign", "session", "thread").is_none());
-    assert!(cancel("owner", "foreign", "thread").is_none());
-    assert!(cancel("owner", "session", "other-thread").is_none());
-    assert!(!turn.cancellation.is_cancelled());
-    let mut drained = cancel("owner", "session", "thread").unwrap();
-    assert!(turn.cancellation.is_cancelled());
-    assert!(!*drained.borrow_and_update());
-    drop(turn);
-    drained.changed().await.unwrap();
-    assert!(*drained.borrow());
     fixture.finish().await;
 }
 
@@ -3245,339 +3107,6 @@ async fn thread_start_rolls_back_status_when_the_activity_insert_fails() {
 }
 
 #[tokio::test]
-async fn thread_guard_checkpoint_commits_with_the_blocked_status_under_the_stop_fence() {
-    let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
-    fixture.auth.with_database(|db| {
-        db.execute(
-            "INSERT INTO agent_threads (id,user_id,session_id,title,provider_id,status,created_at,updated_at)
-             VALUES ('thread','owner','session','test','configured-provider','running','now','now')",
-            [],
-        )?;
-        Ok(())
-    }).await.unwrap();
-    let tool_failure = "The requested document is unavailable";
-    let mut execution_guard = crate::services::execution_guard::ExecutionGuard::default();
-    assert!(execution_guard.before_call().is_none());
-    assert!(
-        execution_guard
-            .record("file.read", true, "A file was read", None)
-            .is_none()
-    );
-    for _ in 0..3 {
-        assert!(execution_guard.before_call().is_none());
-        execution_guard.record("file.read", false, tool_failure, None);
-    }
-    let checkpoint = execution_guard.snapshot();
-    let reason = checkpoint.stop_reason.as_deref().unwrap();
-    assert_eq!(checkpoint.evidence.len(), 1);
-    let store = SqliteTurnStore::new(fixture.auth.clone(), "owner".into(), "session".into())
-        .unwrap()
-        .with_thread_turn("thread".into(), ProcessCancellation::default(), None);
-    store.append_stream_event(json!({
-        "type":"tool_result","call_id":"trigger","tool":"file.read","ok":false,"message":tool_failure
-    })).await.unwrap();
-    let finish = |session_id: &str| {
-        write_thread_status(
-            &fixture.auth,
-            "owner",
-            "thread",
-            "blocked",
-            Some(reason),
-            None,
-            ThreadStatusGuard::Finish {
-                session_id: session_id.into(),
-                delivery: None,
-                recovered: false,
-                checkpoint: Some(Box::new(checkpoint.clone())),
-            },
-            None,
-        )
-    };
-    assert!(matches!(
-        finish("foreign").await,
-        Ok(ThreadStatusWrite::Unavailable)
-    ));
-    fixture
-        .auth
-        .with_database(|db| {
-            thread_recovery::mark_interrupted(db, "thread", "owner", "now")?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    assert!(matches!(
-        finish("session").await,
-        Ok(ThreadStatusWrite::Unavailable)
-    ));
-
-    fixture
-        .auth
-        .with_database(|db| {
-            db.execute_batch(
-                "UPDATE agent_threads SET status='running', error=NULL WHERE id='thread';
-             CREATE TRIGGER reject_terminal_activity BEFORE INSERT ON agent_thread_activities
-                 WHEN NEW.kind = 'error' BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END;",
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    assert!(finish("session").await.is_err());
-    fixture
-        .auth
-        .with_database(|db| {
-            let status: String = db.query_row(
-                "SELECT status FROM agent_threads WHERE id='thread'",
-                [],
-                |row| row.get(0),
-            )?;
-            let activity_count: i64 = db.query_row(
-                "SELECT count(*) FROM agent_thread_activities WHERE thread_id='thread'",
-                [],
-                |row| row.get(0),
-            )?;
-            assert_eq!((status.as_str(), activity_count), ("running", 1));
-            assert!(thread_recovery::get_recovery(db, "thread")?.is_none());
-            db.execute_batch("DROP TRIGGER reject_terminal_activity")?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-
-    assert!(matches!(
-        finish("session").await,
-        Ok(ThreadStatusWrite::Saved(_))
-    ));
-    let (status, error, activities) = fixture.auth.with_database(|db| {
-        let (status, error) = db.query_row(
-            "SELECT status,error FROM agent_threads WHERE id='thread'", [],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-        )?;
-        let mut query = db.prepare(
-            "SELECT kind,payload FROM agent_thread_activities WHERE thread_id='thread' ORDER BY rowid",
-        )?;
-        let activities = query.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok((status, error, activities))
-    }).await.unwrap();
-    assert_eq!((status.as_str(), error.as_str()), ("blocked", reason));
-    assert_eq!(
-        activities
-            .iter()
-            .map(|(kind, _)| kind.as_str())
-            .collect::<Vec<_>>(),
-        ["tool.error", "execution.checkpoint", "error"]
-    );
-    let result: Value = serde_json::from_str(activities[0].1.as_deref().unwrap()).unwrap();
-    assert_eq!(result["callId"], "trigger");
-    assert_eq!(result["message"], tool_failure);
-    let restored: ExecutionCheckpoint =
-        serde_json::from_str(activities[1].1.as_deref().unwrap()).unwrap();
-    assert_eq!(restored, checkpoint);
-    fixture.finish().await;
-}
-
-#[tokio::test]
-async fn local_guard_claim_restores_only_the_current_incident_and_preserves_its_attempt_limit() {
-    let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
-    fixture.auth.with_database(|db| {
-        db.execute(
-            "INSERT INTO agent_threads (id,user_id,session_id,title,provider_id,status,execution_node_id,created_at,updated_at)
-             VALUES ('thread','owner','session','test','configured-provider','running','gateway','now','now')",
-            [],
-        )?;
-        Ok(())
-    }).await.unwrap();
-    let reason = "Execution blocked: repeated failures reading a document";
-    let blocked_checkpoint = ExecutionCheckpoint {
-        calls: 17,
-        window_calls: 8,
-        evidence: vec!["prior evidence".into()],
-        window_progress: true,
-        failures: [("missing document".into(), 3)].into(),
-        infrastructure_failures: Some(5),
-        failure_by_tool: [("file.read".into(), "missing document".into())].into(),
-        last_action: Some("file.read: failed".into()),
-        stop_reason: Some(reason.into()),
-    };
-    let block = || {
-        write_thread_status(
-            &fixture.auth,
-            "owner",
-            "thread",
-            "blocked",
-            Some(reason),
-            None,
-            ThreadStatusGuard::Finish {
-                session_id: "session".into(),
-                delivery: None,
-                recovered: false,
-                checkpoint: Some(Box::new(blocked_checkpoint.clone())),
-            },
-            None,
-        )
-    };
-    assert!(matches!(block().await, Ok(ThreadStatusWrite::Saved(_))));
-    let recover = |status, session_id: &str, stopped| {
-        write_thread_status(
-            &fixture.auth,
-            "owner",
-            "thread",
-            status,
-            None,
-            (status == "running")
-                .then(|| thread_message_activity(&Value::Null, BLOCKED_RECOVERY_PROMPT)),
-            ThreadStatusGuard::Recovery {
-                handoff: None,
-                session_id: session_id.into(),
-                stopped,
-                turn: None,
-            },
-            None,
-        )
-    };
-    let cancelled = ProcessCancellation::default();
-    cancelled.cancel();
-    assert!(matches!(
-        recover("running", "session", cancelled).await,
-        Ok(ThreadStatusWrite::Unavailable)
-    ));
-    assert!(matches!(
-        recover("running", "foreign", ProcessCancellation::default()).await,
-        Ok(ThreadStatusWrite::Unavailable)
-    ));
-
-    fixture
-        .auth
-        .with_database(|db| {
-            assert_eq!(
-                thread_recovery::pending_owned_recovery(db, "thread", "owner", "session")?
-                    .unwrap()
-                    .attempts,
-                0
-            );
-            db.execute(
-                "UPDATE agent_threads SET pr_state='closed' WHERE id='thread'",
-                [],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    assert!(matches!(
-        recover("running", "session", ProcessCancellation::default()).await,
-        Ok(ThreadStatusWrite::Unavailable)
-    ));
-    fixture
-        .auth
-        .with_database(|db| {
-            db.execute(
-                "UPDATE agent_threads SET pr_state=NULL WHERE id='thread'",
-                [],
-            )?;
-            db.execute(
-                "UPDATE thread_recovery SET attempts=?1 WHERE thread_id='thread'",
-                [MAX_RESTART_ATTEMPTS - 1],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-
-    let Ok(ThreadStatusWrite::Saved(update)) =
-        recover("running", "session", ProcessCancellation::default()).await
-    else {
-        panic!("the current blocked incident should be admitted");
-    };
-    let restored = *update.recovery_checkpoint.unwrap();
-    let expected = ExecutionCheckpoint {
-        calls: 17,
-        evidence: vec!["prior evidence".into()],
-        window_progress: true,
-        infrastructure_failures: Some(0),
-        last_action: Some("file.read: failed".into()),
-        ..ExecutionCheckpoint::default()
-    };
-    assert_eq!(restored, expected);
-    let checkpoint_id = update.message.unwrap()["payload"]["recoveryCheckpointId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    fixture
-        .auth
-        .with_database(move |db| {
-            let claimed = thread_recovery::get_recovery(db, "thread")?.unwrap();
-            assert_eq!(claimed.attempts, MAX_RESTART_ATTEMPTS);
-            assert!(!claimed.pending);
-            let mut restarted = rusqlite::Connection::open_in_memory()?;
-            rusqlite::backup::Backup::new(db, &mut restarted)?.run_to_completion(
-                64,
-                Duration::ZERO,
-                None,
-            )?;
-            assert_eq!(
-                thread_recovery::queue_restart_recovery(&mut restarted, "restart")?,
-                ["thread"]
-            );
-            let tx = restarted.transaction()?;
-            let thread_recovery::LocalRecovery::Guard {
-                checkpoint_id: resumed,
-                checkpoint,
-                delivery: None,
-                ..
-            } = thread_recovery::local_recovery(&tx, "thread", "owner", "session")?
-            else {
-                panic!("the interrupted recovery should reference its original checkpoint");
-            };
-            assert_eq!(resumed, checkpoint_id);
-            assert_eq!(*checkpoint, expected);
-            let pending =
-                thread_recovery::pending_owned_recovery(&tx, "thread", "owner", "session")?
-                    .unwrap();
-            assert_eq!(pending.attempts, MAX_RESTART_ATTEMPTS);
-            thread_recovery::clear_recovery(&tx, "thread")?;
-            crate::services::thread_activity::append_activity(
-                &tx,
-                "thread",
-                "message",
-                "Manual recovery",
-                Some(&json!({"role":"user","content":"Manual recovery"})),
-            )?;
-            assert!(matches!(
-                thread_recovery::local_recovery(&tx, "thread", "owner", "session")?,
-                thread_recovery::LocalRecovery::Restart
-            ));
-            Ok(())
-        })
-        .await
-        .unwrap();
-
-    assert!(matches!(block().await, Ok(ThreadStatusWrite::Saved(_))));
-    assert!(matches!(
-        recover("running", "session", ProcessCancellation::default()).await,
-        Ok(ThreadStatusWrite::Unavailable)
-    ));
-    let Ok(ThreadStatusWrite::Saved(update)) =
-        recover("error", "session", ProcessCancellation::default()).await
-    else {
-        panic!("the capped local incident should settle as an error");
-    };
-    assert_eq!(
-        update.status["error"],
-        thread_recovery::BLOCKED_ATTEMPTS_EXHAUSTED
-    );
-    fixture
-        .auth
-        .with_database(|db| {
-            assert!(thread_recovery::get_recovery(db, "thread")?.is_none());
-            Ok(())
-        })
-        .await
-        .unwrap();
-    fixture.finish().await;
-}
-
-#[tokio::test]
 async fn halt_interrupts_running_thread_and_resume_allows_another_turn() {
     let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
     fixture.auth.with_database(|db| {
@@ -3721,7 +3250,7 @@ async fn resume_during_halt_teardown_does_not_cancel_new_thread() {
         db.execute("INSERT INTO agent_threads (id,user_id,session_id,title,provider_id,status,created_at,updated_at) VALUES ('thread','owner','session','test','configured-provider','idle','now','now')", [])?;
         Ok(())
     }).await.unwrap();
-    let old = fixture.routes.admit("owner", "old-session", Some("thread")).unwrap();
+    let old = fixture.routes.admit("owner", "old-session", true).unwrap();
     let halt = fixture.post("/api/agent-control/halt").json(&json!({}));
     let halt = tokio::spawn(async move { halt.send().await.unwrap() });
     tokio::time::timeout(Duration::from_secs(5), entered.notified())
@@ -3768,676 +3297,6 @@ async fn resume_during_halt_teardown_does_not_cancel_new_thread() {
                 .is_cancelled()
         );
     }
-    fixture.finish().await;
-}
-
-#[tokio::test]
-async fn automatic_thread_resume_keeps_the_saved_node_when_its_workspace_is_unavailable() {
-    use crate::routes::filesystem::{BrowseFuture, FilesystemNodes};
-
-    #[derive(Default)]
-    struct PairedNodes(AtomicUsize);
-
-    impl FilesystemNodes for PairedNodes {
-        fn register_gateway(&self, _node: Value) {}
-
-        fn nodes<'a>(&'a self, _owner: &'a str) -> BoxFuture<'a, Value> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Box::pin(async { json!([{"id":"other-node","providers":["codex"]}]) })
-        }
-
-        fn roots<'a>(&'a self, _owner: &'a str, _node: Value) -> BrowseFuture<'a> {
-            panic!("thread recovery requested filesystem roots");
-        }
-
-        fn browse<'a>(&'a self, _owner: &'a str, _node: Value, _path: Value) -> BrowseFuture<'a> {
-            panic!("thread recovery tried to browse a paired node");
-        }
-    }
-
-    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
-    let missing_workspace = fixture
-        .routes
-        .project_root
-        .join("unavailable-thread-workspace")
-        .to_string_lossy()
-        .into_owned();
-    fixture
-        .auth
-        .with_database(move |db| {
-            db.execute(
-                "INSERT INTO agent_threads (id,user_id,session_id,title,provider_id,status,
-                       working_directory,execution_node_id,created_at,updated_at)
-                 VALUES ('thread','owner','session','Recover work','codex','interrupted',?1,
-                         'gateway','now','now')",
-                [missing_workspace],
-            )?;
-            db.execute(
-                "INSERT INTO thread_recovery (thread_id,pending,attempts) VALUES ('thread',1,1)",
-                [],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-
-    let nodes = Arc::new(PairedNodes::default());
-    let response = admit_thread_turn(
-        fixture.routes.clone().with_filesystem_nodes(nodes.clone()),
-        AuthUser {
-            id: "owner".into(),
-            username: "owner".into(),
-        },
-        "thread".into(),
-        ThreadAction::Resume,
-        json!({}),
-        Some(RestartAdmission {
-            session_id: "session",
-            stopped: &ProcessCancellation::default(),
-        }),
-        None,
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(nodes.0.load(Ordering::SeqCst), 0);
-    let (node, recovery) = fixture
-        .auth
-        .with_database(|db| {
-            let node: String = db.query_row(
-                "SELECT execution_node_id FROM agent_threads WHERE id = 'thread' AND user_id = 'owner'",
-                [],
-                |row| row.get(0),
-            )?;
-            Ok((node, thread_recovery::pending_owned_recovery(db, "thread", "owner", "session")?))
-        })
-        .await
-        .unwrap();
-    assert_eq!(node, "gateway");
-    assert_eq!(recovery.unwrap().attempts, 1);
-    fixture.finish().await;
-}
-
-#[tokio::test]
-async fn exhausted_recovery_publishes_one_owned_terminal_error_and_activity() {
-    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
-    fixture.auth.with_database(|db| {
-        db.execute_batch("INSERT INTO sessions(id,user_id,created_at,last_active_at,status)
-            VALUES ('blocked-chat','owner','now','now','active');
-            INSERT INTO agent_threads(id,user_id,session_id,title,provider_id,status,execution_node_id,created_at,updated_at)
-            VALUES ('interrupted','owner','session','Recover work','codex','interrupted','gateway','now','now'),
-                   ('blocked','owner','blocked-chat','Continue safely','codex','blocked','paired','now','now');
-            INSERT INTO agent_control(user_id,halted,updated_at) VALUES ('owner',1,'now');")?;
-        db.execute("INSERT INTO thread_recovery(thread_id,pending,attempts,stale_provider_session_id)
-            VALUES ('interrupted',1,?1,NULL), ('blocked',1,?1,'retired')", [MAX_RESTART_ATTEMPTS])?;
-        crate::services::thread_activity::append_activity(db, "blocked", "error", "Original blocker", None)?;
-        Ok(())
-    }).await.unwrap();
-
-    let statuses = Arc::new(Mutex::new(Vec::new()));
-    let activities = Arc::new(Mutex::new(Vec::new()));
-    let routes = fixture
-        .routes
-        .clone()
-        .with_thread_events(Arc::new({
-            let statuses = statuses.clone();
-            move |kind, body| statuses.lock().unwrap().push((kind.to_owned(), body))
-        }))
-        .with_user_events(Arc::new({
-            let activities = activities.clone();
-            move |owner, kind, body| {
-                activities
-                    .lock()
-                    .unwrap()
-                    .push((owner.to_owned(), kind.to_owned(), body));
-            }
-        }));
-    let stopped = ProcessCancellation::default();
-    routes.recover_interrupted_threads(&stopped).await;
-    fixture
-        .auth
-        .with_database(|db| {
-            assert_eq!(thread_recovery::list_restart_candidates(db, None)?.len(), 2);
-            db.execute(
-                "UPDATE agent_control SET halted=0 WHERE user_id='owner'",
-                [],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let cancelled = ProcessCancellation::default();
-    cancelled.cancel();
-    routes.recover_interrupted_threads(&cancelled).await;
-    assert!(statuses.lock().unwrap().is_empty());
-    assert!(activities.lock().unwrap().is_empty());
-
-    tokio::join!(
-        routes.recover_interrupted_threads(&stopped),
-        routes.recover_interrupted_threads(&stopped),
-    );
-    assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
-    let expected = [
-        (
-            "blocked",
-            "blocked-chat",
-            thread_recovery::BLOCKED_ATTEMPTS_EXHAUSTED,
-        ),
-        (
-            "interrupted",
-            "session",
-            thread_recovery::RESTART_ATTEMPTS_EXHAUSTED,
-        ),
-    ];
-    fixture.auth.with_database(move |db| {
-        for (thread, _, expected_error) in expected {
-            let (status, error): (String, String) = db.query_row(
-                "SELECT status,error FROM agent_threads WHERE id=?1", [thread],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
-            assert_eq!(status, "error");
-            assert_eq!(error, expected_error);
-            let recovery = thread_recovery::get_recovery(db, thread)?;
-            if thread == "blocked" {
-                let retired = recovery.expect("paired stop retains the retired handle");
-                assert!(!retired.pending);
-                assert_eq!(retired.stale_provider_session_id.as_deref(), Some("retired"));
-                assert_eq!(retired.attempts, MAX_RESTART_ATTEMPTS);
-            } else {
-                assert!(recovery.is_none());
-            }
-            let count: i64 = db.query_row(
-                "SELECT count(*) FROM agent_thread_activities WHERE thread_id=?1 AND kind='error' AND summary=?2",
-                rusqlite::params![thread, expected_error], |row| row.get(0),
-            )?;
-            assert_eq!(count, 1);
-        }
-        let blocker_count = db.query_row(
-            "SELECT count(*) FROM agent_thread_activities WHERE thread_id='blocked' AND summary='Original blocker'",
-            [], |row| row.get::<_, i64>(0),
-        )?;
-        assert_eq!(blocker_count, 1);
-        assert!(thread_recovery::list_restart_candidates(db, None)?.is_empty());
-        Ok(())
-    }).await.unwrap();
-    {
-        let statuses = statuses.lock().unwrap();
-        let activities = activities.lock().unwrap();
-        assert_eq!(statuses.len(), 2);
-        assert_eq!(activities.len(), 2);
-        for (thread, session, error) in expected {
-            assert!(statuses.iter().any(|(kind, body)| kind == "thread.status"
-                && body["threadId"] == thread
-                && body["status"] == "error"
-                && body["error"] == error));
-            assert!(activities.iter().any(|(owner, kind, body)| owner == "owner"
-                && kind == "thread.activity"
-                && body["threadId"] == thread
-                && body["event"]
-                    == json!({"type":"session.error","sessionId":session,"error":error})
-                && body["activity"]["summary"] == error));
-        }
-    }
-    fixture.finish().await;
-}
-
-#[tokio::test]
-async fn paired_recovery_waits_for_the_original_session_and_rechecks_its_record() {
-    assert_paired_recovery("interrupted", Some("previous"), PairedRecoveryEnd::Completed).await;
-}
-
-#[tokio::test]
-async fn paired_recovery_stops_the_retired_handle_for_an_imported_interruption() {
-    assert_paired_recovery("interrupted", None, PairedRecoveryEnd::Completed).await;
-}
-
-#[tokio::test]
-async fn paired_recovery_stops_the_retired_handle_for_imported_blocked_work() {
-    assert_paired_recovery("blocked", None, PairedRecoveryEnd::Disconnected).await;
-}
-
-#[tokio::test]
-async fn paired_recovery_queues_a_new_guard_block_at_the_current_attempt_limit() {
-    for send_event in [false, true] {
-        assert_paired_recovery(
-            "interrupted",
-            None,
-            PairedRecoveryEnd::GuardBlocked { send_event },
-        )
-        .await;
-    }
-}
-
-#[derive(Clone, Copy)]
-enum PairedRecoveryEnd {
-    Completed,
-    Disconnected,
-    GuardBlocked { send_event: bool },
-}
-
-async fn assert_paired_recovery(
-    status: &'static str,
-    initial_session: Option<&'static str>,
-    end: PairedRecoveryEnd,
-) {
-    use crate::{
-        providers::paired_mcp::Grants,
-        runtime::node_ws::ComposedNodes,
-        services::{
-            node_permissions::{NodeHello, NodePermissionsService},
-            node_state_manager::NodePlatform,
-        },
-        ws::{WsHub, WsHubConfig},
-        ws_user_authority::WsUserAuthority,
-    };
-    use futures_util::SinkExt;
-    use tokio_tungstenite::{
-        WebSocketStream,
-        tungstenite::{Message, protocol::Role},
-    };
-
-    const WAIT: Duration = Duration::from_secs(8);
-    type Device = WebSocketStream<tokio::io::DuplexStream>;
-
-    async fn receive(device: &mut Device, kind: &str) -> Value {
-        tokio::time::timeout(WAIT, async {
-            loop {
-                let Message::Text(frame) = device.next().await.unwrap().unwrap() else {
-                    continue;
-                };
-                let frame: Value = serde_json::from_str(&frame).unwrap();
-                assert_ne!(frame["type"], "error", "{frame}");
-                if frame["type"] == kind {
-                    return frame["payload"].clone();
-                }
-            }
-        })
-        .await
-        .unwrap_or_else(|_| panic!("paired node did not receive {kind}"))
-    }
-
-    async fn send(device: &mut Device, frame: Value) {
-        device
-            .send(Message::Text(frame.to_string().into()))
-            .await
-            .unwrap();
-    }
-
-    async fn stop_request(device: &mut Device, previous_session: &str) -> Value {
-        let stop = receive(device, "provider.op-request").await;
-        assert_eq!(stop["op"], "stop-session");
-        assert_eq!(stop["sessionId"], previous_session);
-        stop["requestId"].clone()
-    }
-
-    fn recover(routes: &ChatRoutes) -> tokio::task::JoinHandle<Response> {
-        let routes = routes.clone();
-        tokio::spawn(async move {
-            admit_thread_turn(
-                routes,
-                AuthUser {
-                    id: "owner".into(),
-                    username: "owner".into(),
-                },
-                "thread".into(),
-                ThreadAction::Resume,
-                json!({}),
-                Some(RestartAdmission {
-                    session_id: "session",
-                    stopped: &ProcessCancellation::default(),
-                }),
-                None,
-            )
-            .await
-        })
-    }
-
-    async fn assert_queued(
-        auth: &AuthState,
-        status: &str,
-        live_session: Option<&str>,
-        expected_attempts: i64,
-        stale_session: &str,
-    ) {
-        let (thread, entry, activities) = auth
-            .with_database(|db| {
-                let thread = crate::routes::threads::select_thread(db, "thread")?.unwrap();
-                let entry =
-                    thread_recovery::pending_owned_recovery(db, "thread", "owner", "session")?
-                        .unwrap();
-                let candidates = thread_recovery::list_restart_candidates(db, None)?;
-                assert_eq!(candidates.len(), 1);
-                assert_eq!(candidates[0].thread_id, "thread");
-                assert_eq!(candidates[0].session_id, "session");
-                assert_eq!(candidates[0].owner.id, "owner");
-                assert_eq!(candidates[0].attempts, entry.attempts);
-                let activities: i64 = db.query_row(
-                    "SELECT count(*) FROM agent_thread_activities WHERE thread_id = 'thread'",
-                    [],
-                    |row| row.get(0),
-                )?;
-                Ok((thread, entry, activities))
-            })
-            .await
-            .unwrap();
-        assert_eq!(thread["status"], status);
-        assert_eq!(thread["executionNodeId"], "device");
-        assert_eq!(thread["providerSessionId"], json!(live_session));
-        assert_eq!(entry.stale_provider_session_id.as_deref(), Some(stale_session));
-        assert_eq!(entry.attempts, expected_attempts);
-        assert_eq!(activities, 0);
-    }
-
-    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
-    let credential = fixture.auth.with_database(move |db| {
-        let permissions = NodePermissionsService::new(Some(db));
-        let credential = permissions.enroll_node(
-            &NodeHello { id: "device".into(), name: Some("Paired Device".into()), platform: Some("linux".into()), role: Some("remote".into()) },
-            "owner",
-            u64::MAX,
-        )?.unwrap();
-        permissions.update_permissions("device", json!({"agent":true}).as_object().unwrap(), None);
-        db.execute_batch(
-            "INSERT INTO projects (id,user_id,title,root_path,node_id,created_at,last_active_at,status)
-             VALUES ('paired-project','owner','Work','/remote/work','device','now','now','active');",
-        )?;
-        db.execute(
-            "INSERT INTO agent_threads (id,user_id,session_id,title,provider_id,status,working_directory,
-                                        execution_node_id,provider_session_id,created_at,updated_at)
-             VALUES ('thread','owner','session','Recover work','codex',?1,'/remote/work',
-                     'device',?2,'now','now')",
-            rusqlite::params![status, initial_session],
-        )?;
-        db.execute(
-            "INSERT INTO thread_recovery (thread_id,pending,attempts,stale_provider_session_id)
-             VALUES ('thread',1,1,'previous')",
-            [],
-        )?;
-        db.execute(
-            "UPDATE sessions SET project_id='paired-project', project_path='/remote/work', metadata=?1
-              WHERE id='session'",
-            [json!({"chat":{"nodeId":"device"}}).to_string()],
-        )?;
-        Ok(credential)
-    }).await.unwrap();
-    let hub = Arc::new(WsHub::new(WsHubConfig {
-        nodes: Some(Arc::new(ComposedNodes::new(
-            fixture.auth.worker(),
-            tokio::runtime::Handle::current(),
-            "fixture",
-            NodePlatform::Linux,
-        ))),
-        session_authority: Some(Arc::new(WsUserAuthority::new(fixture.auth.worker(), WAIT))),
-        ..Default::default()
-    }));
-    let mut routes = fixture
-        .routes
-        .clone()
-        .with_ws_hub(Arc::new(Mutex::new(Some(hub.clone()))));
-    routes.paired_mcp = Some(Grants::from_public_url("https://gateway.example").unwrap());
-    let (server, client) = tokio::io::duplex(8192);
-    let connection =
-        tokio::spawn(async move { hub.serve_upgraded(server, Some(credential)).await });
-    let mut device = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
-    assert_eq!(
-        receive(&mut device, "session.created").await["authenticated"],
-        true
-    );
-    send(
-        &mut device,
-        json!({"type":"node.hello","payload":{
-            "id":"device","name":"Paired Device","platform":"linux","role":"remote",
-            "capabilities":{"surfaces":["filesystem"],"providers":["codex"]}
-        }}),
-    )
-    .await;
-    send(
-        &mut device,
-        json!({"type":"fs.register-node","payload":{
-            "id":"device","name":"Paired Device","platform":"linux","providers":["codex"],
-            "confirmRegistration":true
-        }}),
-    )
-    .await;
-    assert_eq!(receive(&mut device, "node.registration").await["ok"], true);
-
-    let attempt = recover(&routes);
-    let request_id = stop_request(&mut device, "previous").await;
-    assert_queued(&fixture.auth, status, initial_session, 1, "previous").await;
-    send(
-        &mut device,
-        json!({"type":"provider.op-response","payload":{
-            "requestId":request_id,"error":"Worker refused to stop"
-        }}),
-    )
-    .await;
-    let result = tokio::time::timeout(WAIT, attempt).await.unwrap().unwrap();
-    assert_eq!(result.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_queued(&fixture.auth, status, initial_session, 1, "previous").await;
-
-    let attempt = recover(&routes);
-    let request_id = stop_request(&mut device, "previous").await;
-    let rebound_session = initial_session.map(|_| "rebound");
-    fixture.auth.with_database(move |db| {
-        db.execute(
-            "UPDATE agent_threads SET provider_session_id=?1 WHERE id='thread'",
-            [rebound_session],
-        )?;
-        db.execute(
-            "UPDATE thread_recovery SET stale_provider_session_id='rebound', attempts=2 WHERE thread_id='thread'",
-            [],
-        )?;
-        Ok(())
-    }).await.unwrap();
-    send(
-        &mut device,
-        json!({"type":"provider.op-response","payload":{
-            "requestId":request_id,"result":{"stopped":true}
-        }}),
-    )
-    .await;
-    let result = tokio::time::timeout(WAIT, attempt).await.unwrap().unwrap();
-    assert_eq!(result.status(), StatusCode::CONFLICT);
-    assert_queued(&fixture.auth, status, rebound_session, 2, "rebound").await;
-
-    let attempt = recover(&routes);
-    let request_id = stop_request(&mut device, "rebound").await;
-    fixture
-        .auth
-        .with_database(|db| {
-            db.execute(
-                "UPDATE agent_threads SET working_directory='/remote/work/new-scope' WHERE id='thread'",
-                [],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    send(
-        &mut device,
-        json!({"type":"provider.op-response","payload":{
-            "requestId":request_id,"result":{"stopped":true}
-        }}),
-    )
-    .await;
-    let result = tokio::time::timeout(WAIT, attempt).await.unwrap().unwrap();
-    assert_eq!(result.status(), StatusCode::CONFLICT);
-    assert_queued(&fixture.auth, status, rebound_session, 2, "rebound").await;
-
-    let attempt = recover(&routes);
-    let request_id = stop_request(&mut device, "rebound").await;
-    send(
-        &mut device,
-        json!({"type":"provider.op-response","payload":{
-            "requestId":request_id,"result":{"stopped":false}
-        }}),
-    )
-    .await;
-    let start = receive(&mut device, "provider.op-request").await;
-    assert_eq!(start["op"], "start-session");
-    assert_ne!(start["sessionId"], "rebound");
-    assert_eq!(start["workingDirectory"], "/remote/work/new-scope");
-    send(
-        &mut device,
-        json!({"type":"provider.op-response","payload":{
-            "requestId":start["requestId"],"result":{"ok":true}
-        }}),
-    )
-    .await;
-    let turn = receive(&mut device, "provider.op-request").await;
-    assert_eq!(turn["op"], "send-turn");
-    assert_eq!(turn["sessionId"], start["sessionId"]);
-    let prompt = turn["message"].as_str().unwrap();
-    if status == "blocked" {
-        assert!(prompt.starts_with("The execution guard stopped the previous turn."));
-        assert!(prompt.contains("thread activity log"));
-        assert!(prompt.contains("Do not repeat the same failed tool call."));
-    } else {
-        assert_eq!(prompt, RECOVERY_PROMPT);
-    }
-    let claimed = fixture
-        .auth
-        .with_database(|db| {
-            let entry = thread_recovery::get_recovery(db, "thread")?.expect("claimed retry");
-            assert_eq!(entry.attempts, MAX_RESTART_ATTEMPTS);
-            assert!(!entry.pending);
-            assert_eq!(entry.stale_provider_session_id.as_deref(), Some("rebound"));
-            assert!(thread_recovery::list_restart_candidates(db, None)?.is_empty());
-            Ok(entry)
-        })
-        .await
-        .unwrap();
-    let steer = admit_thread_turn(
-        routes.clone(),
-        AuthUser {
-            id: "owner".into(),
-            username: "owner".into(),
-        },
-        "thread".into(),
-        ThreadAction::Steer,
-        json!({"message":"Keep the partial result"}),
-        None,
-        None,
-    )
-    .await;
-    assert_eq!(steer.status(), StatusCode::OK);
-    send(
-        &mut device,
-        json!({"type":"provider.op-response","payload":{
-            "requestId":turn["requestId"],"result":{"completed":true}
-        }}),
-    )
-    .await;
-    let steered = receive(&mut device, "provider.op-request").await;
-    assert_eq!(steered["op"], "send-turn");
-    assert_eq!(steered["sessionId"], start["sessionId"]);
-    assert_eq!(steered["message"], "Keep the partial result");
-    let session = steered["sessionId"].as_str().unwrap().to_owned();
-    let running_session = session.clone();
-    fixture
-        .auth
-        .with_database(move |db| {
-            assert_eq!(thread_recovery::get_recovery(db, "thread")?, Some(claimed));
-            // Simulate startup from the in-flight database. The live fixture
-            // can still test terminal cleanup when the provider operation ends.
-            let mut restarted = rusqlite::Connection::open_in_memory()?;
-            rusqlite::backup::Backup::new(db, &mut restarted)?.run_to_completion(
-                64,
-                Duration::ZERO,
-                None,
-            )?;
-            let queued = thread_recovery::queue_restart_recovery(&mut restarted, "restart")?;
-            assert_eq!(queued, ["thread"]);
-            let pending =
-                thread_recovery::pending_owned_recovery(&restarted, "thread", "owner", "session")?
-                    .expect("queued after restart");
-            let thread = crate::routes::threads::select_thread(&restarted, "thread")?.unwrap();
-            assert_eq!(thread["status"], "interrupted");
-            assert_eq!(thread["executionNodeId"], "device");
-            assert_eq!(thread["providerSessionId"], running_session);
-            assert_eq!(
-                pending.stale_provider_session_id.as_deref(),
-                Some(running_session.as_str())
-            );
-            assert_eq!(pending.attempts, MAX_RESTART_ATTEMPTS);
-            Ok(())
-        })
-        .await
-        .unwrap();
-    const BLOCKER: &str = "Execution blocked: the same tool error persisted";
-    let (expected_code, expected_status) = match end {
-        PairedRecoveryEnd::Disconnected => {
-            device.close(None).await.unwrap();
-            (StatusCode::SERVICE_UNAVAILABLE, "error")
-        }
-        PairedRecoveryEnd::Completed => {
-            send(
-                &mut device,
-                json!({"type":"provider.op-response","payload":{
-                    "requestId":steered["requestId"],"result":{"completed":true,"text":"Recovered"}
-                }}),
-            )
-            .await;
-            (StatusCode::OK, "completed")
-        }
-        PairedRecoveryEnd::GuardBlocked { send_event } => {
-            if send_event {
-                send(
-                    &mut device,
-                    json!({"type":"provider.event","payload":{
-                        "sessionId":session,
-                        "event":{"type":"session.error","sessionId":session,"error":BLOCKER}
-                    }}),
-                )
-                .await;
-            }
-            send(
-                &mut device,
-                json!({"type":"provider.op-response","payload":{
-                    "requestId":steered["requestId"],"error":BLOCKER
-                }}),
-            )
-            .await;
-            (StatusCode::BAD_GATEWAY, "blocked")
-        }
-    };
-    let result = tokio::time::timeout(WAIT, attempt).await.unwrap().unwrap();
-    assert_eq!(result.status(), expected_code);
-    fixture
-        .auth
-        .with_database(move |db| {
-            let thread = crate::routes::threads::select_thread(db, "thread")?.unwrap();
-            assert_eq!(thread["status"], expected_status);
-            if expected_status == "blocked" {
-                assert!(thread["providerSessionId"].is_null());
-                assert_eq!(thread["executionNodeId"], "device");
-                assert_eq!(thread["error"], BLOCKER);
-                let pending = thread_recovery::pending_owned_recovery(db, "thread", "owner", "session")?
-                    .expect("paired guard block queued for recovery");
-                assert_eq!(pending.stale_provider_session_id.as_deref(), Some(session.as_str()));
-                assert_eq!(pending.attempts, MAX_RESTART_ATTEMPTS);
-                let activities: i64 = db.query_row(
-                    "SELECT count(*) FROM agent_thread_activities
-                      WHERE thread_id = 'thread' AND kind = 'error' AND summary = ?1",
-                    [BLOCKER],
-                    |row| row.get(0),
-                )?;
-                assert_eq!(activities, 1);
-            } else {
-                assert_eq!(thread["providerSessionId"], session);
-                assert!(thread_recovery::get_recovery(db, "thread")?.is_none());
-            }
-            Ok(())
-        })
-        .await
-        .unwrap();
-    if !matches!(end, PairedRecoveryEnd::Disconnected) {
-        device.close(None).await.unwrap();
-    }
-    tokio::time::timeout(WAIT, connection)
-        .await
-        .expect("paired node did not disconnect")
-        .expect("paired socket task panicked")
-        .expect("paired socket did not close cleanly");
     fixture.finish().await;
 }
 

@@ -50,7 +50,6 @@ use crate::{
         http_auth::AuthUser,
     },
     services::{
-        execution_guard::ExecutionCheckpoint,
         json_state::SessionStateService,
         projects::normalize_root,
         repositories::RepositoryService,
@@ -95,24 +94,10 @@ use std::{
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
-pub type ProviderNotificationCompletion = Arc<
-    dyn Fn(
-            crate::services::chat_notification::NotificationCompletionRequest,
-            ProcessCancellation,
-        ) -> BoxFuture<'static, Result<String, String>>
-        + Send
-        + Sync,
->;
-
-pub enum ChatNotificationModel {
-    Jait(crate::services::jait_llm::ResolvedJaitLlmConfig),
-    Provider(ProviderNotificationCompletion),
-}
-
 pub struct PreparedChat {
     pub steering: Option<mpsc::Sender<AcpSteeringMessage>>,
     pub config: TurnConfig,
-    pub notification_model: Option<ChatNotificationModel>,
+    pub notification_model: Option<crate::services::jait_llm::ResolvedJaitLlmConfig>,
     pub provider: Arc<dyn TurnProvider>,
     pub tools: Arc<dyn TurnTools>,
 }
@@ -159,18 +144,8 @@ pub struct TurnSelection {
     /// the route from the request, the session's saved preference and any handoff authority.
     /// Server-owned only; never taken from request JSON.
     #[serde(skip)]
-    pub(crate) runtime_mode: Option<ProviderRuntimeMode>,
+    pub(crate) runtime_mode: Option<crate::providers::contracts::RuntimeMode>,
 }
-
-/// The saved choices for an interrupted ordinary turn. Old journals have no runtime mode.
-#[derive(Deserialize, serde::Serialize)]
-struct ChatRecoverySelection {
-    #[serde(flatten)]
-    selection: TurnSelection,
-    #[serde(default)]
-    runtime_mode: Option<ProviderRuntimeMode>,
-}
-
 /// Why a turn cannot start. `Refused` is a choice the server will not honor, and its status and
 /// code go back to the client unchanged. `Unavailable` is the generic configuration failure.
 #[derive(Debug)]
@@ -263,17 +238,11 @@ impl SteeringSender {
     }
 }
 
-enum DirectChatPersona {
-    Pending,
-    Resolved(Option<String>),
-}
-
 struct ActiveTurn {
     owner: String,
     control_id: String,
     started_at: String,
-    thread_id: Option<String>,
-    persona: DirectChatPersona,
+    thread: bool,
     stream_turn_id: Option<String>,
     receipt_stream: Option<ReceiptStream>,
     steering: Option<SteeringSender>,
@@ -282,59 +251,20 @@ struct ActiveTurn {
     done: watch::Sender<bool>,
 }
 #[derive(Default)]
-pub(crate) struct ActiveState {
+struct ActiveState {
     closed: AtomicBool,
     // Entries exist only while at least one snapshot for that session is in flight.
     database_owner: Option<Arc<dyn Send + Sync>>,
     snapshots: Mutex<HashMap<String, Weak<AtomicU64>>>,
     turns: Mutex<HashMap<String, ActiveTurn>>,
-    // Registration and cancellation both take `turns` before this mutex.
-    pending_notifications: Mutex<HashMap<String, Arc<ProcessCancellation>>>,
     admission_changed: tokio::sync::Notify,
     device_changes: Mutex<HashSet<String>>,
     // Guarded by turns when admitting or releasing a lease.
     queue_waiters: Mutex<HashMap<String, (String, tokio::runtime::Handle)>>,
 }
-fn persona_chat_busy(
-    turns: &HashMap<String, ActiveTurn>,
-    owner: &str,
-    agent: &str,
-    linked_session: Option<&str>,
-) -> bool {
-    turns.iter().any(|(session, turn)| {
-        turn.thread_id.is_none()
-            && turn.owner == owner
-            && match &turn.persona {
-                DirectChatPersona::Pending => linked_session == Some(session.as_str()),
-                DirectChatPersona::Resolved(persona) => persona.as_deref() == Some(agent),
-            }
-    })
-}
-
 // Lease transitions and snapshot registration are serialized by `turns`.
 // The snapshots mutex is always acquired after `turns` when both are needed.
 impl ActiveState {
-    pub(crate) fn with_database_owner(owner: Arc<dyn Send + Sync>) -> Self {
-        // A live turn keeps the database lease even if the router is dropped during shutdown.
-        Self {
-            database_owner: Some(owner),
-            ..Self::default()
-        }
-    }
-
-    pub(crate) fn thread_turn_canceller(self: &Arc<Self>) -> super::threads::TurnCancel {
-        let active = Arc::downgrade(self);
-        Arc::new(move |owner, session, thread_id| {
-            let active = active.upgrade()?;
-            let turns = active.turns.lock().unwrap();
-            let turn = turns.get(session).filter(|turn| {
-                turn.owner == owner && turn.thread_id.as_deref() == Some(thread_id)
-            })?;
-            turn.cancellation.cancel();
-            Some(turn.done.subscribe())
-        })
-    }
-
     fn changed(&self, session: &str) {
         if let Some(revision) = self
             .snapshots
@@ -415,8 +345,7 @@ pub struct ChatRoutes {
     pub(crate) project_activity: Option<crate::services::projects::ProjectActivitySink>,
     /// Publishes the completion notification of a chat turn that finished normally.
     pub(crate) completion: Option<crate::runtime::chat_completion::CompletionSink>,
-    /// Delivers explicit user notifications through WebSocket and push.
-    pub(crate) user_notification: Option<crate::runtime::chat_completion::UserNotificationSink>,
+    pub(crate) thread_completion: Option<crate::runtime::chat_completion::UserNotificationSink>,
     /// Replaces the completion notification for a goal-loop turn (`chat.ts:3094`).
     pub(crate) loop_attention: Option<crate::runtime::chat_completion::LoopAttentionSink>,
     pub(crate) loop_wake: Option<loops::WakeSender>,
@@ -577,7 +506,7 @@ impl ChatRoutes {
             session_events: None,
             project_activity: None,
             completion: None,
-            user_notification: None,
+            thread_completion: None,
             loop_attention: None,
             loop_wake: None,
             session_waits: None,
@@ -631,8 +560,12 @@ impl ChatRoutes {
         self.user_events = Some(sink);
         self
     }
-    pub(crate) fn with_active_state(mut self, active: Arc<ActiveState>) -> Self {
-        self.active = active;
+    pub(crate) fn with_database_owner(mut self, owner: Arc<dyn Send + Sync>) -> Self {
+        // This is called before the routes are cloned or accept requests. TurnLease
+        // retains ActiveState even if shutdown times out or the router is dropped.
+        Arc::get_mut(&mut self.active)
+            .expect("new chat state")
+            .database_owner = Some(owner);
         self
     }
     pub fn with_limits(mut self, limits: ChatLimits) -> Result<Self, String> {
@@ -726,9 +659,6 @@ impl ChatRoutes {
         self.events.close_all();
         let active = self.active.turns.lock().unwrap();
         self.active.queue_waiters.lock().unwrap().clear();
-        for (_, pending) in self.active.pending_notifications.lock().unwrap().drain() {
-            pending.cancel();
-        }
         for turn in active.values() {
             turn.cancellation.cancel();
         }
@@ -739,7 +669,7 @@ impl ChatRoutes {
     }
     #[cfg(test)]
     pub(crate) fn test_admit(&self) -> (impl Drop + use<>, ProcessCancellation) {
-        let lease = self.admit("test-owner", "test-session", None).unwrap();
+        let lease = self.admit("test-owner", "test-session", false).unwrap();
         let cancellation = lease.cancellation.clone();
         (lease, cancellation)
     }
@@ -778,7 +708,7 @@ impl ChatRoutes {
         let active = self.active.turns.lock().unwrap();
         for turn in active
             .values()
-            .filter(|turn| turn.thread_id.is_some() && turn.owner == owner)
+            .filter(|turn| turn.thread && turn.owner == owner)
         {
             turn.cancellation.cancel();
         }
@@ -904,29 +834,14 @@ impl ChatRoutes {
         self.session_events = Some(events);
         self
     }
-    pub(crate) fn persona_chat_busy(
-        &self,
-        owner: &str,
-        agent: &str,
-        linked_session: Option<&str>,
-    ) -> bool {
-        let turns = self.active.turns.lock().unwrap();
-        persona_chat_busy(&turns, owner, agent, linked_session)
-    }
-
-    fn try_admit(
-        &self,
-        owner: &str,
-        session: &str,
-        thread_id: Option<&str>,
-    ) -> Result<TurnLease, AdmitError> {
-        self.try_admit_inner(owner, session, thread_id, false)
+    fn try_admit(&self, owner: &str, session: &str, thread: bool) -> Result<TurnLease, AdmitError> {
+        self.try_admit_inner(owner, session, thread, false)
     }
     fn try_admit_inner(
         &self,
         owner: &str,
         session: &str,
-        thread_id: Option<&str>,
+        thread: bool,
         queued: bool,
     ) -> Result<TurnLease, AdmitError> {
         let mut active = self.active.turns.lock().unwrap();
@@ -941,7 +856,7 @@ impl ChatRoutes {
                 );
             }
             return Err(AdmitError::Busy {
-                chat_turn: turn.thread_id.is_none(),
+                chat_turn: !turn.thread,
             });
         }
         if self.active.device_changes.lock().unwrap().contains(session) {
@@ -970,8 +885,7 @@ impl ChatRoutes {
                 owner: owner.into(),
                 control_id: uuid::Uuid::new_v4().to_string(),
                 started_at: crate::security::protocols::now_iso8601(),
-                thread_id: thread_id.map(str::to_owned),
-                persona: DirectChatPersona::Pending,
+                thread,
                 stream_turn_id: None,
                 receipt_stream: None,
                 steering: None,
@@ -989,13 +903,8 @@ impl ChatRoutes {
             done,
         })
     }
-    fn admit(
-        &self,
-        owner: &str,
-        session: &str,
-        thread_id: Option<&str>,
-    ) -> Result<TurnLease, Box<Response>> {
-        self.try_admit(owner, session, thread_id)
+    fn admit(&self, owner: &str, session: &str, thread: bool) -> Result<TurnLease, Box<Response>> {
+        self.try_admit(owner, session, thread)
             .map_err(|error| Box::new(error.response()))
     }
 }
@@ -1040,55 +949,7 @@ struct TurnLease {
     cancellation: ProcessCancellation,
     done: watch::Sender<bool>,
 }
-struct PendingChatNotification {
-    state: Arc<ActiveState>,
-    session: String,
-    cancellation: Arc<ProcessCancellation>,
-}
-
-impl Drop for PendingChatNotification {
-    fn drop(&mut self) {
-        let mut pending = self.state.pending_notifications.lock().unwrap();
-        if pending
-            .get(&self.session)
-            .is_some_and(|current| Arc::ptr_eq(current, &self.cancellation))
-        {
-            pending.remove(&self.session);
-        }
-    }
-}
-
 impl TurnLease {
-    /// Register before releasing the lease so a subsequent turn cannot miss the summary.
-    fn pending_notification(&self) -> PendingChatNotification {
-        let state = self.routes.active.clone();
-        let cancellation = Arc::new(ProcessCancellation::default());
-        {
-            let _turns = state.turns.lock().unwrap();
-            if state.closed.load(Ordering::Acquire) {
-                cancellation.cancel();
-            } else if let Some(previous) = state
-                .pending_notifications
-                .lock()
-                .unwrap()
-                .insert(self.session.clone(), cancellation.clone())
-            {
-                previous.cancel();
-            }
-        }
-        PendingChatNotification {
-            state,
-            session: self.session.clone(),
-            cancellation,
-        }
-    }
-
-    fn set_direct_chat_persona(&self, agent: Option<&str>) {
-        let mut turns = self.routes.active.turns.lock().unwrap();
-        let turn = turns.get_mut(&self.session).expect("admitted chat lease");
-        turn.persona = DirectChatPersona::Resolved(agent.map(str::to_owned));
-    }
-
     fn start_streaming(
         &self,
         admission: Admission,
@@ -1101,16 +962,6 @@ impl TurnLease {
         turn.stream_turn_id = Some(turn_id.to_owned());
         turn.receipt_stream = Some(receipt_stream);
         turn.steering = steering;
-        let pending = self
-            .routes
-            .active
-            .pending_notifications
-            .lock()
-            .unwrap()
-            .remove(&self.session);
-        if let Some(pending) = pending {
-            pending.cancel();
-        }
         self.publish_streaming(&turn.owner, true);
         let source = match admission {
             Admission::Drained => Some("queued_messages"),
@@ -1655,10 +1506,7 @@ enum Admission {
     Direct,
     Synthetic,
     Drained,
-    Recovery {
-        attempts: i64,
-        runtime_mode: Option<ProviderRuntimeMode>,
-    },
+    Recovery { attempts: i64 },
 }
 
 /// What a direct send did to the queue when it claimed its place to run.
@@ -1683,7 +1531,7 @@ enum Queueing {
 impl ChatRoutes {
     pub(crate) async fn admit_profile_relay(&self, relay: DirectRelay) -> Result<(), &'static str> {
         let lease = self
-            .try_admit(&relay.user.id, &relay.session, None)
+            .try_admit(&relay.user.id, &relay.session, false)
             .map_err(|_| "Direct chat is busy or unavailable.")?;
         let mut input =
             parse_chat_request(json!({"sessionId":relay.session,"content":relay.prompt}))
@@ -2020,7 +1868,6 @@ async fn start_scoped_turn_inner(
     {
         return *error;
     }
-    lease.set_direct_chat_persona(input.selection.persona.id());
     if let Some(guard) = input.controlled.clone() {
         let (who, id) = (user.id.clone(), session.id.clone());
         if !guard.matches(&id, &input.selection)
@@ -2061,14 +1908,6 @@ async fn start_scoped_turn_inner(
                 _ => None,
             })
             .unwrap_or(crate::providers::contracts::RuntimeMode::Supervised),
-    };
-    // A restart requires full access both on the interrupted turn and in the current preference.
-    // Old journals without a saved mode recover under supervision.
-    let resolved_runtime_mode = match admission {
-        Admission::Recovery { runtime_mode, .. } if runtime_mode != Some(resolved_runtime_mode) => {
-            ProviderRuntimeMode::Supervised
-        }
-        _ => resolved_runtime_mode,
     };
     // Persist an explicit choice, as the reference does, except for synthetic notifications,
     // queued messages and team-profile turns, whose posture comes from their own authority.
@@ -2156,15 +1995,12 @@ async fn start_scoped_turn_inner(
             _=>return response(503,json!({"error":"CHAT_CONFIGURATION_UNAVAILABLE"})),
         },
     };
-    let selection = match serde_json::to_string(&ChatRecoverySelection {
-        selection: input.selection.clone(),
-        runtime_mode: Some(resolved_runtime_mode),
-    }) {
+    let selection = match serde_json::to_string(&input.selection) {
         Ok(selection) => selection,
         Err(_) => return auth::internal_error(),
     };
     let attempts = match admission {
-        Admission::Recovery { attempts, .. } => attempts,
+        Admission::Recovery { attempts } => attempts,
         _ => 0,
     };
     let display_segments = input.display_segments.clone();
@@ -2176,7 +2012,6 @@ async fn start_scoped_turn_inner(
     .map(|store| {
         let store = store
             .with_events(state.events.clone())
-            .with_queue_events(state.session_events.clone())
             .with_database_owner(state.active.database_owner.clone())
             .with_turn()
             .with_chat_activity(state.user_events.clone())
@@ -2647,8 +2482,6 @@ async fn start_scoped_turn_inner(
         };
         let _ = terminal_sender.send(format!("data: {terminal}\n\n"));
         drop(sender);
-        let pending_notification = (completed.is_some() && drain.completion.is_some())
-            .then(|| _lease.pending_notification());
         // Release the session before draining, so the next queued message can start in its place.
         drop(_lease);
         // As in the reference, the notification decision reads the queue before the drain
@@ -2666,7 +2499,6 @@ async fn start_scoped_turn_inner(
                 model: prepared.notification_model,
                 profile_selected: input.selection.persona.id().is_some(),
                 loop_at_start,
-                cancellation: (*pending.cancellation).clone(),
             })
             .await;
         }
@@ -3015,7 +2847,7 @@ impl ChatRoutes {
             return;
         }
         // Admission comes first. While another turn holds the session, the queue stays as it is.
-        let Ok(lease) = self.try_admit_inner(owner, session, None, true) else {
+        let Ok(lease) = self.try_admit_inner(owner, session, false, true) else {
             return;
         };
         let (owner_db, session_db) = (owner.to_owned(), session.to_owned());
@@ -3387,7 +3219,17 @@ impl ChatRoutes {
         let Some(sink) = &self.session_events else {
             return;
         };
-        chat_queue::publish(sink, owner, session, queue);
+        let value = if queue.is_empty() {
+            Value::Null
+        } else {
+            Value::Array(queue.to_vec())
+        };
+        sink(
+            owner,
+            session,
+            "ui.state-sync",
+            json!({"key": chat_queue::QUEUE_KEY, "value": value}),
+        );
     }
 }
 
@@ -3483,11 +3325,6 @@ enum ThreadAction {
     Steer,
 }
 const RESUME_PROMPT: &str = "Continue the interrupted task from the saved history and current workspace. Preserve completed work, verify side effects before repeating actions, and finish the remaining steps.";
-const BLOCKED_RECOVERY_PROMPT: &str = "The execution guard stopped the previous turn. Read the blocker in the thread activity log. \
-    Continue the unfinished task using the saved conversation and current workspace state. Preserve partial output and completed tool calls, \
-    and verify their effects before repeating actions. Do not repeat the same failed tool call. Diagnose the cause and choose a different \
-    authorized approach. If the cause cannot be resolved from this thread, report the evidence and what is needed to continue. \
-    Finish with a user-visible response.";
 type DbError = Box<dyn std::error::Error + Send + Sync>;
 
 async fn check_thread_halt(
@@ -3606,37 +3443,21 @@ async fn thread_resume(
     thread_turn(state, id, request, ThreadAction::Resume).await
 }
 
-/// Commits status, message activity, a guard checkpoint and the terminal activity together.
+/// Commits status, message activity and the terminal activity together.
 /// A guarded write never replaces `interrupted` after a stop.
 struct ThreadStatusUpdate {
     status: Value,
     message: Option<Value>,
     terminal_activity: Option<Value>,
-    recovery_checkpoint: Option<Box<ExecutionCheckpoint>>,
-    recovered_delivery: Option<Box<thread_recovery::LocalDelivery>>,
-}
-
-enum ThreadStatusWrite {
-    Saved(ThreadStatusUpdate),
-    Unavailable,
-    SelfCheckChatBusy,
+    notification: Option<Value>,
 }
 
 enum ThreadStatusGuard {
     Start(Option<team_handoff_authority::ThreadHandoff>),
     TodoStart(String),
-    SelfCheckStart {
-        launch: Arc<crate::services::persona_self_check::SelfCheckLaunch>,
-        handoff: Option<team_handoff_authority::ThreadHandoff>,
-        active_chat: Arc<ActiveState>,
-    },
     TeamStart(Box<team_execution::Admission>),
-    Finish {
-        session_id: String,
-        delivery: Option<Box<thread_recovery::LocalDelivery>>,
-        recovered: bool,
-        checkpoint: Option<Box<ExecutionCheckpoint>>,
-    },
+    TeamFinish(String),
+    Finish,
     Recovery {
         handoff: Option<team_handoff_authority::ThreadHandoff>,
         session_id: String,
@@ -3692,78 +3513,28 @@ async fn write_thread_status(
     id: &str,
     status: &'static str,
     error: Option<&str>,
-    mut activity: Option<(&'static str, String, Value)>,
+    activity: Option<(&'static str, String, Value)>,
     guard: ThreadStatusGuard,
     selection_update: Option<ThreadSelectionUpdate>,
-) -> Result<ThreadStatusWrite, ()> {
-    let (id, owner, mut error) = (id.to_owned(), owner.to_owned(), error.map(str::to_owned));
+) -> Result<Option<ThreadStatusUpdate>, ()> {
+    let (id, owner, error) = (id.to_owned(), owner.to_owned(), error.map(str::to_owned));
     auth.with_database(move |db| {
         let transaction = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
         let now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
-        let mut recovery_checkpoint = None;
-        let mut recovered_delivery = None;
-        let mut exhausted_guard_reason = None;
-        let superseded_delivery = if matches!(&guard, ThreadStatusGuard::Start(_)) && status == "running" {
-            thread_recovery::saved_local_delivery(&transaction, &id, &owner)?
-        } else {
-            None
-        };
-        let mut keep_recovery = if let ThreadStatusGuard::Recovery { session_id, stopped, turn, .. } = &guard {
+        let recovering = if let ThreadStatusGuard::Recovery { session_id, stopped, turn, .. } = &guard {
             let stopped = || stopped.is_cancelled() || turn.as_ref().is_some_and(ProcessCancellation::is_cancelled);
             if stopped() {
-                return Ok::<_, DbError>(ThreadStatusWrite::Unavailable);
+                return Ok::<_, DbError>(None);
             }
             let Some(entry) = thread_recovery::pending_owned_recovery(&transaction, &id, &owner, session_id)? else {
-                return Ok(ThreadStatusWrite::Unavailable);
-            };
-            let session = SessionService::new(&transaction).get(session_id, Some(&owner))?;
-            let Some(session) = session.filter(|session| session.status.as_deref() == Some("active")) else {
-                return Ok(ThreadStatusWrite::Unavailable);
-            };
-            if crate::services::agent_control::AgentControlService::new(&transaction, &String::new)
-                .get_state(&owner)?.halted
-            {
-                return Ok(ThreadStatusWrite::Unavailable);
-            }
-            let pinned = thread_recovery::pending_recovery_node(&transaction, &id, &owner)?;
-            let local_recovery = if pinned.is_none() {
-                thread_recovery::local_recovery(&transaction, &id, &owner, session_id)?
-            } else {
-                thread_recovery::LocalRecovery::Restart
-            };
-            let saved = match local_recovery {
-                thread_recovery::LocalRecovery::Unavailable => return Ok(ThreadStatusWrite::Unavailable),
-                thread_recovery::LocalRecovery::Restart => None,
-                thread_recovery::LocalRecovery::Guard {
-                    checkpoint_id,
-                    checkpoint,
-                    stop_reason,
-                    delivery,
-                } => {
-                    if let Some(binding) = &delivery {
-                        if !binding.may_recover(&transaction, &owner, &id)? {
-                            binding.release_recovery(&transaction, &owner, &id)?;
-                            thread_recovery::clear_recovery(&transaction, &id)?;
-                            transaction.commit()?;
-                            return Ok(ThreadStatusWrite::Unavailable);
-                        }
-                        if status == "running" && (!binding.workspace_available(&transaction, &id)?
-                            || selection_update.as_ref().is_some_and(|update| {
-                                update.provider_id.as_deref() != Some(binding.provider.as_str())
-                                    || update.model != binding.model
-                            }))
-                        {
-                            return Ok(ThreadStatusWrite::Unavailable);
-                        }
-                    }
-                    if !session.allows_local_execution(&transaction, &owner)? {
-                        return Ok(ThreadStatusWrite::Unavailable);
-                    }
-                    recovered_delivery = delivery;
-                    Some((checkpoint_id, checkpoint, stop_reason))
-                }
+                return Ok(None);
             };
             if status == "running" {
+                let session = SessionService::new(&transaction).get(session_id, Some(&owner))?;
+                let Some(session) = session.filter(|session| session.status.as_deref() == Some("active")) else {
+                    return Ok(None);
+                };
+                let pinned = thread_recovery::pending_recovery_node(&transaction, &id, &owner)?;
                 let node_matches = match session.execution_node_id() {
                     Some(node) if !node.is_empty() && node != "gateway" => {
                         pinned.as_deref() == Some(node.as_str())
@@ -3773,89 +3544,50 @@ async fn write_thread_status(
                 };
                 if entry.attempts >= MAX_RESTART_ATTEMPTS
                     || !node_matches
+                    || crate::services::agent_control::AgentControlService::new(&transaction, &String::new)
+                        .get_state(&owner)?.halted
                     || stopped()
                     || !thread_recovery::claim_recovery(&transaction, &id)?
                 {
-                    return Ok(ThreadStatusWrite::Unavailable);
+                    return Ok(None);
                 }
-                if let Some((checkpoint_id, checkpoint, _)) = saved {
-                    let Some((_, _, payload)) = activity.as_mut() else {
-                        return Ok(ThreadStatusWrite::Unavailable);
-                    };
-                    payload["recoveryCheckpointId"] = json!(checkpoint_id);
-                    recovery_checkpoint = Some(checkpoint);
-                }
-                true
-            } else {
-                if entry.attempts < MAX_RESTART_ATTEMPTS || stopped() {
-                    return Ok(ThreadStatusWrite::Unavailable);
-                }
-                let blocked = transaction.query_row(
-                    "SELECT status = 'blocked' FROM agent_threads WHERE id = ?1 AND user_id = ?2",
-                    rusqlite::params![id, owner],
-                    |row| row.get::<_, bool>(0),
-                )?;
-                let reason = if blocked || saved.is_some() {
-                    thread_recovery::BLOCKED_ATTEMPTS_EXHAUSTED
-                } else {
-                    thread_recovery::RESTART_ATTEMPTS_EXHAUSTED
-                };
-                error = Some(reason.to_owned());
-                exhausted_guard_reason = saved.map(|(_, _, reason)| reason);
-                // Leave the retired paired handle available to the explicit stop route.
-                let keep_handle = pinned.is_some()
-                    && entry.stale_provider_session_id.as_deref().is_some_and(|handle| !handle.is_empty());
-                if keep_handle {
-                    transaction.execute("UPDATE thread_recovery SET pending = 0 WHERE thread_id = ?1", [&id])?;
-                }
-                keep_handle
+            } else if entry.attempts < MAX_RESTART_ATTEMPTS {
+                return Ok(None);
             }
+            true
         } else {
             false
         };
         if let ThreadStatusGuard::TodoStart(todo_id) = &guard
             && !todo_execution::may_admit(&transaction, todo_id, &id, &owner)?
         {
-            return Ok(ThreadStatusWrite::Unavailable);
-        }
-        if let ThreadStatusGuard::SelfCheckStart { launch, active_chat, .. } = &guard {
-            let (agent, session) = launch.agent_and_chat();
-            if !launch.cancellation.is_cancelled()
-                && persona_chat_busy(&active_chat.turns.lock().unwrap(), &owner, agent, session)
-            {
-                return Ok(ThreadStatusWrite::SelfCheckChatBusy);
-            }
-            if !launch.may_admit(&transaction, &owner, &id)? {
-                return Ok(ThreadStatusWrite::Unavailable);
-            }
+            return Ok(None);
         }
         if let ThreadStatusGuard::TeamStart(admission) = &guard
             && !admission.may_admit(&transaction, &id, &owner)?
         {
-            return Ok(ThreadStatusWrite::Unavailable);
+            return Ok(None);
         }
-        let finishing_session = match &guard {
-            ThreadStatusGuard::Finish { session_id, .. } => Some(session_id.as_str()),
-            _ => None,
+        let notify = super::threads::can_notify_thread_finish(&transaction, &id, &owner, status)
+            .unwrap_or_else(|error| {
+                eprintln!("Could not determine whether to notify the owner of thread completion: {error}");
+                false
+            });
+        let predicate = if matches!(guard, ThreadStatusGuard::Finish | ThreadStatusGuard::TeamFinish(_)) {
+            " AND status IS NOT 'interrupted'"
+        } else {
+            ""
         };
         let changed = transaction.execute(
             &format!(
                 "UPDATE agent_threads SET status = ?2, error = ?3, \
                  completed_at = CASE WHEN ?2 IN ('completed','error','interrupted') THEN {now} ELSE NULL END, \
-                 updated_at = {now} WHERE id = ?1 AND user_id = ?4 \
-                 AND (?5 IS NULL OR (session_id = ?5 AND status IS NOT 'interrupted'))"
+                 updated_at = {now} WHERE id = ?1 AND user_id = ?4{predicate}"
             ),
-            rusqlite::params![id, status, error, owner, finishing_session],
+            rusqlite::params![id, status, error, owner],
         )?;
         if changed == 0 {
-            if let ThreadStatusGuard::Finish { delivery: Some(delivery), recovered: true, .. } = &guard
-                && thread_recovery::saved_local_delivery(&transaction, &id, &owner)?.as_ref() == Some(delivery.as_ref())
-            {
-                delivery.release_recovery(&transaction, &owner, &id)?;
-                thread_recovery::clear_recovery(&transaction, &id)?;
-                transaction.commit()?;
-            }
-            return Ok(ThreadStatusWrite::Unavailable);
+            return Ok(None);
         }
         if let Some(selection) = &selection_update {
             transaction.execute(
@@ -3875,61 +3607,20 @@ async fn write_thread_status(
         // preparing. Roll back the start if its grant is no longer current.
         if status == "running" {
             let expected = match &guard {
-                ThreadStatusGuard::Start(scope)
-                | ThreadStatusGuard::Recovery { handoff: scope, .. }
-                | ThreadStatusGuard::SelfCheckStart { handoff: scope, .. } => scope.as_ref(),
+                ThreadStatusGuard::Start(scope) | ThreadStatusGuard::Recovery{handoff:scope,..} => scope.as_ref(),
                 ThreadStatusGuard::TeamStart(admission) => admission.handoff.as_ref(),
                 _ => None,
             };
             if !persist_thread_handoff(&transaction, &id, &owner, expected)? {
-                return Ok(ThreadStatusWrite::Unavailable);
+                return Ok(None);
             }
         }
-        if let ThreadStatusGuard::Finish { session_id, delivery, recovered, checkpoint } = &guard {
-            if let Some(checkpoint) = checkpoint {
-                let mut payload = serde_json::to_value(checkpoint.as_ref())?;
-                payload["sessionId"] = json!(session_id);
-                let continuable = status == "blocked" && error.as_deref().is_some_and(|reason| {
-                    reason.starts_with(thread_recovery::BLOCKED_ERROR_PREFIX)
-                        && checkpoint.stop_reason.as_deref() == Some(reason)
-                });
-                let queued = continuable && thread_recovery::queue_local_guard_block(
-                    &transaction, &id, &owner, session_id, delivery.as_deref(),
-                )?;
-                if queued && let Some(delivery) = delivery {
-                    payload["localDelivery"] = serde_json::to_value(delivery)?;
-                }
-                let saved = crate::services::thread_activity::append_committed_activity(
-                    &transaction,
-                    &id,
-                    "execution.checkpoint",
-                    error.as_deref().unwrap_or("Execution limits checkpoint"),
-                    &payload,
-                )?;
-                keep_recovery = queued
-                    && saved["payload"] == payload
-                    && saved["summary"].as_str() == error.as_deref();
-            }
-            if !keep_recovery && let Some(delivery) = delivery {
-                let answer = activity.as_ref().and_then(|(_, _, payload)| payload["content"].as_str());
-                if *recovered && !delivery.may_recover(&transaction, &owner, &id)? {
-                    delivery.release_recovery(&transaction, &owner, &id)?;
-                } else {
-                    delivery.settle(&transaction, &owner, &id, status, error.as_deref(), answer)?;
-                }
-            }
-        }
-        if let Some(delivery) = superseded_delivery {
-            delivery.release_recovery(&transaction, &owner, &id)?;
-        }
-        if !keep_recovery {
+        if !(status == "running" && recovering) {
             thread_recovery::clear_recovery(&transaction, &id)?;
         }
-        if status == "error"
-            && let Some(reason) = exhausted_guard_reason
-            && let Some(delivery) = recovered_delivery.take()
-        {
-            delivery.settle_exhausted(&transaction, &owner, &id, &reason)?;
+        if let ThreadStatusGuard::TeamFinish(delivery) = &guard {
+            let answer = activity.as_ref().and_then(|(_,_,payload)|payload["content"].as_str());
+            team_execution::settle(&transaction, delivery, &owner, &id, status, error.as_deref(), answer)?;
         }
         let activity = if let Some((kind, summary, payload)) = activity {
             Some(transaction.query_row(
@@ -3955,7 +3646,7 @@ async fn write_thread_status(
                 "session",
                 crate::services::thread_provider_events::TURN_COMPLETED_SUMMARY,
             )),
-            ("blocked" | "error", Some(error)) => Some(("error", error)),
+            ("error", Some(error)) => Some(("error", error)),
             _ => None,
         }
         .map(|(kind, summary)| {
@@ -3963,90 +3654,23 @@ async fn write_thread_status(
         })
         .transpose()?;
         let status_event = thread_status_event(&transaction, &id, status, error.as_deref())?;
-        if let ThreadStatusGuard::Recovery { stopped, turn, .. } = &guard
-            && (stopped.is_cancelled() || turn.as_ref().is_some_and(ProcessCancellation::is_cancelled))
-        {
-            return Ok(ThreadStatusWrite::Unavailable);
-        }
-        if let ThreadStatusGuard::SelfCheckStart { launch, active_chat, .. } = &guard {
-            // Linearize the start against persona assignment on a direct lease.
-            // No other database work runs with the turn mutex held.
-            let (agent, session) = launch.agent_and_chat();
-            let turns = active_chat.turns.lock().unwrap();
-            if launch.cancellation.is_cancelled() {
-                return Ok(ThreadStatusWrite::Unavailable);
-            }
-            if persona_chat_busy(&turns, &owner, agent, session) {
-                return Ok(ThreadStatusWrite::SelfCheckChatBusy);
-            }
-            transaction.commit()?;
+        let notification = if notify {
+            super::threads::record_thread_finish(&transaction, &id, &owner, &status_event["thread"], status)
+                .unwrap_or_else(|error| {
+                    eprintln!("Could not store the owner's thread completion notification: {error}");
+                    None
+                })
         } else {
-            transaction.commit()?;
-        }
-        Ok::<_, DbError>(ThreadStatusWrite::Saved(ThreadStatusUpdate {
-            status: status_event,
-            message: activity,
-            terminal_activity,
-            recovery_checkpoint,
-            recovered_delivery,
-        }))
+            None
+        };
+        transaction.commit()?;
+        Ok::<_, DbError>(Some(ThreadStatusUpdate { status: status_event, message: activity, terminal_activity, notification }))
     })
     .await
     .map_err(|_| ())
 }
 
 impl ChatRoutes {
-    pub(crate) async fn admit_persona_self_check(
-        &self,
-        launch: Arc<crate::services::persona_self_check::SelfCheckLaunch>,
-    ) -> Result<(), crate::services::persona_self_check::SelfCheckStartError> {
-        use crate::services::persona_self_check::SelfCheckStartError;
-
-        let owner = launch.owner().to_owned();
-        let id = launch.thread_id.clone();
-        let lookup = owner.clone();
-        let user = self
-            .auth
-            .with_database(move |db| {
-                Ok(crate::services::users::UserService::new(db).find_by_id(&lookup)?)
-            })
-            .await
-            .map_err(|_| {
-                SelfCheckStartError::Failed("Could not verify the self-check owner.".into())
-            })?
-            .ok_or(SelfCheckStartError::ScopeChanged)?;
-        let message = launch.prompt();
-        let response = admit_thread_turn(
-            self.clone(),
-            AuthUser {
-                id: owner,
-                username: user.username,
-            },
-            id,
-            ThreadAction::Start,
-            json!({"message":message,"displayContent":"Agent self-check"}),
-            None,
-            Some(ThreadStatusGuard::SelfCheckStart {
-                launch,
-                handoff: None,
-                active_chat: self.active.clone(),
-            }),
-        )
-        .await;
-        if response.status().is_success() {
-            Ok(())
-        } else if let Some(error) = response.extensions().get::<SelfCheckStartError>() {
-            Err(error.clone())
-        } else if response.status() == StatusCode::NOT_FOUND {
-            Err(SelfCheckStartError::ScopeChanged)
-        } else {
-            Err(SelfCheckStartError::Failed(format!(
-                "Agent self-check could not start (HTTP {}).",
-                response.status().as_u16(),
-            )))
-        }
-    }
-
     pub(crate) async fn recover_interrupted_chats(&self, stopped: &ProcessCancellation) {
         let mut after = None;
         while !stopped.is_cancelled() {
@@ -4083,14 +3707,10 @@ impl ChatRoutes {
         if stopped.is_cancelled() {
             return;
         }
-        let Ok(lease) = self.try_admit(&candidate.owner.id, &candidate.session_id, None) else {
+        let Ok(lease) = self.try_admit(&candidate.owner.id, &candidate.session_id, false) else {
             return;
         };
-        let Ok(ChatRecoverySelection {
-            selection,
-            runtime_mode,
-        }) = serde_json::from_str(&candidate.selection)
-        else {
+        let Ok(selection) = serde_json::from_str(&candidate.selection) else {
             return;
         };
         let attempts = candidate.attempts + 1;
@@ -4125,10 +3745,7 @@ impl ChatRoutes {
                 controlled: None,
             },
             lease,
-            Admission::Recovery {
-                attempts,
-                runtime_mode,
-            },
+            Admission::Recovery { attempts },
         )
         .await;
         // The stream is still persisted and available to reconnecting subscribers.
@@ -4136,20 +3753,6 @@ impl ChatRoutes {
     }
 
     pub(crate) async fn recover_interrupted_threads(&self, stopped: &ProcessCancellation) {
-        if stopped.is_cancelled() {
-            return;
-        }
-        let stopped_at_reconcile = stopped.clone();
-        if let Err(error) = self.auth.with_database(move |db| {
-            if !stopped_at_reconcile.is_cancelled() {
-                let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
-                thread_recovery::reconcile_local_deliveries(&tx)?;
-                tx.commit()?;
-            }
-            Ok::<_, DbError>(())
-        }).await {
-            eprintln!("Thread restart recovery could not reconcile team deliveries: {error}");
-        }
         let mut after = None;
         while !stopped.is_cancelled() {
             let batch = self
@@ -4194,36 +3797,19 @@ impl ChatRoutes {
                 &candidate.owner.id,
                 &candidate.thread_id,
                 "error",
-                None,
+                Some(thread_recovery::RESTART_ATTEMPTS_EXHAUSTED),
                 None,
                 ThreadStatusGuard::Recovery {
                     handoff: None,
-                    session_id: candidate.session_id.clone(),
+                    session_id: candidate.session_id,
                     stopped: stopped.clone(),
                     turn: None,
                 },
                 None,
             )
             .await;
-            if let Ok(ThreadStatusWrite::Saved(update)) = updated {
-                if let (Some(events), Some(activity)) = (&self.user_events, update.terminal_activity) {
-                    events(
-                        &candidate.owner.id,
-                        "thread.activity",
-                        json!({
-                            "threadId": candidate.thread_id,
-                            "event": {
-                                "type": "session.error",
-                                "sessionId": candidate.session_id,
-                                "error": update.status["error"],
-                            },
-                            "activity": activity,
-                        }),
-                    );
-                }
-                if let Some(events) = &self.thread_events {
-                    events("thread.status", update.status);
-                }
+            if let (Ok(Some(update)), Some(events)) = (updated, &self.thread_events) {
+                events("thread.status", update.status);
             }
         } else {
             let _ = admit_thread_turn(
@@ -4231,7 +3817,7 @@ impl ChatRoutes {
                 candidate.owner,
                 candidate.thread_id,
                 ThreadAction::Resume,
-                json!({}),
+                json!({"message":RECOVERY_PROMPT}),
                 Some(RestartAdmission {
                     session_id: &candidate.session_id,
                     stopped,
@@ -4617,14 +4203,6 @@ async fn complete_acknowledged_remote_turn(
     Ok(())
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct PendingPairedRestart {
-    entry: thread_recovery::RecoveryEntry,
-    stop_session: String,
-    scope: crate::providers::paired_mcp::Scope,
-}
-
-#[derive(Clone)]
 struct RemoteStart {
     previous_status: String,
     previous_session: Option<String>,
@@ -4640,105 +4218,6 @@ impl RemoteStart {
             .map_or(self.provider.as_str(), |(provider, _)| provider.as_str())
     }
 
-    fn scope(
-        &self,
-        db: &rusqlite::Connection,
-        binding: &RemoteThreadBinding,
-        chat: &str,
-    ) -> rusqlite::Result<Option<crate::providers::paired_mcp::Scope>> {
-        crate::runtime::tools_mount::paired_mcp_scope_for_provider(
-            db,
-            &binding.owner,
-            &binding.thread_id,
-            chat,
-            &binding.node,
-            &binding.provider_session,
-            self.routed.as_ref().map(|(provider, _)| provider.as_str()),
-        )
-    }
-
-    /// Bind the pending retry and its authorized workspace to the stop request.
-    fn pending_restart(
-        &self,
-        db: &rusqlite::Connection,
-        binding: &RemoteThreadBinding,
-        stopped: &ProcessCancellation,
-        handoff: Option<&team_handoff_authority::ThreadHandoff>,
-    ) -> Result<Option<PendingPairedRestart>, DbError> {
-        let Some(chat) = binding.chat_session.as_deref() else {
-            return Ok(None);
-        };
-        if stopped.is_cancelled()
-            || crate::services::agent_control::AgentControlService::new(db, &String::new)
-                .is_halted(&binding.owner)?
-            || team_handoff_authority::for_thread(db, &binding.owner, &binding.thread_id)?.as_ref()
-                != handoff
-        {
-            return Ok(None);
-        }
-        let Some(entry) =
-            thread_recovery::pending_owned_recovery(db, &binding.thread_id, &binding.owner, chat)?
-        else {
-            return Ok(None);
-        };
-        let stale_session = entry.stale_provider_session_id.as_deref();
-        let Some(stop_session) = self.previous_session.as_deref().or(stale_session) else {
-            return Ok(None);
-        };
-        if entry.attempts >= MAX_RESTART_ATTEMPTS
-            || stop_session.is_empty()
-            || stop_session == binding.provider_session
-            || stale_session.is_some_and(|stale| !stale.is_empty() && stale != stop_session)
-            || !SessionService::new(db)
-                .get(chat, Some(&binding.owner))?
-                .is_some_and(|session| {
-                    session.status.as_deref() == Some("active")
-                        && session.execution_node_id().as_deref() == Some(binding.node.as_str())
-                })
-        {
-            return Ok(None);
-        }
-        let Some(scope) = self.scope(db, binding, chat)? else {
-            return Ok(None);
-        };
-        if thread_repository_device(db, &binding.owner, &scope.working_directory)?
-            .is_some_and(|device| device != binding.node)
-        {
-            return Ok(None);
-        }
-        // Match the exact live binding, including NULL on imported rows. A
-        // different thread may hold the old handle either live or in recovery.
-        let still_bound: bool = db.query_row(
-            "SELECT EXISTS (SELECT 1 FROM agent_threads AS thread
-             WHERE thread.id = ?1 AND thread.user_id = ?2 AND thread.session_id = ?3
-               AND thread.execution_node_id = ?4 AND thread.provider_session_id IS ?5
-               AND thread.status = ?6 AND thread.provider_id = ?7 AND thread.working_directory = ?8
-               AND NOT EXISTS (SELECT 1 FROM agent_threads AS other
-                 LEFT JOIN thread_recovery AS recovery ON recovery.thread_id = other.id
-                 WHERE other.user_id = thread.user_id AND other.id <> thread.id
-                   AND other.execution_node_id = thread.execution_node_id
-                   AND (other.provider_session_id = ?9 OR recovery.stale_provider_session_id = ?9)))",
-            rusqlite::params![
-                binding.thread_id,
-                binding.owner,
-                chat,
-                binding.node,
-                self.previous_session,
-                self.previous_status,
-                self.provider,
-                scope.working_directory,
-                stop_session,
-            ],
-            |row| row.get(0),
-        )?;
-        let stop_session = stop_session.to_owned();
-        Ok(still_bound.then_some(PendingPairedRestart {
-            entry,
-            stop_session,
-            scope,
-        }))
-    }
-
     fn prepare(
         &self,
         db: &rusqlite::Connection,
@@ -4748,7 +4227,17 @@ impl RemoteStart {
         let Some(chat) = binding.chat_session.as_deref() else {
             return Ok(None);
         };
-        let Some(scope) = self.scope(db, binding, chat)? else {
+        let routed_provider = self.routed.as_ref().map(|(provider, _)| provider.as_str());
+        let Some(scope) = crate::runtime::tools_mount::paired_mcp_scope_for_provider(
+            db,
+            &binding.owner,
+            &binding.thread_id,
+            chat,
+            &binding.node,
+            &binding.provider_session,
+            routed_provider,
+        )?
+        else {
             return Ok(None);
         };
         // Read execution options from the owned row in the admission transaction.
@@ -4791,88 +4280,6 @@ impl RemoteStart {
     }
 }
 
-fn cancelled_thread_recovery() -> Response {
-    response(409, json!({"error":"THREAD_RECOVERY_CANCELLED"}))
-}
-
-async fn stop_before_paired_restart(
-    auth: &AuthState,
-    hub: &crate::ws::WsHub,
-    binding: &RemoteThreadBinding,
-    start: &RemoteStart,
-    stopped: &ProcessCancellation,
-    expected_handoff: Option<team_handoff_authority::ThreadHandoff>,
-) -> Result<PendingPairedRestart, Response> {
-    let pending = auth
-        .with_database({
-            let (binding, start, stopped, handoff) = (
-                binding.clone(),
-                start.clone(),
-                stopped.clone(),
-                expected_handoff.clone(),
-            );
-            move |db| {
-                let tx = rusqlite::Transaction::new_unchecked(
-                    db,
-                    rusqlite::TransactionBehavior::Deferred,
-                )?;
-                start.pending_restart(&tx, &binding, &stopped, handoff.as_ref())
-            }
-        })
-        .await
-        .map_err(|_| auth::internal_error())?
-        .ok_or_else(cancelled_thread_recovery)?;
-    let dispatch_check: crate::ws::ProviderDispatchCheck = Arc::new({
-        let (auth, binding, start, stopped, pending) = (
-            auth.clone(),
-            binding.clone(),
-            start.clone(),
-            stopped.clone(),
-            pending.clone(),
-        );
-        move || {
-            let (auth, binding, start, stopped, pending, handoff) = (
-                auth.clone(),
-                binding.clone(),
-                start.clone(),
-                stopped.clone(),
-                pending.clone(),
-                expected_handoff.clone(),
-            );
-            Box::pin(async move {
-                auth.with_database(move |db| {
-                    let tx = rusqlite::Transaction::new_unchecked(
-                        db,
-                        rusqlite::TransactionBehavior::Deferred,
-                    )?;
-                    Ok(start.pending_restart(&tx, &binding, &stopped, handoff.as_ref())?
-                        == Some(pending))
-                })
-                .await
-                .unwrap_or(false)
-            })
-        }
-    });
-    let result = tokio::select! {
-        biased;
-        _ = stopped.wait_cancelled() => return Err(cancelled_thread_recovery()),
-        result = hub.request_bound_provider_stop(
-            &binding.owner, &binding.node, &pending.stop_session, dispatch_check,
-        ) => result,
-    };
-    // The paired runner returns stopped=false when it has no such handle. That
-    // is sufficient for recovery, which also retries after a lost stop reply.
-    if matches!(result, Ok(reply) if reply["ok"] != false && (reply["stopped"].is_boolean() || reply["ok"] == true))
-    {
-        Ok(pending)
-    } else {
-        Err(response(
-            503,
-            json!({"error":"Waiting for the previous remote session to stop"}),
-        ))
-    }
-}
-
 async fn send_bound_remote_thread(
     state: ChatRoutes,
     hub: Arc<crate::ws::WsHub>,
@@ -4896,39 +4303,19 @@ async fn send_bound_remote_thread(
     if !hub.has_connected_paired_node(&binding.node) {
         return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
     }
+    if let Some((restart_session, stopped)) = &restart
+        && (binding.chat_session.as_deref() != Some(restart_session.as_str())
+            || stopped.is_cancelled())
+    {
+        return response(409, json!({"error":"THREAD_RECOVERY_CANCELLED"}));
+    }
+    let binding = Arc::new(binding);
     let expected_handoff = team_admission
         .as_ref()
         .and_then(|admission| admission.handoff.clone());
-    // Keep the recovery record queued until the original node acknowledges the stop.
-    let confirmed_restart = if let Some((restart_session, stopped)) = restart {
-        let Some(start) = startup.as_ref() else {
-            return cancelled_thread_recovery();
-        };
-        if binding.chat_session.as_deref() != Some(restart_session.as_str()) {
-            return cancelled_thread_recovery();
-        }
-        let pending = match stop_before_paired_restart(
-            &state.auth,
-            &hub,
-            &binding,
-            start,
-            &stopped,
-            expected_handoff.clone(),
-        )
-        .await
-        {
-            Ok(pending) => pending,
-            Err(response) => return response,
-        };
-        Some((pending, stopped))
-    } else {
-        None
-    };
-    let restart_stopped = confirmed_restart.as_ref().map(|(_, stopped)| stopped.clone());
     let team_admission_for_db = team_admission;
-    let handoff_for_db = expected_handoff.clone();
-    let binding = Arc::new(binding);
     let lookup = binding.clone();
+    let restart_for_db = restart.clone();
     let admission = state
         .auth
         .with_database(move |db| {
@@ -4945,29 +4332,64 @@ async fn send_bound_remote_thread(
                     )),
                 )));
             }
-            if let Some((expected, stopped)) = &confirmed_restart {
-                let Some(start) = &startup else {
-                    return Ok(Err(cancelled_thread_recovery()));
+            if let Some((restart_session, stopped)) = &restart_for_db {
+                let session = SessionService::new(&tx).get(restart_session, Some(&lookup.owner))?;
+                let Some(session) =
+                    session.filter(|session| session.status.as_deref() == Some("active"))
+                else {
+                    return Ok(Err(response(
+                        409,
+                        json!({"error":"THREAD_RECOVERY_CANCELLED"}),
+                    )));
                 };
-                let current = start.pending_restart(&tx, &lookup, stopped, handoff_for_db.as_ref())?;
-                if current.as_ref() != Some(expected)
-                    || stopped.is_cancelled()
+                let Some(entry) = thread_recovery::pending_owned_recovery(
+                    &tx,
+                    &lookup.thread_id,
+                    &lookup.owner,
+                    restart_session,
+                )?
+                else {
+                    return Ok(Err(response(
+                        409,
+                        json!({"error":"THREAD_RECOVERY_CANCELLED"}),
+                    )));
+                };
+                let pinned =
+                    thread_recovery::pending_recovery_node(&tx, &lookup.thread_id, &lookup.owner)?;
+                let node_matches = pinned.as_deref() == Some(lookup.node.as_str())
+                    && session.execution_node_id().as_deref() == Some(lookup.node.as_str());
+                if stopped.is_cancelled()
+                    || entry.attempts >= MAX_RESTART_ATTEMPTS
+                    || lookup.chat_session.as_deref() != Some(restart_session.as_str())
+                    || !node_matches
                     || !thread_recovery::claim_recovery(&tx, &lookup.thread_id)?
                 {
-                    return Ok(Err(cancelled_thread_recovery()));
+                    return Ok(Err(response(
+                        409,
+                        json!({"error":"THREAD_RECOVERY_CANCELLED"}),
+                    )));
                 }
             }
-            let (prepared, keep_recovery) = if let Some(start) = startup {
+            let stale_provider_session: Option<String> = if restart_for_db.is_some() {
+                tx.query_row(
+                    "SELECT provider_session_id FROM agent_threads WHERE id = ?1 AND user_id = ?2",
+                    rusqlite::params![lookup.thread_id, lookup.owner],
+                    |row| row.get(0),
+                )?
+            } else {
+                None
+            };
+            let prepared = if let Some(start) = startup {
                 let Some(prepared) = start.prepare(&tx, &lookup)? else {
                     return Ok(Err(response(
                         503,
                         json!({"error":"REMOTE_NODE_UNAVAILABLE"}),
                     )));
                 };
-                (Some(prepared), confirmed_restart.is_some())
+                Some(prepared)
             } else {
-                let same_turn = match lookup.current_status(&tx)?.as_deref() {
-                    Some("running") if steer => true,
+                match lookup.current_status(&tx)?.as_deref() {
+                    Some("running") if steer => {}
                     Some("running") => {
                         return Ok(Err(response(
                             409,
@@ -4980,9 +4402,9 @@ async fn send_bound_remote_thread(
                             json!({"error":"Thread session changed before sending"}),
                         )));
                     }
-                    _ => false,
-                };
-                (None, same_turn)
+                    _ => {}
+                }
+                None
             };
 
             if NodeCredentialsService::new(Some(&tx))
@@ -5014,11 +4436,7 @@ async fn send_bound_remote_thread(
                 &payload,
             )?;
             let started_at = crate::security::protocols::now_iso8601();
-            // A restart requeues the running handle with this claimed attempt.
-            // Steers on the same in-flight turn carry the attempt forward.
-            if !keep_recovery {
-                thread_recovery::clear_recovery(&tx, &lookup.thread_id)?;
-            }
+            thread_recovery::clear_recovery(&tx, &lookup.thread_id)?;
             thread_recovery::mark_running(
                 &tx,
                 &lookup.thread_id,
@@ -5032,15 +4450,17 @@ async fn send_bound_remote_thread(
                 activity,
                 status,
                 prepared,
+                stale_provider_session,
                 team_admission_for_db,
             )))
         })
         .await;
-    let (started_at, activity, status, prepared, team_admission) = match admission {
-        Ok(Ok(admission)) => admission,
-        Ok(Err(response)) => return response,
-        Err(_) => return auth::internal_error(),
-    };
+    let (started_at, activity, status, prepared, stale_provider_session, team_admission) =
+        match admission {
+            Ok(Ok(admission)) => admission,
+            Ok(Err(response)) => return response,
+            Err(_) => return auth::internal_error(),
+        };
     let activity_id = activity["id"].as_str().unwrap_or_default().to_owned();
     if let Some(events) = &state.user_events {
         events(
@@ -5066,7 +4486,6 @@ async fn send_bound_remote_thread(
                 activity_id.clone(),
                 expected_handoff.clone(),
             );
-            let stopped = restart_stopped.clone();
             Box::pin(async move {
                 auth.with_database(move |db| {
                     let tx = rusqlite::Transaction::new_unchecked(
@@ -5074,10 +4493,7 @@ async fn send_bound_remote_thread(
                         rusqlite::TransactionBehavior::Deferred,
                     )?;
                     Ok::<_, DbError>(
-                        stopped
-                            .as_ref()
-                            .is_none_or(|stopped| !stopped.is_cancelled())
-                            && binding.turn_is_current(&tx, &started_at, &activity_id)?
+                        binding.turn_is_current(&tx, &started_at, &activity_id)?
                             && !agent_control::AgentControlService::new(&tx, &String::new)
                                 .is_halted(&binding.owner)?
                             && team_handoff_authority::for_thread(
@@ -5092,11 +4508,31 @@ async fn send_bound_remote_thread(
             })
         })
     };
-    if prepared.is_some() {
+    if prepared.is_some()
+        || restart.is_some()
+        || stale_provider_session
+            .as_deref()
+            .is_some_and(|stale| !stale.is_empty() && stale != binding.provider_session)
+    {
         hub.clear_paired_steers(&binding.thread_id);
     }
     let mut dispatch_check: crate::ws::ProviderDispatchCheck = dispatch_check;
     let run_turn = async {
+        if let Some(stale) = stale_provider_session.as_deref()
+            && !stale.is_empty()
+            && stale != binding.provider_session
+            && hub
+                .request_bound_provider_stop(
+                    &binding.owner,
+                    &binding.node,
+                    stale,
+                    dispatch_check.clone(),
+                )
+                .await
+                .is_err()
+        {
+            eprintln!("Could not stop stale paired provider session during recovery");
+        }
         let mut lease = None;
         if let Some((pending, options)) = prepared {
             let grant = pending.grant().ok_or(FilesystemRequestError::Unavailable)?;
@@ -5244,12 +4680,7 @@ async fn send_bound_remote_thread(
         }
         Err(error) => error,
     };
-    hub.clear_paired_session_steers(
-        &binding.owner,
-        &binding.node,
-        &binding.thread_id,
-        &binding.provider_session,
-    );
+    hub.clear_paired_steers(&binding.thread_id);
     let (code, error, provider_refused) = match failure {
         FilesystemRequestError::Remote(error) => (502, error, true),
         FilesystemRequestError::Permission => (403, "PERMISSION_DENIED".to_owned(), false),
@@ -5266,30 +4697,22 @@ async fn send_bound_remote_thread(
             return Ok::<_, DbError>(None);
         }
         let mut events = Vec::new();
-        let confirmed_provider_error = provider_refused
+        if provider_refused
             && NodeCredentialsService::new(Some(&tx)).owner(&lookup.node)?.as_deref() == Some(lookup.owner.as_str())
-            && NodePermissionsService::new(Some(&tx)).is_granted(&lookup.node, NodeCapability::Agent);
-        if confirmed_provider_error {
+            && NodePermissionsService::new(Some(&tx)).is_granted(&lookup.node, NodeCapability::Agent)
+        {
             crate::services::paired_assistant::PairedAssistant::load(&tx, &lookup.thread_id)?
                 .finish(&lookup.provider_session, None, &mut events)?;
         }
         let now = crate::security::protocols::now_iso8601();
         let status = if provider_refused {
-            let status = thread_recovery::record_paired_error(
-                &tx, &lookup.thread_id, &lookup.owner, &reason, &now, confirmed_provider_error,
-            )?;
-            if status == "blocked" && confirmed_provider_error {
-                let summary = crate::services::plan_worker::redact_report_secrets(reason.clone());
-                let activity = thread_activity::append_activity(&tx, &lookup.thread_id, "error", &summary, None)?;
-                events.push(("thread.activity", json!({"threadId":lookup.thread_id,"activity":activity})));
-            }
-            status
+            thread_recovery::mark_error(&tx, &lookup.thread_id, &reason, &now)?;
+            lookup.current_status(&tx)?.unwrap_or_else(|| "error".to_owned())
         } else {
             // A transport failure can leave the worker alive. Keep its saved handle for stop.
-            thread_recovery::clear_recovery(&tx, &lookup.thread_id)?;
             tx.execute("UPDATE agent_threads SET status = 'error', error = ?2, updated_at = ?3 WHERE id = ?1",
                 rusqlite::params![lookup.thread_id, reason, now])?;
-            "error"
+            "error".to_owned()
         };
         if let Some(delivery) = team_delivery.as_deref() {
             team_execution::settle(
@@ -5297,12 +4720,12 @@ async fn send_bound_remote_thread(
                 delivery,
                 &lookup.owner,
                 &lookup.thread_id,
-                status,
+                &status,
                 Some(&reason),
                 None,
             )?;
         }
-        events.push(("thread.status", thread_status_event(&tx, &lookup.thread_id, status, Some(&reason))?));
+        events.push(("thread.status", thread_status_event(&tx, &lookup.thread_id, &status, Some(&reason))?));
         tx.commit()?;
         Ok(Some(events))
     }).await;
@@ -5330,12 +4753,10 @@ async fn admit_thread_turn(
     action: ThreadAction,
     body: Value,
     restart: Option<RestartAdmission<'_>>,
-    mut start_guard: Option<ThreadStatusGuard>,
+    start_guard: Option<ThreadStatusGuard>,
 ) -> Response {
-    let requested_message = body["message"].as_str().unwrap_or_default();
-    if restart.is_none()
-        && (requested_message.trim().is_empty() || requested_message.len() > 32 * 1024)
-    {
+    let message = body["message"].as_str().unwrap_or_default().to_owned();
+    if message.trim().is_empty() || message.len() > 32 * 1024 {
         return response(
             400,
             json!({"error":"VALIDATION_ERROR","details":"message is required"}),
@@ -5533,35 +4954,11 @@ async fn admit_thread_turn(
         Ok(None) => return response(404, json!({"error":"Thread not found"})),
         Err(_) => return auth::internal_error(),
     };
-    let self_check_cancel = if let Some(ThreadStatusGuard::SelfCheckStart {
-        launch,
-        handoff: expected,
-        ..
-    }) = &mut start_guard
-    {
-        if launch.cancellation.is_cancelled()
-            || session_id.as_deref() != Some(launch.session_id.as_str())
-            || effective_provider.as_deref() != Some("jait")
-            || !handoff.as_ref().is_some_and(|grant| grant.self_check && grant.requires_supervision())
-        {
-            let mut response = response(409, json!({"error":"SELF_CHECK_SCOPE_CHANGED"}));
-            response.extensions_mut().insert(
-                crate::services::persona_self_check::SelfCheckStartError::ScopeChanged,
-            );
-            return response;
-        }
-        expected.clone_from(&handoff);
-        // Bypass the account's default ACP preference for this supervised native turn.
-        selection.provider = Some("jait".into());
-        selection.runtime_mode = Some(crate::providers::contracts::RuntimeMode::Supervised);
-        Some(launch.cancellation.clone())
-    } else {
-        None
-    };
-    // Only the scheduler can use a supervised self-check grant. Legacy handoffs
-    // still require a new assignment, and limited tools require the native provider.
+    // TS team-handoff fences (threads.ts start/send/steer): a supervised
+    // legacy handoff is refused first; a tool-limited handoff may only run
+    // on the `jait` provider, which enforces the limit locally.
     if let Some(grant) = &handoff {
-        if grant.requires_supervision() && self_check_cancel.is_none() {
+        if grant.requires_supervision() {
             return response(
                 403,
                 json!({"error": "Start a new assignment to authorize this legacy chat handoff."}),
@@ -5613,11 +5010,6 @@ async fn admit_thread_turn(
             let requires_remote =
                 repository_device.is_some() || !std::path::Path::new(directory).exists();
             if requires_remote {
-                // Recovery is bound to the saved execution node. Keep the queue
-                // pending if the gateway can no longer run the saved workspace.
-                if restart.is_some() {
-                    return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
-                }
                 let snapshot = nodes_handle.nodes(&owner).await;
                 if let Some(node) = snapshot.as_array().and_then(|nodes| {
                     select_remote_node_for_provider(
@@ -5648,11 +5040,14 @@ async fn admit_thread_turn(
     let remote_node = execution_node
         .as_deref()
         .filter(|node| !node.is_empty() && *node != "gateway");
-    if let Some(ThreadStatusGuard::TeamStart(admission)) = &start_guard
-        && admission.handoff != handoff
-    {
-        return response(403, json!({"error":"TEAM_DELIVERY_SCOPE_CHANGED"}));
-    }
+    let delivery_id = if let Some(ThreadStatusGuard::TeamStart(admission)) = &start_guard {
+        if admission.handoff != handoff {
+            return response(403, json!({"error":"TEAM_DELIVERY_SCOPE_CHANGED"}));
+        }
+        Some(admission.id.clone())
+    } else {
+        None
+    };
 
     if let Some(node) = remote_node {
         let connected = state
@@ -5688,14 +5083,6 @@ async fn admit_thread_turn(
     if let Err(error) = check_thread_halt(&state, &user.id, action).await {
         return *error;
     }
-    // The activity log holds the original blocker detail. Paired recovery
-    // also rechecks the old provider handle before claiming the attempt.
-    let message = match (&restart, status.as_str()) {
-        (Some(_), "blocked") => BLOCKED_RECOVERY_PROMPT,
-        (Some(_), _) => RECOVERY_PROMPT,
-        (None, _) => requested_message,
-    }
-    .to_owned();
     let needs_remote_start = (selection_changed && remote_node.is_some())
         || matches!(action, ThreadAction::Start | ThreadAction::Resume)
         || (action == ThreadAction::Send
@@ -5859,10 +5246,6 @@ async fn admit_thread_turn(
         }
         return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
     }
-    let delivery = match &start_guard {
-        Some(ThreadStatusGuard::TeamStart(admission)) => Some(Box::new(admission.local_delivery())),
-        _ => None,
-    };
     let Some(session_id) = session_id.filter(|s| valid_session(s)) else {
         return response(409, json!({"error":"Thread has no chat session"}));
     };
@@ -5909,7 +5292,7 @@ async fn admit_thread_turn(
             );
         }
     }
-    let lease = match state.admit(&user.id, &session_id, Some(&id)) {
+    let lease = match state.admit(&user.id, &session_id, true) {
         Ok(lease) => lease,
         Err(error) => return *error,
     };
@@ -5976,15 +5359,8 @@ async fn admit_thread_turn(
             return *error;
         }
     }
-    let self_check_stopped = async {
-        match &self_check_cancel {
-            Some(cancel) => cancel.wait_cancelled().await,
-            None => std::future::pending().await,
-        }
-    };
     let prepared = tokio::select! {biased;
         _=restart_stopped()=>return response(409,json!({"error":"THREAD_RECOVERY_CANCELLED"})),
-        _=self_check_stopped=>return response(409,json!({"error":"SELF_CHECK_CANCELLED"})),
         _=cancellation.wait_cancelled()=>return response(409,json!({"error":"CHAT_CANCELLED"})),
         result=tokio::time::timeout(Duration::from_secs(10),state.factory.prepare(user.clone(),session,selection))=>match result{
             Ok(Ok(prepared))=>prepared,
@@ -5998,11 +5374,7 @@ async fn admit_thread_turn(
         action_id: uuid::Uuid::new_v4().to_string(),
         project_root,
         origin: ExecutionOrigin::Agent,
-        runtime_mode: if self_check_cancel.is_some() {
-            RuntimeMode::Supervised
-        } else {
-            RuntimeMode::Guarded
-        },
+        runtime_mode: RuntimeMode::Guarded,
         cancellation: cancellation.clone(),
         on_output: None,
         on_nested_event: None,
@@ -6040,7 +5412,9 @@ async fn admit_thread_turn(
     if store.check_stream_capacity().await.is_err() {
         return response(503, json!({"error":"CHAT_STREAM_CAPACITY_UNAVAILABLE"}));
     }
-    let mut admitted_turn = if restart.is_some() || !uploads.is_empty() {
+    let admitted_upload = if uploads.is_empty() {
+        None
+    } else {
         let mut admitted = match state
             .manager
             .prepare(&prepared.config, &store, &context)
@@ -6055,11 +5429,9 @@ async fn admit_thread_turn(
             }
             Err(_) => return response(503, json!({"error":"CHAT_ADMISSION_UNAVAILABLE"})),
         };
-        if !uploads.is_empty() {
-            match upload_event(&state, uploads, message.clone()).await {
-                Ok(event) => admitted.upload_event = Some(event),
-                Err(refusal) => return refusal,
-            }
+        match upload_event(&state, uploads, message.clone()).await {
+            Ok(event) => admitted.upload_event = Some(event),
+            Err(refusal) => return refusal,
         }
         if admitted
             .validate_user_content(&message, prepared.config.max_history_bytes)
@@ -6068,8 +5440,6 @@ async fn admit_thread_turn(
             return response(503, json!({"error":"CHAT_ADMISSION_UNAVAILABLE"}));
         }
         Some(admitted)
-    } else {
-        None
     };
     let activity = thread_message_activity(&body, &message);
     // The new selection reached this point only after 'prepare' accepted it,
@@ -6101,24 +5471,10 @@ async fn admit_thread_turn(
     )
     .await
     {
-        Ok(ThreadStatusWrite::Saved(saved)) => saved,
-        Ok(ThreadStatusWrite::Unavailable) => {
-            return response(404, json!({"error":"Thread not found"}));
-        }
-        Ok(ThreadStatusWrite::SelfCheckChatBusy) => {
-            let mut response = response(409, json!({"error":"CHAT_BUSY"}));
-            response
-                .extensions_mut()
-                .insert(crate::services::persona_self_check::SelfCheckStartError::ChatBusy);
-            return response;
-        }
+        Ok(Some(saved)) => saved,
+        Ok(None) => return response(404, json!({"error":"Thread not found"})),
         Err(()) => return auth::internal_error(),
     };
-    if let Some(admitted) = admitted_turn.as_mut() {
-        admitted.execution_checkpoint = update.recovery_checkpoint.map(|checkpoint| *checkpoint);
-    }
-    let recovered = update.recovered_delivery.is_some();
-    let delivery = update.recovered_delivery.or(delivery);
     state.events.clear_failure(&session_id);
     let emit_status = || {
         if let Some(events) = &state.thread_events {
@@ -6161,6 +5517,7 @@ async fn admit_thread_turn(
     let manager = state.manager.clone();
     let auth_state = state.auth.clone();
     let thread_events = state.thread_events.clone();
+    let thread_completion = state.thread_completion.clone();
     let team_wake = state.team_wake.clone();
     let user_events = state.user_events.clone();
     let thread_id = id.clone();
@@ -6190,43 +5547,26 @@ async fn admit_thread_turn(
         {
             return;
         }
-        let (event, status, error, checkpoint) = match &result {
+        let (event, status, error) = match &result {
             _ if flags.stream_failed.load(Ordering::Acquire) => (
                 json!({"type":"error","message":"Chat stream could not be persisted"}),
                 "error",
                 Some("Chat stream could not be persisted"),
-                None,
             ),
             Ok(outcome) => (
                 json!({"type":"done","session_id":session_id,"prompt_count":null,"remaining_prompts":null,"rounds":outcome.rounds}),
                 "completed",
-                None,
                 None,
             ),
             Err(SessionTurnError::Turn(TurnError::Cancelled)) => (
                 json!({"type":"done","session_id":session_id,"cancelled":true,"prompt_count":null,"remaining_prompts":null}),
                 "interrupted",
                 None,
-                None,
             ),
-            Err(SessionTurnError::Turn(TurnError::ExecutionGuardStopped { reason, checkpoint })) => {
-                let status = if reason.starts_with(thread_recovery::BLOCKED_ERROR_PREFIX) {
-                    "blocked"
-                } else {
-                    "error"
-                };
-                (
-                    json!({"type":"error","message":reason}),
-                    status,
-                    Some(reason.as_str()),
-                    Some(checkpoint.clone()),
-                )
-            }
             Err(error) => (
                 public_error_event(error),
                 "error",
                 Some(public_error(error)),
-                None,
             ),
         };
 
@@ -6248,12 +5588,7 @@ async fn admit_thread_turn(
             status,
             error,
             assistant_activity,
-            ThreadStatusGuard::Finish {
-                session_id: session_id.clone(),
-                delivery,
-                recovered,
-                checkpoint,
-            },
+            delivery_id.map_or(ThreadStatusGuard::Finish, ThreadStatusGuard::TeamFinish),
             None,
         )
         .await
@@ -6293,6 +5628,9 @@ async fn admit_thread_turn(
             }
             if let Some(events) = thread_events {
                 events("thread.status", update.status);
+            }
+            if let (Some(deliver), Some(notification)) = (thread_completion, update.notification) {
+                deliver(&context.user_id, notification);
             }
             drain_routes.drain_all_queued_threads_soon();
         }

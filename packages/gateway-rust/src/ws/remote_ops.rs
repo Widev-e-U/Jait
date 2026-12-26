@@ -311,6 +311,33 @@ impl WsHub {
         .await
     }
 
+    pub(crate) async fn request_provider_op(
+        &self,
+        user: &str,
+        node: &str,
+        op: &str,
+        mut params: Value,
+    ) -> Result<Value, FilesystemRequestError> {
+        if !params.is_object() {
+            params = json!({});
+        }
+        params["op"] = json!(op);
+        let session_id = params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        self.request_paired_remote_op(
+            user,
+            node,
+            RemoteOpKind::Provider,
+            Self::provider_op_capability(op),
+            &session_id,
+            params,
+        )
+        .await
+    }
+
     fn provider_op_capability(op: &str) -> Option<NodeCapability> {
         matches!(op, "start-session" | "send-turn" | "stop-session" | "update")
             .then_some(NodeCapability::Agent)

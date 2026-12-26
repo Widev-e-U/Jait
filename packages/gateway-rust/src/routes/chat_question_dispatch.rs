@@ -74,7 +74,7 @@ async fn continue_chat(
 ) -> Result<(), String> {
     let lease = loop {
         let changed = routes.active.admission_changed.notified();
-        match routes.try_admit(&question.owner_id, &question.session_id, None) {
+        match routes.try_admit(&question.owner_id, &question.session_id, false) {
             Ok(lease) => break lease,
             Err(AdmitError::Closed) => return Ok(()),
             Err(AdmitError::Busy { .. } | AdmitError::Capacity) => changed.await,

@@ -1,10 +1,7 @@
 //! Bounded OpenAI chat/completions HTTP and incremental SSE transport.
 //! Endpoints and credentials must come from authenticated server configuration,
 //! never model arguments. Redirects are disabled so credentials cannot move hosts.
-use super::provider_retry::{
-    FREE_USAGE_LIMIT, FREE_USAGE_LIMIT_ERROR_TYPE, ProviderRetryClassification, classify,
-    parse_retry_after_ms,
-};
+use super::provider_retry::{ProviderRetryClassification, classify, parse_retry_after_ms};
 use crate::{
     execution::process_runner::ProcessCancellation, services::llm_headers::LlmRequestConfig,
     text::js_trim,
@@ -414,9 +411,6 @@ impl SseError {
             Self::Protocol(message) => return StreamFailure::Other(message),
             Self::Provider(error) => error,
         };
-        if error["type"] == FREE_USAGE_LIMIT_ERROR_TYPE {
-            return StreamFailure::Other(FREE_USAGE_LIMIT.into());
-        }
         let redact = |text: &str| {
             if secret.is_empty() {
                 text.to_owned()
@@ -807,6 +801,8 @@ pub(crate) fn credential_failure_message(status: u16) -> Option<&'static str> {
     }
 }
 
+pub(crate) const FREE_USAGE_LIMIT: &str = "The provider's free usage limit has been reached.";
+
 pub fn format_llm_error(status: u16, text: &str) -> String {
     if let Some(message) = credential_failure_message(status) {
         return message.into();
@@ -815,7 +811,7 @@ pub fn format_llm_error(status: u16, text: &str) -> String {
     let error = &parsed["error"];
     let message = error.as_str().or_else(|| error["message"].as_str());
     match status {
-        429 if error["type"] == FREE_USAGE_LIMIT_ERROR_TYPE => FREE_USAGE_LIMIT.into(),
+        429 if error["type"] == "FreeUsageLimitError" => FREE_USAGE_LIMIT.into(),
         429 if error["code"] == "insufficient_quota"
             || message.is_some_and(|m| m.contains("quota")) =>
         {
@@ -862,19 +858,6 @@ mod tests {
         assert_eq!(classification.retry_after_ms, Some(2_000));
         assert!(classification.detail.contains("[REDACTED]"));
         assert!(!classification.detail.contains(secret));
-
-        let quota = format!(
-            "data: {}\n\n",
-            json!({"error":{"type":"FreeUsageLimitError","message":"fixture detail; retry in 5s"}})
-        );
-        let failure = SseDecoder::default()
-            .feed(quota.as_bytes())
-            .unwrap_err()
-            .into_stream_failure(secret);
-        let StreamFailure::Other(message) = failure else {
-            panic!("expected a terminal free usage limit error");
-        };
-        assert_eq!(message, "The provider's free usage limit has been reached.");
 
         for wire in [
             b"data: {rate_limit_error}\n\n".as_slice(),

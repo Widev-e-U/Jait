@@ -99,15 +99,6 @@ impl ProviderRetryClassification {
     }
 }
 
-pub(crate) const FREE_USAGE_LIMIT_ERROR_TYPE: &str = "FreeUsageLimitError";
-pub(crate) const FREE_USAGE_LIMIT: &str = "The provider's free usage limit has been reached.";
-
-pub(crate) fn is_free_usage_limit_message(message: &str) -> bool {
-    message == FREE_USAGE_LIMIT
-        || message.contains(FREE_USAGE_LIMIT_ERROR_TYPE)
-        || message.to_ascii_lowercase().contains("free usage limit reached")
-}
-
 const NON_RETRYABLE_PATTERNS: &[&str] = &[
     "freeusagelimiterror",
     "insufficient_quota",
@@ -262,9 +253,6 @@ fn is_overloaded_text(lower: &str) -> bool {
 /// should surface it immediately.
 pub fn classify(status: Option<u16>, message: Option<&str>) -> Option<ProviderRetryClassification> {
     let message = message.unwrap_or("");
-    if message == FREE_USAGE_LIMIT {
-        return None;
-    }
     let lower = message.to_ascii_lowercase();
     let stated_wait_ms = parse_retry_after_text_ms(Some(message));
 
