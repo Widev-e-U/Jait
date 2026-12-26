@@ -11,7 +11,7 @@ pub(crate) mod question_dispatch;
 #[path = "chat_runtime.rs"]
 mod runtime_state;
 #[path = "team_execution.rs"]
-mod team_execution;
+pub(crate) mod team_execution;
 #[path = "chat_uploads.rs"]
 mod uploads;
 use crate::runtime::team_chat_mount::DirectRelay;
