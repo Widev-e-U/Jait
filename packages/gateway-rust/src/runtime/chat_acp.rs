@@ -15,6 +15,7 @@ use crate::{
             AcpSteeringMode, AcpTransport, AcpTurnOptions, ReusableAcpTransport, TransportError,
             find_reasoning_effort_config, model_config,
         },
+        provider_retry::is_free_usage_limit_message,
         codex_event_mapper::ProviderEvent as MappedEvent,
         contracts::{ProviderEvent, RuntimeMode},
         openai_stream::{EventSink, ParsedStream, StreamFailure},

@@ -1044,7 +1044,7 @@ fn thread_port(
                             "markInterrupted" => {
                                 let id = arg.as_str().ok_or(InvalidQuery)?;
                                 let now = threads::now_iso();
-                                crate::services::thread_recovery::mark_interrupted(db, id, &now)?;
+                                crate::services::thread_recovery::mark_interrupted(db, id, &owner, &now)?;
                                 Ok(threads::select_owned_thread(db, id, &owner)?)
                             }
                             _ => Err(InvalidQuery.into()),

@@ -233,6 +233,289 @@ pub(crate) struct LocalDelivery {
     pub(crate) handoff: Option<super::team_handoff_authority::ThreadHandoff>,
 }
 
+/// The stored profile, room and message are read again at each irreversible boundary.
+#[derive(PartialEq, Eq)]
+struct Assignment {
+    owner: String,
+    thread: String,
+    room: TeamRoom,
+    agent: PersonaAgentProfile,
+    profile: Value,
+    message: TeamRoomMessage,
+    base: Option<String>,
+    mode: String,
+    node: String,
+}
+
+fn current_assignment(db: &Connection, id: &str, recovering: bool) -> Result<Option<Assignment>> {
+    let row = db.query_row(
+        "SELECT r.user_id, d.session_id, d.room_id, d.agent_id, d.message_id, m.data, p.data,
+                t.provider_id, t.model, t.runtime_mode, coalesce(t.execution_node_id, 'gateway')
+         FROM team_room_deliveries d
+         JOIN team_room_messages m ON m.id = d.message_id AND m.room_id = d.room_id
+         JOIN team_rooms r ON r.id = d.room_id
+         JOIN agent_threads t ON t.id = d.session_id AND t.user_id = r.user_id AND t.persona_agent_id = d.agent_id
+         JOIN persona_agents p ON p.id = d.agent_id AND p.user_id = r.user_id
+         WHERE d.id = ?1 AND d.status = 'running' AND t.kind = 'delivery'
+           AND ((NOT ?2 AND t.status IN ('idle','completed'))
+                OR (?2 AND t.status IN ('blocked','interrupted','running','completed','error')))",
+        params![id, recovering], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,
+            r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,
+            r.get::<_,String>(7)?,r.get::<_,Option<String>>(8)?,r.get::<_,String>(9)?,
+            r.get::<_,String>(10)?)),
+    ).optional()?;
+    let Some((
+        owner,
+        thread,
+        room_id,
+        agent_id,
+        message_id,
+        raw,
+        profile,
+        provider,
+        model,
+        mode,
+        node,
+    )) = row
+    else {
+        return Ok(None);
+    };
+    if halted(db, &owner)? {
+        return Ok(None);
+    }
+    let Some((room, agent)) = with_service(db, |service| {
+        let room = service.get(&owner, &room_id).ok()?;
+        let agent = service
+            .room_members(&owner, &room_id)
+            .ok()?
+            .into_iter()
+            .find(|agent| agent.id == agent_id)?;
+        Some((room, agent))
+    })?
+    else {
+        return Ok(None);
+    };
+    let (Ok(message), Ok(profile)) = (
+        serde_json::from_str::<TeamRoomMessage>(&raw),
+        serde_json::from_str::<Value>(&profile),
+    ) else {
+        return Ok(None);
+    };
+    if agent.paused
+        || agent.provider_id.trim().is_empty()
+        || agent.provider_id != provider
+        || agent.model != model
+        || !matches!(mode.as_str(), "supervised" | "full-access")
+        || room.id != room_id
+        || message.id != message_id
+        || message.room_id != room_id
+        || !message.recipient_ids.contains(&agent_id)
+        || message.content.trim().is_empty()
+        || (message.sender.kind == "user" && message.sender.id != owner)
+        || (message.sender.kind != "user"
+            && team_handoff_authority::for_thread(db, &owner, &thread)?.is_none())
+    {
+        return Ok(None);
+    }
+    if let Some(tools) = profile.get("allowedTools")
+        && !tools
+            .as_array()
+            .is_some_and(|tools| tools.iter().all(Value::is_string))
+    {
+        return Ok(None);
+    }
+    let (Some(project), Some(root)) = (room.project_id.as_deref(), room.project_path.as_deref())
+    else {
+        return Ok(None);
+    };
+    let Some(project_row) = ProjectService::new(db).get(project, Some(&owner))? else {
+        return Ok(None);
+    };
+    if project_row.root_path.as_deref() != Some(root)
+        || project_row.user_id.as_deref() != Some(&owner)
+    {
+        return Ok(None);
+    }
+    let repo = RepositoryService::new(db).find_by_path(root, Some(&owner))?;
+    if node == "gateway" {
+        if !local_execution_allowed(db, &owner, Some(project))? {
+            return Ok(None);
+        }
+        if repo
+            .as_ref()
+            .and_then(|repo| repo.device_id.as_deref())
+            .is_some_and(|node| node != "gateway")
+        {
+            return Ok(None);
+        }
+    } else {
+        let project_node = project_row.node_id.as_deref().unwrap_or("gateway");
+        let repo_node = repo
+            .as_ref()
+            .and_then(|repo| repo.device_id.as_deref())
+            .unwrap_or("gateway");
+        if (project_node != node && repo_node != node)
+            || (project_node != "gateway" && project_node != node)
+            || (repo_node != "gateway" && repo_node != node)
+        {
+            return Ok(None);
+        }
+    }
+    Ok(Some(Assignment {
+        owner,
+        thread,
+        room,
+        agent,
+        profile,
+        message,
+        mode,
+        node,
+        base: repo.map(|repo| repo.default_branch),
+    }))
+}
+
+impl LocalDelivery {
+    pub(crate) fn may_recover(&self, db: &Connection, owner: &str, thread: &str) -> Result<bool> {
+        // Team metadata limits auto routing to native models. External provider
+        // sessions have their own recovery path and cannot use this checkpoint.
+        if self.owner != owner || !matches!(self.provider.as_str(), "jait" | "auto") {
+            return Ok(false);
+        }
+        let Some(work) = current_assignment(db, &self.id, true)? else {
+            return Ok(false);
+        };
+        if work.owner != owner
+            || work.thread != thread
+            || work.node != "gateway"
+            || work.room.id != self.room_id
+            || work.room.project_id != self.project_id
+            || work.room.project_path != self.project_root
+            || work.agent.id != self.agent_id
+            || work.agent.provider_id != self.provider
+            || work.agent.model != self.model
+            || work.profile["allowedTools"] != self.allowed_tools
+            || work.mode != self.runtime_mode
+            || !team_handoff_authority::for_thread(db, owner, thread)
+                .is_ok_and(|scope| scope == self.handoff)
+        {
+            return Ok(false);
+        }
+        let Some(session) = SessionService::new(db).get(&self.session_id, Some(owner))? else {
+            return Ok(false);
+        };
+        let metadata: Value = session
+            .metadata
+            .as_deref()
+            .and_then(|raw| serde_json::from_str(raw).ok())
+            .unwrap_or_default();
+        if session.status.as_deref() != Some("active")
+            || session.project_id != self.project_id
+            || session.project_path.as_deref() != Some(self.workspace.as_str())
+            || metadata["teamWork"]["roomId"] != self.room_id
+            || metadata["teamWork"]["agentId"] != self.agent_id
+            || metadata["teamDelivery"].as_object().is_none()
+            || metadata["teamDelivery"]["allowedTools"] != self.allowed_tools
+            || !session.allows_local_execution(db, owner)?
+            || work.message.id != self.message_id
+        {
+            return Ok(false);
+        }
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_threads t WHERE t.id = ?1 AND t.user_id = ?2
+               AND t.session_id = ?3 AND t.working_directory = ?4 AND t.provider_session_id IS NULL
+               AND (t.pr_state IS NULL OR t.pr_state NOT IN ('merged','closed')))",
+            params![thread, owner, self.session_id, self.workspace],
+            |row| row.get(0),
+        )
+    }
+
+    pub(super) fn workspace_available(&self, db: &Connection, thread: &str) -> Result<bool> {
+        db.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM agent_threads WHERE working_directory = ?1
+                                AND id <> ?2 AND status = 'running')",
+            params![self.workspace, thread],
+            |row| row.get(0),
+        )
+    }
+
+    pub(crate) fn release_recovery(
+        &self,
+        db: &Connection,
+        owner: &str,
+        thread: &str,
+    ) -> Result<()> {
+        if self.owner == owner {
+            let reason = if halted(db, owner)? {
+                "Autonomous work halted by user."
+            } else {
+                "Automatic continuation ended. Review the work thread before retrying."
+            };
+            db.execute(
+                "UPDATE team_room_deliveries AS d SET status = 'interrupted', error = ?7
+                  WHERE d.id = ?1 AND d.session_id = ?2 AND d.room_id = ?3 AND d.agent_id = ?4
+                    AND d.message_id = ?5 AND d.status = 'running'
+                    AND EXISTS (SELECT 1 FROM team_rooms r WHERE r.id = d.room_id AND r.user_id = ?6)",
+                params![self.id, thread, self.room_id, self.agent_id, self.message_id, owner, reason],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn settle(
+        &self,
+        db: &Connection,
+        owner: &str,
+        thread: &str,
+        status: &str,
+        error: Option<&str>,
+        answer: Option<&str>,
+    ) -> Result<bool> {
+        let same_assignment = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM team_room_deliveries d
+             JOIN team_room_messages m ON m.id=d.message_id AND m.room_id=d.room_id
+             JOIN agent_threads t ON t.id=d.session_id AND t.user_id=?3
+             WHERE d.id=?1 AND d.session_id=?2 AND t.session_id=?4
+               AND d.room_id=?5 AND d.agent_id=?6 AND d.message_id=?7)",
+            params![
+                self.id,
+                thread,
+                owner,
+                self.session_id,
+                self.room_id,
+                self.agent_id,
+                self.message_id
+            ],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if !same_assignment {
+            return Ok(false);
+        }
+        settle(db, &self.id, owner, thread, status, error, answer)
+    }
+
+    pub(super) fn settle_exhausted(
+        &self,
+        tx: &Transaction<'_>,
+        owner: &str,
+        thread: &str,
+        guard_reason: &str,
+    ) -> Result<()> {
+        let settled = self.settle(
+            tx,
+            owner,
+            thread,
+            "blocked",
+            Some(BLOCKED_ATTEMPTS_EXHAUSTED),
+            None,
+        )?;
+        if settled {
+            coordination::review_exhausted(tx, owner, self, guard_reason)?;
+        }
+        Ok(())
+    }
+}
+
+
 pub(crate) enum LocalRecovery {
     Restart,
     Guard {

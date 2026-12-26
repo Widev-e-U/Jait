@@ -99,6 +99,15 @@ impl ProviderRetryClassification {
     }
 }
 
+pub(crate) const FREE_USAGE_LIMIT_ERROR_TYPE: &str = "FreeUsageLimitError";
+pub(crate) const FREE_USAGE_LIMIT: &str = "The provider's free usage limit has been reached.";
+
+pub(crate) fn is_free_usage_limit_message(message: &str) -> bool {
+    message == FREE_USAGE_LIMIT
+        || message.contains(FREE_USAGE_LIMIT_ERROR_TYPE)
+        || message.to_ascii_lowercase().contains("free usage limit reached")
+}
+
 const NON_RETRYABLE_PATTERNS: &[&str] = &[
     "freeusagelimiterror",
     "insufficient_quota",
