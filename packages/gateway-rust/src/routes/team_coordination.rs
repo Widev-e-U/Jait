@@ -320,6 +320,15 @@ pub(crate) fn review(db: &Connection, owner: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn review_exhausted(
+    db: &Connection,
+    owner: &str,
+    delivery: &crate::services::thread_recovery::LocalDelivery,
+    _guard_reason: &str,
+) -> Result<()> {
+    review_delivery(db, owner, &delivery.id)
+}
+
 fn review_delivery(db: &Connection, owner: &str, id: &str) -> Result<()> {
     if halted(db, owner)? {
         return Ok(());

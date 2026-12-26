@@ -515,7 +515,7 @@ impl LocalDelivery {
             None,
         )?;
         if settled {
-            coordination::review_exhausted(tx, owner, self, guard_reason)?;
+            crate::routes::chat::team_execution::coordination::review_exhausted(tx, owner, self, guard_reason)?;
         }
         Ok(())
     }
