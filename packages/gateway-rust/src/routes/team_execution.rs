@@ -1,6 +1,6 @@
 //! Dispatch durable team messages through the normal, owner-scoped thread admission path.
 #[path = "team_coordination.rs"]
-mod coordination;
+pub(crate) mod coordination;
 use super::{ChatRoutes, ThreadAction, ThreadStatusGuard, admit_thread_turn, thread_workspace};
 use crate::{
     execution::process_runner::ProcessCancellation,

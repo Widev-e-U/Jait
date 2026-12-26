@@ -36,7 +36,7 @@
 
 use crate::runtime::execution_sessions::MAX_RESTART_ATTEMPTS;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{
     execution_guard::ExecutionCheckpoint, sessions::SessionService,
@@ -1602,7 +1602,7 @@ pub(super) fn settle(
         // A guard block goes to the room for visibility without queuing a manager turn.
         _ if status == "blocked" => return Ok(true),
         _ => {
-            coordination::review(db, owner, id)?;
+            crate::routes::chat::team_execution::coordination::review(db, owner, id)?;
             return Ok(true);
         }
     };
@@ -1633,7 +1633,7 @@ pub(super) fn settle(
         params![message, room, format!("{id}:{kind}"), data.to_string()],
     )?;
     if kind == "result" {
-        coordination::review(db, owner, id)?;
+        crate::routes::chat::team_execution::coordination::review(db, owner, id)?;
     }
     Ok(true)
 }

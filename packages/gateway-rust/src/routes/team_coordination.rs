@@ -305,7 +305,7 @@ fn queue_goal_follow_up(db: &Connection, owner: &str, room_id: &str) -> Result<(
 
 /// Loads the exact source turn, never the latest queued message for that thread.
 /// Called within the settlement transaction, after recording any visible result.
-pub(super) fn review(db: &Connection, owner: &str, id: &str) -> Result<()> {
+pub(crate) fn review(db: &Connection, owner: &str, id: &str) -> Result<()> {
     review_delivery(db, owner, id)?;
     let room: Option<String> = db
         .query_row(
