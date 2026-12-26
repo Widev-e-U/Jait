@@ -378,3 +378,46 @@ impl<'a> ProjectStateService<'a> {
         Ok(result.own)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repro_chat_reliability_session_state_prunes_delivered_steers() {
+        let db = crate::db::open_database(std::path::Path::new(":memory:")).unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO users(id,username,password_hash,created_at,updated_at) VALUES('u','u','pw','now','now');
+             INSERT INTO sessions(id,user_id,created_at,last_active_at,status) VALUES('s','u','now','now','active');
+             INSERT INTO session_events(session_id,log_id,type,payload,created_at)
+             VALUES('s',1,'rust.chat.stream','{\"type\":\"steering\",\"queuedMessageId\":\"steer-event-2\",\"message\":\"hi\"}',0);",
+        )
+        .unwrap();
+        let svc = SessionStateService::new(&db);
+        svc.set(
+            "s",
+            &Map::from_iter([(
+                CONSUMED_QUEUE_IDS_KEY.to_owned(),
+                json!(["steer-consumed-1"]),
+            )]),
+        )
+        .unwrap();
+        svc.set(
+            "s",
+            &Map::from_iter([(
+                "queued_messages".to_owned(),
+                json!([
+                    {"id":"steer-consumed-1","content":"already consumed"},
+                    {"id":"q-2","content":"already delivered by receipt","pendingSteer":true,"steerQueuedMessageId":"steer-event-2"},
+                    {"id":"q-keep","content":"still queued"}
+                ]),
+            )]),
+        )
+        .unwrap();
+        let state = svc.get("s", Some(&["queued_messages".to_owned()])).unwrap();
+        let items = state["queued_messages"].as_array().expect("remaining queue array");
+        assert_eq!(items.len(), 1, "delivered steers must be pruned: {items:?}");
+        assert_eq!(items[0]["id"], "q-keep");
+    }
+}

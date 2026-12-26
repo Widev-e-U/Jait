@@ -137,7 +137,11 @@ test('Refresh starts every supported profile and updates each as it finishes', a
     const profile = (index: number, id: string, providerType: string, providerLabel: string, profileLabel: string, nodeId = 'gateway') => ({
       id, providerType, providerLabel, profileLabel, nodeId, nodeName: nodeId === 'gateway' ? 'Gateway' : 'Windows PC',
       locationLabel: nodeId === 'gateway' ? 'Gateway profile' : 'Remote profile', planType: null, error: null,
-      quotas: [{ accountId: id, providerType, rateLimitType: 'five_hour', utilization: rounds[round][index], updatedAt, models: [], credits: null }],
+      quotas: [{
+        accountId: id, providerType, rateLimitType: 'five_hour', utilization: rounds[round][index], updatedAt,
+        resetsAt: id === 'codex' ? new Date(Date.now() + (round === 0 ? -1 : 1) * 3_600_000).toISOString() : null,
+        models: [], credits: null,
+      }],
     })
     return { generatedAt: updatedAt, profiles: [
       profile(0, 'codex', 'codex', 'Codex', 'Privat'),
@@ -164,6 +168,7 @@ test('Refresh starts every supported profile and updates each as it finishes', a
   await page.getByRole('button', { name: 'Show usage' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByText('20% used', { exact: true })).toBeVisible()
+  await expect(dialog.getByText(/Reset time passed/)).toBeVisible()
   await expect(dialog.getByTestId('usage-profile-spinner')).toHaveCount(0)
 
   const refresh = dialog.getByRole('button', { name: 'Refresh', exact: true })
@@ -174,6 +179,8 @@ test('Refresh starts every supported profile and updates each as it finishes', a
   await expect.poll(() => [...held.keys()].sort()).toEqual(['claude', 'codex', 'go'])
   await held.get('codex')!()
   await expect(dialog.getByText('45% used', { exact: true })).toBeVisible()
+  await expect(dialog.getByText(/Resets in/)).toBeVisible()
+  await expect(dialog.getByText(/Reset time passed/)).toHaveCount(0)
   await expect(dialog.getByRole('heading', { name: 'Privat', exact: true }).locator('svg')).toHaveCount(0)
   await expect(dialog.getByTestId('usage-profile-spinner')).toHaveCount(2)
   await dialog.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/usage-refresh-progress.png'), animations: 'disabled' })

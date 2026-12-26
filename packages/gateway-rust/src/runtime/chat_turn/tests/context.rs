@@ -12,6 +12,27 @@ fn exchange(id: &str, name: &str, content: &str) -> [Value; 2] {
 }
 
 #[test]
+fn request_context_keeps_the_turn_before_background_steering() {
+    let mut messages = vec![
+        json!({"role":"system","content":"live execution ledger"}),
+        json!({"role":"user","content":"obsolete".repeat(2000)}),
+        json!({"role":"assistant","content":"old answer"}),
+        json!({"role":"user","content":"compare both loans"}),
+    ];
+    messages.extend(exchange("a", "calculate", "interest saved"));
+    messages.push(
+        TurnEvent::Steering {
+            content: "Background command finished successfully".into(),
+            receipt: Value::Null,
+        }
+        .to_message(),
+    );
+    let mut body = json!({"messages":messages});
+    assert_eq!(fit(&mut body, 256, 3, false), Some(1));
+    assert_eq!(&body["messages"].as_array().unwrap()[1..], &messages[3..]);
+}
+
+#[test]
 fn request_context_shortens_unicode_evidence_without_breaking_a_tool_pair() {
     let mut messages = vec![json!({"role":"user","content":"read fixture"})];
     messages.extend(exchange(
@@ -21,7 +42,7 @@ fn request_context_shortens_unicode_evidence_without_breaking_a_tool_pair() {
     ));
     messages[2]["evidenceReference"] = json!("fixture-123");
     let mut body = json!({"messages":messages,"tools":[schema("file_read",100)]});
-    assert!(fit(&mut body, 800, None));
+    assert!(fit(&mut body, 800, 0, false).is_some());
     let before = messages[2]["content"].as_str().unwrap();
     let after = body["messages"][2]["content"].as_str().unwrap();
     assert!(
@@ -46,11 +67,11 @@ fn request_context_keeps_discovery_and_recent_tools_in_original_order() {
         schema("context_read", 64)
     ]);
     let limit = estimate(&json!({"messages":messages,"tools":kept}));
-    assert!(fit(&mut body, limit, None));
+    assert!(fit(&mut body, limit, 0, false).is_some());
     assert_eq!(body["tools"], kept);
     let tiny = json!([schema("tools_search", 64), schema("context_read", 64)]);
     let limit = estimate(&json!({"messages":messages,"tools":tiny}));
-    assert!(fit(&mut body, limit, None));
+    assert!(fit(&mut body, limit, 0, false).is_some());
     assert_eq!(body["tools"], tiny);
     assert_eq!(estimate(&body), limit);
 }
@@ -68,7 +89,7 @@ fn request_context_preserves_system_request_and_synthetic_text_when_old_rounds_a
     messages.extend(exchange("old", "old_tool", &"a".repeat(7000)));
     messages.extend(exchange("new", "last_tool", "recent"));
     let mut body = json!({"messages":messages,"tools":[schema("big",2500)]});
-    assert!(fit(&mut body, 128, Some(5)));
+    assert!(fit(&mut body, 128, 5, true).is_some());
     assert!(body.get("tools").is_none());
     assert_eq!(
         body["messages"],
@@ -84,7 +105,7 @@ fn request_context_preserves_system_request_and_synthetic_text_when_old_rounds_a
     assert!(validate_history(body["messages"].as_array().unwrap()).is_ok());
     let mut checkpoint = json!({"messages":[{"role":"system","content":format!(" [conversation-summary] {}","ü".repeat(6000))},
         {"role":"user","content":"keep"}]});
-    assert!(fit(&mut checkpoint, 110, None));
+    assert!(fit(&mut checkpoint, 110, 1, false).is_some());
     assert!(
         checkpoint["messages"][0]["content"]
             .as_str()
@@ -92,7 +113,7 @@ fn request_context_preserves_system_request_and_synthetic_text_when_old_rounds_a
             .contains("checkpoint shortened")
     );
     let mut oversized = json!({"messages":[{"role":"system","content":"trusted".repeat(300)},{"role":"user","content":"keep"}]});
-    assert!(!fit(&mut oversized, 140, None));
+    assert!(fit(&mut oversized, 140, 1, false).is_none());
 }
 
 #[test]
@@ -103,7 +124,7 @@ fn request_context_keeps_the_real_task_when_the_user_asks_to_continue() {
         {"role":"user","content":"yes please..."},
         {"role":"user","content":"  KEEP \u{feff} going?!"}
     ]});
-    assert!(fit(&mut body, 128, None));
+    assert!(fit(&mut body, 128, 3, false).is_some());
     assert_eq!(body["messages"].as_array().unwrap().len(), 2);
     assert_eq!(body["messages"][0]["content"], "check the migration gate");
     assert_eq!(body["messages"][1]["content"], "  KEEP \u{feff} going?!");

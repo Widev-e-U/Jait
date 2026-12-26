@@ -22,6 +22,7 @@ export interface SecurityEvidence {
   summary: string;
 }
 export interface SecurityFinding {
+  reviewRequired?: boolean;
   id: string;
   scopeId: string;
   runId: string;

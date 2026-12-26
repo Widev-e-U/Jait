@@ -3,10 +3,24 @@ use super::ollama_device_auth::{
     OllamaAuthError, OllamaAuthRequest, OllamaAuthResponse, OllamaAuthTransport, OllamaCloudAccount,
 };
 use super::subscription_usage_fetchers::js_date_parse;
-use crate::text::js_trim;
+use crate::{
+    providers::{
+        account_process::{AccountChild, AccountScope, Guard, Prepared},
+        provider_isolation::AgentIsolationKind,
+    },
+    text::js_trim,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    process::{ExitStatus, Stdio},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::{Child, ChildStdin, Command},
+};
 
 fn object(value: &Value) -> bool {
     value.is_object() || value.is_array()
@@ -359,104 +373,275 @@ pub async fn fetch_codex_rate_limits(
     account_home: &std::path::Path,
     options: &CodexRateLimitOptions,
 ) -> Result<Value, String> {
-    use std::{
-        process::Stdio,
-        sync::{Arc, Mutex},
-        time::Duration,
-    };
-    use tokio::{
-        io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-        process::Command,
-    };
-    let mut child = Command::new(&options.command)
+    let mut command = Command::new(&options.command);
+    command
         .args(["app-server", "--stdio"])
         .env("HOME", account_home)
         .env("CODEX_HOME", account_home)
-        .env("OPENAI_API_KEY", "")
+        .env("OPENAI_API_KEY", "");
+    run_codex_rate_limits(command, None, options.timeout_ms).await
+}
+
+/// The saved-account path uses the same protocol through the account's tracked
+/// launcher. The private home is bound inside the namespace by its descriptor.
+pub(crate) async fn fetch_private_codex_rate_limits(
+    account: &AccountScope,
+    executable: &str,
+) -> Result<Value, String> {
+    let Prepared { command, guard, .. } = account.prepare(
+        executable,
+        &["app-server".into(), "--stdio".into()],
+        &[
+            // AccountScope maps CODEX_HOME to the descriptor-bound home.
+            ("CODEX_HOME".into(), String::new()),
+            ("OPENAI_API_KEY".into(), String::new()),
+        ],
+        AgentIsolationKind::Probe,
+    )?;
+    let result = run_codex_rate_limits(
+        command,
+        Some(guard),
+        CodexRateLimitOptions::default().timeout_ms,
+    )
+    .await?;
+    account.verify()?;
+    Ok(result)
+}
+
+enum CodexUsageChild {
+    Direct(Child),
+    Account(AccountChild),
+}
+
+impl CodexUsageChild {
+    async fn wait(&mut self) -> std::io::Result<ExitStatus> {
+        match self {
+            Self::Direct(child) => child.wait().await,
+            Self::Account(child) => child.wait().await,
+        }
+    }
+
+    async fn finish(&mut self) {
+        match self {
+            Self::Account(child) => {
+                child.stop();
+                // The account reaper retains admission until the namespace exits,
+                // including when this caller times out or is cancelled.
+                let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
+            }
+            Self::Direct(child) => {
+                #[cfg(unix)]
+                if let Some(pid) = child.id() {
+                    // SAFETY: the unreaped child owns this PID.
+                    unsafe {
+                        libc::kill(pid as libc::pid_t, libc::SIGTERM);
+                    }
+                }
+                #[cfg(not(unix))]
+                let _ = child.start_kill();
+                if tokio::time::timeout(Duration::from_millis(250), child.wait())
+                    .await
+                    .is_err()
+                {
+                    let _ = child.kill().await;
+                }
+            }
+        }
+    }
+}
+
+async fn run_codex_rate_limits(
+    mut command: Command,
+    guard: Option<Guard>,
+    timeout_ms: u64,
+) -> Result<Value, String> {
+    let account = guard.is_some();
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(if account {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
         .kill_on_drop(true)
         .spawn()
         .map_err(|error| error.to_string())?;
+    // Release the launcher's copy of the namespace lifetime descriptor.
+    drop(command);
     let mut input = child.stdin.take().unwrap();
     let mut output = BufReader::new(child.stdout.take().unwrap());
-    let mut errors = child.stderr.take().unwrap();
-    let stderr = Arc::new(Mutex::new(String::new()));
-    let buffer = stderr.clone();
-    let reader = tokio::spawn(async move {
-        let mut chunk = [0u8; 4096];
-        loop {
-            match errors.read(&mut chunk).await {
-                Ok(0) | Err(_) => break,
-                Ok(length) => {
-                    let mut text = buffer.lock().unwrap_or_else(|e| e.into_inner());
-                    if text.encode_utf16().count() < 2000 {
-                        text.push_str(&String::from_utf8_lossy(&chunk[..length]));
-                    }
+    let mut stderr = child.stderr.take().map(|mut stderr| {
+        AbortReader(tokio::spawn(async move {
+            let mut diagnostic = String::new();
+            let mut bytes = [0; 4096];
+            while let Ok(size) = stderr.read(&mut bytes).await {
+                if size == 0 {
+                    break;
+                }
+                if diagnostic.encode_utf16().count() < 2000 {
+                    diagnostic.push_str(&String::from_utf8_lossy(&bytes[..size]));
                 }
             }
-        }
+            diagnostic
+        }))
     });
-    // Abort the stderr task even if this operation's future is cancelled.
-    struct ReaderGuard(tokio::task::JoinHandle<()>);
-    impl Drop for ReaderGuard {
-        fn drop(&mut self) {
-            self.0.abort();
+    let mut child = match guard {
+        Some(guard) => CodexUsageChild::Account(guard.supervise(child)),
+        None => CodexUsageChild::Direct(child),
+    };
+    let result = tokio::time::timeout(Duration::from_millis(timeout_ms), async {
+        if let Some(response) = read_codex_rate_limits(&mut input, &mut output, account).await? {
+            return Ok(response);
         }
+        let status = child.wait().await.map_err(|error| error.to_string())?;
+        if let Some(reader) = &mut stderr
+            && let Ok(Ok(diagnostic)) =
+                tokio::time::timeout(Duration::from_millis(100), &mut reader.0).await
+        {
+            let diagnostic = js_trim(&diagnostic);
+            if !diagnostic.is_empty() {
+                return Err(diagnostic.to_owned());
+            }
+        }
+        Err(if account {
+            "Codex app server stopped before reporting usage".to_owned()
+        } else {
+            format!(
+                "Codex app server exited with code {}",
+                status
+                    .code()
+                    .map_or_else(|| "unknown".into(), |code| code.to_string())
+            )
+        })
+    })
+    .await;
+    child.finish().await;
+    result.unwrap_or_else(|_| Err("Codex usage request timed out".into()))
+}
+
+struct AbortReader(tokio::task::JoinHandle<String>);
+
+impl Drop for AbortReader {
+    fn drop(&mut self) {
+        self.0.abort();
     }
-    let mut reader = ReaderGuard(reader);
-    let result=tokio::time::timeout(Duration::from_millis(options.timeout_ms),async {
-        let mut initialize=serde_json::to_vec(&json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"jait","version":"1.0.0"},"capabilities":{"experimentalApi":true}}})).unwrap();initialize.push(b'\n');
-        input.write_all(&initialize).await.map_err(|e|e.to_string())?;
-        let mut line=Vec::new();
-        loop {
-            line.clear();
-            // fill_buf avoids allocating an unbounded line before checking its length.
-            loop {
-                let bytes=output.fill_buf().await.map_err(|e|e.to_string())?;
-                if bytes.is_empty(){break}
-                let length=bytes.iter().position(|byte|*byte==b'\n').map_or(bytes.len(),|n|n+1);
-                if line.len()+length>262_144{return Err("Codex usage response line exceeds 256 KiB".into())}
-                let complete=bytes[length-1]==b'\n';line.extend_from_slice(&bytes[..length]);output.consume(length);if complete{break}
-            }
-            if line.is_empty(){
-                let status=child.wait().await.map_err(|e|e.to_string())?;
-                // Give already-buffered stderr its final drain before reading the diagnostic.
-                let _=tokio::time::timeout(Duration::from_millis(100), &mut reader.0).await;
-                let text=stderr.lock().unwrap_or_else(|e|e.into_inner());let text=js_trim(&text);
-                return Err(if text.is_empty(){format!("Codex app server exited with code {}",status.code().map_or("unknown".into(),|c|c.to_string()))}else{text.to_owned()})
-            }
-            let Ok(message)=serde_json::from_slice::<Value>(&line)else{continue};
-            if message["id"]==json!(1) {
-                input.write_all(b"{\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":{}}\n").await.map_err(|e|e.to_string())?;
-            } else if message["id"]==json!(2) {
-                if truthy(&message["error"]) {
-                    return Err(message["error"]["message"].as_str().filter(|s|!s.is_empty()).unwrap_or("Codex usage request failed").into())
-                }
-                if !is_codex_rate_limits_response(&message["result"]) {return Err("Codex returned an unexpected usage response".into())}
-                return Ok(normalize_codex_rate_limits(&message["result"] )?.into_owned())
-            }
-        }
-    }).await.unwrap_or_else(|_|Err("Codex usage request timed out".into()));
-    #[cfg(unix)]
-    if let Some(pid) = child.id() {
-        // The unreaped Child owns this PID; no unrelated process is signalled.
-        unsafe {
-            libc::kill(pid as libc::pid_t, libc::SIGTERM);
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = child.start_kill();
-    if tokio::time::timeout(Duration::from_millis(250), child.wait())
+}
+
+async fn read_codex_rate_limits(
+    input: &mut ChildStdin,
+    output: &mut (impl tokio::io::AsyncBufRead + Unpin),
+    private: bool,
+) -> Result<Option<Value>, String> {
+    let initialize = json!({
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "clientInfo": { "name": "jait", "version": "1.0.0" },
+            "capabilities": { "experimentalApi": true },
+        },
+    });
+    input
+        .write_all(format!("{initialize}\n").as_bytes())
         .await
-        .is_err()
-    {
-        let _ = child.start_kill();
-        let _ = child.wait().await;
+        .map_err(|error| error.to_string())?;
+    let mut line = Vec::new();
+    let mut reading = false;
+    let mut read_id = 2;
+    loop {
+        line.clear();
+        // Bound memory before appending each fragment of the protocol line.
+        loop {
+            let bytes = output.fill_buf().await.map_err(|error| error.to_string())?;
+            if bytes.is_empty() {
+                break;
+            }
+            let length = bytes
+                .iter()
+                .position(|byte| *byte == b'\n')
+                .map_or(bytes.len(), |index| index + 1);
+            if line.len() + length > 262_144 {
+                return Err("Codex usage response line exceeds 256 KiB".into());
+            }
+            let complete = bytes[length - 1] == b'\n';
+            line.extend_from_slice(&bytes[..length]);
+            output.consume(length);
+            if complete {
+                break;
+            }
+        }
+        if line.is_empty() {
+            return Ok(None);
+        }
+        let Ok(message) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        let error = message.get("error").filter(|error| truthy(error));
+        match message["id"].as_u64() {
+            Some(1) if !reading => {
+                if let Some(error) = error {
+                    return Err(codex_usage_error(
+                        error,
+                        "Codex usage initialization failed",
+                        private,
+                    ));
+                }
+                input.write_all(b"{\"method\":\"initialized\",\"params\":{}}\n{\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":{}}\n")
+                    .await.map_err(|error| error.to_string())?;
+                reading = true;
+            }
+            Some(id) if reading && id == read_id => {
+                if let Some(error) = error {
+                    if read_id == 2 && is_codex_usage_connection_error(&error["message"]) {
+                        read_id = 3;
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        input.write_all(b"{\"id\":3,\"method\":\"account/rateLimits/read\",\"params\":{}}\n")
+                            .await.map_err(|error| error.to_string())?;
+                        continue;
+                    }
+                    return Err(codex_usage_error(
+                        error,
+                        "Codex usage request failed",
+                        private,
+                    ));
+                }
+                return normalize_codex_rate_limits(&message["result"])
+                    .map(|value| Some(value.into_owned()));
+            }
+            _ => {}
+        }
     }
-    drop(reader);
-    result
+}
+
+const CODEX_USAGE_CONNECTION_ERROR: &str =
+    "failed to fetch codex rate limits: error sending request for url";
+
+fn is_codex_usage_connection_error(message: &Value) -> bool {
+    message.as_str().is_some_and(|message| {
+        let message = message.to_ascii_lowercase();
+        message
+            .strip_prefix(CODEX_USAGE_CONNECTION_ERROR)
+            .is_some_and(|tail| {
+                tail.starts_with(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    || tail.is_empty()
+            })
+    })
+}
+
+fn codex_usage_error(error: &Value, fallback: &str, private: bool) -> String {
+    if private {
+        // The private provider's arbitrary diagnostics may include credential
+        // or host data. Preserve only a recognized connection error category.
+        if is_codex_usage_connection_error(&error["message"]) {
+            return CODEX_USAGE_CONNECTION_ERROR.to_owned();
+        }
+        return fallback.to_owned();
+    }
+    error["message"]
+        .as_str()
+        .filter(|message| !message.is_empty())
+        .unwrap_or(fallback)
+        .to_owned()
 }
 
 #[cfg(test)]

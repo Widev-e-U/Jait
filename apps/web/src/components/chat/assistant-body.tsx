@@ -299,12 +299,21 @@ export function AssistantBody({
                 {seg.attachments?.length ? (
                   <div className="mt-2 flex flex-wrap justify-end gap-2 first:mt-0">
                     {seg.attachments.filter(item => item.mimeType.startsWith('image/')).map((item, index) => (
-                      <img
-                        key={`${item.name}-${index}`}
-                        src={item.data.startsWith('data:') ? item.data : `data:${item.mimeType};base64,${item.data}`}
-                        alt={item.name}
-                        className="max-h-48 max-w-full rounded-md border border-border/60 object-contain"
-                      />
+                      item.data ? (
+                        <img
+                          key={`${item.name}-${index}`}
+                          src={item.data.startsWith('data:') ? item.data : `data:${item.mimeType};base64,${item.data}`}
+                          alt={item.name}
+                          className="max-h-48 max-w-full rounded-md border border-border/60 object-contain"
+                        />
+                      ) : (
+                        <span
+                          key={`${item.name}-${index}`}
+                          className="max-w-full rounded-md border border-border/70 bg-muted/45 px-2 py-1 text-xs"
+                        >
+                          {item.name || 'Image attachment'}
+                        </span>
+                      )
                     ))}
                   </div>
                 ) : null}

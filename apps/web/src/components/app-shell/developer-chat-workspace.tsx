@@ -1,3 +1,4 @@
+import { RunReviewDialog } from '@/components/chat/run-review'
 import { useChatHistoryNavigation } from '@/hooks/use-chat-history-navigation'
 import { RecordedChangeDialog } from '@/components/chat/recorded-change-dialog'
 import { getChatComposerDraftKey } from '@/lib/chat-composer-draft'
@@ -1086,6 +1087,9 @@ export function DeveloperChatWorkspace({
                     merged
                   />
                 )}
+                {activeSessionId && !readOnly && <div className="flex justify-end">
+                  <RunReviewDialog id={activeSessionId} token={token} messages={liveMessages} todos={todoList} mobile={isMobile} responseStyle={chatResponseStyle} status={isLoading ? 'Running' : hitMaxRounds ? 'Paused at limit' : error ? 'failed' : undefined} />
+                </div>}
                 <ConsentQueue compact merged sessionId={activeSessionId} controller={consent} reviewRequest={reviewRequest} onApproveAll={onApproveAll} />
               </div>
               {inlinePrompts && <div className="border-b border-border p-2">{inlinePrompts}</div>}
@@ -1104,6 +1108,7 @@ export function DeveloperChatWorkspace({
                   defaultStreamingAction={defaultStreamingAction}
                   onQueue={onQueue}
                   onSteer={onSteer}
+                  onAskInParallel={onAskInParallel}
                   isLoading={isLoading}
                   submitLoading={submitLoading}
                   submitDisabled={draftSettingsStatus === 'error'}

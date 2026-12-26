@@ -145,11 +145,16 @@ fn choose(
     messages: &mut Vec<Value>,
     tools: &[Value],
     budget: usize,
-    synthetic: Option<usize>,
+    prompt: &mut usize,
+    synthetic: bool,
 ) -> Option<(Schemas, usize)> {
-    let ordinary =
-        |i: usize, m: &Value| m["role"] == "user" && Some(i) != synthetic && m["synthetic"] != true;
-    let current = messages
+    // Steering also has role=user on the wire. Only search up to the admitted
+    // prompt, including when a synthetic turn resumes an earlier task.
+    let synthetic_index = synthetic.then_some(*prompt);
+    let ordinary = |i: usize, m: &Value| {
+        m["role"] == "user" && Some(i) != synthetic_index && m["synthetic"] != true
+    };
+    let current = messages[..=*prompt]
         .iter()
         .enumerate()
         .rfind(|(i, m)| ordinary(*i, m))
@@ -164,15 +169,12 @@ fn choose(
         // "Continue" alone does not identify the task. Retain the previous
         // substantive instruction in its original role when dropping history.
         use crate::tools::agent_loop::{conversation_text, substantive_text};
-        let task = messages
+        let task = messages[..=current]
             .iter()
             .enumerate()
             .rfind(|(i, m)| ordinary(*i, m) && substantive_text(&conversation_text(&m["content"])))
             .map(|(i, _)| i);
-        let mut index = 0;
-        messages.retain(|m| {
-            let i = index;
-            index += 1;
+        retain(messages, prompt, |i, m| {
             i >= current
                 || Some(i) == task
                 || matches!(m["role"].as_str(), Some("system" | "developer"))
@@ -189,12 +191,8 @@ fn choose(
     if let Some(last) = messages.iter().rposition(|m| {
         m["role"] == "assistant" && m["tool_calls"].as_array().is_some_and(|a| !a.is_empty())
     }) {
-        let mut index = 0;
-        messages.retain(|m| {
-            let keep = index >= last
-                || matches!(m["role"].as_str(), Some("system" | "developer" | "user"));
-            index += 1;
-            keep
+        retain(messages, prompt, |index, m| {
+            index >= last || matches!(m["role"].as_str(), Some("system" | "developer" | "user"))
         });
     }
     shorten(messages, 256, true);
@@ -203,13 +201,31 @@ fn choose(
         .map(|count| (schemas, count))
 }
 
-pub(super) fn fit(body: &mut Value, budget: usize, synthetic: Option<usize>) -> bool {
+// Keep the provider's second budget pass aligned with the projected history.
+fn retain(messages: &mut Vec<Value>, prompt: &mut usize, keep: impl Fn(usize, &Value) -> bool) {
+    let original = *prompt;
+    let mut index = 0;
+    messages.retain(|message| {
+        let retained = keep(index, message);
+        if !retained && index < original {
+            *prompt -= 1;
+        }
+        index += 1;
+        retained
+    });
+}
+
+pub(super) fn fit(
+    body: &mut Value,
+    budget: usize,
+    mut prompt: usize,
+    synthetic: bool,
+) -> Option<usize> {
+    body["messages"].as_array()?.get(prompt)?;
     if estimate(body) <= budget {
-        return true;
+        return Some(prompt);
     }
-    let Some(fields) = body.as_object_mut() else {
-        return false;
-    };
+    let fields = body.as_object_mut()?;
     let tools = fields
         .remove("tools")
         .and_then(|v| match v {
@@ -217,12 +233,8 @@ pub(super) fn fit(body: &mut Value, budget: usize, synthetic: Option<usize>) -> 
             _ => None,
         })
         .unwrap_or_default();
-    let Some(messages) = fields.get_mut("messages").and_then(Value::as_array_mut) else {
-        return false;
-    };
-    let Some((schemas, count)) = choose(messages, &tools, budget, synthetic) else {
-        return false;
-    };
+    let messages = fields.get_mut("messages")?.as_array_mut()?;
+    let (schemas, count) = choose(messages, &tools, budget, &mut prompt, synthetic)?;
     if count != 0 {
         let mut keep = vec![false; tools.len()];
         for (i, _) in schemas.ranked.into_iter().rev().take(count) {
@@ -239,5 +251,5 @@ pub(super) fn fit(body: &mut Value, budget: usize, synthetic: Option<usize>) -> 
             ),
         );
     }
-    true
+    Some(prompt)
 }

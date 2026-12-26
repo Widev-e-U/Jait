@@ -1311,6 +1311,20 @@ impl SessionUpdateMapper {
             }) if kind == "session/update" => {
                 self.map_notification(gateway_session_id, acp_session_id, payload)
             }
+            AcpEvent::Provider(ProviderEvent::Activity {
+                mut session_id,
+                kind,
+                summary,
+                payload,
+            }) if kind == "stderr" && session_id.is_empty() => {
+                session_id.push_str(gateway_session_id);
+                Ok(vec![AcpEvent::Provider(ProviderEvent::Activity {
+                    session_id,
+                    kind,
+                    summary,
+                    payload,
+                })])
+            }
             other => Ok(vec![other]),
         }
     }
@@ -3034,6 +3048,8 @@ pub struct AcpTurnSettlement {
     pub reusable: Option<ReusableAcpTransport>,
     /// Effective mode after any concurrent-prompt downgrade, for session reuse.
     pub steering_mode: Option<AcpSteeringMode>,
+    pub(crate) steering_started: bool,
+    pub(crate) unconsumed_steering: Option<mpsc::Receiver<AcpSteeringMessage>>,
 }
 
 #[derive(Debug)]
@@ -3266,6 +3282,20 @@ impl AcpSteeringDelivery<'_> {
                     if let Some(error) = read_acp_session_failure(&result["_meta"]) {
                         return Err(error);
                     }
+                    // The receipt was already acknowledged, so a steer whose
+                    // queued prompt the agent cancelled must replay as a
+                    // follow-up instead of vanishing from the transcript.
+                    // Gateway-side stops cancel these tokens and skip replay;
+                    // stop-and-steer withdraws the ticket, which the
+                    // follow-up loop honours.
+                    if result["stopReason"] == "cancelled"
+                        && !self.cancellation.is_cancelled()
+                        && !self.stop.is_cancelled()
+                    {
+                        effective_mode = AcpSteeringMode::FollowUp;
+                        late_follow_ups.push(message);
+                        follow_up = true;
+                    }
                 }
                 Ok(Err(error)) if is_busy_steering_rejection(&error) => {
                     // The optimistic receipt was already emitted. Replay the
@@ -3431,9 +3461,9 @@ impl AcpSessionOwner {
             let mut mapper = SessionUpdateMapper::for_provider(&transport.provider_type);
             mapper.mcp_names = transport.mcp_names.take();
             let mut retry_attempt: u32 = 0;
+            let mut steering_started = false;
             let result = 'attempts: loop {
                 let mut replay_blocked = false;
-                let mut steering_started = false;
                 let attempt: Result<Value, String> = {
                     let prompt_request = async {
                         let writer = &transport.writer;
@@ -3677,11 +3707,19 @@ impl AcpSessionOwner {
                 transport.shutdown().await;
                 None
             };
+            let steering_mode = steering.as_ref().map(|(mode, _)| *mode);
+            let unconsumed_steering = if result.is_err() && !steering_started {
+                steering.map(|(_, input)| input)
+            } else {
+                None
+            };
             AcpTurnSettlement {
                 turn_id,
                 result,
                 reusable,
-                steering_mode: steering.as_ref().map(|(mode, _)| *mode),
+                steering_mode,
+                steering_started,
+                unconsumed_steering,
             }
         });
         Ok((
@@ -5069,6 +5107,74 @@ while IFS= read -r line; do :; done"#;
         }
         assert!(saw_followup, "late busy steer was not replayed");
         assert_eq!(receipts, 1, "late replay duplicated its steering receipt");
+    }
+
+    #[tokio::test]
+    async fn cancelled_concurrent_steering_replays_once_without_duplicate_receipt() {
+        let script = r#"
+            IFS= read -r main
+            IFS= read -r steer
+            sleep 0.1
+            printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"stopReason":"cancelled"}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"stopReason":"cancelled"}}'
+            IFS= read -r followup
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"replayed"}}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+            while IFS= read -r line; do :; done
+        "#;
+        let config = AcpProviderConfig {
+            id: "test".into(),
+            command: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+            provider_type: "test".into(),
+            execution_node_id: None,
+        };
+        let (transport, updates, _) = AcpTransport::spawn(&config, ".", &BTreeMap::new()).unwrap();
+        let (steering_tx, steering_rx) = mpsc::channel(1);
+        let (owner, mut events) = AcpSessionOwner::start_with_options(
+            transport,
+            updates,
+            "gateway".into(),
+            "agent".into(),
+            "turn".into(),
+            json!([]),
+            AcpTurnOptions {
+                cancellation: ProcessCancellation::default(),
+                steering: Some((AcpSteeringMode::ConcurrentPrompt, steering_rx)),
+                keep_alive: false,
+            },
+        )
+        .unwrap();
+        steering_tx
+            .send(AcpSteeringMessage {
+                ticket: Arc::default(),
+                text: "steer".into(),
+                images: Vec::new(),
+                receipt: json!({"type":"steering","queuedMessageId":"q1"}),
+            })
+            .await
+            .unwrap();
+        drop(steering_tx);
+
+        let settled = tokio::time::timeout(Duration::from_secs(3), owner.settle())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(settled.result.is_ok(), "{:?}", settled.result);
+        assert_eq!(settled.steering_mode, Some(AcpSteeringMode::FollowUp));
+        let mut receipts = 0;
+        let mut saw_replayed = false;
+        while let Some(event) = events.recv().await {
+            match event.event {
+                AcpOwnerEvent::Steering(_) => receipts += 1,
+                AcpOwnerEvent::Update(AcpEvent::Provider(ProviderEvent::Token {
+                    content, ..
+                })) if content == "replayed" => saw_replayed = true,
+                _ => {}
+            }
+        }
+        assert!(saw_replayed, "cancelled concurrent steer was not replayed");
+        assert_eq!(receipts, 1, "replayed steer duplicated its steering receipt");
     }
 
     #[tokio::test]
@@ -6556,5 +6662,21 @@ while IFS= read -r line; do :; done"#;
             outcome,
             Err(TransportError::Timeout(probe_timeout_message()))
         );
+    }
+
+    #[test]
+    fn repro_chat_reliability_route_transport_event_stamps_gateway_session_on_stderr() {
+        let mut mapper = SessionUpdateMapper::for_provider("muse-code");
+        let stderr_event = AcpEvent::Provider(ProviderEvent::Activity {
+            session_id: String::new(),
+            kind: "stderr".to_string(),
+            summary: "muse acp: skipped host event".to_string(),
+            payload: Value::Null,
+        });
+        let routed = mapper
+            .route_transport_event("gateway-session-1", "acp-session-1", stderr_event)
+            .expect("stderr activity should route cleanly");
+        assert_eq!(routed.len(), 1);
+        assert_eq!(routed[0].to_value()["sessionId"], "gateway-session-1");
     }
 }

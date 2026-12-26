@@ -1,3 +1,4 @@
+import { RunReviewDialog } from '@/components/chat/run-review'
 import { ConsentQueue } from '@/components/consent'
 import { LoadingState } from '@/components/ui/loading-state'
 import { ThreadApprovalNotice } from './thread-approval-notice'
@@ -32,6 +33,7 @@ import type { UserMessageSegment } from '@/lib/user-message-segments'
 import type { ResponseStyle } from '@jait/shared'
 
 interface ThreadsPageProps {
+  token?: string | null
   automation: any
   automationMessages: any[]
   availableFiles: any[]
@@ -101,6 +103,7 @@ interface ThreadsPageProps {
 }
 
 export function ThreadsPage({
+  token = null,
   automation,
   automationMessages,
   availableFiles,
@@ -377,6 +380,9 @@ export function ThreadsPage({
                   {automation.selectedThreadTodos.length > 0 && (
                     <TodoList items={automation.selectedThreadTodos} merged />
                   )}
+                  <div className="flex justify-end">
+                    <RunReviewDialog worker id={automation.selectedThread.id} token={token} messages={automationMessages} todos={automation.selectedThreadTodos} mobile={isMobile} responseStyle={chatResponseStyle} status={automation.selectedThread.status} />
+                  </div>
                   <ConsentQueue compact merged thread sessionId={automation.selectedThread.id} />
                   {inlinePrompts}
                 </div>

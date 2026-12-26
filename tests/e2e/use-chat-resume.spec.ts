@@ -35,6 +35,31 @@ test.describe('useChat stream resume lifecycle', () => {
     })
   }
 
+  test('reopens a streaming chat and continues the partial answer', async ({ page }) => {
+    await page.setViewportSize({ width: 393, height: 750 })
+    await page.goto('/use-chat-resume-repro.html?steering-queue=rejoin')
+    const preview = page.getByTestId('steering-preview')
+    const partial = preview.getByText('Ich prüfe die Zufahrt zur Waschbox.')
+    const connectionCount = () => page.evaluate(() => Reflect.get(window, '__resumeStreamFetchCount'))
+    await expect.poll(connectionCount).toBe(1)
+    await expect(partial).toBeVisible()
+
+    await page.getByRole('button', { name: 'Leave chat' }).click()
+    await expect(partial).toHaveCount(0)
+    await page.getByRole('button', { name: 'Reopen chat' }).click()
+    await expect.poll(connectionCount).toBe(2)
+    await expect.poll(() => page.evaluate(() => Reflect.get(window, '__resumeLastEventId'))).toBe('5')
+    await expect(partial).toHaveCount(1)
+    await expect(partial).toBeVisible()
+
+    await page.getByRole('button', { name: 'Deliver steer' }).click()
+    await expect(preview.getByText('Ich zeichne die Einfahrt bei den Zapfsäulen ein.')).toBeVisible()
+    await expect(partial).toHaveCount(1)
+    await expect(preview.getByText('lageplan.png', { exact: true })).toBeVisible()
+    await expect(preview.getByText('Steered into running turn', { exact: true })).toHaveCount(1)
+    await preview.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-rejoin-steering.png') })
+  })
+
   for (const failure of ['503', 'disconnect']) {
     test(`retries a send across gateway restart (${failure}) with the same message ID`, async ({ page }) => {
       await page.goto(`/use-chat-resume-repro.html?restart-send=${failure}`)

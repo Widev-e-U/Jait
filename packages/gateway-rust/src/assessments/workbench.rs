@@ -154,6 +154,22 @@ fn cached(records: &[Value], id: &str) -> Option<Value> {
 fn gaps(run: &mut Value) -> &mut Vec<Value> {
     run["coverageGaps"].as_array_mut().expect("run gaps")
 }
+fn evidence_key(measured: &Value, finding: &Value) -> String {
+    let mut facts = measured.clone();
+    if let Some(record) = facts.as_object_mut() {
+        for key in ["id", "observedAt", "runId", "evidenceId"] { record.remove(key); }
+    }
+    sha(&json!([facts,finding["severity"],finding["status"],finding["confidence"],finding["remediation"]]).to_string())
+}
+
+#[cfg(test)]
+#[test]
+fn supervision_decisions_ignore_collection_time() {
+    let key=|id,state| evidence_key(&json!({"id":id,"observedAt":id,"facts":{"state":state}}),&Value::Null);
+    assert_eq!(key(1,"same"),key(2,"same"));
+    assert_ne!(key(1,"old"),key(2,"new"));
+}
+
 fn sha(text: &str) -> String {
     hex::encode(Sha256::digest(text.as_bytes()))
 }
@@ -537,6 +553,10 @@ impl SecurityWorkbench {
             if let Some(port) = measured.get("port") {
                 finding["port"] = port.clone();
             }
+            finding["evidenceKey"] = json!(evidence_key(measured,&finding));
+            if let Some(previous) = &existing && disposition != "open" {
+                finding["reviewRequired"] = json!(previous["reviewRequired"] == true || previous["evidenceKey"] != finding["evidenceKey"]);
+            }
             if let Some(existing) = existing
                 && truthy(&existing["decisionBy"])
             {
@@ -563,6 +583,7 @@ impl SecurityWorkbench {
         }
         let mut finding = self.finding(id, operator).await?;
         finding["disposition"] = json!(disposition);
+        finding["reviewRequired"] = json!(false);
         finding["decisionBy"] = json!(operator);
         finding["decisionAt"] = json!(self.timestamp()?);
         self.save_finding(finding.clone(), operator).await?;
@@ -711,6 +732,7 @@ impl SecurityWorkbench {
             .map(|f| {
                 let mut f = f.clone();
                 f["target"] = replace(&f["target"]);
+                if let Some(fields) = f.as_object_mut() { fields.remove("evidenceKey"); }
                 if truthy(&f["decisionBy"]) {
                     f["decisionBy"] = json!("operator");
                 } else {

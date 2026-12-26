@@ -68,10 +68,15 @@ fn too_large() -> Box<Response> {
     Box::new(response(413, json!({"error":"BODY_TOO_LARGE"})))
 }
 
-pub(super) async fn parse(state: &ChatRoutes, request: Request) -> Result<ChatBody, Box<Response>> {
+enum Transport {
+    Parsed(serde_json::Value),
+    Bytes(axum::body::Bytes, axum::http::HeaderMap, usize, tokio::sync::OwnedSemaphorePermit),
+}
+
+async fn transport(state: &ChatRoutes, request: Request) -> Result<Transport, Box<Response>> {
     let ordinary = state.limits.body_bytes;
     let Some(slots) = &state.upload_slots else {
-        return body(state, request).await.and_then(parse_chat_request);
+        return body(state, request).await.map(Transport::Parsed);
     };
     let declared = request
         .headers()
@@ -79,7 +84,7 @@ pub(super) async fn parse(state: &ChatRoutes, request: Request) -> Result<ChatBo
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<usize>().ok());
     if declared.is_some_and(|n| n <= ordinary) {
-        return body(state, request).await.and_then(parse_chat_request);
+        return body(state, request).await.map(Transport::Parsed);
     }
     if declared.is_some_and(|n| n > auth::BODY_LIMIT) {
         return Err(too_large());
@@ -87,7 +92,7 @@ pub(super) async fn parse(state: &ChatRoutes, request: Request) -> Result<ChatBo
     let permit = match slots.clone().try_acquire_owned() {
         Ok(p) => p,
         Err(_) if declared.is_none() => {
-            return body(state, request).await.and_then(parse_chat_request);
+            return body(state, request).await.map(Transport::Parsed);
         }
         Err(_) => {
             return Err(Box::new(response(
@@ -104,18 +109,49 @@ pub(super) async fn parse(state: &ChatRoutes, request: Request) -> Result<ChatBo
     .await
     .map_err(|_| Box::new(response(408, json!({"error":"BODY_TIMEOUT"}))))?
     .map_err(|_| too_large())?;
-    // Keep CPU-heavy parsing and validation of large base64 strings off
-    // the async runtime. Cancellation cannot free a slot while it is in use.
-    tokio::task::spawn_blocking(move || {
-        let _slot = permit;
-        if bytes.len() > ordinary && !has_file_budget(&bytes, ordinary) {
-            return Err(too_large());
+    Ok(Transport::Bytes(bytes, headers, ordinary, permit))
+}
+
+pub(super) async fn parse(state: &ChatRoutes, request: Request) -> Result<ChatBody, Box<Response>> {
+    match transport(state, request).await? {
+        Transport::Parsed(value) => parse_chat_request(value),
+        Transport::Bytes(bytes, headers, ordinary, permit) => {
+            // Keep CPU-heavy parsing and validation of large base64 strings off
+            // the async runtime. Cancellation cannot free a slot while it is in use.
+            tokio::task::spawn_blocking(move || {
+                let _slot = permit;
+                if bytes.len() > ordinary && !has_file_budget(&bytes, ordinary) {
+                    return Err(too_large());
+                }
+                let value = auth::parse_body_bytes(None, &bytes, &headers)?;
+                parse_chat_request(value)
+            })
+            .await
+            .map_err(|_| Box::new(auth::internal_error()))?
         }
-        let value = auth::parse_body_bytes(None, &bytes, &headers)?;
-        parse_chat_request(value)
-    })
-    .await
-    .map_err(|_| Box::new(auth::internal_error()))?
+    }
+}
+
+/// Same transport budget as an upload-bearing send, for routes whose validated
+/// shape is not `ChatBody` (steering carries the same inline attachments).
+pub(super) async fn parse_value(
+    state: &ChatRoutes,
+    request: Request,
+) -> Result<serde_json::Value, Box<Response>> {
+    match transport(state, request).await? {
+        Transport::Parsed(value) => Ok(value),
+        Transport::Bytes(bytes, headers, ordinary, permit) => {
+            tokio::task::spawn_blocking(move || {
+                let _slot = permit;
+                if bytes.len() > ordinary && !has_file_budget(&bytes, ordinary) {
+                    return Err(too_large());
+                }
+                auth::parse_body_bytes(None, &bytes, &headers)
+            })
+            .await
+            .map_err(|_| Box::new(auth::internal_error()))?
+        }
+    }
 }
 
 #[cfg(test)]

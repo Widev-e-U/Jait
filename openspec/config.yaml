@@ -1,0 +1,4 @@
+schema: spec-driven
+context: |
+  Jait is local-first. Preserve consent, owner checks and client compatibility.
+  The Rust gateway is under development. Deployment is separate.

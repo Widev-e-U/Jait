@@ -250,6 +250,15 @@ impl Fixture {
         limits: ChatLimits,
         stop: Option<crate::routes::agent_control::StopAgents>,
     ) -> Self {
+        Self::with_customizer(pause, burst, limits, stop, |_| {}).await
+    }
+    async fn with_customizer(
+        pause: bool,
+        burst: usize,
+        limits: ChatLimits,
+        stop: Option<crate::routes::agent_control::StopAgents>,
+        customize: impl FnOnce(&mut ChatRoutes),
+    ) -> Self {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/gateway-rust/chat-http")
             .join(uuid::Uuid::new_v4().to_string());
@@ -288,11 +297,12 @@ impl Fixture {
         .unwrap();
         let chat_updates = Arc::new(Mutex::new(Vec::new()));
         let updates = chat_updates.clone();
-        let routes = routes.with_user_events(Arc::new(move |_, kind, payload| {
+        let mut routes = routes.with_user_events(Arc::new(move |_, kind, payload| {
             if kind == "chat.updated" {
                 updates.lock().unwrap().push(payload["session"].clone());
             }
         }));
+        customize(&mut routes);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let (tx, rx) = oneshot::channel();
@@ -353,6 +363,11 @@ impl Fixture {
     fn get(&self, path: &str) -> reqwest::RequestBuilder {
         self.client
             .get(format!("{}{path}", self.url))
+            .bearer_auth(&self.token)
+    }
+    fn patch(&self, path: &str) -> reqwest::RequestBuilder {
+        self.client
+            .patch(format!("{}{path}", self.url))
             .bearer_auth(&self.token)
     }
     async fn unread_count(&self) -> Value {
@@ -1077,6 +1092,46 @@ async fn web_options_are_validated_before_preparation() {
         "done"
     );
     assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 3);
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn chat_runtime_mode_uses_owner_default_until_session_override() {
+    use crate::providers::contracts::RuntimeMode::{FullAccess, Supervised};
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    fixture
+        .auth
+        .with_database(|db| {
+            UserService::new(db).update_settings(
+                "owner",
+                crate::services::users::UserSettingsPatch {
+                    default_chat_runtime_mode: Some("full-access".into()),
+                    ..Default::default()
+                },
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for (extra, expected) in [
+        (json!({}), FullAccess),
+        (json!({"clientMessageId":"user-abcdefgh"}), FullAccess),
+        (json!({"runtimeMode":"supervised"}), Supervised),
+        (json!({}), Supervised),
+    ] {
+        let mut body = json!({"sessionId":"session","content":"hi","model":"configured-model"});
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let response = fixture.post("/api/chat").json(&body).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            frames(&response.text().await.unwrap()).last().unwrap()["type"],
+            "done"
+        );
+        let selections = fixture.factory.selections.lock().unwrap();
+        assert_eq!(selections.last().unwrap().runtime_mode, Some(expected));
+    }
     fixture.finish().await;
 }
 
@@ -1874,6 +1929,57 @@ async fn stop_and_send_withdraws_only_pending_native_and_acp_guidance() {
     }
 }
 
+#[tokio::test]
+async fn oversized_steering_receipt_degrades_instead_of_refusing_the_steer() {
+    let fixture = Fixture::with_customizer(true, 1, ChatLimits::default(), None, |routes| {
+        routes.upload_slots = Some(Arc::new(tokio::sync::Semaphore::new(2)));
+    })
+    .await;
+    let routes = &fixture.routes;
+    let lease = routes.admit("owner", "session", false).unwrap();
+    let (acp_tx, mut acp_rx) = mpsc::channel(2);
+    {
+        let mut turns = routes.active.turns.lock().unwrap();
+        let turn = turns.get_mut("session").unwrap();
+        turn.stream_turn_id = Some("stream".into());
+        turn.steering = Some(SteeringSender::Acp(acp_tx));
+    }
+    let data = "a".repeat(600_000);
+    let rejected = fixture
+        .post("/api/sessions/session/steer")
+        .json(&json!({"message": "a".repeat(65_536)}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), 413);
+    let sent = fixture
+        .post("/api/sessions/session/steer")
+        .json(&json!({
+            "message": "see screenshot",
+            "queuedMessageId": "big-steer",
+            "attachments": [{"name": "shot.png", "mimeType": "image/png", "data": data}],
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sent.status(), 200);
+    let accepted: Value = sent.json().await.unwrap();
+    assert_eq!(accepted["queuedMessageId"], "big-steer");
+    let delivered = acp_rx.try_recv().unwrap();
+    // Provider delivery keeps the full image bytes.
+    assert_eq!(delivered.images.len(), 1);
+    assert_eq!(delivered.images[0]["data"].as_str().unwrap().len(), 600_000);
+    // The transcript receipt drops the payload that would overflow its frame.
+    let receipt = delivered.receipt;
+    assert!(receipt.to_string().len() <= 512 * 1024 - 8);
+    assert_eq!(receipt["message"], "see screenshot");
+    assert_eq!(receipt["attachments"][0]["name"], "shot.png");
+    assert_eq!(receipt["attachments"][0]["data"], json!(""));
+    assert_eq!(receipt["attachments"][0]["mimeType"], json!("image/png"));
+    drop(lease);
+    fixture.finish().await;
+}
+
 #[test]
 fn stop_and_send_failed_queue_write_preserves_pending_steer() {
     let mut pending = crate::providers::steering_dispatcher::PendingSteers::default();
@@ -2567,6 +2673,112 @@ async fn stream_delivers_live_events_published_after_subscribe() {
     assert!(
         !frame_ids(&body).is_empty(),
         "live frames carry their log id"
+    );
+    drop(turn);
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn joining_mid_stream_snapshot_carries_partial_turn() {
+    // The paused provider holds the turn open after emitting its fragments,
+    // so a client that opens the chat now must see those fragments in the
+    // snapshot (with `streaming: true`) and then resume live frames from
+    // the snapshot's `seq` without replaying the fragments it already has.
+    let fixture = Fixture::new(true, 2, ChatLimits::default()).await;
+    fixture
+        .factory
+        .provider
+        .retain
+        .store(true, Ordering::SeqCst);
+    let turn = fixture
+        .post("/api/chat")
+        .json(&json!({"session_id":"session","message":"hi"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(turn.status(), 200);
+    let sink = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let Some(sink) = fixture.factory.provider.retained.lock().unwrap().clone() {
+                break sink;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    sink(json!({"type":"activity","sessionId":"","kind":"stderr","summary":"provider warning"}))
+        .await
+        .unwrap();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let mut snapshot: Value = fixture
+        .get("/api/sessions/session/messages?limit=50")
+        .header("accept", "application/vnd.jait.chat-history-summary+json")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    loop {
+        let last = snapshot["messages"].as_array().and_then(|m| m.last());
+        if snapshot["streaming"] == true
+            && last.is_some_and(|m| m["role"] == "assistant")
+            && last.unwrap()["content"] == "response fragment response fragment "
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "mid-stream snapshot never carried the partial turn: {snapshot}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        snapshot = fixture
+            .get("/api/sessions/session/messages?limit=50")
+            .header("accept", "application/vnd.jait.chat-history-summary+json")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+    }
+    let seq = snapshot["seq"].as_i64().expect("snapshot carries its log cursor");
+    assert!(seq > 0, "snapshot cursor must be a real log position: {snapshot}");
+
+    let events = fixture
+        .get("/api/sessions/session/events")
+        .header("Last-Event-ID", seq.to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(events.status(), 200);
+    sink(json!({"type":"token","content":"continued after reconnect"}))
+        .await
+        .unwrap();
+    let cancelled: Value = fixture
+        .post("/api/sessions/session/cancel")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(cancelled["cancelled"], true);
+    let body = read_until_type(events, &["done"]).await;
+    let payloads = frame_payloads(&body);
+    let fragments: Vec<_> = payloads
+        .iter()
+        .filter(|frame| matches!(frame["type"].as_str(), Some("token" | "thinking")))
+        .map(|frame| frame["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(fragments, ["continued after reconnect"]);
+    let ids = frame_ids(&body);
+    assert!(
+        ids.iter().all(|id| *id > seq),
+        "resumed frames must come after the snapshot cursor {seq}: {ids:?}"
     );
     drop(turn);
     fixture.finish().await;

@@ -49,3 +49,15 @@ export interface SessionPromptIndexEntry {
   preview: string;
   clientMessageId?: string;
 }
+
+export interface RunReview {
+  state: string | null;
+  requests: Array<{
+    at: number;
+    backend: string | null;
+    model: string | null;
+    tokens: number;
+    compactedBytes: number;
+    composition: { bytes: Record<string, number>; largestResults: [string, number][] };
+  }>;
+}

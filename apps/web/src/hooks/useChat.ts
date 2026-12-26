@@ -916,6 +916,7 @@ export function useChat(
     getWriter: () => MessageStreamWriter
     flush: () => void
     isCurrent: () => boolean
+    isTurnActive: () => boolean
   } | null>(null)
   const cacheWriteReadySessionRef = useRef<string | null>(null)
   const messageQueueSessionRef = useRef<string | null>(null)
@@ -1093,11 +1094,14 @@ export function useChat(
       batchUpdate(updates, immediate)
     }
 
+    let turnActive = false
+
     activeStreamRef.current = {
       getAssistantId: () => assistantId,
       getWriter: () => stream,
       flush: () => applyStreamSnapshot(true),
       isCurrent,
+      isTurnActive: () => turnActive,
     }
 
     /** Claim the optimistic bubble `sendMessage` rendered for this session, if any. */
@@ -1150,6 +1154,7 @@ export function useChat(
 
     /** Turn boundary: drop the previous turn's accumulator and start clean. */
     const beginTurn = () => {
+      turnActive = true
       turnRevision += 1
       // Drain into the *outgoing* stream/message before swapping them out.
       scheduler.flushNow()
@@ -1164,6 +1169,7 @@ export function useChat(
 
     /** Resolve which bubble a turn-ending event belongs to, and release it. */
     const endTurn = (): string | null => {
+      turnActive = false
       const finished = assistantId ?? consumePendingPlaceholder()
       assistantId = null
       return finished
@@ -1575,6 +1581,7 @@ export function useChat(
       snapshotApplied = true
       cacheWriteReadySessionRef.current = sessionId
       const snapshotStreaming = data.streaming === true
+      turnActive = snapshotStreaming
       const msgs = mapSnapshotMessages(data.messages ?? [], snapshotStreaming)
       rememberDeliveredSteers(msgs.flatMap(message => message.segments?.flatMap(segment =>
         segment.type === 'steering' && segment.queuedMessageId ? [segment.queuedMessageId] : []
@@ -2126,7 +2133,13 @@ export function useChat(
         clearPendingSend()
         const queued = parseQueuedChatResponse(await response.text())?.message as Partial<QueuedChatMessage> | undefined
         dropOptimisticPair()
-        setState(prev => ({ ...prev, isLoading: false }))
+        const activeTurnRunning = activeStreamRef.current?.isTurnActive() === true
+        const serverQueuedOnActiveTurn = Boolean(queued?.id)
+        if (!activeTurnRunning && !serverQueuedOnActiveTurn) {
+          setState(prev => ({ ...prev, isLoading: false }))
+        } else if (serverQueuedOnActiveTurn && !activeTurnRunning && prevSessionIdRef.current === requestSessionId) {
+          resumeSessionStream()
+        }
         // Only mirror the server-assigned queue entry into local state for
         // user-initiated sends. When this send itself originated from the queue
         // (options.queued), the server is the authoritative owner of the

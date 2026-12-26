@@ -683,3 +683,26 @@ describe('first-open snapshot recovery (Rust gateway)', () => {
     expect(src).toContain("if (reason === 'not-found' && !snapshotApplied) {")
   })
 })
+
+describe('queued-message steering and 202 live-turn preservation', () => {
+  it('does not block steering a queued message when parallel chat panels are open', () => {
+    const appSrc = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8')
+    const start = appSrc.indexOf('const steerQueuedChatMessage = useCallback(')
+    expect(start).toBeGreaterThan(-1)
+    const end = appSrc.indexOf('const stopAndSteerQueuedChatMessage = useCallback(', start)
+    const block = appSrc.slice(start, end)
+    expect(block).not.toContain('MAX_SECONDARY_CHAT_PANELS')
+    expect(block).not.toContain('parallelChats.length')
+  })
+
+  it('preserves isLoading on a 202 queued response when a turn is already active', () => {
+    const src = readFileSync(new URL('./useChat.ts', import.meta.url), 'utf8')
+    const start = src.indexOf('if (response.status === 202) {')
+    expect(start).toBeGreaterThan(-1)
+    const end = src.indexOf("return 'queued'", start)
+    const block = src.slice(start, end)
+    expect(block).toContain('isTurnActive()')
+    expect(block).not.toContain("dropOptimisticPair()\n        setState(prev => ({ ...prev, isLoading: false }))")
+    expect(block).toContain('resumeSessionStream()')
+  })
+})

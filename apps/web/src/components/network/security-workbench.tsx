@@ -1,3 +1,4 @@
+import { downloadJson, makeReport } from '@/lib/run-review'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useEffect, useMemo, useState } from 'react'
 import { JaitClient } from '@jait/api-client'
@@ -106,9 +107,8 @@ export function SecurityWorkbench({ token, sessionId }: { token: string | null; 
     if (!run) return
     await operation(async () => {
       const report = await client.exportSecurityReport(run.id)
-      const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }))
-      const link = document.createElement('a'); link.href = url; link.download = 'jait-security-report.json'; link.click()
-      URL.revokeObjectURL(url)
+      const evidence = (report.run as { evidence: unknown[] }).evidence
+      downloadJson(await makeReport('assessment', report, evidence), 'jait-security-report.json')
       setMessage('Redacted report exported. Review its content before sharing.')
     })
   }
@@ -210,6 +210,7 @@ export function SecurityWorkbench({ token, sessionId }: { token: string | null; 
         <h3 className="text-lg font-semibold">Findings and verification</h3>
         {history.findings.length === 0 && <p className="text-sm text-muted-foreground">No findings recorded. Review completed checks and their coverage; this does not prove security.</p>}
         {history.findings.map(finding => <section key={finding.id} className="rounded-lg border p-4 space-y-2" aria-label={finding.title}>
+          {finding.reviewRequired && <p role="status" className="font-medium text-destructive">Evidence changed or the previous baseline is unavailable. Review the cited evidence and confirm or reopen this decision.</p>}
           <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold">{finding.title}</h4><span className="text-xs">{finding.severity} · {finding.status} · {finding.confidence} confidence · {finding.disposition}</span></div>
           <p className="text-sm">{finding.target}{finding.port !== undefined ? ':' + finding.port : ''} · rule {finding.ruleId}</p>
           <p className="text-sm text-muted-foreground">{finding.remediation}</p>

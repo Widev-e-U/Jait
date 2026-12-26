@@ -319,6 +319,7 @@ mod tests {
                 description: String::new(),
                 availability_command: None,
                 auth_enabled: false,
+                registry: serde_json::Value::Null,
             })));
         };
         let mut acp_profile = profile;

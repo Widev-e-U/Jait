@@ -7,7 +7,10 @@ use crate::{
     runtime::blocking::BlockingLane,
     services::{
         provider_usage::ProviderUsageService,
-        subscription_usage_fetchers::{UsageTransport, fetch_open_code_go_usage_for_refresh},
+        subscription_usage_fetchers::{
+            CLAUDE_NOT_SIGNED_IN, UsageTransport, fetch_claude_usage_for_refresh,
+            fetch_open_code_go_usage_for_refresh,
+        },
         usage_refresh_cache::{RefreshError, RefreshOptions, UsageRefreshCache},
     },
     text::js_trim,
@@ -92,6 +95,13 @@ pub trait AccountAdapterFactory: Send + Sync {
     ) -> futures_util::future::BoxFuture<'static, Result<(), String>> {
         Box::pin(async { Err("Account process quiescence is not integrated".into()) })
     }
+    /// Read quota through the active account's isolated process scope.
+    fn read_codex_rate_limits(
+        &self,
+        _account: &ProviderAccountRecord,
+    ) -> futures_util::future::BoxFuture<'static, Result<Value, String>> {
+        Box::pin(async { Err("Codex usage refresh failed".into()) })
+    }
     /// Update an existing adapter's display name without discarding active sessions.
     fn rename(&self, id: &str, name: &str) -> Result<(), String>;
     /// Invalidate model and authentication probes after credential replacement.
@@ -117,6 +127,18 @@ fn timestamp() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 pub(crate) const ACCOUNT_LABEL_CONFLICT: &str = "An account with this label already exists";
+/// Gateway-refreshed subscription usage providers, mirroring the reference set.
+/// Types without a descriptor-safe native probe still report an explicit error
+/// instead of silently returning stale observations.
+pub(crate) const REFRESHABLE_USAGE_PROVIDERS: [&str; 7] = [
+    "codex",
+    "claude-code",
+    "opencode",
+    "antigravity-acp",
+    "muse",
+    "muse-code",
+    "mistral-vibe",
+];
 
 fn label(value: &str) -> Result<String, String> {
     let v = js_trim(value);
@@ -995,7 +1017,8 @@ impl ProviderAccountService {
         transport: &UsageTransport,
         force: bool,
     ) -> Result<BTreeMap<String, String>, String> {
-        self.refresh_usage_for_profile(user, usage, transport, force, None).await
+        self.refresh_usage_for_profile(user, usage, transport, force, None)
+            .await
     }
 
     pub(crate) async fn refresh_usage_for_profile(
@@ -1010,7 +1033,7 @@ impl ProviderAccountService {
         let refreshes = accounts.into_iter().filter(|account| {
             account.node_id == "gateway"
                 && profile.is_none_or(|id| id == account.id)
-                && matches!(account.provider_type.as_str(), "codex" | "opencode")
+                && REFRESHABLE_USAGE_PROVIDERS.contains(&account.provider_type.as_str())
         });
         let results = futures_util::future::join_all(refreshes.map(|account| async move {
             let id = account.id.clone();
@@ -1031,20 +1054,12 @@ impl ProviderAccountService {
                 .run(
                     &key,
                     move || async move {
-                        if account.provider_type == "codex" {
-                            // The path-only probe cannot safely launch into a private home.
-                            return Err("Codex usage refresh failed".into());
-                        }
-                        service
-                            .refresh_open_code_go(&account, &usage, &transport)
-                            .await
-                            .map_err(|error| {
-                                if error.retry_at_ms().is_some() {
-                                    error
-                                } else {
-                                    "OpenCode Go usage refresh failed".into()
-                                }
-                            })
+                        tokio::time::timeout(
+                            Duration::from_secs(30),
+                            service.refresh_account_usage(&account, &usage, &transport),
+                        )
+                        .await
+                        .map_err(|_| "Provider usage refresh timed out")?
                     },
                     RefreshOptions {
                         force,
@@ -1056,6 +1071,99 @@ impl ProviderAccountService {
         }))
         .await;
         Ok(results.into_iter().flatten().collect())
+    }
+
+    async fn refresh_account_usage(
+        &self,
+        account: &ProviderAccountRecord,
+        usage: &ProviderUsageService,
+        transport: &UsageTransport,
+    ) -> Result<(), RefreshError> {
+        match account.provider_type.as_str() {
+            "codex" => {
+                let limits = self.factory.read_codex_rate_limits(account).await?;
+                if let Some(_guard) = self.lock_usage_account(account).await? {
+                    usage
+                        .record_codex_rate_limits(account.id.clone(), limits)
+                        .await?;
+                }
+                Ok(())
+            }
+            "claude-code" => self.refresh_claude_code(account, usage, transport).await,
+            "opencode" => self.refresh_open_code_go(account, usage, transport).await,
+            "antigravity-acp" => {
+                Err("Antigravity usage refresh is unavailable on the Rust gateway".into())
+            }
+            "muse" | "muse-code" => {
+                Err("Muse usage refresh is unavailable on the Rust gateway".into())
+            }
+            "mistral-vibe" => {
+                Err("Mistral Vibe usage refresh is unavailable on the Rust gateway".into())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    // The quota table has no account foreign key. Serialize the binding check
+    // and persistence with account deletion, after the provider request.
+    async fn lock_usage_account(
+        &self,
+        account: &ProviderAccountRecord,
+    ) -> Result<Option<tokio::sync::MutexGuard<'_, ()>>, String> {
+        let guard = tokio::time::timeout(Duration::from_secs(10), self.lifecycle.lock())
+            .await
+            .map_err(|_| "Provider accounts are busy")?;
+        let current = self
+            .get(account.id.clone(), account.user_id.clone())
+            .await?;
+        if current.is_none_or(|current| {
+            current.node_id != account.node_id
+                || current.provider_type != account.provider_type
+                || current.created_at != account.created_at
+        }) || self
+            .deleting
+            .read()
+            .map_err(|_| "Account storage unavailable")?
+            .contains_key(&account.id)
+        {
+            return Ok(None);
+        }
+        Ok(Some(guard))
+    }
+
+    /// Refresh Claude subscription windows over the account's own OAuth session.
+    /// The token never leaves the descriptor-pinned home read and the request header.
+    async fn refresh_claude_code(
+        &self,
+        account: &ProviderAccountRecord,
+        usage: &ProviderUsageService,
+        transport: &UsageTransport,
+    ) -> Result<(), RefreshError> {
+        let home = self.private_home(&account.id).await?;
+        let token = self
+            .files
+            .run(move || home.read_claude_token())
+            .await
+            .map_err(|_| "Account filesystem worker unavailable")??;
+        let Some(token) = token else {
+            return Err(CLAUDE_NOT_SIGNED_IN.into());
+        };
+        let windows = fetch_claude_usage_for_refresh(transport, &token).await?;
+        let Some(_guard) = self.lock_usage_account(account).await? else {
+            return Ok(());
+        };
+        for window in windows {
+            let info = json!({
+                "rateLimitType": window.kind,
+                "status": if window.utilization >= 1.0 { "rejected" } else { "allowed" },
+                "utilization": window.utilization,
+                "resetsAt": window.resets_at,
+            });
+            usage
+                .record_claude_rate_limit(account.id.clone(), account.provider_type.clone(), info)
+                .await?;
+        }
+        Ok(())
     }
 
     async fn refresh_open_code_go(
@@ -1080,27 +1188,9 @@ impl ProviderAccountService {
         .await
         .map_err(|_| "OpenCode Go usage refresh timed out")??;
 
-        // The SQLite quota table has no account foreign key. Serialize the
-        // binding check and write with account deletion, after provider I/O.
-        let _guard = tokio::time::timeout(Duration::from_secs(10), self.lifecycle.lock())
-            .await
-            .map_err(|_| "Provider accounts are busy")?;
-        if self
-            .get(account.id.clone(), account.user_id.clone())
-            .await?
-            .is_none_or(|current| {
-                current.node_id != account.node_id
-                    || current.provider_type != account.provider_type
-                    || current.created_at != account.created_at
-            })
-            || self
-                .deleting
-                .read()
-                .map_err(|_| "Account storage unavailable")?
-                .contains_key(&account.id)
-        {
+        let Some(_guard) = self.lock_usage_account(account).await? else {
             return Ok(());
-        }
+        };
         usage
             .record_opencode_go_usage(account.id.clone(), response)
             .await?;
@@ -1504,7 +1594,9 @@ mod private_storage {
         pub(super) fn finish_cleanup(&self) -> Result<(), String> {
             Err("Private account deletion unsupported on this platform".into())
         }
-        fn credentials(&self) -> Result<Self, String> {
+        /// Walk into named subdirectories of the verified home, creating them
+        /// private on demand. All IO keeps using the pinned descriptors.
+        fn subdir(&self, parts: &[&str], create: bool) -> Result<Self, String> {
             self.verify()?;
             let mut chain = Self {
                 dirs: self
@@ -1515,15 +1607,18 @@ mod private_storage {
                 names: self.names.clone(),
                 private_from: self.private_from,
             };
-            for part in [".local", "share", "opencode"] {
+            for &part in parts {
                 chain.verify()?;
                 let part = name(part);
                 let parent = chain.dirs.last().unwrap();
-                let rc = unsafe { libc::mkdirat(parent.as_raw_fd(), part.as_ptr(), 0o700) };
-                if rc != 0
-                    && std::io::Error::last_os_error().kind() != std::io::ErrorKind::AlreadyExists
-                {
-                    return Err(ERROR.into());
+                if create {
+                    let rc = unsafe { libc::mkdirat(parent.as_raw_fd(), part.as_ptr(), 0o700) };
+                    if rc != 0
+                        && std::io::Error::last_os_error().kind()
+                            != std::io::ErrorKind::AlreadyExists
+                    {
+                        return Err(ERROR.into());
+                    }
                 }
                 let dir = opened(unsafe {
                     libc::openat(
@@ -1539,9 +1634,13 @@ mod private_storage {
             chain.verify()?;
             Ok(chain)
         }
-        fn auth(&self) -> Result<Value, String> {
+        fn credentials(&self) -> Result<Self, String> {
+            self.subdir(&[".local", "share", "opencode"], true)
+        }
+        /// Read one bounded JSON object from the verified directory.
+        fn read_json(&self, file: &str) -> Result<Value, String> {
             self.verify()?;
-            let part = name("auth.json");
+            let part = name(file);
             // NONBLOCK avoids hanging on attacker-supplied FIFOs before fstat.
             let fd = unsafe {
                 libc::openat(
@@ -1578,6 +1677,31 @@ mod private_storage {
                 return Err("Account credentials must be an object".into());
             }
             Ok(auth)
+        }
+        fn auth(&self) -> Result<Value, String> {
+            self.read_json("auth.json")
+        }
+        /// Read the account's own Claude OAuth token (never logged or returned).
+        /// Unreadable or expired credentials read as absent, like the reference.
+        pub(super) fn read_claude_token(&self) -> Result<Option<String>, String> {
+            let Ok(auth) = self
+                .subdir(&[".claude"], false)
+                .and_then(|directory| directory.read_json(".credentials.json"))
+            else {
+                return Ok(None);
+            };
+            let oauth = &auth["claudeAiOauth"];
+            let token = oauth["accessToken"]
+                .as_str()
+                .filter(|token| !token.is_empty());
+            let expired = oauth["expiresAt"]
+                .as_f64()
+                .is_some_and(|expires| expires < Utc::now().timestamp_millis() as f64);
+            Ok(if expired {
+                None
+            } else {
+                token.map(str::to_string)
+            })
         }
         pub(super) fn read_go(&self) -> Result<Option<String>, String> {
             let directory = self.credentials()?;
@@ -2344,6 +2468,173 @@ mod private_storage {
         }
         #[cfg(target_os = "linux")]
         #[tokio::test]
+        async fn usage_refresh_forces_a_new_claude_window_while_go_is_pending() {
+            use crate::services::subscription_usage_fetchers::{CLAUDE_USAGE_URL, UsageResponse};
+            use std::{
+                os::unix::fs::OpenOptionsExt,
+                sync::atomic::{AtomicUsize, Ordering},
+            };
+            use tokio::sync::Notify;
+
+            let fixture = Fixture::new();
+            let (service, db, usage) = usage_refresh_service(&fixture).await;
+            let claude = "claude-account";
+            db.run(move |db| {
+                db.execute("INSERT INTO provider_accounts VALUES(?1,'owner','claude-code','gateway','Claude','now','now')", [claude])?;
+                Ok(())
+            }).await.unwrap();
+            let account = service.account_home(claude).unwrap();
+            service.private_home(claude).await.unwrap();
+            create_private_dir(account.join(".claude")).unwrap();
+            std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(account.join(".claude/.credentials.json"))
+                .unwrap()
+                .write_all(br#"{"claudeAiOauth":{"accessToken":"fixture-token"}}"#)
+                .unwrap();
+
+            let go_started = Arc::new(Notify::new());
+            let finish_go = Arc::new(Notify::new());
+            let claude_calls = Arc::new(AtomicUsize::new(0));
+            let transport: UsageTransport = Arc::new({
+                let (go_started, finish_go, claude_calls) =
+                    (go_started.clone(), finish_go.clone(), claude_calls.clone());
+                move |request| {
+                    let (go_started, finish_go, claude_calls) =
+                        (go_started.clone(), finish_go.clone(), claude_calls.clone());
+                    Box::pin(async move {
+                        if request.url == CLAUDE_USAGE_URL {
+                            assert!(
+                                request
+                                    .headers
+                                    .iter()
+                                    .any(|(name, value)| name == "Authorization"
+                                        && value == "Bearer fixture-token")
+                            );
+                            let (utilization, reset) =
+                                if claude_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                                    (100, "2020-01-01T00:00:00Z")
+                                } else {
+                                    (15, "2099-01-01T00:00:00Z")
+                                };
+                            let body = json!({"five_hour": {"utilization": utilization, "resets_at": reset}});
+                            Ok(UsageResponse::with_chunks(
+                                200,
+                                vec![body.to_string().into_bytes()],
+                            ))
+                        } else {
+                            go_started.notify_one();
+                            finish_go.notified().await;
+                            Ok(open_code_go_usage_response())
+                        }
+                    })
+                }
+            });
+            assert!(
+                service
+                    .refresh_usage_for_profile(
+                        "owner".into(),
+                        &usage,
+                        &transport,
+                        false,
+                        Some(claude)
+                    )
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            let quotas = || usage.list_for_user("owner".into(), vec![claude.into()]);
+            assert_eq!(
+                quotas().await.unwrap()[0]["resetsAt"],
+                "2020-01-01T00:00:00.000Z"
+            );
+
+            let aggregate_service = service.clone();
+            let (aggregate_usage, aggregate_transport) = (usage.clone(), transport.clone());
+            let all = tokio::spawn(async move {
+                aggregate_service
+                    .refresh_usage("owner".into(), &aggregate_usage, &aggregate_transport, true)
+                    .await
+            });
+            tokio::time::timeout(Duration::from_secs(3), go_started.notified())
+                .await
+                .unwrap();
+            // A scoped request can finish while the same aggregate's Go check waits.
+            assert!(
+                tokio::time::timeout(
+                    Duration::from_secs(3),
+                    service.refresh_usage_for_profile(
+                        "owner".into(),
+                        &usage,
+                        &transport,
+                        false,
+                        Some(claude)
+                    ),
+                )
+                .await
+                .unwrap()
+                .unwrap()
+                .is_empty()
+            );
+            assert_eq!(claude_calls.load(Ordering::SeqCst), 2);
+            let refreshed = quotas().await.unwrap();
+            assert_eq!(refreshed[0]["resetsAt"], "2099-01-01T00:00:00.000Z");
+            assert_eq!(refreshed[0]["utilization"], 0.15);
+            assert!(!all.is_finished());
+            finish_go.notify_one();
+            assert!(all.await.unwrap().unwrap().is_empty());
+            db.shutdown().await.unwrap();
+        }
+
+        #[cfg(target_os = "linux")]
+        #[tokio::test]
+        async fn usage_refresh_codex_uses_the_private_home_and_retries_the_read() {
+            use crate::providers::account_process::AccountScope;
+            use crate::services::provider_quota_fetchers::fetch_private_codex_rate_limits;
+
+            let fixture = Fixture::new();
+            let scope = AccountScope::new(AccountHomeLease(Arc::new(fixture.open().unwrap())));
+            let executable = fixture.0.join("codex-usage-fixture");
+            std::fs::write(&executable, r#"#!/bin/sh
+set -eu
+[ "$HOME" = "$CODEX_HOME" ]
+[ -z "$OPENAI_API_KEY" ]
+IFS= read -r line
+case "$line" in *'"method":"initialize"'*) ;; *) exit 20;; esac
+printf '%s\n' '{"id":1,"result":{}}'
+IFS= read -r line
+case "$line" in *'"method":"initialized"'*) ;; *) exit 21;; esac
+IFS= read -r line
+case "$line" in *'"method":"account/rateLimits/read"'*) ;; *) exit 22;; esac
+printf '%s\n' '{"id":2,"error":{"message":"failed to fetch codex rate limits: error sending request for url (fixture)"}}'
+IFS= read -r line
+case "$line" in *'"id":3'*) ;; *) exit 23;; esac
+cat "$CODEX_HOME/quota.json"
+"#).unwrap();
+            std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+            std::fs::write(fixture.home().join("quota.json"), br#"{"id":3,"result":{"rateLimits":{"primary":{"usedPercent":12,"windowDurationMins":300,"resetsAt":4070908800}}}}
+"#).unwrap();
+            let executable = executable.canonicalize().unwrap();
+            let executable = executable.to_str().unwrap();
+            if scope.available(executable).await.is_err() {
+                // The namespace dependency is optional on non-deployment test hosts.
+                return;
+            }
+            let result = fetch_private_codex_rate_limits(&scope, executable)
+                .await
+                .unwrap();
+            assert_eq!(result["rateLimits"]["primary"]["usedPercent"], 12);
+            assert_eq!(
+                result["rateLimits"]["primary"]["resetsAt"],
+                4_070_908_800_i64
+            );
+            scope.quiesce().await.unwrap();
+        }
+
+        #[cfg(target_os = "linux")]
+        #[tokio::test]
         async fn usage_refresh_does_not_restore_quota_after_account_deletion() {
             let f = Fixture::new();
             let (service, db, usage) = usage_refresh_service(&f).await;
@@ -2480,8 +2771,8 @@ mod private_storage {
 
             const SECRET: &str = "provider-delete-fixture-secret";
             const WAIT: Duration = Duration::from_secs(5);
-            let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../.jait/artifacts/disposable");
+            let fixtures =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.jait/artifacts/disposable");
             std::fs::create_dir_all(&fixtures).unwrap();
             let path = fixtures.join(format!("provider-delete-{}", uuid::Uuid::new_v4()));
             create_private_dir(&path).unwrap();
@@ -2496,11 +2787,8 @@ mod private_storage {
             .unwrap();
             let auth = AuthState::new(db, SECRET.into()).unwrap();
             let registry = ProviderRegistry::default();
-            let commands = AuthCommandPool::new(
-                NonZeroU16::new(1).unwrap(),
-                Vec::new(),
-                fixture.0.clone(),
-            );
+            let commands =
+                AuthCommandPool::new(NonZeroU16::new(1).unwrap(), Vec::new(), fixture.0.clone());
             let directory =
                 DbProviderDirectory::new(&auth, registry.clone(), Vec::new(), commands, &fixture.0)
                     .unwrap();
@@ -2941,6 +3229,9 @@ impl PrivateHome {
         self.verify()
     }
     fn read_go(&self) -> Result<Option<String>, String> {
+        Err("Private account filesystem unsupported".into())
+    }
+    fn read_claude_token(&self) -> Result<Option<String>, String> {
         Err("Private account filesystem unsupported".into())
     }
 }

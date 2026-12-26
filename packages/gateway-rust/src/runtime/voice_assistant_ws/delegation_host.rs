@@ -412,6 +412,7 @@ impl DelegationHost for LiveVoiceHost {
                     _ => crate::providers::contracts::RuntimeMode::Supervised,
                 };
                 let runner = crate::runtime::chat_acp::AcpModel {
+                    allow_session_approve_all: false,
                     text_only: None,
                     config: launch.config,
                     env: launch.env,

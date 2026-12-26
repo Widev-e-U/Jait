@@ -589,6 +589,19 @@ pub(crate) fn load_history_on_db(
                     statement.query(params![session, EVENT_TYPE, STREAM_EVENT_TYPE, through])?
                 };
                 let mut provider = super::chat_recovery::ProviderHistory::default();
+                // The imported replay already synthesizes a result for every
+                // imported tool call, including calls still pending at the
+                // handoff boundary. The startup settle can then record that
+                // same result again as a native event after the boundary.
+                // Keep the first result and drop later copies: duplicate tool
+                // results fail history validation on every subsequent send.
+                let mut seen_tool_results: std::collections::HashSet<String> = events
+                    .iter()
+                    .filter_map(|event| match event {
+                        TurnEvent::Tool { tool_call_id, .. } => Some(tool_call_id.clone()),
+                        _ => None,
+                    })
+                    .collect();
                 let mut has_request = false;
                 #[derive(serde::Deserialize)]
                 struct StoredEventEnvelope<'a> {
@@ -632,7 +645,11 @@ pub(crate) fn load_history_on_db(
                         has_request = true;
                     }
                     if !matches!(event, TurnEvent::SyntheticUser { .. }) {
-                        events.push(event);
+                        let duplicate = matches!(&event, TurnEvent::Tool { tool_call_id, .. }
+                            if !seen_tool_results.insert(tool_call_id.clone()));
+                        if !duplicate {
+                            events.push(event);
+                        }
                     }
                 }
                 provider.finish_turn(events);

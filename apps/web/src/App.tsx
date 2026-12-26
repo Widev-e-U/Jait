@@ -4622,10 +4622,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
   const steerQueuedChatMessage = useCallback(
     (id: string) => {
-      if (parallelChats.length >= MAX_SECONDARY_CHAT_PANELS) {
-        toast.info('You can open up to three chat panels.')
-        return
-      }
       const item = messageQueue.find((queued) => queued.id === id)
       if (!item || !activeSessionId) return
       if (!isLoading) {
@@ -5879,6 +5875,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                 {currentView === 'threads' ? (
                   <LazyContent key="threads" name="Threads">
                     <ThreadsPage
+                      token={token}
                       automation={automation}
                       automationMessages={automationMessages}
                       availableFiles={availableFilesForMention}

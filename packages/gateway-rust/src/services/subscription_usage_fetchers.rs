@@ -126,7 +126,10 @@ impl UsageResponse {
         Self { status, body: None }
     }
 
-    fn rate_limit_error(&self, provider: &str) -> super::usage_refresh_cache::RefreshError {
+    pub(crate) fn rate_limit_error(
+        &self,
+        provider: &str,
+    ) -> super::usage_refresh_cache::RefreshError {
         let retry_after = match &self.body {
             Some(UsageBody::Http(response)) => response
                 .headers()
@@ -403,6 +406,115 @@ pub(crate) async fn fetch_ollama_settings_usage_for_refresh(
     };
     body.cancel().await?;
     outcome.map_err(Into::into)
+}
+
+/// Claude OAuth usage endpoint, mirroring the reference `fetchClaudeUsage`.
+pub const CLAUDE_USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
+pub const CLAUDE_USAGE_WINDOWS: [&str; 4] = [
+    "five_hour",
+    "seven_day",
+    "seven_day_opus",
+    "seven_day_sonnet",
+];
+pub const CLAUDE_NOT_SIGNED_IN: &str =
+    "Claude is not signed in (or its session expired). Start a Claude chat to re-authenticate.";
+pub const CLAUDE_REJECTED: &str =
+    "Claude rejected this account's session. Start a Claude chat to re-authenticate.";
+pub const CLAUDE_UNEXPECTED: &str = "Claude returned an unexpected usage response.";
+pub const CLAUDE_TOO_LARGE: &str = "Claude usage response is too large.";
+const MAX_CLAUDE_BYTES: usize = 2_000_000;
+
+/// One Claude subscription window. `utilization` is a fraction 0..1, `resets_at` Unix seconds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClaudeUsageWindow {
+    pub kind: &'static str,
+    pub utilization: f64,
+    pub resets_at: Option<i64>,
+}
+
+/// `parseClaudeUsage`: keep every reported window with a finite utilization.
+pub fn parse_claude_usage(value: &Value) -> Result<Vec<ClaudeUsageWindow>, String> {
+    let mut windows = Vec::new();
+    for kind in CLAUDE_USAGE_WINDOWS {
+        let window = &value[kind];
+        let Some(utilization) = window["utilization"].as_f64().filter(|v| v.is_finite()) else {
+            continue;
+        };
+        let resets_at = window["resets_at"]
+            .as_str()
+            .and_then(js_date_parse)
+            .map(|millis| millis.div_euclid(1000));
+        windows.push(ClaudeUsageWindow {
+            kind,
+            utilization: (utilization / 100.0).max(0.0),
+            resets_at,
+        });
+    }
+    if windows.is_empty() {
+        return Err(CLAUDE_UNEXPECTED.to_string());
+    }
+    Ok(windows)
+}
+
+/// `fetchClaudeUsage`. The OAuth token is used only in the request header.
+pub async fn fetch_claude_usage(
+    transport: &UsageTransport,
+    token: &str,
+) -> Result<Vec<ClaudeUsageWindow>, String> {
+    fetch_claude_usage_for_refresh(transport, token)
+        .await
+        .map_err(|error| error.as_str().to_owned())
+}
+
+pub(crate) async fn fetch_claude_usage_for_refresh(
+    transport: &UsageTransport,
+    token: &str,
+) -> Result<Vec<ClaudeUsageWindow>, super::usage_refresh_cache::RefreshError> {
+    let mut response = transport(UsageRequest {
+        url: CLAUDE_USAGE_URL.to_string(),
+        method: "GET",
+        redirect: Redirect::Error,
+        headers: vec![
+            ("Authorization".to_string(), format!("Bearer {token}")),
+            ("anthropic-beta".to_string(), "oauth-2025-04-20".to_string()),
+            ("Accept".to_string(), "application/json".to_string()),
+        ],
+        timeout_ms: REQUEST_TIMEOUT_MS,
+    })
+    .await?;
+    let status = response.status;
+    if status == 429 {
+        return Err(response.rate_limit_error("Claude"));
+    }
+    if status == 401 || status == 403 {
+        return Err(CLAUDE_REJECTED.into());
+    }
+    if !(200..300).contains(&status) {
+        return Err(format!("Claude usage request failed ({status}).").into());
+    }
+    let text = read_claude_text(response.body.take()).await?;
+    let body: Value = if js_trim(&text).is_empty() {
+        return Err("Unexpected end of JSON input".into());
+    } else {
+        serde_json::from_str(&text).map_err(|error| error.to_string())?
+    };
+    parse_claude_usage(&body).map_err(Into::into)
+}
+
+async fn read_claude_text(
+    body: Option<UsageBody>,
+) -> Result<String, super::usage_refresh_cache::RefreshError> {
+    let Some(mut body) = body else {
+        return Ok(String::new());
+    };
+    let mut bytes: Vec<u8> = Vec::new();
+    while let Some(chunk) = body.next_chunk().await? {
+        if chunk.len() > MAX_CLAUDE_BYTES.saturating_sub(bytes.len()) {
+            return Err(CLAUDE_TOO_LARGE.into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(decode_document(&bytes))
 }
 
 fn open_code_go_status_error(status: u16) -> String {

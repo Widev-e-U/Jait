@@ -675,7 +675,7 @@ impl TurnCoordinator<'_> {
                 user,
                 TurnEvent::User { .. } | TurnEvent::UploadedUser { .. }
             );
-        let synthetic = matches!(&user, TurnEvent::SyntheticUser { .. }).then_some(history.len());
+        let synthetic = matches!(&user, TurnEvent::SyntheticUser { .. });
         let mut learned_budget = usize::MAX;
         // Preparing immutable schemas can overlap the durable user-message
         // write. Both finish before the first provider request is constructed.
@@ -757,6 +757,7 @@ impl TurnCoordinator<'_> {
                     }
                 }
             }
+            let mut compacted_bytes = 0;
             let checkpoint = if can_compact {
                 let compaction = self.provider.compact_history(
                     CompactionInput {
@@ -798,7 +799,9 @@ impl TurnCoordinator<'_> {
                     )
                     .await?;
                     history = replay;
+                    let previous_bytes = history_bytes;
                     history_bytes = json_encoded_len(&history).map_err(|_| TurnError::HistoryLimit)?;
+                    compacted_bytes = previous_bytes.saturating_sub(history_bytes);
                 }
             }
             let live_view = if schedule {
@@ -807,7 +810,7 @@ impl TurnCoordinator<'_> {
             } else {
                 None
             };
-            let synthetic_index = synthetic.map(|index| index + usize::from(live_view.is_some()));
+            let prompt_index = current_prompt + usize::from(live_view.is_some());
             // Rebuild only for retry. The provider owns and can adjust its copy
             // of the request without cloning it on the successful path.
             let build_body = || {
@@ -828,26 +831,25 @@ impl TurnCoordinator<'_> {
                 body
             };
             let fit_body = |mut body, budget| {
-                if request_context::fit(&mut body, budget, synthetic_index) {
-                    Ok(body)
-                } else {
-                    Err(TurnError::SettingRejected(request_context::TOO_LARGE))
-                }
+                let prompt = request_context::fit(&mut body, budget, prompt_index, synthetic)
+                    .ok_or(TurnError::SettingRejected(request_context::TOO_LARGE))?;
+                Ok::<_, TurnError>((body, prompt))
             };
             let retry_body = |fit_budget| {
                 let body = build_body();
                 match fit_budget {
                     Some(budget) => fit_body(body, budget),
-                    None => Ok(body),
+                    None => Ok((body, prompt_index)),
                 }
             };
             let mut request_budget = self.provider.input_token_budget().min(learned_budget);
             let mut reductions = 0;
             let mut fit_budget = None;
             let mut body = build_body();
+            let mut projected_prompt = prompt_index;
             if request_budget != usize::MAX && request_context::estimate(&body) > request_budget {
                 fit_budget = Some(request_budget);
-                body = fit_body(body, request_budget)?;
+                (body, projected_prompt) = fit_body(body, request_budget)?;
             }
             // Fast upper-bound avoids walking the entire request body on normal turns.
             let fast_upper = history_bytes
@@ -899,7 +901,7 @@ impl TurnCoordinator<'_> {
                 });
                 let attempt_id = uuid::Uuid::new_v4().to_string();
                 let (round_sink, partial) =
-                    partial_sink(sink.clone(), snapshot_budget, attempt_id.clone());
+                    partial_sink(sink.clone(), snapshot_budget, attempt_id.clone(), std::mem::take(&mut compacted_bytes));
                 bounded(
                     self.persistence.check_authority(),
                     &context.cancellation,
@@ -930,7 +932,7 @@ impl TurnCoordinator<'_> {
                             },
                             self.provider.stream_for_turn(
                                 body,
-                                current_prompt,
+                                projected_prompt,
                                 input_budget,
                                 &context.cancellation,
                                 round_sink,
@@ -944,7 +946,7 @@ impl TurnCoordinator<'_> {
                     bounded(
                         self.provider.stream_for_turn(
                             body,
-                            current_prompt,
+                            projected_prompt,
                             input_budget,
                             &context.cancellation,
                             round_sink,
@@ -975,7 +977,7 @@ impl TurnCoordinator<'_> {
                         });
                         emit_tool_event(&sink, notice, &context.cancellation, deadline).await?;
                     }
-                    body = retry_body(fit_budget)?;
+                    (body, projected_prompt) = retry_body(fit_budget)?;
                     continue;
                 }
                 let classification = match &result {
@@ -984,7 +986,7 @@ impl TurnCoordinator<'_> {
                         // dispatched, and a retry is always strictly smaller.
                         let reported_window = window.is_some();
                         reductions += 1;
-                        let used = request_context::estimate(&retry_body(fit_budget)?);
+                        let used = request_context::estimate(&retry_body(fit_budget)?.0);
                         let tighter = used.saturating_mul(if reported_window { 9 } else { 8 }) / 10;
                         let retry = if reductions == 1 {
                             request_budget
@@ -999,7 +1001,7 @@ impl TurnCoordinator<'_> {
                             return Err(TurnError::SettingRejected(request_context::TOO_LARGE));
                         }
                         fit_budget = Some(request_budget);
-                        body = retry_body(fit_budget)?;
+                        (body, projected_prompt) = retry_body(fit_budget)?;
                         if json_encoded_len(&body)
                             .map_or(true, |len| len > self.config.max_history_bytes)
                         {
@@ -1052,7 +1054,7 @@ impl TurnCoordinator<'_> {
                     deadline,
                 )
                 .await?;
-                body = retry_body(fit_budget)?;
+                (body, projected_prompt) = retry_body(fit_budget)?;
             };
             let parsed = match result {
                 Ok(Ok(parsed)) => parsed,
@@ -1632,6 +1634,7 @@ fn partial_sink(
     sink: EventSink,
     limit: usize,
     attempt_id: String,
+    compacted_bytes: usize,
 ) -> (EventSink, Arc<Mutex<PartialResponse>>) {
     let partial = Arc::new(Mutex::new(PartialResponse::default()));
     let capture = partial.clone();
@@ -1668,6 +1671,9 @@ fn partial_sink(
                 Some("token" | "thinking" | "tool_call_delta")
             ) {
                 event["providerAttemptId"] = json!(attempt_id);
+            }
+            if event["type"] == "context_usage" && event["composition"].is_object() {
+                event["compactedBytes"] = json!(compacted_bytes);
             }
             sink(event).await
         })

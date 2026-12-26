@@ -382,6 +382,8 @@ async fn stop_parked(mut parked: ParkedAcpSession) {
 }
 
 pub struct AcpModel {
+    /// Only ordinary chats may inherit a revocable session grant.
+    pub(crate) allow_session_approve_all: bool,
     /// Fresh utility turns have no chat grants, steering or consent prompts.
     pub(crate) text_only: Option<Authority>,
     pub(crate) workflow: Option<WorkflowApproval>,
@@ -1232,7 +1234,10 @@ impl AcpModel {
                                         owner.cancel();
                                         continue;
                                     }
-                                    if self.runtime_mode == Some(RuntimeMode::FullAccess) {
+                                    if self.runtime_mode == Some(RuntimeMode::FullAccess)
+                                        || (self.allow_session_approve_all && approval_authority.is_none()
+                                            && self.consent.is_approve_all_enabled_for_session(session_id))
+                                    {
                                         owner
                                             .resolve_approval(
                                                 self.session_id.clone(),
@@ -1351,10 +1356,15 @@ impl AcpModel {
                         // before attempting to recover a possibly stale cached session.
                         if reused
                             && !emitted_output
+                            && !settled.steering_started
+                            && !cancellation.is_cancelled()
                             && !tried_reuse
                             && !is_free_usage_limit_message(&err)
                         {
                             tried_reuse = true;
+                            // The old ACP process failed before consuming any steer.
+                            // Keep the receiver so the same HTTP turn can still accept it.
+                            steering_rx = settled.unconsumed_steering;
                             continue;
                         }
                         return Err(failure(err));
@@ -1384,7 +1394,7 @@ impl AcpModel {
                             transport,
                             events,
                             acp_session_id: acp_session,
-                            steering_mode,
+                            steering_mode: settled.steering_mode.unwrap_or(steering_mode),
                             mcp_lease,
                         },
                     );
@@ -1447,6 +1457,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn acp_session_approve_all_answers_permission_without_prompting() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let manager = ConsentManager::new(ConsentManagerOptions::default());
+        manager.enable_approve_all_for_session("gateway").unwrap();
+        let script = r#"
+IFS= read -r init; printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{}}'
+IFS= read -r new; printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"agent"}}'
+IFS= read -r prompt; printf '%s\n' '{"jsonrpc":"2.0","id":"cb","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{"title":"Run"},"options":[{"optionId":"yes","kind":"allow_once"}]}}'
+IFS= read -r reply
+case "$reply" in *'"optionId":"yes"'*) ;; *) exit 1 ;; esac
+printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+IFS= read -r done
+"#;
+        let model = AcpModel {
+            allow_session_approve_all: true,
+            text_only: None,
+            workflow: None,
+            account: None,
+            pool: None,
+            owner_id: None,
+            env: Vec::new(),
+            config: AcpProviderConfig {
+                id: "test".into(),
+                command: "/bin/sh".into(),
+                args: vec!["-c".into(), script.into(), "test".into()],
+                provider_type: "test".into(),
+                execution_node_id: None,
+            },
+            cwd: dir,
+            consent: manager.clone(),
+            session_id: "gateway".into(),
+            mcp: None,
+            model: None,
+            reasoning_effort: None,
+            response_style: None,
+            runtime_mode: Some(RuntimeMode::Supervised),
+            persona: None,
+            question_branch: false,
+            steering: std::sync::Mutex::new(None),
+        };
+        let sink: EventSink = std::sync::Arc::new(|event| {
+            assert_ne!(event["type"], "tool.approval-required");
+            Box::pin(async { Ok(()) })
+        });
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            model.stream(
+                json!({"messages":[{"role":"user","content":"hello"}]}),
+                &ProcessCancellation::default(),
+                sink,
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(!result.interrupted);
+        assert_eq!(manager.pending_count(), 0);
+    }
+
+    #[tokio::test]
     async fn cancellation_unblocks_sink_and_removes_pending_prompt() {
         use std::sync::Arc;
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1461,8 +1531,13 @@ mod tests {
             })),
             ..ConsentManagerOptions::default()
         });
+        // A grant for another chat and a revoked grant must both leave this prompt pending.
+        manager.enable_approve_all_for_session("other").unwrap();
+        manager.enable_approve_all_for_session("gateway").unwrap();
+        manager.disable_approve_all_for_session("gateway").unwrap();
         let script = r#"IFS= read -r init; printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{}}'; IFS= read -r new; printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"agent"}}'; IFS= read -r prompt; printf '%s\n' '{"jsonrpc":"2.0","id":"cb","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{"title":"Run"},"options":[{"optionId":"yes","kind":"allow_once"}]}}'; while [ ! -f "$1" ]; do sleep 0.01; done; printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"}}}}'; IFS= read -r reply; sleep 5"#;
         let model = AcpModel {
+            allow_session_approve_all: true,
             text_only: None,
             workflow: None,
             account: None,
@@ -1700,6 +1775,7 @@ for line in sys.stdin:
             selection: Default::default(),
         };
         let make_model = |model_name: Option<&str>| AcpModel {
+            allow_session_approve_all: false,
             text_only: None,
             workflow: None,
             account: None,
@@ -1869,6 +1945,7 @@ for line in sys.stdin:
         sys.exit(0)
 '"#;
         let make_model = || AcpModel {
+            allow_session_approve_all: false,
             text_only: None,
             workflow: None,
             account: None,
@@ -1917,6 +1994,155 @@ for line in sys.stdin:
         assert_ne!(
             t1.content_text, t2.content_text,
             "recovered on a fresh child"
+        );
+        pool.shutdown().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn repro_chat_reliability_acp_reuse_retry_preserves_steering_and_downgraded_mode() {
+        let pool = AcpSessionPool::with_clock_and_escalation(
+            crate::time::default_clock(),
+            Duration::from_secs(60),
+        );
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/disposable/acp-steer-retry")
+            .join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        // Child 1 serves turn 1, stays alive in pool, then fails turn 2 before output.
+        // Child 2 (fresh retry) runs turn 2, rejects concurrent steering with -31010 (busy)
+        // to downgrade to FollowUp, and then handles the follow-up steering prompt.
+        let script = r#"python3 -u -c '
+import json, os, sys, threading, time
+pid = os.getpid()
+marker = os.path.join(os.getcwd(), "spawn-count")
+count = 1
+if os.path.exists(marker):
+    count = int(open(marker).read().strip() or "0") + 1
+open(marker, "w").write(str(count))
+prompts = 0
+active = False
+lock = threading.Lock()
+def send(obj):
+    with lock:
+        print(json.dumps(obj), flush=True)
+for line in sys.stdin:
+    msg = json.loads(line)
+    mid = msg.get("id")
+    method = msg.get("method")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": mid, "result": {}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": f"acp-{pid}"}})
+    elif method == "session/prompt":
+        prompts += 1
+        if count == 1 and prompts == 1:
+            send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":f"acp-{pid}","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"turn1"}}}})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+        elif count == 1 and prompts >= 2:
+            send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "stale parked session"}})
+        elif count >= 2 and prompts == 1:
+            active = True
+            open(os.path.join(os.getcwd(), "child2-ready"), "w").write("1")
+            def finish(req_id=mid):
+                global active
+                time.sleep(0.25)
+                send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":f"acp-{pid}","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"fresh-main "}}}})
+                active = False
+                send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+            threading.Thread(target=finish, daemon=True).start()
+        elif count >= 2 and active:
+            send({"jsonrpc": "2.0", "id": mid, "error": {"code": -31010, "message": "session busy"}})
+        else:
+            text = "".join(b.get("text", "") for b in msg.get("params", {}).get("prompt", []) if b.get("type") == "text")
+            send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":f"acp-{pid}","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":f"steered:{text}"}}}})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+'"#;
+        let make_model = |steer_rx: Option<tokio::sync::mpsc::Receiver<crate::providers::acp_provider::AcpSteeringMessage>>| AcpModel {
+            allow_session_approve_all: false,
+            text_only: None,
+            workflow: None,
+            account: None,
+            pool: Some(pool.clone()),
+            owner_id: Some("owner-1".into()),
+            env: Vec::new(),
+            config: AcpProviderConfig {
+                id: "test-acp".into(),
+                command: "/bin/sh".into(),
+                args: vec!["-c".into(), script.into()],
+                provider_type: "test".into(),
+                execution_node_id: None,
+            },
+            cwd: dir.clone(),
+            consent: ConsentManager::new(ConsentManagerOptions::default()),
+            session_id: "chat-recover-steer".into(),
+            mcp: None,
+            model: None,
+            reasoning_effort: None,
+            response_style: None,
+            runtime_mode: None,
+            persona: None,
+            question_branch: false,
+            steering: std::sync::Mutex::new(steer_rx),
+        };
+        let sink: EventSink = Arc::new(|_| Box::pin(async { Ok(()) }));
+        let cancel = ProcessCancellation::default();
+        pool.record_user_message("chat-recover-steer");
+        let t1 = make_model(None)
+            .stream(
+                json!({"messages":[{"role":"user","content":"one"}]}),
+                &cancel,
+                sink.clone(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(t1.content_text, "turn1");
+        assert!(pool.has_session("chat-recover-steer"));
+
+        let (steer_tx, steer_rx) = tokio::sync::mpsc::channel(4);
+        let ready_file = dir.join("child2-ready");
+        let steer_task = tokio::spawn(async move {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            while !ready_file.exists() && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let _ = steer_tx
+                .send(crate::providers::acp_provider::AcpSteeringMessage {
+                    ticket: Arc::new(crate::providers::steering_dispatcher::SteeringTicket::default()),
+                    text: "keep-steering".into(),
+                    images: Vec::new(),
+                    receipt: json!({"type":"steering","sessionId":"chat-recover-steer","message":"keep-steering","queuedMessageId":"steer-retry-1"}),
+                })
+                .await;
+        });
+        pool.record_user_message("chat-recover-steer");
+        let t2 = make_model(Some(steer_rx))
+            .stream(
+                json!({"messages":[{"role":"user","content":"one"},{"role":"assistant","content":"turn1"},{"role":"user","content":"two"}]}),
+                &cancel,
+                sink,
+            )
+            .await
+            .unwrap();
+        let _ = steer_task.await;
+        assert!(
+            t2.content_text.contains("steered:[STEERING] keep-steering"),
+            "steering must survive reused-session recovery retry: got {:?}",
+            t2.content_text
+        );
+        let parked_mode = pool
+            .0
+            .sessions
+            .lock()
+            .unwrap()
+            .get("chat-recover-steer")
+            .and_then(|entry| entry.parked.as_ref())
+            .map(|parked| parked.steering_mode);
+        assert_eq!(
+            parked_mode,
+            Some(crate::providers::acp_provider::AcpSteeringMode::FollowUp),
+            "downgraded steering_mode must be parked on the session pool"
         );
         pool.shutdown().await;
         let _ = std::fs::remove_dir_all(dir);

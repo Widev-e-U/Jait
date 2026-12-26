@@ -95,6 +95,46 @@ async fn explicit_conversion_preserves_display_rows_and_replays_but_never_runs_t
     auth.shutdown().await.unwrap();
 }
 
+#[tokio::test]
+async fn handoff_boundary_dedupes_settled_tool_result_already_replayed_from_imports() {
+    let mut db = fixture();
+    assert_eq!(run(&mut db, true).unwrap()["sessions"], 1);
+    // Simulate the runtime handoff boundary plus the startup settle that
+    // records an unknown-outcome result for the still-pending imported call
+    // ('incomplete') as a native event after the boundary. History loading
+    // replays that same result from the imported projection, so admitting a
+    // new turn must not see the tool result twice.
+    db.execute_batch(
+        "CREATE TABLE rust_chat_handoff(session_id TEXT PRIMARY KEY, owner_id TEXT, through_log INTEGER NOT NULL);
+         INSERT INTO rust_chat_handoff VALUES('s','u',1);
+         INSERT INTO session_events VALUES('s',1,'rust.chat.stream','{\"type\":\"tool_start\",\"call_id\":\"incomplete\"}',0);",
+    )
+    .unwrap();
+    let payload = json!({"version":1,"event":{"type":"tool","tool_call_id":"incomplete","name":"terminal","result":{"ok":false,"message":"unknown outcome"}}})
+        .to_string();
+    db.execute(
+        "INSERT INTO session_events VALUES('s',2,'rust.chat.message',?1,0)",
+        [payload.as_str()],
+    )
+    .unwrap();
+    let auth = AuthState::new(db, "fixture-secret".into()).unwrap();
+    let store = SqliteTurnStore::new(auth.clone(), "u".into(), "s".into()).unwrap();
+    let loaded = store.load().await.unwrap();
+    let tool_results = loaded
+        .iter()
+        .filter(|event| {
+            matches!(event, TurnEvent::Tool { tool_call_id, .. } if tool_call_id == "incomplete")
+        })
+        .count();
+    assert_eq!(tool_results, 1);
+    let messages = loaded
+        .iter()
+        .map(TurnEvent::to_message)
+        .collect::<Vec<_>>();
+    validate_turn_history(&messages, 1024 * 1024).unwrap();
+    auth.shutdown().await.unwrap();
+}
+
 #[test]
 fn rejects_mixed_or_reserved_ids_without_partially_claiming_other_chats() {
     let mut db = fixture();

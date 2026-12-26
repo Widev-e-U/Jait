@@ -533,6 +533,12 @@ fn steering_segment(frame: &Value) -> Result<Value, Error> {
     if let Some(display) = frame["displayContent"].as_str() {
         segment["displayContent"] = json!(display);
     }
+    if let Some(id) = frame["queuedMessageId"].as_str() {
+        segment["queuedMessageId"] = json!(id);
+    }
+    if let Some(segments) = frame["displaySegments"].as_array() {
+        segment["displaySegments"] = json!(segments);
+    }
     let images: Vec<_> = frame["attachments"]
         .as_array()
         .into_iter()
@@ -1387,15 +1393,8 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                         row.get(2)?,
                     );
                 }
-                // Discarded attempt deltas were filtered before projection.
-                Some(
-                    "content_rollback"
-                    | "context_usage"
-                    | "request"
-                    | "done"
-                    | "tool.approval-required",
-                ) => {}
-                Some("activity" | "session.started") if frame["sessionId"] == session => {}
+                Some("tool.approval-required") => {}
+                _ if is_non_message_frame(&frame, session) => {}
                 _ => return Err("Unprojected stream frame".into()),
             }
         }
@@ -1939,6 +1938,28 @@ fn is_discarded_provider_delta(frame: &Value, discarded_attempts: &HashSet<Strin
         .is_some_and(|id| discarded_attempts.contains(id))
 }
 
+// These frames update live session state or diagnostics. They can share the
+// transcript log without changing the reconstructed assistant message.
+fn is_non_message_frame(frame: &Value, session: &str) -> bool {
+    match frame["type"].as_str() {
+        // The first pass applies rollbacks by identifying discarded attempts.
+        Some("content_rollback" | "context_usage" | "todo_list" | "file_changed" | "request" | "done") => true,
+        // Older ACP turns persisted stderr without a chat session ID.
+        Some("activity") if frame["kind"] == "stderr" && frame["sessionId"] == "" => true,
+        Some(
+            "activity"
+            | "session.started"
+            | "session.completed"
+            | "session.error"
+            | "turn.started"
+            | "turn.completed"
+            | "tool.approval-response"
+            | "usage",
+        ) => frame["sessionId"] == session,
+        _ => false,
+    }
+}
+
 fn stream_tail(
     db: &Connection,
     session: &str,
@@ -2114,9 +2135,7 @@ fn stream_tail_with_seq(
                     calls_changed = true;
                 }
             }
-            // The first pass applied the rollback by identifying discarded attempts.
-            Some("content_rollback" | "context_usage" | "request" | "done") => {}
-            Some("activity" | "session.started") if value["sessionId"] == session => {}
+            _ if is_non_message_frame(&value, session) => {}
             // Never advance past a frame whose UI effects we cannot reconstruct.
             _ => return Err("Unprojected stream frame".into()),
         }
@@ -4688,5 +4707,75 @@ mod tests {
             .unwrap();
         assert!(missing.is_none());
         auth.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn repro_chat_reliability_projection_handles_stderr_and_metadata_frames() {
+        let (auth, store) = setup();
+        store
+            .append(TurnEvent::User {
+                content: "hello".into(),
+            })
+            .await
+            .unwrap();
+        store
+            .append_stream_event(json!({"type":"token","content":"partial"}))
+            .await
+            .unwrap();
+        // ACP stderr frames persisted with empty sessionId + side-channel frames.
+        for frame in [
+            json!({"type":"activity","sessionId":"","kind":"stderr","summary":"muse acp: skipped"}),
+            json!({"type":"todo_list","items":[{"id":1,"title":"step","status":"in-progress"}]}),
+            json!({"type":"file_changed","path":"src/lib.rs","name":"lib.rs"}),
+            json!({"type":"tool.approval-response","sessionId":"s","requestId":"req-1","approved":true}),
+            json!({"type":"usage","sessionId":"s","usage":{"inputTokens":10,"outputTokens":5}}),
+            json!({"type":"turn.started","sessionId":"s"}),
+            json!({"type":"turn.completed","sessionId":"s"}),
+            json!({"type":"session.completed","sessionId":"s"}),
+            json!({"type":"session.error","sessionId":"s","error":"transient"}),
+        ] {
+            store.append_stream_event(frame).await.unwrap();
+        }
+        let snapshot = project_messages_for_reader(auth.clone(), "u".into(), "s".into(), Some(10), None, false, None)
+            .await
+            .expect("projection must not 500 on stderr/metadata stream frames")
+            .expect("session snapshot must exist");
+        assert_eq!(snapshot["messages"][1]["content"], "partial");
+        // Also verify history projection after assistant message is persisted.
+        store
+            .append(TurnEvent::Assistant {
+                content: "partial".into(),
+                thinking: String::new(),
+                tool_calls: vec![],
+            })
+            .await
+            .unwrap();
+        store
+            .append_stream_terminal(json!({"type":"done"}))
+            .await
+            .unwrap();
+        let done = project_messages_for_reader(auth.clone(), "u".into(), "s".into(), Some(10), None, false, None)
+            .await
+            .expect("history projection must also tolerate stderr/metadata stream frames")
+            .expect("session snapshot must exist");
+        assert_eq!(done["messages"][1]["content"], "partial");
+        auth.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn repro_chat_reliability_steering_segment_preserves_id_and_display_segments() {
+        let frame = json!({
+            "type": "steering",
+            "sessionId": "s",
+            "message": "pivot now",
+            "queuedMessageId": "steer-99",
+            "displaySegments": [
+                {"type": "text", "text": "pivot now"},
+                {"type": "mention", "label": "@file"}
+            ]
+        });
+        let segment = steering_segment(&frame).expect("valid steering frame");
+        assert_eq!(segment["queuedMessageId"], "steer-99");
+        assert_eq!(segment["displaySegments"].as_array().map(Vec::len), Some(2));
     }
 }

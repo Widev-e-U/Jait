@@ -10,6 +10,8 @@ pub(crate) mod persona;
 pub(crate) mod question_dispatch;
 #[path = "chat_runtime.rs"]
 mod runtime_state;
+#[path = "chat_supervision.rs"]
+mod supervision;
 #[path = "team_execution.rs"]
 pub(crate) mod team_execution;
 #[path = "chat_uploads.rs"]
@@ -608,6 +610,8 @@ impl ChatRoutes {
                 axum::routing::put(session_loop_checks),
             )
             .route("/api/sessions/{id}/fork", post(session_fork))
+            .route("/api/sessions/{id}/review", get(supervision::review))
+            .route("/api/threads/{id}/question", post(supervision::worker_question))
             .route(
                 "/api/sessions/{id}/messages/{index}/context-flow",
                 get(message_context_flow),
@@ -1115,6 +1119,20 @@ async fn local_turn_session(
         .0)
 }
 
+fn saved_chat_mode(
+    db: &rusqlite::Connection,
+    owner: &str,
+    session: &str,
+) -> rusqlite::Result<Option<String>> {
+    let saved = resolve_chat_selection(Some(session), Some(&SessionStateService::new(db)))?;
+    if saved.runtime_mode.is_some() {
+        return Ok(saved.runtime_mode);
+    }
+    Ok(UserService::new(db)
+        .get_settings_if_present(owner)?
+        .map(|settings| settings.default_chat_runtime_mode))
+}
+
 // Check session ownership, project authority, and saved runtime posture together on the read pool.
 // A later project change is not synchronized with an already running turn.
 async fn local_turn_session_and_mode(
@@ -1136,8 +1154,7 @@ async fn local_turn_session_and_mode(
             };
             let local = session_rec.allows_local_execution(db, &owner)?;
             let saved_mode = if local && load_runtime_mode {
-                resolve_chat_selection(Some(&session), Some(&SessionStateService::new(db)))?
-                    .runtime_mode
+                saved_chat_mode(db, &owner, &session)?
             } else {
                 None
             };
@@ -1244,8 +1261,7 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
             )));
         }
     };
-    // The wire postures. `supervised` is the default; the effective posture also honors the
-    // session's saved preference and any handoff authority, resolved in `start_scoped_turn`.
+    // Leave omitted choices unset until the session, owner and handoff are known.
     let runtime_mode = match take("runtimeMode") {
         None => None,
         Some(Value::String(mode)) if mode == "supervised" => {
@@ -1767,8 +1783,7 @@ async fn preload_chat_session(
             };
             let local = session_rec.allows_local_execution(db, &owner)?;
             let saved_runtime_mode = if local && load_runtime_mode {
-                resolve_chat_selection(Some(&session), Some(&SessionStateService::new(db)))?
-                    .runtime_mode
+                saved_chat_mode(db, &owner, &session)?
             } else {
                 None
             };
@@ -1888,8 +1903,8 @@ async fn start_scoped_turn_inner(
         state.factory.record_user_message(&input.session_id);
     }
     // Resolve the turn's provider posture. A stored team handoff owns its thread's posture;
-    // otherwise an explicit request choice wins over the session's saved preference, and the
-    // reference default is `supervised`.
+    // otherwise an explicit request choice wins over the session's saved preference, then the
+    // owner's default. Missing settings fall back to supervised.
     let explicit_runtime_mode = input.selection.runtime_mode;
     let saved_runtime_mode = if input.selection.handoff.is_some() {
         None
@@ -3845,7 +3860,7 @@ async fn thread_turn(
     {
         return *error;
     }
-    let parsed = match body(&state, request).await {
+    let parsed = match uploads::parse_value(&state, request).await {
         Ok(value) => value,
         Err(error) => return *error,
     };
@@ -6383,7 +6398,9 @@ async fn session_steer(
         Ok(user) => user,
         Err(error) => return *error,
     };
-    let value = match body(&state, request).await {
+    // Steering carries the same inline attachments as a send, so it gets the
+    // same upload-aware transport budget instead of the 64 KiB ordinary cap.
+    let value = match uploads::parse_value(&state, request).await {
         Ok(value) => value,
         Err(error) => return *error,
     };
@@ -6406,33 +6423,6 @@ fn steer_owned(state: &ChatRoutes, owner: &str, session: String, value: Value) -
     if crate::text::js_trim(message).is_empty() && attachments.is_empty() {
         return validation("message or attachments are required");
     }
-    let mut turns = state.active.turns.lock().unwrap();
-    let Some((turn, turn_id)) = turns
-        .get_mut(&session)
-        .filter(|turn| turn.owner == owner && !turn.cancellation.is_cancelled())
-        .and_then(|turn| turn.stream_turn_id.clone().map(|id| (turn, id)))
-    else {
-        return steering_conflict(
-            "No active stream for this session — steering only works during streaming",
-        );
-    };
-    let Some(sender) = turn.steering.as_ref().filter(|sender| !sender.is_closed()) else {
-        return steering_conflict("No active turn for this session");
-    };
-    if let Some(expected) = value.get("expectedTurnId") {
-        let Some(expected) = expected
-            .as_str()
-            .filter(|id| !crate::text::js_trim(id).is_empty())
-        else {
-            return validation("expectedTurnId must be a non-empty string");
-        };
-        if expected != turn_id {
-            return steering_conflict("Active turn does not match expectedTurnId");
-        }
-    }
-    // A steering message is a human message: it refreshes the ACP idle lease,
-    // matching `cliSessionIdle.recordUserMessage` in the TypeScript steer route.
-    state.factory.record_user_message(&session);
     let id = value["queuedMessageId"]
         .as_str()
         .map(crate::text::js_trim)
@@ -6465,9 +6455,36 @@ fn steer_owned(state: &ChatRoutes, owner: &str, session: String, value: Value) -
         .event_bytes
         .saturating_sub(8)
         .min(crate::runtime::chat_store::MAX_STREAM_EVENT_BYTES);
-    if receipt.to_string().len() > max_frame {
+    if !fit_steering_receipt(&mut receipt, max_frame) {
         return response(413, json!({"error":"STEERING_FRAME_TOO_LARGE"}));
     }
+    let mut turns = state.active.turns.lock().unwrap();
+    let Some((turn, turn_id)) = turns
+        .get_mut(&session)
+        .filter(|turn| turn.owner == owner && !turn.cancellation.is_cancelled())
+        .and_then(|turn| turn.stream_turn_id.clone().map(|id| (turn, id)))
+    else {
+        return steering_conflict(
+            "No active stream for this session — steering only works during streaming",
+        );
+    };
+    let Some(sender) = turn.steering.as_ref().filter(|sender| !sender.is_closed()) else {
+        return steering_conflict("No active turn for this session");
+    };
+    if let Some(expected) = value.get("expectedTurnId") {
+        let Some(expected) = expected
+            .as_str()
+            .filter(|id| !crate::text::js_trim(id).is_empty())
+        else {
+            return validation("expectedTurnId must be a non-empty string");
+        };
+        if expected != turn_id {
+            return steering_conflict("Active turn does not match expectedTurnId");
+        }
+    }
+    // A steering message is a human message: it refreshes the ACP idle lease,
+    // matching `cliSessionIdle.recordUserMessage` in the TypeScript steer route.
+    state.factory.record_user_message(&session);
     let ticket = turn.pending_steers.register(&id);
     let sent = match sender {
         SteeringSender::Acp(sender) => sender.try_reserve().map(|permit| {
@@ -6561,6 +6578,20 @@ fn steering_base64(data: &str) -> &str {
     } else {
         data
     }
+}
+
+/// Keep the receipt within its stream-frame budget. The provider receives
+/// the original attachments, while large previews retain their filenames.
+fn fit_steering_receipt(receipt: &mut Value, max_frame: usize) -> bool {
+    if receipt.to_string().len() <= max_frame {
+        return true;
+    }
+    if let Some(images) = receipt["attachments"].as_array_mut() {
+        for image in images {
+            image["data"] = json!("");
+        }
+    }
+    receipt.to_string().len() <= max_frame
 }
 
 fn steering_conflict(details: &str) -> Response {

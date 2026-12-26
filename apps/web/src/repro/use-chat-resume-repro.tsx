@@ -17,6 +17,8 @@ const restartSend = search.get('restart-send')
 const idleHeartbeat = search.has('idle-heartbeat')
 const finishOffline = search.has('finish-offline')
 const steeringQueue = search.get('steering-queue')
+const rejoin = steeringQueue === 'rejoin'
+const snapshotSeq = rejoin ? 5 : 0
 const steerId = 'steer-repro'
 const steerContent = 'Berücksichtige den Betonzaun bei der Einfahrt.'
 const queueSnapshot = [
@@ -43,7 +45,7 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
       const before = 'Ich prüfe die Zufahrt zur Waschbox.'
       return Promise.resolve(Response.json({
         streaming: true,
-        seq: 0,
+        seq: snapshotSeq,
         messages: [
           { id: 'user-1', role: 'user', content: 'Prüfe die Zufahrt zur Waschbox.' },
           {
@@ -76,7 +78,10 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   if (url.includes('/api/sessions/') && url.endsWith('/events')) {
     counters.streams += 1
     counters.times.push(performance.now())
-    Object.assign(window, { __resumeStreamFetchCount: counters.streams })
+    Object.assign(window, {
+      __resumeStreamFetchCount: counters.streams,
+      __resumeLastEventId: new Headers(init?.headers).get('Last-Event-ID'),
+    })
     if ((finishOffline && counters.streams === 1) || (failFirstTwoStreams && counters.streams <= 2)) return Promise.reject(new TypeError('Failed to fetch'))
     let heartbeat: ReturnType<typeof setInterval> | undefined
     const stream = new ReadableStream<Uint8Array>({
@@ -127,12 +132,16 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
 }) as typeof window.fetch
 
 function SteeringQueueRepro() {
-  const chat = useChat('steering-queue-repro')
+  const [sessionId, setSessionId] = useState<string | null>('steering-queue-repro')
+  const chat = useChat(sessionId)
   const deliver = () => {
-    const receipt = { type: 'steering', message: steerContent, queuedMessageId: steerId, replay: steeringQueue !== 'live' }
+    const receipt = {
+      type: 'steering', message: steerContent, queuedMessageId: steerId, replay: steeringQueue === 'replay' || steeringQueue === 'snapshot',
+      ...(rejoin ? { attachments: [{ name: 'lageplan.png', mimeType: 'image/png', data: '' }] } : {}),
+    }
     const continuation = { type: 'token', content: 'Ich zeichne die Einfahrt bei den Zapfsäulen ein.' }
     for (const [index, event] of [receipt, receipt, continuation].entries()) {
-      eventController?.enqueue(encoder.encode(`id: ${index + 1}\ndata: ${JSON.stringify(event)}\n\n`))
+      eventController?.enqueue(encoder.encode(`id: ${snapshotSeq + index + 1}\ndata: ${JSON.stringify(event)}\n\n`))
     }
   }
   return <ConfirmDialogProvider><TooltipProvider>
@@ -143,9 +152,15 @@ function SteeringQueueRepro() {
           role={message.role}
           content={message.content}
           segments={message.segments}
+          isStreaming={chat.isLoading && message === chat.messages.at(-1) && message.role === 'assistant'}
         />)}
         <MessageQueue items={chat.messageQueue} onRemove={chat.dequeueMessage} iconOnly />
       </div>
+      {rejoin && (
+        <button onClick={() => setSessionId(sessionId ? null : 'steering-queue-repro')}>
+          {sessionId ? 'Leave chat' : 'Reopen chat'}
+        </button>
+      )}
       <button onClick={() => chat.setMessageQueueState(queueSnapshot)}>Receive queue snapshot</button>
       <button onClick={deliver}>Deliver steer</button>
     </main>

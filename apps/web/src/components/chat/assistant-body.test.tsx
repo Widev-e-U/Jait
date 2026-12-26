@@ -19,6 +19,24 @@ describe('AssistantBody message-part reveal', () => {
     expect(markup.match(/chat-message-part-reveal-inner/g)).toHaveLength(3)
   })
 
+  it('renders a steering segment whose image payload was stripped for size', () => {
+    const markup = renderToStaticMarkup(
+      <AssistantBody
+        segments={[
+          {
+            type: 'steering',
+            content: 'Look at this screenshot',
+            attachments: [{ name: 'shot.png', mimeType: 'image/png', data: '' }],
+          },
+        ]}
+      />,
+    )
+
+    expect(markup).toContain('Look at this screenshot')
+    expect(markup).toContain('shot.png')
+    expect(markup).not.toContain('<img')
+  })
+
   it('renders persisted text fragments together across Markdown tokens', () => {
     const markup = renderToStaticMarkup(
       <AssistantBody segments={[

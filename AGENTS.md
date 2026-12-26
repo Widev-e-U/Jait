@@ -26,6 +26,8 @@ Jait is a local-first, general-purpose agent harness. It connects the user's cho
 
 ## Rules that apply across the repository
 
+- Use OpenSpec for development. Write or update the proposal, design, requirements with scenarios, and tasks before implementation. Validate with `openspec validate <change> --strict` and verify behavior against the scenarios.
+
 - Preserve consent, path boundaries, and SSRF protections for tool and surface changes. Follow the assessment guidelines for authorized private-network checks.
 - Before claiming Rust coverage, check the ledger against live source and run the coverage gate. Preserve client-facing contracts and follow the migration gates for production cutover.
 - Save screenshots in `.jait/shots/` and other generated artifacts in `.jait/artifacts/`. Use the artifact retention helper for disposable builds and fixture copies.

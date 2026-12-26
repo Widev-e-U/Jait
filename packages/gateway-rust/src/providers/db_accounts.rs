@@ -8,11 +8,11 @@
 use std::{
     collections::{BTreeMap, HashMap},
     num::NonZeroU16,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, RwLock,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 
 use futures_util::future::BoxFuture;
@@ -39,8 +39,10 @@ use crate::{
         jait_models::{JaitBackend, JaitBackendInstanceConfig, parse_jait_backend_instances},
         provider_accounts::{
             ACCOUNT_LABEL_CONFLICT, AccountAdapterFactory, AccountDefinition, AccountHomeLease,
-            AccountLaunch, ProviderAccountService,
+            AccountLaunch, ProviderAccountRecord, ProviderAccountService,
+            REFRESHABLE_USAGE_PROVIDERS,
         },
+        provider_quota_fetchers::fetch_private_codex_rate_limits,
         provider_usage::ProviderUsageService,
         subscription_usage_fetchers::{UsageTransport, native_transport},
         usage_refresh_cache::{RefreshOptions, UsageRefreshCache},
@@ -55,10 +57,12 @@ struct PrivateAccountAdapter {
     owner_user_id: String,
     provider_type: String,
     node_id: String,
+    created_at: String,
     display_name: RwLock<String>,
     auth_enabled: bool,
     fenced: AtomicBool,
     local: Option<AcpAdapter>,
+    scope: Option<AccountScope>,
 }
 
 impl PrivateAccountAdapter {
@@ -68,8 +72,8 @@ impl PrivateAccountAdapter {
         commands: &AuthCommandPool,
     ) -> Self {
         // A paired device receives metadata only, never a gateway-side process.
-        let local = lease.map(|home| {
-            let scope = AccountScope::new(home);
+        let scope = lease.map(AccountScope::new);
+        let local = scope.clone().map(|scope| {
             AcpAdapter::new(AcpDefinition {
                 modes: launch.modes.clone(),
                 config: AcpProviderConfig {
@@ -95,10 +99,12 @@ impl PrivateAccountAdapter {
             owner_user_id: launch.account.user_id,
             provider_type: launch.account.provider_type,
             node_id: launch.account.node_id,
+            created_at: launch.account.created_at,
             display_name: RwLock::new(launch.name),
             auth_enabled: launch.auth,
             fenced: AtomicBool::new(false),
             local,
+            scope,
         }
     }
 
@@ -259,6 +265,27 @@ impl AccountAdapterFactory for NativeAccountFactory {
         })
     }
 
+    fn read_codex_rate_limits(
+        &self,
+        account: &ProviderAccountRecord,
+    ) -> BoxFuture<'static, Result<Value, String>> {
+        let scope = self.adapters.lock().ok().and_then(|adapters| {
+            let adapter = adapters.get(&account.id)?;
+            (adapter.owner_user_id == account.user_id
+                && adapter.provider_type == "codex"
+                && adapter.created_at == account.created_at
+                && !adapter.fenced.load(Ordering::SeqCst))
+            .then(|| adapter.scope.clone())
+            .flatten()
+        });
+        Box::pin(async move {
+            let scope = scope.ok_or("Codex usage refresh failed")?;
+            let executable = resolve_codex_usage_executable()
+                .ok_or("The Codex CLI is unavailable on this gateway")?;
+            fetch_private_codex_rate_limits(&scope, &executable).await
+        })
+    }
+
     fn rename(&self, id: &str, name: &str) -> Result<(), String> {
         if let Some(adapter) = self
             .adapters
@@ -284,6 +311,69 @@ impl AccountAdapterFactory for NativeAccountFactory {
         }
         Ok(())
     }
+}
+
+fn resolve_codex_usage_executable() -> Option<String> {
+    let configured = std::env::var("JAIT_CODEX_BIN").unwrap_or_default();
+    let command = match js_trim(&configured) {
+        "" => "codex",
+        command => command,
+    };
+    let path = Path::new(command);
+    let executable = if path.is_absolute() {
+        executable_path(path)
+    } else if path.components().count() == 1 {
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .filter(|directory| directory.is_absolute())
+            .find_map(|directory| executable_path(&directory.join(command)))
+    } else {
+        None
+    }?;
+    // The global npm command is a JavaScript shim. Mount the actual native
+    // binary inside the account, without mounting the host's package tree.
+    let executable = if executable.ends_with("@openai/codex/bin/codex.js") {
+        npm_codex_executable(&executable)?
+    } else {
+        executable
+    };
+    executable.into_os_string().into_string().ok()
+}
+
+fn executable_path(path: &Path) -> Option<PathBuf> {
+    let path = path.canonicalize().ok()?;
+    let metadata = path.metadata().ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o111 == 0 {
+            return None;
+        }
+    }
+    metadata.is_file().then_some(path)
+}
+
+fn npm_codex_executable(shim: &Path) -> Option<PathBuf> {
+    let (dependency, target) = match std::env::consts::ARCH {
+        "x86_64" => ("codex-linux-x64", "x86_64-unknown-linux-musl"),
+        "aarch64" => ("codex-linux-arm64", "aarch64-unknown-linux-musl"),
+        _ => return None,
+    };
+    let package = shim.parent()?.parent()?;
+    let sibling_packages = package.parent()?;
+    [
+        package
+            .join("node_modules/@openai")
+            .join(dependency)
+            .join("vendor"),
+        sibling_packages.join(dependency).join("vendor"),
+        package.join("vendor"),
+    ]
+    .iter()
+    .find_map(|vendor| {
+        let target = vendor.join(target);
+        executable_path(&target.join("bin/codex"))
+            .or_else(|| executable_path(&target.join("codex/codex")))
+    })
 }
 
 /// Account types mirror the ACP definitions plus built-in OpenCode Go support.
@@ -596,38 +686,43 @@ impl UsageStore for DbUsageStore {
                 .map(|backend| (format!("jait-backend:{user}:{}", backend.id), backend))
                 .filter(|(id, _)| matches_profile(id))
                 .collect();
-            let mut rows: Vec<Value> = accounts
-                .list(user.clone())
-                .await?
-                .into_iter()
-                .map(record)
-                .collect();
-            let mut refreshed = UsageRefreshResult::default();
-            rows.retain(|row| row["id"].as_str().is_some_and(matches_profile));
-            if mode != RefreshMode::Cached && !rows.is_empty() {
+            let read_account_rows = || async {
+                Ok::<_, String>(
+                    accounts
+                        .list(user.clone())
+                        .await?
+                        .into_iter()
+                        .map(record)
+                        .filter(|row| row["id"].as_str().is_some_and(matches_profile))
+                        .collect::<Vec<_>>(),
+                )
+            };
+            let rows = read_account_rows().await?;
+            let keys: HashMap<_, _> = settings.api_keys.into_iter().collect();
+            let force = mode == RefreshMode::Force;
+            // Accounts and configured backends perform their independent checks concurrently.
+            let account_refresh = async {
+                if mode == RefreshMode::Cached || rows.is_empty() {
+                    return Ok::<_, String>((UsageRefreshResult::default(), rows));
+                }
                 let fingerprint =
-                    Sha256::digest(serde_json::to_vec(&rows).map_err(|e| e.to_string())?);
+                    Sha256::digest(serde_json::to_vec(&rows).map_err(|error| error.to_string())?);
                 let key = format!("{user}:{fingerprint:x}");
-                let (refresh_accounts, refresh_user, refresh_usage) =
-                    (accounts.clone(), user.clone(), usage.clone());
-                let force = mode == RefreshMode::Force;
-                let refresh_profile = profile.clone();
-                refreshed = refreshes
+                let (accounts, user, usage) = (accounts.clone(), user.clone(), usage.clone());
+                let profile = profile.clone();
+                let refreshed = refreshes
                     .run(
                         &key,
                         move || async move {
-                            let errors = tokio::time::timeout(
-                                Duration::from_secs(30),
-                                refresh_accounts.refresh_usage_for_profile(
-                                    refresh_user,
-                                    &refresh_usage,
+                            let errors = accounts
+                                .refresh_usage_for_profile(
+                                    user,
+                                    &usage,
                                     &transport,
                                     force,
-                                    refresh_profile.as_deref(),
-                                ),
-                            )
-                            .await
-                            .map_err(|_| "Provider usage refresh timed out")??;
+                                    profile.as_deref(),
+                                )
+                                .await?;
                             Ok(UsageRefreshResult {
                                 errors,
                                 generated_at: chrono::Utc::now()
@@ -641,17 +736,10 @@ impl UsageStore for DbUsageStore {
                     )
                     .await
                     .map_err(|error| error.as_str().to_owned())?;
-                rows = accounts
-                    .list(user.clone())
-                    .await?
-                    .into_iter()
-                    .map(record)
-                    .filter(|row| row["id"].as_str().is_some_and(matches_profile))
-                    .collect();
-            }
-            let keys: HashMap<_, _> = settings.api_keys.into_iter().collect();
-            let backend_usage = BackendUsageRefresher::new(Some(usage.clone()));
-            let backend_results =
+                Ok((refreshed, read_account_rows().await?))
+            };
+            let backend_refresh = async {
+                let backend_usage = BackendUsageRefresher::new(Some(usage.clone()));
                 futures_util::future::join_all(backends.iter().map(|(id, backend)| {
                     let refresh = &backend_usage;
                     let keys = &keys;
@@ -659,7 +747,6 @@ impl UsageStore for DbUsageStore {
                         if mode == RefreshMode::Cached {
                             return BackendUsageResult::default();
                         }
-                        let force = mode == RefreshMode::Force;
                         if backend.backend == JaitBackend::Ollama {
                             refresh
                                 .ollama(
@@ -683,7 +770,11 @@ impl UsageStore for DbUsageStore {
                         }
                     }
                 }))
-                .await;
+                .await
+            };
+            let (account_result, backend_results) =
+                futures_util::future::join(account_refresh, backend_refresh).await;
+            let (mut refreshed, rows) = account_result?;
             let ids = rows
                 .iter()
                 .filter_map(|row| row["id"].as_str().map(str::to_owned))
@@ -747,7 +838,7 @@ impl UsageStore for DbUsageStore {
                     "nodeNames": node_names,
                     "providerTypeLabels": provider_type_labels,
                     "providerTypeIcons": provider_type_icons,
-                    "usageSupportedTypes": ["codex", "claude-code", "opencode", "antigravity-acp", "muse", "muse-code"],
+                    "usageSupportedTypes": REFRESHABLE_USAGE_PROVIDERS,
                 }),
                 &refreshed.generated_at,
             ))

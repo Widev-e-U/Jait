@@ -195,6 +195,23 @@ describe('PromptInput messenger composer row', () => {
   })
 })
 
+describe('PromptInput dictation meter', () => {
+  it('renders exactly one voice meter and finish-dictation button while recording', () => {
+    const markup = renderToStaticMarkup(
+      <PromptInput
+        {...baseProps}
+        value=""
+        onVoiceInput={() => {}}
+        onVoiceStop={() => {}}
+        voiceRecording
+        voiceLevels={[0.1, 0.4, 0.8, 0.3]}
+      />,
+    )
+    expect(markup.split('data-testid="composer-inline-voice-meter"')).toHaveLength(2)
+    expect(markup.split('aria-label="Finish dictation"')).toHaveLength(2)
+  })
+})
+
 describe('PromptInput edit attachments', () => {
   it('never renders a separate attachment bar for images or files', () => {
     const markup = renderToStaticMarkup(
