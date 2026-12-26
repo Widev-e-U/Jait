@@ -415,7 +415,7 @@ impl ChatRoutes {
         });
         let owner = &target.user.id;
         let admission = async {
-            match self.try_admit(owner, &id, None) {
+            match self.try_admit(owner, &id, false) {
                 Ok(lease) => {
                     start_turn(self, target.user.clone(), body, lease, Admission::Direct).await
                 }

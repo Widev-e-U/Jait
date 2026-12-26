@@ -2025,7 +2025,7 @@ async fn halt_paired_thread(
             {
                 return Ok(None);
             }
-            crate::services::thread_recovery::mark_interrupted(&tx, &target.id, &now_iso())?;
+            crate::services::thread_recovery::mark_interrupted(&tx, &target.id, &lookup, &now_iso())?;
             let payload = thread_status_event(&tx, &target.id, "interrupted", None)?;
             tx.commit()?;
             Ok(Some(payload))

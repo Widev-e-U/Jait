@@ -51,6 +51,18 @@ pub struct HubRemoteProviderTransport {
 }
 
 impl HubRemoteProviderTransport {
+    pub(crate) fn with_turn_authority(
+        self,
+        check: crate::ws::ProviderDispatchCheck,
+    ) -> Self {
+        let previous = self.dispatch_check.lock().unwrap().clone();
+        *self.dispatch_check.lock().unwrap() = Arc::new(move || {
+            let (previous, check) = (previous.clone(), check.clone());
+            Box::pin(async move { check().await && previous().await })
+        });
+        self
+    }
+
     pub fn new(
         hub: Arc<WsHub>,
         directory: Arc<dyn crate::routes::providers::ProviderDirectory>,
@@ -234,6 +246,106 @@ impl State {
 }
 
 #[derive(Clone)]
+struct AbortTimer(tokio::task::JoinHandle<()>);
+impl Drop for AbortTimer {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+impl Drop for AbortTimer {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+struct TemporarySessionCleanup {
+    provider: RemoteCliProvider,
+    session_id: String,
+    unsubscribe: Option<Unsubscribe>,
+    runtime: tokio::runtime::Handle,
+}
+impl TemporarySessionCleanup {
+    fn new(
+        provider: &RemoteCliProvider,
+        session_id: String,
+        handler: impl Fn(Value) + Send + Sync + 'static,
+    ) -> Self {
+        let subscribed_session = session_id.clone();
+        let unsubscribe = provider.on_event(Arc::new(move |event| {
+            if event["sessionId"].as_str() == Some(subscribed_session.as_str()) {
+                handler(event);
+            }
+        }));
+        Self {
+            provider: provider.clone(),
+            session_id,
+            unsubscribe: Some(unsubscribe),
+            runtime: tokio::runtime::Handle::current(),
+        }
+    }
+
+    async fn stop(mut self) -> Result<(), String> {
+        self.spawn_stop().await.map_err(|error| error.to_string())?
+    }
+
+    fn spawn_stop(&mut self) -> tokio::task::JoinHandle<Result<(), String>> {
+        if let Some(unsubscribe) = self.unsubscribe.take() {
+            unsubscribe();
+        }
+        let provider = self.provider.clone();
+        let id = self.session_id.clone();
+        self.runtime
+            .spawn(async move { provider.stop_session(&id).await })
+    }
+}
+#[derive(Default)]
+struct GenerationTurnText {
+    tokens: String,
+    messages: String,
+    completion: String,
+    error: Option<String>,
+}
+impl GenerationTurnText {
+    fn collect(&mut self, event: &Value) {
+        match event["type"].as_str() {
+            Some("token") => self
+                .tokens
+                .push_str(event["content"].as_str().unwrap_or("")),
+            Some("text.delta" | "content.delta" | "message.delta" | "turn.delta" | "text") => {
+                let delta = event["delta"].as_str().or_else(|| event["text"].as_str());
+                self.tokens.push_str(delta.unwrap_or(""));
+            }
+            Some("message") if event["role"] == "assistant" => {
+                self.messages
+                    .push_str(event["content"].as_str().unwrap_or(""));
+            }
+            Some("turn.completed" | "session.completed") if self.completion.is_empty() => {
+                self.completion = event["content"]
+                    .as_str()
+                    .or_else(|| event["text"].as_str())
+                    .unwrap_or("")
+                    .into();
+            }
+            Some("session.error") => {
+                self.error.get_or_insert_with(|| {
+                    nonempty(event.get("error"))
+                        .unwrap_or("Remote generation session failed")
+                        .into()
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn text(&self) -> &str {
+        if !self.tokens.is_empty() {
+            &self.tokens
+        } else if !self.messages.is_empty() {
+            &self.messages
+        } else {
+            &self.completion
+        }
+    }
+}
 pub struct RemoteCliProvider {
     pub id: String,
     pub provider_type: String,
@@ -379,6 +491,33 @@ impl RemoteCliProvider {
             return Err("Title turn produced no text".into());
         }
         Ok(text)
+    }
+        pub(crate) async fn generation_turn(
+        &self,
+        options: StartSessionOptions,
+        prompt: &str,
+        timeout: Duration,
+    ) -> Result<String, String> {
+        let session = self.start_session(options).await?;
+        let output = Arc::new(Mutex::new(GenerationTurnText::default()));
+        let captured = Arc::clone(&output);
+        let cleanup = TemporarySessionCleanup::new(self, session.id, move |event| {
+            captured.lock().unwrap().collect(&event);
+        });
+        let turn =
+            tokio::time::timeout(timeout, self.send_turn(&cleanup.session_id, prompt, None)).await;
+        let stopped = cleanup.stop().await;
+        let mut output = output.lock().unwrap();
+        if let Some(error) = output.error.take() {
+            return Err(error);
+        }
+        turn.map_err(|_| "Generation turn timed out".to_string())??;
+        stopped.map_err(|error| format!("Failed to stop generation session: {error}"))?;
+        let text = output.text();
+        if text.trim().is_empty() {
+            return Err("Generation turn produced no text".into());
+        }
+        Ok(text.to_owned())
     }
     pub fn new(
         transport: Arc<dyn RemoteProviderTransport>,

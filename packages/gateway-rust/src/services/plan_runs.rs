@@ -1544,6 +1544,7 @@ impl PlanRunStore<'_> {
     pub(super) fn claim_text_attempt(
         &self,
         budget: &mut quota::DispatchBudget,
+        in_flight: &[(String, String)],
     ) -> rusqlite::Result<Option<TextAttempt>> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
         let mut stmt = tx.prepare(
@@ -1584,20 +1585,28 @@ impl PlanRunStore<'_> {
             if previous >= task.max_attempts.saturating_add(MANUAL_RETRY_BUDGET) {
                 continue;
             }
-            let mut running_stmt = tx.prepare(
-                "SELECT task_id FROM orchestration_task_runs WHERE run_id = ?1 AND state = 'running'",
+            let mut occupied_stmt = tx.prepare(
+                "SELECT task_id FROM orchestration_task_runs
+                 WHERE run_id = ?1 AND state IN ('running', 'verifying')",
             )?;
-            let running_ids: Vec<String> = running_stmt
+            let mut occupied: HashSet<String> = occupied_stmt
                 .query_map([&run], |row| row.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
-            drop(running_stmt);
-            if running_ids.len() as i64 >= max_workers.max(1) {
+            // Live executors hold their resource claims until they finish, even if
+            // the stored task state changed while their cancellation winds down.
+            occupied.extend(
+                in_flight
+                    .iter()
+                    .filter(|(active_run, _)| active_run == &run)
+                    .map(|(_, active_task)| active_task.clone()),
+            );
+            if occupied.contains(&task_id) || occupied.len() as i64 >= max_workers.max(1) {
                 continue;
             }
-            let conflicts = running_ids.iter().any(|rid| {
+            let conflicts = occupied.iter().any(|occupied_id| {
                 tasks
                     .iter()
-                    .find(|t| t.id == *rid)
+                    .find(|t| t.id == *occupied_id)
                     .is_some_and(|other| claims_conflict(&task.claims, &other.claims))
             });
             if conflicts {
@@ -1615,6 +1624,20 @@ impl PlanRunStore<'_> {
             return Ok(None);
         };
         let completed_dependencies = completed_dependencies(&tx, &run, &task.depends_on)?;
+        let previous_attempt = tx
+            .query_row(
+                "SELECT last_error, verification FROM orchestration_task_runs
+                 WHERE run_id = ?1 AND task_id = ?2 AND attempt_count > 0 AND last_error <> ''",
+                params![run, task.id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+            )
+            .optional()?
+            .map(|(error, verification)| PreviousAttempt {
+                error,
+                verification: verification
+                    .and_then(|raw| serde_json::from_str(&raw).ok())
+                    .unwrap_or_default(),
+            });
         let repo_path = PlanRunStore(&tx).owned_local_root(&owner, repo_id.as_deref())?;
         let id = crate::db::identifiers::uuidv7().to_string();
         let number = previous + 1;
@@ -1640,6 +1663,7 @@ impl PlanRunStore<'_> {
         tx.commit()?;
         Ok(Some(TextAttempt {
             completed_dependencies,
+            previous_attempt,
             provider_key,
             run,
             plan_id,

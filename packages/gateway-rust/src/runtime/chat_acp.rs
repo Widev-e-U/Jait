@@ -909,7 +909,29 @@ impl TurnProvider for AcpModel {
         cancellation: &'a ProcessCancellation,
         sink: EventSink,
     ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
+        self.stream_with_generation_authority(body, cancellation, sink, None)
+    }
+}
+
+impl AcpModel {
+    pub(crate) fn stream_with_generation_authority<'a>(
+        &'a self,
+        body: Value,
+        cancellation: &'a ProcessCancellation,
+        sink: EventSink,
+        generation: Option<&'a Authority>,
+    ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
         Box::pin(async move {
+            let approval_authority = self
+                .workflow
+                .as_ref()
+                .map(|task| &task.authority)
+                .or(generation);
+            let authority_error = if generation.is_some() {
+                "Repository generation authority changed."
+            } else {
+                "Workflow authority changed before startup."
+            };
             if let Some(allowed) = &self.text_only
                 && (self.mcp.is_some()
                     || self.workflow.is_some()
@@ -918,10 +940,10 @@ impl TurnProvider for AcpModel {
             {
                 return Err(failure("Provider selection changed before startup."));
             }
-            if let Some(task) = &self.workflow
-                && (self.mcp.is_some() || cancellation.is_cancelled() || !(task.authority)().await)
+            if let Some(allowed) = approval_authority
+                && (self.mcp.is_some() || cancellation.is_cancelled() || !allowed().await)
             {
-                return Err(failure("Workflow authority changed before startup."));
+                return Err(failure(authority_error));
             }
             let cwd = if self.account.is_some() {
                 crate::providers::account_process::WORKSPACE.to_owned()
@@ -929,7 +951,7 @@ impl TurnProvider for AcpModel {
                 self.cwd.to_string_lossy().into_owned()
             };
             let reusable_pool = self.pool.as_ref().filter(|_| {
-                self.text_only.is_none() && self.workflow.is_none() && !self.question_branch
+                self.text_only.is_none() && approval_authority.is_none() && !self.question_branch
             });
             let fingerprint = reusable_pool.map(|_| self.fingerprint(&cwd));
             // The idle lease is refreshed by the chat route for human messages only
@@ -946,7 +968,7 @@ impl TurnProvider for AcpModel {
                     transport,
                     events,
                     acp_session,
-                    mut steering_mode,
+                    steering_mode,
                     mcp_lease,
                     reused,
                     pool_identity,
@@ -977,13 +999,11 @@ impl TurnProvider for AcpModel {
                             } else {
                                 pool.discard(&self.session_id, &identity);
                                 stop_parked(parked).await;
-                                let (t, ev, s, sm, lease) = match self
-                                    .spawn_fresh_session(&cwd, cancellation, Some(pool))
-                                    .await
-                                {
-                                    Ok(parts) => parts,
-                                    Err(early) => return early,
-                                };
+                                let (t, ev, s, sm, lease) =
+                                    match self.spawn_fresh_session(&cwd, cancellation, Some(pool)).await {
+                                        Ok(parts) => parts,
+                                        Err(early) => return early,
+                                    };
                                 let id = pool.register_active(&self.session_id, fp.clone());
                                 (t, ev, s, sm, lease, false, Some(id))
                             }
@@ -992,40 +1012,38 @@ impl TurnProvider for AcpModel {
                             if let Some(evicted) = evicted {
                                 stop_parked(evicted).await;
                             }
-                            let (t, ev, s, sm, lease) = match self
-                                .spawn_fresh_session(&cwd, cancellation, Some(pool))
-                                .await
-                            {
-                                Ok(parts) => parts,
-                                Err(early) => return early,
-                            };
+                            let (t, ev, s, sm, lease) =
+                                match self.spawn_fresh_session(&cwd, cancellation, Some(pool)).await {
+                                    Ok(parts) => parts,
+                                    Err(early) => return early,
+                                };
                             let id = pool.register_active(&self.session_id, fp.clone());
                             (t, ev, s, sm, lease, false, Some(id))
                         }
                     }
                 } else {
-                    let (t, ev, s, sm, lease) = match self
-                        .spawn_fresh_session(&cwd, cancellation, reusable_pool)
-                        .await
-                    {
-                        Ok(parts) => parts,
-                        Err(early) => return early,
-                    };
+                    let (t, ev, s, sm, lease) =
+                        match self.spawn_fresh_session(&cwd, cancellation, reusable_pool).await {
+                            Ok(parts) => parts,
+                            Err(early) => return early,
+                        };
                     let id = match (reusable_pool, fingerprint.as_ref()) {
-                        (Some(pool), Some(fp)) => {
-                            Some(pool.register_active(&self.session_id, fp.clone()))
-                        }
+                        (Some(pool), Some(fp)) => Some(pool.register_active(&self.session_id, fp.clone())),
                         _ => None,
                     };
                     (t, ev, s, sm, lease, false, id)
                 };
 
-                if let Some(task) = &self.workflow
-                    && (cancellation.is_cancelled() || !(task.authority)().await)
+                if let Some(allowed) = approval_authority
+                    && (cancellation.is_cancelled() || !allowed().await)
                 {
                     let mut transport = transport;
                     transport.shutdown().await;
-                    return Err(failure("Workflow authority changed before the prompt."));
+                    return Err(failure(if generation.is_some() {
+                        authority_error
+                    } else {
+                        "Workflow authority changed before the prompt."
+                    }));
                 }
                 if let Some(allowed) = &self.text_only
                     && (cancellation.is_cancelled() || !allowed().await)
@@ -1045,7 +1063,7 @@ impl TurnProvider for AcpModel {
                 {
                     messages.insert(0, json!({"role":"system","content":instructions}));
                 }
-                let mut text = if reused {
+                let mut text = if reused || generation.is_some() {
                     reused_prompt_text(&turn_body)
                 } else {
                     prompt_text(
@@ -1055,7 +1073,9 @@ impl TurnProvider for AcpModel {
                         (&cwd, &self.session_id),
                     )
                 };
-                if !reused && let Some(instructions) = &self.persona {
+                if !reused
+                    && let Some(instructions) = &self.persona
+                {
                     text = format!("{instructions}\n\n{text}");
                 }
                 let steering = steering_rx.take().map(|input| (steering_mode, input));
@@ -1081,6 +1101,7 @@ impl TurnProvider for AcpModel {
                 })?;
 
                 let mut content = String::new();
+                let mut generation_message = String::new();
                 let mut thinking = String::new();
                 let mut emitted_output = false;
                 let mut waiting = FuturesUnordered::new();
@@ -1095,7 +1116,9 @@ impl TurnProvider for AcpModel {
                         }
                         Some((request_id, approved)) = waiting.next() => {
                             let request_id: String = request_id;
-                            if let Some(task)=&self.workflow && (cancellation.is_cancelled() || !(task.authority)().await){
+                            if let Some(allowed) = approval_authority
+                                && (!allowed().await || cancellation.is_cancelled())
+                            {
                                 interrupted=true;
                                 waiting.clear();
                                 owner.cancel();
@@ -1133,6 +1156,16 @@ impl TurnProvider for AcpModel {
                                             emitted_output = true;
                                             content.clone_from(t);
                                         }
+                                        AcpEvent::Provider(MappedEvent::Message{content:t,role,..}) if generation.is_some() && role=="assistant"=> {
+                                            emitted_output = true;
+                                            generation_message.push_str(t);
+                                        }
+                                        AcpEvent::Provider(MappedEvent::SessionError{..}) if generation.is_some()=> {
+                                            waiting.clear();
+                                            owner.cancel();
+                                            let _ = owner.settle().await;
+                                            return Err(failure("CLI provider generation failed."));
+                                        }
                                         AcpEvent::Provider(MappedEvent::ToolStart{..}|MappedEvent::ToolOutput{..}|MappedEvent::ToolResult{..}|MappedEvent::SessionError{..})
                                             if self.text_only.is_some()=>{
                                                 interrupted=true;
@@ -1149,7 +1182,9 @@ impl TurnProvider for AcpModel {
                                         _ => {}
                                     }
                                     if (self.workflow.is_some() && (content.len()>64*1024 || thinking.len()>256*1024))
-                                        || (self.text_only.is_some() && (content.len()>8192 || thinking.len()>64*1024)) {
+                                        || (self.text_only.is_some() && (content.len()>8192 || thinking.len()>64*1024))
+                                        || (generation.is_some() && [content.len(), generation_message.len(), thinking.len()]
+                                            .into_iter().any(|length| length > 512 * 1024)) {
                                         interrupted=true;waiting.clear();owner.cancel();continue;
                                     }
                                     tokio::select! {
@@ -1162,7 +1197,10 @@ impl TurnProvider for AcpModel {
                                         result = sink(update.to_value()) => result.map_err(failure)?,
                                     }
                                 }
-                                AcpOwnerEvent::Steering(receipt) => {
+                                AcpOwnerEvent::Steering(steering) => {
+                                    let crate::providers::acp_provider::AcpSteeringReceipt {
+                                        receipt, ticket: _delivery,
+                                    } = steering;
                                     emitted_output = true;
                                     tokio::select! {
                                         biased;
@@ -1187,6 +1225,14 @@ impl TurnProvider for AcpModel {
                                     }
                                     if session_id != &self.session_id {
                                         return Err(failure("ACP approval does not match the chat session"));
+                                    }
+                                    if let Some(allowed) = generation
+                                        && (!allowed().await || cancellation.is_cancelled())
+                                    {
+                                        interrupted = true;
+                                        waiting.clear();
+                                        owner.cancel();
+                                        continue;
                                     }
                                     if self.runtime_mode == Some(RuntimeMode::FullAccess) {
                                         owner
@@ -1242,6 +1288,12 @@ impl TurnProvider for AcpModel {
                                         preview.insert("args".into(),json!(safe.chars().take(2000).collect::<String>()));
                                         request.preview=preview;
                                         self.consent.request_individual_consent(request)
+                                    } else if generation.is_some() {
+                                        request.policy.consent_level = ConsentLevel::Dangerous;
+                                        request.policy.description = "One provider action during repository generation.".into();
+                                        let safe = crate::routes::providers::redact_value(args).to_string();
+                                        request.preview.insert("args".into(), json!(safe.chars().take(2000).collect::<String>()));
+                                        self.consent.request_individual_consent(request)
                                     }else{
                                         preview.insert("args".into(),args.clone());
                                         request.preview=preview;
@@ -1259,7 +1311,9 @@ impl TurnProvider for AcpModel {
                                             return Err(failure(error));
                                         }
                                     };
-                                    waiting.push(wait_for_acp_consent(self.consent.clone(),handle,request_id.clone(),self.workflow.is_some()));
+                                    waiting.push(wait_for_acp_consent(
+                                        self.consent.clone(), handle, request_id.clone(), approval_authority.is_some(),
+                                    ));
                                 }
                             }
                         }
@@ -1272,9 +1326,6 @@ impl TurnProvider for AcpModel {
                     }
                     failure(e)
                 })?;
-                if let Some(mode) = settled.steering_mode {
-                    steering_mode = mode;
-                }
                 if interrupted {
                     if let (Some(pool), Some(id)) = (reusable_pool, pool_identity.as_ref()) {
                         pool.discard(&self.session_id, id);
@@ -1298,8 +1349,13 @@ impl TurnProvider for AcpModel {
                         if let Some(ReusableAcpTransport { mut transport, .. }) = settled.reusable {
                             transport.shutdown().await;
                         }
-                        // Cached session likely died while idle: recover once with a fresh session.
-                        if reused && !emitted_output && !tried_reuse {
+                        // An explicit quota denial persists across sessions, so surface it
+                        // before attempting to recover a possibly stale cached session.
+                        if reused
+                            && !emitted_output
+                            && !tried_reuse
+                            && !is_free_usage_limit_message(&err)
+                        {
                             tried_reuse = true;
                             continue;
                         }
@@ -1311,6 +1367,14 @@ impl TurnProvider for AcpModel {
                 }
                 if self.workflow.is_some() && result["stopReason"] != "end_turn" {
                     return Err(failure("Workflow provider did not finish its turn."));
+                }
+                if generation.is_some() {
+                    if result["stopReason"] != "end_turn" {
+                        return Err(failure("CLI provider did not finish its generation turn."));
+                    }
+                    if content.is_empty() {
+                        content = generation_message;
+                    }
                 }
                 if let (Some(pool), Some(id), Some(ReusableAcpTransport { transport, events })) =
                     (reusable_pool, pool_identity.as_ref(), settled.reusable)

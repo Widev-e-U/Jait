@@ -51,7 +51,7 @@ pub(super) async fn dispatch(
     if blocked(routes, session_id, &state, monitor).await {
         return None;
     }
-    let lease = match routes.try_admit(&owner, session_id, None) {
+    let lease = match routes.try_admit(&owner, session_id, false) {
         Ok(lease) => lease,
         Err(super::AdmitError::Closed) => return None,
         Err(_) => return Some(Duration::from_millis(250)),

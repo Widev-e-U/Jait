@@ -14,6 +14,11 @@ use std::sync::{Arc, OnceLock, Weak};
 pub(super) enum PageAction<'a> {
     Read,
     Discovery,
+    FastClickSnapshot(
+        &'a str,
+        &'a crate::execution::process_runner::ProcessCancellation,
+        &'a OnceLock<crate::execution::process_runner::ProcessCancellation>,
+    ),
     ReviewClick(
         &'a Value,
         &'a crate::execution::process_runner::ProcessCancellation,

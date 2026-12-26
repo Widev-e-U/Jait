@@ -1828,6 +1828,7 @@ impl Application {
         project_collection.project_events = Some(owner_events.clone());
         let repo_generator = super::repository_generation::strategy_generator(
             &auth,
+            consent.clone(),
             ws_hub.clone(),
             provider_directory.clone(),
             provider_registry.clone(),
@@ -2121,6 +2122,10 @@ impl Application {
                     )),
                     ws_hub: ws_hub.clone(),
                     updates: provider_updates.clone(),
+                    update_checks_enabled: super::provider_updates::background_checks_enabled(),
+                    remote_updates: crate::routes::providers::remote::RemoteUpdates::new(
+                        super::provider_updates::background_checks_enabled(),
+                    ),
                     login_watches: provider_login_watches.clone(),
                 },
             ))
