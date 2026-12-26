@@ -370,6 +370,7 @@ pub(super) struct PreviousAttempt {
     pub verification: Vec<Value>,
 }
 
+#[derive(Clone)]
 pub(super) struct TextAttempt {
     pub completed_dependencies: Vec<CompletedDependency>,
     pub provider_key: String,

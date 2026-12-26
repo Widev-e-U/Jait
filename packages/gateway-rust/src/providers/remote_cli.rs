@@ -245,7 +245,6 @@ impl State {
     }
 }
 
-#[derive(Clone)]
 struct AbortTimer(tokio::task::JoinHandle<()>);
 impl Drop for AbortTimer {
     fn drop(&mut self) {
@@ -341,6 +340,7 @@ impl GenerationTurnText {
         }
     }
 }
+#[derive(Clone)]
 pub struct RemoteCliProvider {
     pub id: String,
     pub provider_type: String,
