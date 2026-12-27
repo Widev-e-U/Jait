@@ -881,6 +881,15 @@ fn dispatch(
     Ok(match (method.as_str(), operation) {
         ("GET", "") => response(200, json!(session)),
         ("PATCH", "") => {
+            // A client with a complete history can repair a missed title locally.
+            // Keep this separate from an unconditional, manual name change.
+            if let Some(raw) = body["fallbackName"].as_str()
+                && body.as_object().is_some_and(|fields| fields.len() == 1)
+            {
+                let name = prompt_title(raw);
+                let (updated, _) = save_auto_title(db, state, &user.id, session, &name, &now)?;
+                return Ok(response(200, json!(updated)));
+            }
             if !matches!(body, Value::Null | Value::Object(_) | Value::Array(_)) {
                 return Ok(response(
                     500,
@@ -1051,10 +1060,51 @@ fn parse_limit(value: &str) -> Option<usize> {
         Some(n.min(100.0) as usize)
     }
 }
-pub(crate) fn user_named(s: &SessionRecord) -> bool {
-    let n = crate::text::js_trim(s.name.as_deref().unwrap_or(""));
-    !n.is_empty() && n != "New Chat" && !n.starts_with("Session ")
+fn usable_name(name: &str) -> bool {
+    let n = crate::text::js_trim(name);
+    !n.is_empty()
+        && !n.eq_ignore_ascii_case("New Chat")
+        && !n
+            .strip_prefix("Session ")
+            .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
 }
+
+pub(crate) fn user_named(s: &SessionRecord) -> bool {
+    usable_name(s.name.as_deref().unwrap_or(""))
+}
+
+fn prompt_title(prompt: &str) -> String {
+    String::from_utf16_lossy(&normalize_generated_thread_title(prompt, "").0)
+}
+
+// Compare against the original snapshot in the write itself. A manual rename,
+// archive or another title request can win while the provider is running.
+fn save_auto_title(
+    db: &rusqlite::Connection,
+    state: &SessionRoutes,
+    owner: &str,
+    session: SessionRecord,
+    name: &str,
+    now: &str,
+) -> Result<(SessionRecord, bool), Error> {
+    let saved = !user_named(&session) && usable_name(name) && db.execute(
+        "UPDATE sessions SET name=?1 WHERE id=?2 AND user_id=?3 AND status='active' AND name IS ?4",
+        rusqlite::params![name, session.id, owner, session.name],
+    )? == 1;
+    let updated = SessionService::new(db)
+        .get(&session.id, Some(owner))?
+        .unwrap_or(session);
+    if saved {
+        state.event(
+            owner,
+            "chat.updated",
+            json!({"projectId":updated.project_id,"session":updated,"autoTitle":true}),
+            now,
+        );
+    }
+    Ok((updated, saved))
+}
+
 async fn title(state: Arc<SessionRoutes>, user: AuthUser, id: String, body: Value) -> Response {
     let prompt = crate::text::js_trim(body["prompt"].as_str().unwrap_or("")).to_string();
     if prompt.is_empty() {
@@ -1083,7 +1133,7 @@ async fn title(state: Arc<SessionRoutes>, user: AuthUser, id: String, body: Valu
         Ok(_) => return missing("Session"),
         Err(e) => return auth::database_failure(&e),
     };
-    if user_named(&session) {
+    if user_named(&session) || session.status.as_deref() != Some("active") {
         return response(200, json!({"session":session,"generated":false}));
     }
     let model = value_string(&body, "model");
@@ -1103,13 +1153,11 @@ async fn title(state: Arc<SessionRoutes>, user: AuthUser, id: String, body: Valu
         })
         .await
     {
-        Ok(title) => (title, true),
+        Ok(title) if usable_name(&title) => (title, true),
+        Ok(_) => (prompt_title(&prompt), false),
         Err(e) => {
             state.runtime.title_warning(&id, model.as_deref(), &e);
-            (
-                String::from_utf16_lossy(&normalize_generated_thread_title(&prompt, "New Chat").0),
-                false,
-            )
+            (prompt_title(&prompt), false)
         }
     };
     let worker = state.clone();
@@ -1117,29 +1165,10 @@ async fn title(state: Arc<SessionRoutes>, user: AuthUser, id: String, body: Valu
         .auth
         .with_database(move |db| {
             let now = now(db, &worker)?;
-            let sessions = SessionService::with_time(db, &now);
-            let latest = sessions.get(&id, Some(&user.id))?;
-            if latest.as_ref().is_none_or(user_named) {
-                return Ok(response(
-                    200,
-                    json!({"session":latest.unwrap_or(session),"generated":false}),
-                ));
-            }
-            sessions.update(
-                &id,
-                json!({"name":name}).as_object().unwrap(),
-                Some(&user.id),
-            )?;
-            let updated = sessions.get(&id, Some(&user.id))?;
-            worker.event(
-                &user.id,
-                "chat.updated",
-                json!({"projectId":session.project_id,"session":updated}),
-                &now,
-            );
+            let (updated, saved) = save_auto_title(db, &worker, &user.id, session, &name, &now)?;
             Ok(response(
                 200,
-                json!({"session":updated,"generated":generated}),
+                json!({"session":updated,"generated":generated && saved}),
             ))
         })
         .await

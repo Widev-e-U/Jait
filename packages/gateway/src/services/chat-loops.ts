@@ -24,6 +24,28 @@ function measurementFor(loop: ChatLoop, input: LoopCheckInput, done: number) {
   return value;
 }
 
+const STALL_LIMIT = 3;
+const RECOVERY_GUIDANCE = "Cycle recovery. Three or more consecutive turns stalled. Inspect completed and pending work first. Identify the blocker and change approach. Pick one unmet criterion you can advance now, or another independent part of the goal if blocked. Aim for a working result and verify it directly. Batch costly checks where safe and reuse valid results. Do not repeat unchanged work or weaken required checks. Report what changed and the evidence at the next checkpoint. Previous proposal for context only: ";
+
+function recordProgress(previous: ChatLoop, saved: ChatLoop, outcome: LoopCheckInput["outcome"]) {
+  if (saved.status !== "running") return;
+  const before = saved.progressSource ? previous.checkpointMeasurement : previous.measurement;
+  const current = !saved.progressSource || saved.progressSnapshot?.status === "current";
+  const after = current ? saved.measurement : undefined;
+  if (saved.progressSource && current) saved.checkpointMeasurement = after;
+  const comparable = before && after && before.workId === after.workId &&
+    before.unit === after.unit && before.milestone === after.milestone;
+  const advanced = (saved.completedMilestones ?? 0) > (previous.completedMilestones ?? 0)
+    || (comparable && after.completed > before.completed);
+  const review = saved.monitor?.reviewedRevision === previous.revision ? saved.monitor : undefined;
+  const repeated = previous.summary === saved.summary && JSON.stringify(previous.evidence) === JSON.stringify(saved.evidence);
+  const stalled = repeated || review?.progress === "stalled" ||
+    (outcome === "complete" && review?.status === "unavailable") ||
+    (comparable && review?.progress !== "progress");
+  if (advanced || !stalled) saved.stalledChecks = 0;
+  else if (previous.checkedIteration < saved.iteration) saved.stalledChecks = (previous.stalledChecks ?? 0) + 1;
+}
+
 function progressUpdatesFor(loop: ChatLoop, input: LoopCheckInput): ChatLoop["progressUpdates"] {
   const summary = input.summary.trim();
   const updates = loop.progressUpdates ?? [];
@@ -151,10 +173,10 @@ export class ChatLoopService {
   setProgress(sessionId: string, userId: string | undefined, revision: number, source: ChatLoop["progressSource"] | null, root: string) {
     const loop = this.get(sessionId, userId);
     if (!loop || loop.revision !== revision || source === undefined || (loop.workspaceRoot && loop.workspaceRoot !== root)) throw new Error("Check the current loop revision and project");
-    return this.save(sessionId, { ...loop, workspaceRoot: root, progressSource: source ?? undefined, progressSnapshot: undefined, measurement: undefined }, userId);
+    return this.save(sessionId, { ...loop, workspaceRoot: root, progressSource: source ?? undefined, progressSnapshot: undefined, measurement: undefined, checkpointMeasurement: undefined }, userId);
   }
 
-  private save(sessionId: string, loop: ChatLoop, userId?: string): ChatLoop {
+  private save(sessionId: string, loop: ChatLoop, userId?: string, outcome?: LoopCheckInput["outcome"]): ChatLoop {
     const session = this.sessions.getById(sessionId, userId);
     if (!session || session.status !== "active") throw new Error("Active chat not found");
     let metadata: Record<string, unknown> = {};
@@ -167,7 +189,9 @@ export class ChatLoopService {
         saved.progressSnapshot = current.progressSnapshot;
       }
       saved = observeProgress(saved, session.projectPath);
+      if (!loop.progressSnapshot) saved.checkpointMeasurement = saved.measurement;
     }
+    if (outcome && current?.id === saved.id) recordProgress(current, saved, outcome);
     if (current && current.id !== saved.id) {
       const archived = current.status === "running" || current.status === "waiting" ? { ...current, status: "paused" } : current;
       metadata.loopHistory = [archived, ...readChatLoopHistory(metadata).filter(entry => entry.id !== saved.id)];
@@ -376,7 +400,7 @@ export class ChatLoopService {
       completedMilestones: done, measurement: measurementFor(loop, input, done ?? 0),
       waitForExecution: input.waitForExecution, progressUpdates: progressUpdatesFor(loop, input),
       checkedIteration: loop.iteration, summary: input.summary.trim(), nextMessage: input.outcome === "complete" ? "" : input.nextMessage?.trim() ?? "", evidence: input.evidence ?? [],
-    }, userId);
+    }, userId, input.outcome);
   }
 
   /** Model verdicts can veto completion, but never grant execution authority. */
@@ -519,16 +543,12 @@ export class ChatLoopService {
       : undefined;
     // Verification yields: pause, replacement goals and other checks win the race.
     this.validateCheck(sessionId, input, userId);
-    const repeated = loop.checkedIteration < loop.iteration && loop.summary === input.summary.trim()
-      && JSON.stringify(loop.evidence) === JSON.stringify(input.evidence ?? []);
-    // Progress assessments remain advisory. Only repeated completion evidence can pause retries.
-    const unconfirmed = monitor.status === "unavailable" && input.outcome === "complete";
-    const stalledChecks = monitor.progress === "stalled" || repeated || unconfirmed ? (loop.stalledChecks ?? 0) + 1 : 0;
     const done = completionAccepted ? (loop.milestones ?? loop.criteria).length
       : input.outcome === "continue" ? input.completedMilestones ?? loop.completedMilestones : loop.completedMilestones;
+    const unconfirmed = monitor.status === "unavailable" && input.outcome === "complete";
     const rejected = monitor.status === "rejected";
     return this.save(sessionId, {
-      ...loop, monitor, stalledChecks, executionEvidence, checkedIteration: loop.iteration,
+      ...loop, monitor, executionEvidence, checkedIteration: loop.iteration,
       ...(gate ? { checkResults: { ...gate, passed: gate.passed && completionAccepted } } : {}),
       completedMilestones: done, measurement: measurementFor(loop, input, done ?? 0),
       waitForExecution: input.waitForExecution, progressUpdates: progressUpdatesFor(loop, input),
@@ -540,10 +560,9 @@ export class ChatLoopService {
         : gate && !gate.passed ? `Completion was not accepted. ${monitor.reason} Fix the implementation, not the tests or checks, then call loop.check with outcome=complete again.`
         : rejected ? `System One did not accept completion. Recheck acceptance criteria ${monitor.criteriaPassed.flatMap((passed, i) => passed ? [] : [i + 1]).join(", ")}. ${monitor.reason} Inspect actual results, obtain missing verification, then call loop.check again.`
         : unconfirmed ? "System One review was unavailable, so completion is not confirmed. Re-verify the criteria and call loop.check with outcome=complete again." : input.nextMessage?.trim() ?? "",
-    }, userId);
+    }, userId, input.outcome);
   }
 
-  /** Review each completed turn once. Decisions are advisory and cannot grant tool authority. */
   resolveExecutionWait(sessionId: string, loop: ChatLoop): ChatLoop | null {
     const execution = loop.waitForExecution;
     if (!execution) return loop;
@@ -556,11 +575,12 @@ export class ChatLoopService {
     const loop = this.get(sessionId);
     if (!loop || loop.status !== "running" || loop.revision !== revision || loop.iteration === 0) return loop;
     if (loop.continuation?.iteration === loop.iteration) return loop;
-    // Free process: no model picks follow/verify/reassess/wait for the agent.
-    if (loop.steering === "off") return this.save(sessionId, { ...loop,
-      continuation: { iteration: loop.iteration, decision: "agent", reviewedAt: new Date().toISOString() } });
+    // A pending answer resets checkedIteration and must be handled first.
+    const recover = loop.checkedIteration >= 0 && (loop.stalledChecks ?? 0) >= STALL_LIMIT;
     let decision: NonNullable<ChatLoop["continuation"]>["decision"] = "fallback";
-    if (systemOneEnabled(apiKeys)) {
+    if (recover) decision = "reassess";
+    else if (loop.steering === "off") decision = "agent";
+    else if (systemOneEnabled(apiKeys)) {
       const secrets = Object.entries(apiKeys ?? {}).filter(([key, value]) => /KEY|TOKEN|SECRET|PASSWORD/i.test(key) && value.length >= 4)
         .map(([, value]) => value).sort((a, b) => b.length - a.length);
       const state = JSON.stringify({ goal: loop.goal, criteria: loop.criteria, summary: loop.summary,
@@ -582,7 +602,8 @@ export class ChatLoopService {
     }
     const current = this.get(sessionId);
     if (!current || current.status !== "running" || current.revision !== revision) return current;
-    const guidance = decision === "verify" ? "Inspect the latest results and verify existing work before taking further action. "
+    const guidance = recover ? RECOVERY_GUIDANCE
+      : decision === "verify" ? "Inspect the latest results and verify existing work before taking further action. "
       : decision === "reassess" ? "Reassess the goal and current blockers, then choose the most productive concrete next step. "
       : decision === "wait" ? "The brief wait has elapsed. Inspect pending work or the external condition, then continue useful work. " : "";
     return this.save(sessionId, { ...current, nextMessage: (guidance + current.nextMessage).slice(0, 8000),

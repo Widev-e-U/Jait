@@ -99,6 +99,8 @@ export const ChatLoopSchema = z.object({
   // Optional for persisted loops and clients predating gateway monitoring.
   budgetStartIteration: z.number().int().nonnegative().optional(),
   stalledChecks: z.number().int().nonnegative().optional(),
+  // Watchers update measurement between turns. Keep the last checked count for comparison.
+  checkpointMeasurement: LoopMeasurementSchema.optional(),
   completionRetry: z.object({
     fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
     paused: z.literal(true).optional(),
@@ -131,9 +133,9 @@ export const ChatLoopSchema = z.object({
     takenAt: z.string(),
   }).optional(),
   /**
-   * "off": the agent chooses its own process; the gateway does not insert
-   * per-turn follow/verify/reassess guidance. Missing on older goals, which
-   * keep the original reviewed continuation.
+   * "off": the agent chooses its own process without model steering.
+   * Local recovery still applies after three stalled turns.
+   * Older goals without this setting keep reviewed continuation.
    */
   steering: z.enum(["review", "off"]).optional(),
   /** Turn budget since the goal started or was last resumed. */

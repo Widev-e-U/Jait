@@ -847,7 +847,11 @@ async fn generate_title_uses_the_owners_provider_through_the_binary() {
             let fail = fail.clone();
             let seen = seen.clone();
             move |axum::Json(body): axum::Json<Value>| async move {
+                let placeholder = body["messages"][1]["content"] == "Inspect missing titles";
                 seen.lock().unwrap().push(body);
+                if placeholder {
+                    return axum::Json(json!({"choices":[{"message":{"role":"assistant","content":"Title: New Chat"},"finish_reason":"stop"}]})).into_response();
+                }
                 if fail.load(Ordering::SeqCst) {
                     return (
                         axum::http::StatusCode::INTERNAL_SERVER_ERROR,
@@ -985,6 +989,50 @@ async fn generate_title_uses_the_owners_provider_through_the_binary() {
     // Another account cannot title the owner's session.
     let (status, _) = generate(second.clone(), "Prompt", other).await;
     assert_eq!(status, 404);
+
+    // An automatic title must not be another placeholder.
+    let placeholder = create(owner.clone()).await;
+    let (_, reply) = generate(placeholder, "Inspect missing titles", owner.clone()).await;
+    assert_eq!(reply["generated"], false, "{reply}");
+    assert_eq!(reply["session"]["name"], "Inspect missing titles");
+
+    // Recover a missed request without sending old history to the model.
+    let recovery_id = create(owner.clone()).await;
+    let recover = |name: &'static str| {
+        client
+            .patch(url(&format!("/api/sessions/{recovery_id}")))
+            .bearer_auth(&owner)
+            .json(&json!({"fallbackName":name}))
+    };
+    let before = seen.lock().unwrap().len();
+    let recovered = recover("Review changes")
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(recovered["name"], "Review changes");
+    client
+        .patch(url(&format!("/api/sessions/{recovery_id}")))
+        .bearer_auth(&owner)
+        .json(&json!({"name":"Session naming fixes"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let renamed = recover("Stale fallback")
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(renamed["name"], "Session naming fixes");
+    let (_, kept) = generate(recovery_id, "Stale request", owner.clone()).await;
+    assert_eq!(kept["session"]["name"], "Session naming fixes");
+    assert_eq!(seen.lock().unwrap().len(), before);
 
     // A provider failure keeps the name derived from the prompt.
     fail.store(true, Ordering::SeqCst);

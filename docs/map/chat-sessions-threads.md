@@ -30,8 +30,12 @@ the differences are bindings and tooling on top of it.
   metadata on the session plus gateway-dispatched continuation turns
   (loop.goal/status/check/pause/resume/progress). Accepted completion marks the loop
   completed and stops continuation; loop.pause preserves an unfinished goal for an
-  explicit later resume. The loop itself decides the next message; the gateway only
-  re-enters the normal chat turn.
+  explicit later resume. The agent proposes the next message. After three
+  consecutive stalled turns, both gateways ask it to inspect existing results,
+  change approach and verify one concrete improvement. This also applies with
+  model steering off. Each turn counts at most once. A milestone advance, a
+  higher comparable completed count or new verified work clears the streak.
+  Recovery respects pending questions, execution dependencies and turn limits.
 - **Agent** - a saved persona profile (Agents page: provider/model, skills,
   tools, reporting line). An agent chat is the session bound to that profile.
   Agents are loops by behaviour - they make their own decisions - so they do

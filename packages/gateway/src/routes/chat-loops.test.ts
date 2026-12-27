@@ -165,6 +165,19 @@ describe("chat loop automatic continuation", () => {
     ]);
   });
 
+  it("sends recovery to the provider after three repeats and honors the turn budget", async () => {
+    onTurn = () => {
+      const { revision } = loops.get(sessionId)!;
+      checkpoint({ revision, outcome: "continue", summary: "Build unchanged", nextMessage: "Repeat build" });
+    };
+    loops.goal(sessionId, "Verify migration", ["Build passes"], userId, [], undefined, { maxTurns: 5 });
+    await vi.waitFor(() => expect(loops.get(sessionId)).toMatchObject({ status: "paused", iteration: 5 }), { timeout: 5000 });
+    expect(calls).toHaveLength(5);
+    expect(JSON.stringify(calls.slice(0, 4))).not.toContain("Cycle recovery");
+    expect(JSON.stringify(calls[4])).toContain("Cycle recovery");
+    expect(JSON.stringify(calls[4])).toContain("context only: Repeat build");
+  });
+
   it("dispatches no further turn after two failed completion attempts with the same evidence", async () => {
     vi.spyOn(loopChecks, "verificationSource").mockResolvedValue("source revision");
     vi.spyOn(systemOne, "systemOneEnabled").mockReturnValue(true);

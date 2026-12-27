@@ -80,12 +80,16 @@ describe("persistent chat goal loops", () => {
       const initial = loops.goal(id, "Track", ["done"], undefined, [], undefined, {workspaceRoot: root,
         progressSource: { type: "json", path: "data.json", collection: "rows", completedWhen: {status:"done"}, unit:"rows" }});
       expect(initial.measurement?.completed).toBe(0);
+      const report = () => loops.check(id, {revision: read().revision, outcome: "continue", summary: "Same report", nextMessage: "Inspect"});
+      expect(report().stalledChecks).toBe(1);
+      const ended = loops.finishTurn(id)!;
       write('{');
       await vi.waitFor(() => expect(read().progressSnapshot?.status).toBe("stale"), {timeout: 2500});
       expect(read().measurement).toEqual(initial.measurement);
       write('{"rows":[{"status":"done"}]}');
       await vi.waitFor(() => expect(read().measurement?.completed).toBe(1), {timeout: 2500});
-      expect(read()).toMatchObject({revision:initial.revision,status:"running"});
+      expect(read()).toMatchObject({revision:ended.revision,status:"running",stalledChecks:1});
+      expect(report().stalledChecks).toBe(0);
       expect(loops.get(sessionId)?.measurement).toBeUndefined();
     } finally {
       if (read()) loops.setProgress(id, undefined, read().revision, null, root);
@@ -492,6 +496,50 @@ describe("persistent chat goal loops", () => {
     }
     expect(loops.get(sessionId)).toMatchObject({ status: "running", stalledChecks: 3 });
     expect(loops.control(sessionId, "resume")).toMatchObject({ status: "running", stalledChecks: 0, budgetStartIteration: 3 });
+  });
+
+  it.each(["off", "review"] as const)("recovers after three stalled turns with steering %s", async steering => {
+    const evaluate = vi.spyOn(systemOne, "evaluateDecision").mockResolvedValue(verdict(false, false));
+    loops.goal(sessionId, "Fix", ["Pass"], undefined, [], ["Implement", "Verify"], { steering });
+    const report = (summary: string, completedMilestones = 0) => loops.checkMonitored(sessionId, {
+      revision: loops.get(sessionId)!.revision, outcome: "continue", summary, completedMilestones, nextMessage: "Retry",
+    }, undefined, keys);
+    for (let turn = 1; turn <= 4; turn++) {
+      expect((await report("Attempt " + turn)).stalledChecks).toBe(turn);
+      expect((await report("Retry " + turn)).stalledChecks).toBe(turn);
+      const ended = loops.finishTurn(sessionId)!;
+      evaluate.mockClear();
+      const ready = (await loops.reviewContinuation(sessionId, ended.revision, keys))!;
+      if (turn < 3) {
+        expect(ready.nextMessage).toBe("Retry");
+        continue;
+      }
+      expect(evaluate).not.toHaveBeenCalled();
+      expect(ready.continuation?.decision).toBe("reassess");
+      expect(ready.nextMessage).toMatch(/^Cycle recovery.*change approach.*context only: Retry$/);
+      expect(await new ChatLoopService(sessions).reviewContinuation(sessionId, ready.revision, keys)).toEqual(ready);
+    }
+    expect((await report("Retry 4", 1)).stalledChecks).toBe(0);
+    const ended = loops.finishTurn(sessionId)!;
+    expect((await loops.reviewContinuation(sessionId, ended.revision))?.nextMessage).toBe("Retry");
+  });
+
+  it("detects flat comparable counts without review and credits a verified blocker fix", async () => {
+    loops.goal(sessionId, "Fix", ["Pass"]);
+    const report = (turn: number, completed: number) => ({
+      revision: loops.get(sessionId)!.revision, outcome: "continue" as const, summary: "Attempt " + turn,
+      nextMessage: "Retry", measurement: { workId: "suite", unit: "checks", completed, total: 4 },
+    });
+    for (let turn = 0; turn <= 3; turn++) {
+      expect(loops.check(sessionId, report(turn, 1)).stalledChecks).toBe(turn);
+      loops.finishTurn(sessionId);
+    }
+    expect(loops.check(sessionId, report(3, 2)).stalledChecks).toBe(0);
+    loops.finishTurn(sessionId);
+    expect(loops.check(sessionId, report(4, 2)).stalledChecks).toBe(1);
+    loops.finishTurn(sessionId);
+    vi.spyOn(systemOne, "evaluateDecision").mockResolvedValue(verdict());
+    expect((await loops.checkMonitored(sessionId, report(5, 2), undefined, keys)).stalledChecks).toBe(0);
   });
 
   it("tracks unchecked turns and continues without System One", () => {

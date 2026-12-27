@@ -114,6 +114,8 @@ pub struct ChatLoop {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stalled_checks: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub checkpoint_measurement: Option<LoopMeasurement>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub unchecked_turns: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_turn_duration_ms: Option<f64>,
@@ -139,7 +141,56 @@ pub struct LoopProgressUpdate {
     pub updated_at: Utf16Text,
 }
 
+const STALL_LIMIT: f64 = 3.0;
+
 impl ChatLoop {
+    fn needs_recovery(&self) -> bool {
+        // A pending answer resets checked_iteration and must be handled first.
+        self.checked_iteration >= 0.0 && self.stalled_checks.unwrap_or_default() >= STALL_LIMIT
+    }
+
+    fn record_progress(&mut self, previous: &Self, completion_attempt: bool) {
+        if self.status != "running" {
+            return;
+        }
+        let baseline = if self.progress_source.is_some() {
+            // File watchers can advance measurement between checkpoints.
+            previous.checkpoint_measurement.as_ref()
+        } else {
+            previous.measurement.as_ref()
+        };
+        let current = self.progress_source.is_none()
+            || self
+                .progress_snapshot
+                .as_ref()
+                .is_some_and(|s| s["status"] == "current");
+        let comparable = baseline.zip(self.measurement.as_ref()).filter(|(a, b)| {
+            current && a.work_id == b.work_id && a.unit == b.unit && a.milestone == b.milestone
+        });
+        if self.progress_source.is_some() && current {
+            self.checkpoint_measurement = self.measurement.clone();
+        }
+        let monitor = self
+            .monitor
+            .as_ref()
+            .filter(|m| m.reviewed_revision == previous.revision);
+        let advanced = self.completed_milestones.unwrap_or_default()
+            > previous.completed_milestones.unwrap_or_default()
+            || comparable.is_some_and(|(a, b)| b.completed > a.completed);
+        let repeated = previous.summary.0 == self.summary.0
+            && wire(&previous.evidence) == wire(&self.evidence);
+        let stalled = repeated
+            || monitor.is_some_and(|m| {
+                m.progress == "stalled" || (completion_attempt && m.status == "unavailable")
+            })
+            || (comparable.is_some() && !monitor.is_some_and(|m| m.progress == "progress"));
+        if advanced || !stalled {
+            self.stalled_checks = Some(0.0);
+        } else if previous.checked_iteration < self.iteration {
+            self.stalled_checks = Some(previous.stalled_checks.unwrap_or_default() + 1.0);
+        }
+    }
+
     fn milestone_count(&self) -> usize {
         self.milestones.as_ref().unwrap_or(&self.criteria).len()
     }
@@ -502,6 +553,8 @@ fn parse_at(doc: &JsonDocument, id: usize) -> Option<ChatLoop> {
             }
             None => None,
         },
+        checkpoint_measurement: get("checkpointMeasurement")
+            .and_then(|v| measurement(&serde_json::from_str(&doc.stringify_value(v)).ok()?)),
         stalled_checks: match get("stalledChecks") {
             Some(id) => Some(integer(doc, id, 0.0)?),
             None => None,
@@ -1063,6 +1116,7 @@ enum LoopWrite {
     Pause,
     Resume,
     Checkpoint {
+        completion_attempt: bool,
         expected: Box<LoopVerification>,
         check_results: Option<String>,
     },
@@ -1241,7 +1295,12 @@ fn update_loop_metadata(
         unreachable!("chat loop serializes as an object");
     };
     let clear: &[&str] = match write {
-        LoopWrite::Configure { .. } => &["measurement", "progressSource", "progressSnapshot"],
+        LoopWrite::Configure { .. } => &[
+            "measurement",
+            "progressSource",
+            "progressSnapshot",
+            "checkpointMeasurement",
+        ],
         LoopWrite::Pause => &["completionRetry"],
         LoopWrite::Resume => &["completionRetry", "continuation", "waitForExecution"],
         LoopWrite::Checkpoint {
@@ -1350,7 +1409,9 @@ impl<'a> ChatLoopService<'a> {
         if !continuation_review_due(&state) {
             return Ok(Some(state));
         }
-        let decision = if state.steering.as_deref() == Some("off") {
+        let decision = if state.needs_recovery() {
+            "reassess"
+        } else if state.steering.as_deref() == Some("off") {
             "agent"
         } else {
             let settings = UserService::new(self.db)
@@ -1374,7 +1435,9 @@ impl<'a> ChatLoopService<'a> {
         let Some(state) = self
             .running_continuation(id, revision, owner)?
             .filter(|state| {
-                state.steering.as_deref() != Some("off") && continuation_review_due(state)
+                !state.needs_recovery()
+                    && state.steering.as_deref() != Some("off")
+                    && continuation_review_due(state)
             })
         else {
             return Ok(None);
@@ -1431,6 +1494,9 @@ impl<'a> ChatLoopService<'a> {
         decision: &str,
     ) -> Result<ChatLoop, String> {
         let guidance = match decision {
+            "reassess" if state.needs_recovery() => {
+                "Cycle recovery. Three or more consecutive turns stalled. Inspect completed and pending work first. Identify the blocker and change approach. Pick one unmet criterion you can advance now, or another independent part of the goal if blocked. Aim for a working result and verify it directly. Batch costly checks where safe and reuse valid results. Do not repeat unchanged work or weaken required checks. Report what changed and the evidence at the next checkpoint. Previous proposal for context only: "
+            }
             "verify" => {
                 "Inspect the latest results and verify existing work before taking further action. "
             }
@@ -1486,6 +1552,7 @@ impl<'a> ChatLoopService<'a> {
         if let LoopWrite::Checkpoint {
             expected,
             check_results,
+            ..
         } = &write
             && !session
                 .metadata
@@ -1514,10 +1581,10 @@ impl<'a> ChatLoopService<'a> {
                 write,
                 LoopWrite::Replace { .. } | LoopWrite::Configure { .. } | LoopWrite::Restore { .. }
             )
-            && let Some(old) = current
+            && let Some(old) = &current
         {
-            state.measurement = old.measurement;
-            state.progress_snapshot = old.progress_snapshot;
+            state.measurement = old.measurement.clone();
+            state.progress_snapshot = old.progress_snapshot.clone();
         }
         if !matches!(write, LoopWrite::Restore { .. })
             && !self.observe(
@@ -1529,6 +1596,19 @@ impl<'a> ChatLoopService<'a> {
             && observing
         {
             return Ok(state);
+        }
+        match &write {
+            LoopWrite::Checkpoint {
+                completion_attempt, ..
+            } => {
+                if let Some(previous) = &current {
+                    state.record_progress(previous, *completion_attempt);
+                }
+            }
+            LoopWrite::Replace { .. } | LoopWrite::Configure { .. } => {
+                state.checkpoint_measurement = state.measurement.clone();
+            }
+            _ => {}
         }
         if !observing {
             state.revision += 1.0;
@@ -1828,7 +1908,9 @@ impl<'a> ChatLoopService<'a> {
                 summary: Utf16Text(vec![]),
                 next_message: Utf16Text(vec![]),
                 evidence: vec![],
-                progress_updates: old.as_ref().map_or_else(Vec::new, |s| s.progress_updates.clone()),
+                progress_updates: old
+                    .as_ref()
+                    .map_or_else(Vec::new, |s| s.progress_updates.clone()),
                 wait_for_execution: None,
                 execution_criteria: Some(tracked),
                 execution_evidence: None,
@@ -1839,6 +1921,7 @@ impl<'a> ChatLoopService<'a> {
                 steering: Some(steering.unwrap_or("off").to_owned()),
                 continuation: None,
                 stalled_checks: None,
+                checkpoint_measurement: None,
                 unchecked_turns: None,
                 last_turn_duration_ms: None,
                 last_turn_summary: None,
@@ -2566,14 +2649,12 @@ impl<'a> ChatLoopService<'a> {
             state.completed_milestones = completed_milestones;
         }
         let mut write = LoopWrite::Checkpoint {
+            completion_attempt: outcome == "complete",
             expected: Box::new(verification.clone()),
             check_results: None,
         };
         if monitored && outcome != "waiting" {
             state.execution_evidence = Some(execution_evidence);
-            let repeated = state.checked_iteration < state.iteration
-                && state.summary.0 == summary.encode_utf16().collect::<Vec<_>>()
-                && wire(&state.evidence) == wire(&evidence);
             let mut monitor = reviewed.unwrap_or(LoopMonitor {
                 status: "disabled".into(),
                 model: None,
@@ -2619,13 +2700,7 @@ impl<'a> ChatLoopService<'a> {
                     });
                 }
             }
-            // A stalled assessment alone does not pause a loop.
             let unconfirmed = monitor.status == "unavailable" && outcome == "complete";
-            let stalled = if repeated || monitor.progress == "stalled" || unconfirmed {
-                state.stalled_checks.unwrap_or(0.0) + 1.0
-            } else {
-                0.0
-            };
             let accepted =
                 outcome == "complete" && matches!(monitor.status.as_str(), "accepted" | "disabled");
             completion_accepted = accepted;
@@ -2656,7 +2731,6 @@ impl<'a> ChatLoopService<'a> {
             state.measurement = state
                 .measurement
                 .filter(|m| m.milestone.is_none_or(|i| done == Some(i)));
-            state.stalled_checks = Some(stalled);
             state.monitor = Some(monitor);
             state.status = if accepted { "completed" } else { "running" }.into();
             state.checked_iteration = state.iteration;
@@ -4312,6 +4386,7 @@ mod loop_budget_tests {
             steering: steering.map(str::to_owned),
             continuation: None,
             stalled_checks: None,
+            checkpoint_measurement: None,
             unchecked_turns: None,
             last_turn_duration_ms: None,
             last_turn_summary: None,
@@ -4656,6 +4731,79 @@ mod loop_budget_tests {
                 },
             )
             .unwrap();
+    }
+
+    #[test]
+    fn stalled_turns_force_local_recovery_once_then_measurement_resets_it() {
+        for steering in ["off", "review"] {
+            let db = budget_db(12.0);
+            let service = ChatLoopService::new(&db, Default::default());
+            db.execute("UPDATE sessions SET metadata=json_set(metadata, '$.loop.steering', ?1) WHERE id='chat'", [steering]).unwrap();
+            let report = |count: usize, turn: usize| {
+                let state = service.get("chat", Some("owner")).unwrap().unwrap();
+                service.check_unmonitored("chat", &json!({
+                    "revision": state.revision, "outcome": "continue",
+                    "summary": format!("Attempt {turn}"), "nextMessage": "Run it again",
+                    "measurement": {"workId":"items","unit":"items","completed":count,"total":10}
+                }), Some("owner")).unwrap()
+            };
+            for turn in 0..=3 {
+                assert_eq!(report(1, turn).stalled_checks, Some(turn as f64));
+                assert_eq!(report(1, turn).stalled_checks, Some(turn as f64));
+                let ended = service
+                    .finish_turn("chat", None, false, None, None, false)
+                    .unwrap()
+                    .unwrap();
+                if turn == 3 {
+                    configure_continuation_reviewer(&db);
+                    assert!(
+                        service
+                            .prepare_continuation_review("chat", ended.revision, "owner")
+                            .unwrap()
+                            .is_none()
+                    );
+                }
+                let ready = service
+                    .prepare_local_continuation("chat", ended.revision, "owner")
+                    .unwrap()
+                    .unwrap();
+                let next = String::from_utf16_lossy(&ready.next_message.0);
+                assert_eq!(next.starts_with("Cycle recovery"), turn == 3);
+                assert!(next.ends_with("Run it again"));
+                if turn == 3 {
+                    assert_eq!(ready.continuation.unwrap().decision, "reassess");
+                    let duplicate = service
+                        .prepare_local_continuation("chat", ready.revision, "owner")
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(duplicate.revision, ready.revision);
+                }
+            }
+            assert_eq!(report(2, 3).stalled_checks, Some(0.0));
+        }
+    }
+
+    #[test]
+    fn repeated_unmeasured_checkpoints_trigger_recovery_without_a_reviewer() {
+        let db = budget_db(12.0);
+        let service = ChatLoopService::new(&db, Default::default());
+        for turn in 0..=3 {
+            let state = service.get("chat", Some("owner")).unwrap().unwrap();
+            let saved = service
+                .check_unmonitored(
+                    "chat",
+                    &json!({
+                        "revision": state.revision, "outcome":"continue",
+                        "summary":"No result", "nextMessage":"Retry"
+                    }),
+                    Some("owner"),
+                )
+                .unwrap();
+            assert_eq!(saved.needs_recovery(), turn == 3);
+            service
+                .finish_turn("chat", None, false, None, None, false)
+                .unwrap();
+        }
     }
 
     #[test]
