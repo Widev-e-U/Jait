@@ -234,7 +234,7 @@ test('loads a saved tool result on demand and retries in the transcript', async 
   await expect(page.getByRole('status').filter({ hasText: 'Loading tool output' })).toBeVisible()
   releaseFailure()
   await expect(page.getByRole('alert').filter({ hasText: 'Could not load tool output' })).toBeVisible()
-  await page.getByRole('button', { name: 'Retry' }).press('Enter')
+  await page.getByRole('button', { name: 'Retry', exact: true }).press('Enter')
   await expect(page.getByText(output)).toBeVisible()
   await tool.press('Enter')
   await expect(page.getByText(output)).toBeHidden()

@@ -1074,10 +1074,10 @@ function ComposerSendSplitButton({
                 <Button
                   type="button"
                   size="icon"
-                  className="-ml-px w-7 shrink-0 rounded-l-none rounded-r-lg px-0"
+                  className="shrink-0 rounded-l-none border-l border-primary-foreground/20 px-0"
                   aria-label="More send options"
                 >
-                  <ChevronUp className="h-3.5 w-3.5" />
+                  <ChevronUp className="size-icon-md" />
                 </Button>
               </TooltipHint>
             </DropdownMenuTrigger>
