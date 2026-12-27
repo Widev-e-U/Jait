@@ -4440,10 +4440,25 @@ async fn utcp_intake_lists_only_authenticated_manuals() {
             .await
             .unwrap()
     };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Reject writable shared state, then match the TypeScript writer regardless of umask.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660)).unwrap();
+        let unsafe_file = execute().await;
+        assert_eq!(unsafe_file["ok"], false);
+        assert_eq!(unsafe_file["message"], "Could not read UTCP manuals");
+        assert!(unsafe_file["data"]["manuals"].is_null());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
     let result = execute().await;
     assert_eq!(result["ok"], true, "{result}");
     assert_eq!(result["message"], "Found 2 UTCP manual(s)");
-    assert_eq!(result["data"], json!({"manuals":fixture["expected"]}));
+    assert_eq!(
+        result["data"],
+        json!({"manuals":fixture["expected"],
+            "pageLinks":[{"pageId":"settings","title":"Settings","href":"/settings"}]})
+    );
     assert!(!result.to_string().contains("canary"));
     client
         .patch(url("/api/auth/settings"))
