@@ -826,6 +826,20 @@ html.is-dragging-row-resize {
   animation: jait-reveal-fade var(--motion-overlay) var(--motion-ease-out);
 }
 
+/* Only the newly collapsed icons move. Rows and the summary keep their layout. */
+@media (prefers-reduced-motion: no-preference) {
+  .tool-stack-enter > span {
+    animation: tool-stack-in 250ms var(--motion-ease-out) backwards;
+  }
+
+  .tool-stack-enter > span:nth-child(2) { animation-delay: 40ms; }
+  .tool-stack-enter > span:nth-child(3) { animation-delay: 80ms; }
+
+  @keyframes tool-stack-in {
+    from { opacity: 0; transform: translateX(16px); }
+  }
+}
+
 .chat-message-part-reveal-inner {
   min-height: 0;
 }

@@ -1121,6 +1121,25 @@ describe('getThreadControlListItems', () => {
 })
 
 describe('ToolCallGroup', () => {
+  it('renders a still, bounded stack of row icons in both restored group headers', async () => {
+    const { ToolCallGroup, AgentToolCallWrapper } = await import('./tool-call-card')
+    const calls: ToolCallInfo[] = ['jait.terminal', 'todo', 'file.read', 'jait.terminal'].map((tool, i) => ({
+      callId: String(i), tool, args: {}, status: i === 1 ? 'error' : 'success', startedAt: i, completedAt: i + 1,
+    }))
+    for (const header of [
+      createElement(ToolCallGroup, { calls, collapsible: true }),
+      createElement(AgentToolCallWrapper, { calls, provider: 'codex' }),
+    ]) {
+      const html = renderToStaticMarkup(header)
+      expect(html).toContain(summarizeCollapsedToolCalls(calls))
+      expect(html).toContain('4 tool calls')
+      expect(html.match(/ring-2 ring-background/g)).toHaveLength(3)
+      expect(html).toMatch(/text-yellow-500.*text-orange-500.*text-blue-500/)
+      expect(html).toContain('bg-red-500/10')
+      expect(html).not.toContain('tool-stack-enter')
+    }
+  })
+
   it('starts collapsed when a completed collapsible group is followed by text', () => {
     expect(shouldInitiallyCollapseToolCallGroup(
       [

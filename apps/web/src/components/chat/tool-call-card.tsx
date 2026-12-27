@@ -4165,29 +4165,8 @@ function canonicalizeExecuteCall(call: ToolCallInfo): ToolCallInfo {
   return { ...call, tool: 'execute' }
 }
 
-function ToolCallCardInner({
-  call: sourceCall,
-  childCalls,
-  codexSubAgentDetails,
-  threadControlThreads,
-  onOpenTerminal,
-  onOpenDiff,
-  inlineSecretPrompt,
-  renderInlineSecretPrompt,
-  onApprovalResponse,
-  hideTopConnector = false,
-  hideBottomConnector = false,
-}: ToolCallCardProps) {
-  const { sessionId, authToken, loadToolDetails } = useContext(SubAgentAuthContext)
-  const [detail, setDetail] = useState<{
-    source: ToolCallInfo
-    loader: LoadToolCallDetails
-    call?: ToolCallInfo
-  }>()
-  const currentDetail = detail?.source === sourceCall && detail.loader === loadToolDetails ? detail : undefined
-  const deferred = Boolean(sourceCall.detailsDeferred && loadToolDetails)
-  const awaitingDetail = deferred && !currentDetail?.call
-  const invocation = canonicalizeExecuteCall(coalesceQuestionCalls([currentDetail?.call ?? sourceCall])[0])
+function toolPresentation(sourceCall: ToolCallInfo) {
+  const invocation = canonicalizeExecuteCall(coalesceQuestionCalls([sourceCall])[0])
   const provider = providerTool(invocation.tool, invocation.args)
   const rawCall = provider ? { ...invocation, tool: 'mcp-tool' } : invocation
   const rawNormalizedTool = normalizeTool(rawCall.tool)
@@ -4198,27 +4177,6 @@ function ToolCallCardInner({
   const call: ToolCallInfo = (normalizedResult !== rawCall.result || normalizedStatus !== rawCall.status)
     ? { ...rawCall, status: normalizedStatus, result: normalizedResult }
     : rawCall
-  const initialInline = isInlineToolCall(call)
-  const isCodexAgentCall = isCodexCollaboration(call.args)
-  const codexSubAgent = codexSubAgentDetails?.agent
-  const isWorker = !!codexSubAgent
-  const [open, setOpen] = useState(!isWorker && (call.status === 'running' || call.status === 'pending' || initialInline || isCodexAgentCall))
-  // Cards created mid-stream (pending/running) mount open underneath the
-  // streaming bottom-chaser, which pins scroll in the same frame a layout
-  // change commits. Animating their height in that window is what made rows
-  // flicker below the composer. A mount-time marker (fixed for the card's
-  // life, so no animation can restart mid-toggle) routes those cards through
-  // the layout-neutral streaming variant in index.css instead.
-  const [streamingMounted] = useState(call.status === 'pending' || call.status === 'running')
-  const [now, setNow] = useState(() => Date.now())
-  const [approvalSubmitting, setApprovalSubmitting] = useState<'approve' | 'reject' | null>(null)
-  const [approvalError, setApprovalError] = useState<string | null>(null)
-  const approvalSubmittingRef = useRef(false)
-  const prevStatusRef = useRef(call.status)
-  // Keeps the card itself put while its body opens or closes: the top edge is
-  // pinned in the upper half of the viewport (content below moves down), the
-  // bottom edge in the lower half (content above moves up).
-  const { cardRef, anchorToggle } = useToolCardToggleAnchor<HTMLDivElement>()
   const normalizedTool = normalizeTool(call.tool)
   const resultData = call.result?.data && typeof call.result.data === 'object' && !Array.isArray(call.result.data)
     ? call.result.data as Record<string, unknown>
@@ -4243,6 +4201,90 @@ function ToolCallCardInner({
   const codeModeCode = codeModeExecute ? getCodeModeExecuteCode(normalizedArgs) : null
   const Icon = provider ? Server : codeModeExecute ? Code : (mcpMeta?.icon ?? meta.icon)
   const effectiveColor = provider ? 'text-purple-500' : codeModeExecute ? 'text-violet-500' : (mcpMeta?.color ?? meta.color)
+  return {
+    call, provider, normalizedTool, resultData, displayTool, normalizedArgs, mcpLabel,
+    isJaitMcpTool, codeModeExecute, codeModeCode, Icon, effectiveColor,
+  }
+}
+
+const toolTile = 'flex h-5 w-5 shrink-0 items-center justify-center rounded-md shadow-sm ring-2 ring-background'
+
+function completedIconBackground(status: string | undefined) {
+  if (status === 'error') return 'bg-red-500/10'
+  return status === 'success' ? 'bg-emerald-500/[0.08]' : 'bg-muted'
+}
+
+function CollapsedToolSummary({ calls, animate }: { calls: ToolCallInfo[]; animate: boolean }) {
+  const summary = summarizeCollapsedToolCalls(calls)
+  return (
+    <>
+      <span aria-hidden="true" className={cn('flex shrink-0 -space-x-1', animate && 'tool-stack-enter')}>
+        {calls.slice(0, 3).map(source => {
+          const { call, Icon, effectiveColor } = toolPresentation(source)
+          return (
+            <span key={source.callId} className="relative rounded-md bg-background">
+              <span className={cn(toolTile, completedIconBackground(call.status))}>
+                <Icon className={cn('h-3.5 w-3.5 shrink-0', effectiveColor)} />
+              </span>
+            </span>
+          )
+        })}
+      </span>
+      <span className="min-w-0 truncate font-medium tabular-nums" title={summary}>
+        <span className="sr-only">{summary}</span>
+        <span aria-hidden="true">{calls.length === 1 ? summary : `${calls.length} tool calls`}</span>
+      </span>
+    </>
+  )
+}
+
+function ToolCallCardInner({
+  call: sourceCall,
+  childCalls,
+  codexSubAgentDetails,
+  threadControlThreads,
+  onOpenTerminal,
+  onOpenDiff,
+  inlineSecretPrompt,
+  renderInlineSecretPrompt,
+  onApprovalResponse,
+  hideTopConnector = false,
+  hideBottomConnector = false,
+}: ToolCallCardProps) {
+  const { sessionId, authToken, loadToolDetails } = useContext(SubAgentAuthContext)
+  const [detail, setDetail] = useState<{
+    source: ToolCallInfo
+    loader: LoadToolCallDetails
+    call?: ToolCallInfo
+  }>()
+  const currentDetail = detail?.source === sourceCall && detail.loader === loadToolDetails ? detail : undefined
+  const deferred = Boolean(sourceCall.detailsDeferred && loadToolDetails)
+  const awaitingDetail = deferred && !currentDetail?.call
+  const {
+    call, provider, normalizedTool, resultData, displayTool, normalizedArgs, mcpLabel,
+    isJaitMcpTool, codeModeExecute, codeModeCode, Icon, effectiveColor,
+  } = toolPresentation(currentDetail?.call ?? sourceCall)
+  const initialInline = isInlineToolCall(call)
+  const isCodexAgentCall = isCodexCollaboration(call.args)
+  const codexSubAgent = codexSubAgentDetails?.agent
+  const isWorker = !!codexSubAgent
+  const [open, setOpen] = useState(!isWorker && (call.status === 'running' || call.status === 'pending' || initialInline || isCodexAgentCall))
+  // Cards created mid-stream (pending/running) mount open underneath the
+  // streaming bottom-chaser, which pins scroll in the same frame a layout
+  // change commits. Animating their height in that window is what made rows
+  // flicker below the composer. A mount-time marker (fixed for the card's
+  // life, so no animation can restart mid-toggle) routes those cards through
+  // the layout-neutral streaming variant in index.css instead.
+  const [streamingMounted] = useState(call.status === 'pending' || call.status === 'running')
+  const [now, setNow] = useState(() => Date.now())
+  const [approvalSubmitting, setApprovalSubmitting] = useState<'approve' | 'reject' | null>(null)
+  const [approvalError, setApprovalError] = useState<string | null>(null)
+  const approvalSubmittingRef = useRef(false)
+  const prevStatusRef = useRef(call.status)
+  // Keeps the card itself put while its body opens or closes: the top edge is
+  // pinned in the upper half of the viewport (content below moves down), the
+  // bottom edge in the lower half (content above moves up).
+  const { cardRef, anchorToggle } = useToolCardToggleAnchor<HTMLDivElement>()
   const summary = getCallSummary(displayTool, normalizedArgs, call.result?.data, call.result?.message)
   const editDiffCounts = getEditDiffCounts(displayTool, normalizedArgs)
   const finalOutput = formatOutput(call.result, displayTool)
@@ -4452,14 +4494,14 @@ function ToolCallCardInner({
     : rowStatus === 'error'
     ? {
         row: 'bg-red-500/[0.035] hover:bg-red-500/[0.06]',
-        icon: 'bg-red-500/10',
+        icon: completedIconBackground(rowStatus),
         connector: 'bg-red-500/25',
         body: 'bg-red-500/[0.025]',
       }
     : !isActive
       ? {
           row: 'bg-card/58 hover:bg-muted/42',
-          icon: rowStatus === 'success' ? 'bg-emerald-500/[0.08]' : 'bg-muted',
+          icon: completedIconBackground(rowStatus),
           connector: 'bg-border/55',
           body: 'bg-card/42',
         }
@@ -4880,7 +4922,7 @@ function ToolCallCardInner({
           />
         )}
         <div className={cn(
-          'absolute left-[3px] top-[6px] z-10 flex h-5 w-5 items-center justify-center rounded-md shadow-sm ring-2 ring-background',
+          'absolute left-[3px] top-[6px] z-10', toolTile,
           stateClasses.icon,
         )}>
           <Icon className={cn('h-3.5 w-3.5 shrink-0', effectiveColor)} />
@@ -5244,8 +5286,8 @@ function TopLevelToolCall({
 function ToolCallGroupInner({ calls, collapsible, threadControlThreads, onOpenTerminal, onOpenDiff, renderInlineSecretPrompt, onApprovalResponse }: ToolCallGroupProps) {
   calls = coalesceQuestionCalls(calls.filter(shouldRenderToolCall))
   const [showAll, setShowAll] = useState(false)
-  const [groupOpen, setGroupOpen] = useState(() => !shouldInitiallyCollapseToolCallGroup(calls, collapsible))
-  const prevAllDoneRef = useRef(false)
+  // null means restored collapsed history. Only a later close should slide in.
+  const [groupOpen, setGroupOpen] = useState<boolean | null>(() => shouldInitiallyCollapseToolCallGroup(calls, collapsible) ? null : true)
 
   // Compute agent nesting so inner-agent tool calls render inside the agent card
   const { childMap, parentSet } = useMemo(() => computeAgentNesting(calls), [calls])
@@ -5253,26 +5295,22 @@ function ToolCallGroupInner({ calls, collapsible, threadControlThreads, onOpenTe
 
   const activeCalls = topLevelCalls.filter(c => c.status === 'running' || c.status === 'pending')
   const completedCalls = topLevelCalls.filter(c => c.status !== 'running' && c.status !== 'pending')
-  const allDone = activeCalls.length === 0 && completedCalls.length > 0
   const hasInlineSecretPrompt = hasInlineSecretPromptForCalls(calls, renderInlineSecretPrompt)
   const shouldCollapseGroup = !hasInlineSecretPrompt && shouldInitiallyCollapseToolCallGroup(topLevelCalls, collapsible)
 
+  // The following text may arrive after the last result. Collapse on eligibility,
+  // leaving restored history and manually reopened groups alone.
+  const wasCollapsible = useRef(shouldCollapseGroup)
   useEffect(() => {
-    if (hasInlineSecretPrompt) {
-      setGroupOpen(true)
-      return
-    }
-    if (shouldCollapseGroup && !prevAllDoneRef.current) {
-      setGroupOpen(false)
-    }
-    prevAllDoneRef.current = allDone
-  }, [allDone, hasInlineSecretPrompt, shouldCollapseGroup])
+    if (hasInlineSecretPrompt) setGroupOpen(true)
+    else if (shouldCollapseGroup && !wasCollapsible.current) setGroupOpen(false)
+    wasCollapsible.current = shouldCollapseGroup
+  }, [hasInlineSecretPrompt, shouldCollapseGroup])
 
   if (calls.length === 0) return null
 
   const totalSuccessCount = completedCalls.filter(c => c.status === 'success').length
   const totalErrorCount = completedCalls.filter(c => c.status === 'error').length
-  const SummaryIcon = getToolCallWrapperIcon(completedCalls)
 
   if (shouldCollapseGroup && !groupOpen) {
     return (
@@ -5280,13 +5318,10 @@ function ToolCallGroupInner({ calls, collapsible, threadControlThreads, onOpenTe
         <button
           type="button"
           onClick={() => setGroupOpen(true)}
-          className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-xs text-muted-foreground transition-colors hover:bg-muted/35"
+          className="flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-2 text-xs text-muted-foreground transition-colors hover:bg-muted/35"
         >
           <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-          <SummaryIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          <span className="font-medium">
-            {summarizeCollapsedToolCalls(completedCalls)}
-          </span>
+          <CollapsedToolSummary calls={completedCalls} animate={groupOpen === false} />
           {totalSuccessCount > 0 && (
             <span className="inline-flex items-center gap-0.5 text-green-500">
               <CheckCircle2 className="h-3 w-3" /> {totalSuccessCount}
@@ -5422,14 +5457,14 @@ export function shouldInitiallyCollapseAgentToolCallWrapper(calls: ToolCallInfo[
 
 function AgentToolCallWrapperInner({ provider: _provider, calls, isStreaming, threadControlThreads, onOpenTerminal, onOpenDiff, renderInlineSecretPrompt, onApprovalResponse }: AgentToolCallWrapperProps) {
   calls = coalesceQuestionCalls(calls.filter(shouldRenderToolCall))
-  const [open, setOpen] = useState(() => !shouldInitiallyCollapseAgentToolCallWrapper(calls, isStreaming))
+  const [open, setOpen] = useState<boolean | null>(() => shouldInitiallyCollapseAgentToolCallWrapper(calls, isStreaming) ? null : true)
   const [showAll, setShowAll] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const prevActiveRef = useRef(!shouldInitiallyCollapseAgentToolCallWrapper(calls, isStreaming))
 
   const isActive = !!isStreaming || calls.some(c => c.status === 'running' || c.status === 'pending')
   const hasInlineSecretPrompt = hasInlineSecretPromptForCalls(calls, renderInlineSecretPrompt)
-  const effectiveOpen = hasInlineSecretPrompt ? true : open
+  const effectiveOpen = hasInlineSecretPrompt || open === true
   const { cardRef, anchorToggle } = useToolCardToggleAnchor<HTMLDivElement>()
   const handleOpenChange = useCallback((nextOpen: boolean) => {
     if (hasInlineSecretPrompt && !nextOpen) return
@@ -5499,18 +5534,24 @@ function AgentToolCallWrapperInner({ provider: _provider, calls, isStreaming, th
       onOpenChange={handleOpenChange}
     >
       <div className="chat-message-part-reveal-inner my-2">
-        <CollapsibleTrigger className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left transition-colors hover:bg-muted/35">
+        <CollapsibleTrigger className="flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted/35">
           <ChevronRight className={cn(
             'h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-200',
             effectiveOpen && 'rotate-90',
           )} />
-          {isActive
-            ? <Loader2 className="h-4 w-4 shrink-0 text-muted-foreground animate-spin" />
-            : <SummaryIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
-          }
-          <span className="text-sm font-medium text-foreground truncate">
-            {summarizeCollapsedToolCalls(topLevelCalls)}
-          </span>
+          {!effectiveOpen && !isActive ? (
+            <CollapsedToolSummary calls={topLevelCalls} animate={open === false} />
+          ) : (
+            <>
+              {isActive
+                ? <Loader2 className="h-4 w-4 shrink-0 text-muted-foreground animate-spin" />
+                : <SummaryIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
+              }
+              <span className="text-sm font-medium text-foreground truncate">
+                {summarizeCollapsedToolCalls(topLevelCalls)}
+              </span>
+            </>
+          )}
           <div className="flex items-center gap-2 ml-auto text-xs text-muted-foreground tabular-nums shrink-0">
             {!isActive && errorCount > 0 && (
               <span className="text-red-500">{errorCount} failed</span>
