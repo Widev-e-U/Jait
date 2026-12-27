@@ -1,0 +1,29 @@
+{
+  "digest": "2a49457a832663343911eb4e59c1b9e9e9bcb43f6408475b533166875c0bd2fd",
+  "config": {
+    "id": "fixture",
+    "ownerId": "owner-canary",
+    "name": "fixture",
+    "applyApiKeyToTools": true,
+    "vaultVariables": {"JAIT_API_KEY": "mapping-canary"},
+    "callTemplate": {
+      "name": "fixture",
+      "call_template_type": "http",
+      "url": "https://example.org/manual",
+      "auth_tools": {"auth_type":"api_key","api_key":"${JAIT_API_KEY}","var_name":"X-API-Key","location":"header"}
+    }
+  },
+  "tool": {
+    "name": "ping",
+    "inputs": {
+      "type": "object",
+      "properties": {"x-api-key":{"type":"string"},"X-Region":{"type":"string"}},
+      "required": ["X-API-KEY","X-Region"]
+    },
+    "tool_call_template": {
+      "call_template_type": "http",
+      "url": "https://example.org/ping",
+      "header_fields": ["X-API-Key","X-Region"]
+    }
+  }
+}

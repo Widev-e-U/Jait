@@ -1,0 +1,8 @@
+[
+  {"case":"deny","approved":false,"via":"click","loads":1,"result":"denied"},
+  {"case":"automatic","approved":true,"via":"auto","loads":1,"result":"denied"},
+  {"case":"cancel","approved":true,"via":"click","loads":1,"result":"denied"},
+  {"case":"cancel-reload","approved":true,"via":"click","loads":2,"result":"changed"},
+  {"case":"changed","approved":true,"via":"click","loads":2,"result":"changed"},
+  {"case":"unchanged","approved":true,"via":"click","loads":2,"result":"storage"}
+]

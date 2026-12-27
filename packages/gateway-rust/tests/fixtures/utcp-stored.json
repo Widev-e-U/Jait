@@ -1,0 +1,73 @@
+{
+  "manuals": [
+    {
+      "id": "plain",
+      "name": "plain",
+      "ownerId": "owner-canary",
+      "callTemplate": {
+        "call_template_type": "http",
+        "http_method": "GET",
+        "url": "http://127.0.0.1:19876/private-manual",
+        "name": "plain",
+        "allowed_communication_protocols": [
+          "http"
+        ]
+      },
+      "vaultVariables": {},
+      "applyApiKeyToTools": false,
+      "allowPrivateNetwork": false,
+      "enabled": true
+    },
+    {
+      "id": "placeholder",
+      "name": "placeholder",
+      "ownerId": "owner-canary",
+      "callTemplate": {
+        "call_template_type": "http",
+        "http_method": "GET",
+        "url": "http://127.0.0.1:19876/private-manual",
+        "name": "placeholder",
+        "allowed_communication_protocols": [
+          "http"
+        ],
+        "headers": {
+          "X-Api-Key": "${MISSING_CANARY}"
+        }
+      },
+      "vaultVariables": {},
+      "applyApiKeyToTools": false,
+      "allowPrivateNetwork": false,
+      "enabled": true
+    },
+    {
+      "id": "literal",
+      "name": "literal",
+      "ownerId": "owner-canary",
+      "callTemplate": {
+        "call_template_type": "http",
+        "http_method": "GET",
+        "url": "http://127.0.0.1:19876/private-manual",
+        "name": "literal",
+        "allowed_communication_protocols": [
+          "http"
+        ],
+        "headers": {
+          "X-Api-Key": "${MISSING_CANARY}"
+        },
+        "nested": [
+          {
+            "headers": [
+              {
+                "X-Private-Key-Value": "secret-canary"
+              }
+            ]
+          }
+        ]
+      },
+      "vaultVariables": {},
+      "applyApiKeyToTools": false,
+      "allowPrivateNetwork": false,
+      "enabled": true
+    }
+  ]
+}

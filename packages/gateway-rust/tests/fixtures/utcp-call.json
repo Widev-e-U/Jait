@@ -1,0 +1,13 @@
+[
+  {"state":"missing","message":"UTCP manual is missing or disabled"},
+  {"state":"disabled","userId":"other","message":"UTCP manual is missing or disabled"},
+  {"state":"approved","message":"This UTCP manual belongs to a different Jait user"},
+  {"state":"unapproved","userId":"other","requestedBy":"mcp-client","message":"This UTCP manual belongs to a different Jait user"},
+  {"state":"approved","userId":"other","requestedBy":"mcp-client","settingsAccess":true,"message":"This UTCP manual belongs to a different Jait user"},
+  {"state":"approved","userId":"owner","requestedBy":"mcp-client","message":"UTCP vault access requires an authenticated Jait settings context"},
+  {"state":"unapproved","userId":"owner","requestedBy":"mcp-client","settingsAccess":false,"message":"UTCP vault access requires an authenticated Jait settings context"},
+  {"state":"unapproved","userId":"owner","message":"UTCP tool definitions require review"},
+  {"state":"pending","userId":"owner","message":"UTCP manual is reconnecting; retry after it finishes"},
+  {"state":"approved","userId":"owner","requestedBy":"mcp-client","settingsAccess":true,"message":"fixture opened","opens":1},
+  {"state":"approved","userId":"owner","message":"fixture opened","opens":1}
+]

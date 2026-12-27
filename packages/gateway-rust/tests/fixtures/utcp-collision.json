@@ -1,0 +1,7 @@
+{
+  "tools": [
+    {"name":"ping","inputs":{},"tool_call_template":{"call_template_type":"http","url":"https://example.org/ping"}},
+    {"name":"fixture.ping","inputs":{},"tool_call_template":{"call_template_type":"http","url":"https://example.org/ping"}}
+  ],
+  "digest": "56dd731527949a9f042a1dd4afcbafa7f0bbf2174eb4f831b686b29506d8e7c6"
+}

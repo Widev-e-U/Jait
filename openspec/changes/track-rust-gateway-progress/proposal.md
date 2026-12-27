@@ -70,3 +70,51 @@ Avoid misleading missing-vault diagnostics for unsupported transports and authen
 
 ## UTCP discovery response review
 Model the lifecycle of a plain HTTP discovery attempt offline. Prevent stale replies and persisted response fields from being treated as fresh tool definitions.
+
+## UTCP loopback transport
+Exercise the existing review path with a real HTTP reply from a test-owned listener. Preserve offline startup even for a saved approval pointing to localhost.
+
+Compare offline API-key header handling against the TypeScript bridge using synthetic vault data and a post-conversion tool descriptor.
+
+Protect UTCP registration against name collisions before any tool is added. Exercise the native registry offline with inert handlers.
+
+Extend the offline UTCP review to revoke only registrations still owned by the current manual.
+
+Share startup selection with isolated discovery so disabled or ambiguous manuals cannot enter a discovery attempt.
+
+Compare a single plain OpenAPI GET in isolated discovery with the installed TypeScript HTTP client.
+
+Extend isolated registration to approved converted GET descriptors with inert handlers only. Production remains offline.
+
+Check owner-only startup variable lookup using the Rust secret service and an isolated synthetic database. Keep production intake offline.
+
+Align startup diagnostics with the stored TypeScript configuration loader for rejected plaintext credentials.
+
+Verify that the desktop worker notification stays local during registration refresh. Preserve its inventory entry.
+
+Compare approved UTCP tool definitions with the actual TypeScript registry input before enabling any execution.
+
+Keep owner-bound UTCP definitions out of automatic model selection, matching the TypeScript registry.
+
+Limit registered UTCP discovery in chat and MCP meta-tools to the authenticated vault owner.
+
+Apply the execution user boundary to UTCP catalog pages and search.
+
+Compare UTCP call rejection before client creation using inert fixtures.
+
+Extend isolated UTCP review to detect changed configurations and definitions after opening, before any execution.
+
+Extend isolated UTCP discovery with explicit consent checks before any configuration write.
+
+Extend offline approval through a guarded storage candidate for unchanged configurations.
+
+Check offline reconnect after approval against the saved digest and compare failure behavior with TypeScript.
+
+## Approval registration
+Require successful isolated registration before reporting a reconnect count after approval. Keep startup offline.
+
+## Lifetime of approved registrations
+Bind approved registrations to their offline manual so removal and disposal release exactly the installed tools.
+
+## Offline manual listing
+Expose read-only utcp.list_manuals for interactive callers while external discovery stays offline.

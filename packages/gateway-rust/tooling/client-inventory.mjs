@@ -163,7 +163,7 @@ export const CLIENT_REQUEST_SITES = [
   { key: "apps/web/src/hooks/useGatewayImage.ts|useGatewayImage", count: 1, reason: "source is the caller's image URL; only the gateway's /api/browser/screenshot path is fetched with auth" },
   { key: "apps/web/src/hooks/useGatewayReachable.ts|useGatewayReachable", count: 1, reason: "health probe (${getApiUrl()}/health)" },
   { key: "apps/web/src/hooks/useModelInfo.ts|useModelInfo", count: 1, reason: "health probe (${getApiUrl()}/health)" },
-  { key: "apps/web/src/hooks/useProjects.ts|useProjects", count: 1, reason: "url is ${API_URL}/api/projects/{id}/sessions or ${API_URL}/api/sessions, both literal here" },
+  { key: "apps/web/src/hooks/useProjects.ts|useProjects", count: 3, endpoint: "/api/sessions/{}/generate-title", expression: "`${url}/generate-title`", reason: "POST /api/projects/{id}/sessions or /api/sessions for creation. Session title uses POST /api/sessions/{id}/generate-title and PATCH /api/sessions/{id} for fallbackName." },
   { key: "apps/web/src/hooks/useUpdateChecker.ts|useUpdateChecker", count: 1, reason: "health probe (${apiUrl}/health)" },
   { key: "apps/web/src/lib/agent-control-api.ts|request", count: 1, reason: "helper; callers pass literal /api/agent-control paths in this file" },
   { key: "apps/web/src/lib/agents-api.ts|AgentsApi.attachAgentGithubAppInstallation", count: 1, reason: "githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus a suffix" },

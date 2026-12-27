@@ -20,8 +20,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "clientPathCandidates": 294,
   "clientOnlyRoutes": 8,
   "rustOnlyRoutes": 48,
-  "clientRequestCalls": 464,
-  "clientNonLiteralRequestCalls": 132,
+  "clientRequestCalls": 465,
+  "clientNonLiteralRequestCalls": 134,
   "clientReviewedRequestSites": 101,
   "backgroundServices": 41,
   "backgroundServicesMissing": 1,
@@ -615,7 +615,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `sandboxMaintenance` (service) — native-tested; Rust keyword hint present; Node: index.ts:1858 jaitProvider.startSandboxMaintenance, providers/jait-provider.ts:195 setInterval; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
 - `channelAutoStart` (service) — native-tested; Rust keyword hint present; Node: index.ts:1868 channelManager.startEnabled; Rust: runtime/application.rs; tests: tests/binary_channels_routes.rs::enabled_channels_auto_start_on_gateway_restart_through_the_binary
 - `mcpConfiguredConnections` (service) — native-tested; Rust keyword hint present; Node: index.ts:1423 mcpManager.connectAll; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
-- `utcpConfiguredConnections` (service) — missing; Rust keyword hint absent; Node: index.ts:1453 utcpManager.connectAll
+- `utcpConfiguredConnections` (service) — missing; Rust keyword hint present; Node: index.ts:1453 utcpManager.connectAll
 - `pluginBootstrap` (boot-task) — native-tested; Rust keyword hint present; Node: index.ts:1380 pluginManager.syncAndLoad; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
 - `graphifyBootstrap` (boot-task) — native-tested; Rust keyword hint present; Node: index.ts:1849 ensureGraphifyRuntime; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
 - `agentResponsibilityRunner` (service) — native-tested; Rust keyword hint absent; Node: services/agent-runner.ts:31 setInterval; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::responsibility_webhook_and_private_runner_through_the_binary
@@ -1013,7 +1013,7 @@ Each request call (fetch, apiFetch, request, this.request, getJson) whose path i
 - `apps/web/src/hooks/useGatewayImage.ts|useGatewayImage` (1) — source is the caller's image URL; only the gateway's /api/browser/screenshot path is fetched with auth
 - `apps/web/src/hooks/useGatewayReachable.ts|useGatewayReachable` (1) — health probe (${getApiUrl()}/health)
 - `apps/web/src/hooks/useModelInfo.ts|useModelInfo` (1) — health probe (${getApiUrl()}/health)
-- `apps/web/src/hooks/useProjects.ts|useProjects` (1) — url is ${API_URL}/api/projects/{id}/sessions or ${API_URL}/api/sessions, both literal here
+- `apps/web/src/hooks/useProjects.ts|useProjects` (3) — POST /api/projects/{id}/sessions or /api/sessions for creation. Session title uses POST /api/sessions/{id}/generate-title and PATCH /api/sessions/{id} for fallbackName.
 - `apps/web/src/hooks/useUpdateChecker.ts|useUpdateChecker` (1) — health probe (${apiUrl}/health)
 - `apps/web/src/lib/agent-control-api.ts|request` (1) — helper; callers pass literal /api/agent-control paths in this file
 - `apps/web/src/lib/agents-api.ts|AgentsApi.attachAgentGithubAppInstallation` (1) — githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus a suffix

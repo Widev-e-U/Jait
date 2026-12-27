@@ -1,0 +1,31 @@
+{
+  "digest": "e5c18debfa5ced111718baf0d8fe529b890d1e1a8a9b7208a2813ab67832f27a",
+  "definition": {
+    "name": "utcp.fixture.ping",
+    "displayName": "Fixture: fixture.ping",
+    "description": "[UTCP: Fixture] Check service",
+    "parameters": { "type": "object", "properties": {}, "required": [] },
+    "tier": "external",
+    "category": "external",
+    "source": "utcp",
+    "sourceMetadata": { "kind": "utcp", "manualId": "fixture", "manualName": "Fixture", "ownerId": "owner" },
+    "risk": "high",
+    "defaultConsentLevel": "dangerous",
+    "discovery": { "aliases": ["fixture.ping", "Fixture"], "capabilities": ["Check service"] }
+  },
+  "document": {
+    "openapi": "3.0.0",
+    "info": { "title": "Test Service", "version": "1.0.0" },
+    "servers": [{ "url": "https://example.org" }],
+    "paths": {
+      "/ping": {
+        "get": {
+          "operationId": "ping",
+          "description": "Check service",
+          "parameters": [],
+          "responses": { "200": { "description": "Successful response" } }
+        }
+      }
+    }
+  }
+}

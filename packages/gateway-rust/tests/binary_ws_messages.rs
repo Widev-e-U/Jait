@@ -3341,6 +3341,16 @@ async fn desktop_worker_sharing_refresh_preserves_terminal_denial() {
     for socket in [&mut monitor, &mut desktop] {
         assert_eq!(socket.until("session.created", WAIT).await.unwrap()["payload"]["authenticated"], true);
     }
+    async fn next_gateway_event(socket: &mut WsClient, expected: &str) -> Value {
+        socket
+            .until_where(WAIT, |frame| {
+                assert_ne!(frame["type"], "resource.worker-changed");
+                frame["type"] == expected
+            })
+            .await
+            .expect("missing registration response")
+    }
+
     // The Windows tray notifies the webview locally. Its next hello is the wire event.
     for sharing in [false, true, false] {
         let mut tools = vec!["resource.worker"];
@@ -3351,12 +3361,16 @@ async fn desktop_worker_sharing_refresh_preserves_terminal_denial() {
             "id":"pc","name":"Office","platform":"windows","role":"desktop",
             "capabilities":{"surfaces":["filesystem","terminal"],"tools":tools}
         }})).await;
-        let update = monitor.until("node.updated", WAIT).await.unwrap();
+        let update = next_gateway_event(&mut monitor, "node.updated").await;
         assert_eq!(update["payload"]["id"], "pc");
         assert_eq!(update["payload"]["capabilities"]["tools"], json!(tools));
-        let snapshot = monitor.until("nodes.permissions", WAIT).await.unwrap();
+        let snapshot = next_gateway_event(&mut monitor, "nodes.permissions").await;
         let pc = snapshot["payload"]["nodes"].as_array().unwrap().iter()
             .find(|node| node["id"] == "pc").unwrap();
         assert_eq!(pc["permissions"]["terminal"], false);
+    }
+    // Include trailing owner messages and all queued desktop replies.
+    for socket in [&mut monitor, &mut desktop] {
+        assert!(socket.until("resource.worker-changed", QUIET).await.is_none());
     }
 }

@@ -4386,3 +4386,75 @@ http.createServer((_, res) => res.end("Preview fixture")).listen(Number(process.
     assert_eq!(closed["payload"]["value"]["displayState"], "hidden");
     model.abort();
 }
+
+#[tokio::test]
+async fn utcp_intake_lists_only_authenticated_manuals() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let registered = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(registered.status(), 200);
+    let registered: Value = registered.json().await.unwrap();
+    let token = registered["access_token"].as_str().unwrap();
+    let session = client
+        .post(url("/api/sessions"))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(session.status(), 201);
+    let session: Value = session.json().await.unwrap();
+    let session_id = session["id"].as_str().unwrap();
+    let mut fixture: Value = serde_json::from_str(include_str!("fixtures/utcp-list.json")).unwrap();
+    let rows = fixture["manuals"].as_array_mut().unwrap();
+    for row in &mut rows[..2] {
+        row["ownerId"] = registered["user"]["id"].clone();
+    }
+    let mut ambiguous = rows[0].clone();
+    ambiguous["id"] = json!("duplicate");
+    ambiguous["callTemplate"]["name"] = json!("duplicate");
+    rows.push(ambiguous.clone());
+    ambiguous["ownerId"] = json!("another");
+    rows.push(ambiguous);
+    let path = gateway.directory.join("utcp-manuals.json");
+    std::fs::write(&path, json!({"manuals":rows}).to_string()).unwrap();
+    let execute = || async {
+        client
+            .post(url("/api/tools/execute"))
+            .bearer_auth(token)
+            .json(&json!({"tool":"utcp.list_manuals","sessionId":session_id,
+                "input":{"userId":"another","ownerId":"another"}}))
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let result = execute().await;
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["message"], "Found 2 UTCP manual(s)");
+    assert_eq!(result["data"], json!({"manuals":fixture["expected"]}));
+    assert!(!result.to_string().contains("canary"));
+    client
+        .patch(url("/api/auth/settings"))
+        .bearer_auth(token)
+        .json(&json!({"disabled_tools":["utcp.list_manuals"]}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let denied = execute().await;
+    assert_ne!(denied["ok"], true);
+    assert!(denied["data"]["manuals"].is_null());
+}

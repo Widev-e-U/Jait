@@ -117,21 +117,15 @@ pub trait CatalogRegistry {
 }
 pub(crate) struct NativeCatalog<'a, C> {
     pub registry: &'a ToolRegistry<C>,
+    pub user_id: Option<&'a str>,
     pub disabled: &'a HashSet<String>,
 }
 
 impl<C: Clone> CatalogRegistry for NativeCatalog<'_, C> {
     fn list(&self, mcp: bool) -> Vec<Value> {
-        let tools = if mcp {
-            self.registry.list_for_mcp(self.disabled)
-        } else {
-            self.registry.list()
-        };
-        tools
+        self.registry
+            .discovery_candidates(self.disabled, mcp, self.user_id)
             .iter()
-            .filter(|tool| {
-                !super::tool_names::is_tool_disabled(name(&tool.definition), self.disabled)
-            })
             .map(|tool| tool.definition.clone())
             .collect()
     }

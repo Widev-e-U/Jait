@@ -2406,6 +2406,7 @@ fn build_project_tools(
     let private: Option<&'static Value> = secret_files.as_ref().map(|_| &*SECRET_FILE_DEF);
     #[cfg(not(target_os = "linux"))]
     let private: Option<&'static Value> = None;
+    let utcp_def = personal_tools.as_ref().map(|_| super::utcp::definition());
     let mail_defs: Option<&'static [Value]> = personal_tools.as_ref().map(|_| MAIL_DEFS.as_slice());
     let plan_defs: Option<&'static [Value]> = personal_tools.as_ref().map(|_| PLAN_DEFS.as_slice());
     let account_defs: Option<&'static [Value]> =
@@ -2430,6 +2431,7 @@ fn build_project_tools(
                 .chain(private.into_iter())
                 .chain(account_defs.iter().flat_map(|s| s.iter()))
                 .chain(plan_defs.iter().flat_map(|s| s.iter()))
+                .chain(utcp_def)
                 .chain(mail_defs.iter().flat_map(|s| s.iter()))
                 .chain(external.iter().map(|tool| &tool.definition))
                 .filter(|definition| definition["tier"] != "core")
@@ -2458,11 +2460,13 @@ fn build_project_tools(
         .chain(chat_actions.iter().flat_map(|s| s.iter()))
         .chain(account_defs.iter().flat_map(|s| s.iter()))
         .chain(plan_defs.iter().flat_map(|s| s.iter()))
+        .chain(utcp_def)
         .chain(mail_defs.iter().flat_map(|s| s.iter()))
         .chain(private.into_iter())
     {
         let entry = borrowed_turn_tool(definition, "");
         let read = entry.name == super::account_tools::GET
+            || entry.name == super::utcp::LIST
             || crate::tools::email_tools::is_read(&entry.name)
             || crate::tools::plan::READS.contains(&entry.name.as_str());
         permissions.insert(
@@ -2762,6 +2766,17 @@ fn build_project_tools(
                 if let (Some(personal), Some([read, update]), Some(plan_defs)) =
                     (personal_tools, account_defs.map(|s| [&s[0], &s[1]]), plan_defs)
                 {
+                    let dir = personal.utcp_dir.clone();
+                    registry.register(super::utcp::definition().clone(), Rc::new(move |_, _, ctx| {
+                        let owner = ctx.capabilities.execution().user_id.clone();
+                        let dir = dir.clone();
+                        Box::pin(async move {
+                            let out = tokio::task::spawn_blocking(move || super::utcp::list(&dir, &owner))
+                                .await
+                                .unwrap_or_else(|_| json!({"ok":false,"message":"Could not read UTCP manuals"}));
+                            Ok(rendered_result(out))
+                        })
+                    }));
                     for definition in mail_defs.into_iter().flatten() {
                         let mail = personal.mail.clone();
                         let name = definition["name"].as_str().unwrap_or_default().to_owned();
@@ -3095,6 +3110,7 @@ fn build_project_tools(
                                     &list_disabled,
                                     &input.value(),
                                     mcp,
+                                    Some(&ctx.capabilities.execution().user_id),
                                 );
                                 Box::pin(async move { Ok(result) })
                             }),
@@ -3113,6 +3129,7 @@ fn build_project_tools(
                                     &search_disabled,
                                     &input.value(),
                                     mcp,
+                                    Some(&ctx.capabilities.execution().user_id),
                                 );
                                 Box::pin(async move { Ok(result) })
                             }),
@@ -3125,6 +3142,7 @@ fn build_project_tools(
                                     registry_ref.upgrade().expect("registry owns the catalog");
                                 let tool = CatalogTool::new(NativeCatalog {
                                     registry: &catalog,
+                                    user_id: Some(&ctx.capabilities.execution().user_id),
                                     disabled: &catalog_disabled,
                                 });
                                 let context = match ctx.capabilities.execution().origin {

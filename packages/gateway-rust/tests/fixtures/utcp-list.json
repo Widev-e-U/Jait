@@ -1,0 +1,66 @@
+{
+  "manuals": [
+    {
+      "id": "plain",
+      "name": "plain",
+      "ownerId": "owner",
+      "vaultVariables": {},
+      "callTemplate": {
+        "name": "plain",
+        "call_template_type": "http",
+        "url": "https://example.org/canary"
+      }
+    },
+    {
+      "id": "disabled",
+      "name": "disabled",
+      "ownerId": "owner",
+      "vaultVariables": {
+        "TOKEN": "vault-canary"
+      },
+      "callTemplate": {
+        "name": "disabled",
+        "call_template_type": "http",
+        "url": "https://example.org/canary"
+      },
+      "enabled": false,
+      "approvedToolDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "allowPrivateNetwork": true
+    },
+    {
+      "id": "foreign",
+      "name": "foreign",
+      "ownerId": "another",
+      "vaultVariables": {},
+      "callTemplate": {
+        "name": "foreign",
+        "call_template_type": "http",
+        "url": "https://example.org/canary"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "id": "plain",
+      "name": "plain",
+      "status": "disconnected",
+      "toolCount": 0,
+      "reviewRequired": false,
+      "variables": [],
+      "allowPrivateNetwork": false,
+      "approved": false
+    },
+    {
+      "id": "disabled",
+      "name": "disabled",
+      "status": "disconnected",
+      "toolCount": 0,
+      "reviewRequired": false,
+      "variables": [
+        "TOKEN"
+      ],
+      "allowPrivateNetwork": true,
+      "approved": true
+    }
+  ]
+}

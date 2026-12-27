@@ -132,15 +132,14 @@ pub(crate) fn list_registered<C: Clone>(
     disabled: &HashSet<String>,
     input: &Value,
     mcp: bool,
+    user_id: Option<&str>,
 ) -> MemoryToolResult {
-    let visible = mcp.then(|| {
-        registry
-            .list_for_mcp(disabled)
-            .iter()
-            .map(|tool| text(&tool.definition, "name"))
-            .collect()
-    });
-    format_list(registry.list_info_filtered(disabled), visible, input)
+    let visible = registry
+        .discovery_candidates(disabled, mcp, user_id)
+        .iter()
+        .map(|tool| text(&tool.definition, "name"))
+        .collect();
+    format_list(registry.list_info_filtered(disabled), Some(visible), input)
 }
 
 fn format_list(
@@ -218,10 +217,11 @@ pub(crate) fn search_registered<C: Clone>(
     disabled: &HashSet<String>,
     input: &Value,
     mcp: bool,
+    user_id: Option<&str>,
 ) -> MemoryToolResult {
     let query = input["query"].as_str().expect("validated discovery query");
     let options = SearchOptions {
-        candidates: mcp.then(|| registry.list_for_mcp(disabled)),
+        candidates: Some(registry.discovery_candidates(disabled, mcp, user_id)),
         limit: Some(search_limit(input)),
         disabled_tools: disabled.clone(),
     };

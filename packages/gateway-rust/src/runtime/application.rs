@@ -1633,6 +1633,7 @@ impl Application {
         email_routes.calendar = Some(calendar.clone());
         let email = email_routes.email.clone();
         let personal_tools = super::tools_mount::PersonalTools {
+            utcp_dir: state_dir.clone(),
             account: account_tools,
             mail: super::mail_tools::MailTools {
                 paired: None,

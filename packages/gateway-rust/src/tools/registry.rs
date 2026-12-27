@@ -646,7 +646,9 @@ impl<C: Clone> ToolRegistry<C> {
                 candidates: Some(
                     self.tools
                         .iter()
-                        .filter(|t| t.definition["tier"] != "core")
+                        .filter(|t| {
+                            t.definition["tier"] != "core" && t.definition["source"] != "utcp"
+                        })
                         .cloned()
                         .collect(),
                 ),
@@ -656,6 +658,15 @@ impl<C: Clone> ToolRegistry<C> {
         )
     }
     pub fn list_for_mcp(&self, disabled: &HashSet<String>) -> Vec<Rc<RegisteredTool<C>>> {
+        self.discovery_candidates(disabled, true, None)
+    }
+
+    pub(crate) fn discovery_candidates(
+        &self,
+        disabled: &HashSet<String>,
+        mcp: bool,
+        user_id: Option<&str>,
+    ) -> Vec<Rc<RegisteredTool<C>>> {
         self.tools
             .iter()
             .filter(|t| {
@@ -665,11 +676,18 @@ impl<C: Clone> ToolRegistry<C> {
                     Value::String(s) => s.as_str(),
                     _ => "builtin",
                 };
-                !is_tool_disabled(name, disabled)
-                    && (source == "mcp"
-                        || source.starts_with("plugin:")
-                        || MCP_EXPOSED_CORE_TOOL_NAMES.contains(&name)
-                        || (source == "builtin" && d["tier"] != "core"))
+                if is_tool_disabled(name, disabled) {
+                    return false;
+                }
+                if source == "utcp" {
+                    let metadata = &d["sourceMetadata"];
+                    return metadata["kind"] == "utcp"
+                        && user_id.is_some_and(|id| !id.is_empty() && metadata["ownerId"] == id);
+                }
+                !mcp || source == "mcp"
+                    || source.starts_with("plugin:")
+                    || MCP_EXPOSED_CORE_TOOL_NAMES.contains(&name)
+                    || (source == "builtin" && d["tier"] != "core")
             })
             .cloned()
             .collect()
@@ -908,7 +926,7 @@ fn json_errors(errors: &[Utf16Text]) -> Errors<'_> {
 }
 
 // Mirrors tools/input-redaction.ts, including header arrays and identifier keys.
-fn redacted_input(input: &ToolInput) -> ToolInput {
+pub(crate) fn utcp_input_field(key: &str, headers: bool) -> (String, bool) {
     use regex::Regex;
     use std::sync::LazyLock;
     static CAMEL: LazyLock<Regex> = LazyLock::new(|| Regex::new("([a-z])([A-Z])").unwrap());
@@ -917,6 +935,23 @@ fn redacted_input(input: &ToolInput) -> ToolInput {
         "(?:^|_)(?:authorization|auth|api_?key|access_?token|refresh_?token|id_?token|client_?secret|password|secret|token|cookie|auth_?token)$"
     ).unwrap()
     });
+    let normalized = CAMEL
+        .replace_all(key, "${1}_$2")
+        .to_lowercase()
+        .replace('-', "_");
+    let sensitive_header = headers
+        && !normalized.ends_with("_id")
+        && normalized.split('_').any(|word| {
+            matches!(
+                word,
+                "auth" | "authorization" | "token" | "key" | "secret" | "cookie"
+            )
+        });
+    let sensitive = SECRET.is_match(&normalized) || sensitive_header;
+    (normalized, sensitive)
+}
+
+fn redacted_input(input: &ToolInput) -> ToolInput {
     fn redact(value: &mut Value, depth: usize, headers: bool) {
         if depth > 32 {
             *value = json!("[redacted]");
@@ -930,19 +965,8 @@ fn redacted_input(input: &ToolInput) -> ToolInput {
             }
             Value::Object(fields) => {
                 for (key, item) in fields {
-                    let normalized = CAMEL
-                        .replace_all(key, "${1}_$2")
-                        .to_lowercase()
-                        .replace('-', "_");
-                    let sensitive_header = headers
-                        && !normalized.ends_with("_id")
-                        && normalized.split('_').any(|word| {
-                            matches!(
-                                word,
-                                "auth" | "authorization" | "token" | "key" | "secret" | "cookie"
-                            )
-                        });
-                    if SECRET.is_match(&normalized) || sensitive_header {
+                    let (normalized, sensitive) = utcp_input_field(key, headers);
+                    if sensitive {
                         *item = json!("[redacted]");
                     } else {
                         redact(item, depth + 1, normalized == "headers");

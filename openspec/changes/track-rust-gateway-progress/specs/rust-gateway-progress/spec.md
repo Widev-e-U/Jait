@@ -211,3 +211,217 @@ Rust SHALL distinguish stale, malformed, changed and matching plain HTTP replies
 #### Scenario: Saved response injection
 - **WHEN** configuration embeds tools, a manual or a pending digest
 - **THEN** exclude that row from offline candidates without connecting or logging definitions
+
+### Requirement: Guard injected local UTCP discovery
+The test transport SHALL only request a plain GET for its current owner at the supplied loopback listener.
+
+#### Scenario: Explicit local request
+- **WHEN** the current owner requests a matching local URL and receives a successful response
+- **THEN** pass the bounded reply to the existing review without registering tools
+
+#### Scenario: Invalid request or response
+- **WHEN** the owner or endpoint differs, cancellation occurs, a redirect arrives or the body exceeds 2000000 bytes
+- **THEN** reject the result and never follow a redirect
+
+#### Scenario: Startup isolation
+- **WHEN** startup encounters an approved localhost manual
+- **THEN** report offline intake without contacting the listener
+
+### Requirement: Offline API-key header review
+The test harness SHALL compare owner-bound API-key shorthand normalization with TypeScript without enabling authenticated startup.
+
+#### Scenario: Mapped shorthand
+- **WHEN** an injected tool declares X-API-Key and an ordinary header under mapped shorthand
+- **THEN** remove the credential header from header fields, properties and required names irrespective of case, retain ordinary fields and match the placeholder digest across synthetic secret changes
+
+#### Scenario: Missing authority
+- **WHEN** the owner differs or authentication or its mapping is absent
+- **THEN** reject the offline comparison
+
+#### Scenario: Authenticated startup
+- **WHEN** startup encounters the mapped authenticated configuration with saved approval
+- **THEN** keep it unsupported, contact no listener and omit the mapping from diagnostics
+
+### Requirement: UTCP batch collision protection
+The offline UTCP registration path SHALL validate the whole batch before changing the registry.
+
+#### Scenario: Name conflict or missing approval
+- **WHEN** qualified names collide within a batch or with a native or compatibility entry, the owner differs or approval is stale
+- **THEN** leave the registry unchanged
+
+#### Scenario: Approved batch
+- **WHEN** the current owner presents an approved batch of distinct names in the isolated registry
+- **THEN** register external high-risk tools with dangerous consent and owner metadata using inert handlers
+
+#### Scenario: Saved batch
+- **WHEN** the binary starts with persisted tools and a saved approval digest
+- **THEN** reject the persisted descriptors and stay offline
+
+### Requirement: Scoped UTCP cleanup
+The isolated registry SHALL revoke only the installed handles for the authorized manual.
+
+#### Scenario: Reconnect and review
+- **WHEN** an authorized reconnect starts and later returns changed definitions
+- **THEN** immediately remove previous registrations, preserve replacements and require new approval
+
+#### Scenario: Unauthorized reconnect and removal
+- **WHEN** another owner requests cleanup
+- **THEN** leave the existing tools and pending attempt intact
+
+#### Scenario: Removal during discovery
+- **WHEN** an owner removes a manual before discovery finishes
+- **THEN** discard late results and prevent further registration through the removed slot
+
+### Requirement: Shared UTCP startup selection
+Startup diagnostics and isolated discovery SHALL use the same validated manual selection.
+
+#### Scenario: Duplicate across owners
+- **WHEN** another owner has the same manual ID even on a disabled row
+- **THEN** exclude both entries in either order and report only enabled entries as unsupported
+
+#### Scenario: Independent manual
+- **WHEN** a unique enabled plain manual appears alongside ambiguous and disabled entries
+- **THEN** retain it for offline review, allow only its owner to begin the isolated attempt and keep the binary offline
+
+### Requirement: Offline OpenAPI GET review
+Isolated discovery SHALL match the TypeScript approval digest for a supported plain GET document.
+
+#### Scenario: Local discovery
+- **WHEN** a loopback fixture serves a plain OpenAPI GET
+- **THEN** compare the converted digest against the real TypeScript client and require review after a description change
+
+#### Scenario: Unsupported document
+- **WHEN** a document contains credentials, unexpected fields, mixed formats or an unsafe server
+- **THEN** reject it before approval without invoking a tool or enabling production discovery
+
+### Requirement: Approved descriptor registration
+The isolated registry SHALL consume the exact tool batch used for approval.
+
+#### Scenario: Approved OpenAPI GET
+- **WHEN** the current owner attempt matches the approved digest
+- **THEN** register the same qualified name and dangerous consent level as TypeScript with an inert handler
+
+#### Scenario: Rejected registration
+- **WHEN** a result is stale, changed, malformed or conflicts with an existing tool
+- **THEN** leave the registry unchanged and keep production startup offline
+
+### Requirement: Owner-only startup variable lookup
+Isolated startup review SHALL resolve variables only from the configured owner's API keys.
+
+#### Scenario: Explicit namespaced mapping
+- **WHEN** a variable has both namespaced and short mappings
+- **THEN** prefer the exact mapping even when its credential is missing
+
+#### Scenario: Absent owner credential
+- **WHEN** only another owner, a global row or a different secret type has the key
+- **THEN** fail review without prompting or using fallback credentials
+
+### Requirement: Stored credential rejection
+Startup diagnostics SHALL exclude templates containing literal credentials from missing-mapping counts.
+
+#### Scenario: Mixed persisted rows
+- **WHEN** the TypeScript writer stores a plain GET, an unmapped placeholder and a row with both a literal credential and a missing variable
+- **THEN** count only the placeholder row as missing a mapping, keep both nonplain rows unsupported and disclose no configuration data
+
+### Requirement: Desktop notification isolation
+The gateway SHALL keep the desktop worker notification off the paired node and owner sockets.
+
+#### Scenario: Worker sharing changes twice
+- **WHEN** a paired desktop sends node.hello with sharing off, on and off
+- **THEN** the owner receives node.updated and nodes.permissions with terminal access denied each time
+- **AND** neither socket receives resource.worker-changed during the observed sequence
+
+### Requirement: Approved tool metadata
+An isolated registration SHALL preserve the approved tool schema, discovery metadata, owner and dangerous consent level.
+
+#### Scenario: An approved GET operation is registered
+- **WHEN** both gateways review the fixture and its matching digest
+- **THEN** the Rust registration matches the TypeScript definition including parameters and aliases
+- **AND** no tool is invoked
+
+### Requirement: Deferred model selection
+The Rust registry SHALL exclude UTCP and core tools from automatic deferred selection before ranking.
+
+#### Scenario: An approved tool matches the query
+- **WHEN** an approved UTCP tool, a core tool and an eligible external tool match
+- **THEN** only the eligible external tool is selected
+- **AND** disabling it leaves no selection while the approved definition stays registered
+
+### Requirement: Owner scoped registered discovery
+Registered list and search SHALL restrict UTCP definitions to the matching nonempty execution user and valid UTCP owner metadata before ranking.
+
+#### Scenario: Discovery through chat or MCP
+- **WHEN** an owner, another user or an anonymous caller requests list or search
+- **THEN** only the owner sees the enabled UTCP tool even if another caller supplies its owner ID in input
+- **AND** disabled tools and tools missing owner metadata remain hidden
+
+### Requirement: Catalog owner visibility
+The registered catalog SHALL apply UTCP ownership to page totals, tool details and search for agent and MCP callers.
+
+#### Scenario: An owner or another user requests the settings page
+- **WHEN** a caller searches for an approved tool and includes its owner ID in input
+- **THEN** only an authenticated matching owner can see the tool
+- **AND** disabled or out-of-scope tools remain unavailable to that owner
+
+### Requirement: UTCP call checks before discovery
+The isolated native path SHALL reject unauthorized or unavailable manuals before opening a client.
+
+#### Scenario: An MCP caller lacks settings access
+- **WHEN** the owner calls an approved manual through MCP without verified settings access
+- **THEN** the call fails before client creation even with settings access claimed in tool input
+- **AND** missing, disabled, foreign, unapproved and reconnecting manuals also fail before opening
+
+### Requirement: UTCP review after opening
+The offline harness SHALL reject stale responses and revoke current registrations on changed definitions.
+
+#### Scenario: An approved manual changes during review
+- **WHEN** an opened manual returns after configuration replacement or during reconnection
+- **THEN** the result is stale and leaves newer registrations intact
+- **AND** a current response with changed definitions requires review and removes only its own registrations without execution
+
+### Requirement: Explicit UTCP review
+Offline review SHALL require an explicit owner decision and unchanged pending definitions before advancing to storage checks.
+
+#### Scenario: Consent becomes invalid before storage
+- **WHEN** consent is denied, automatic or cancelled
+- **THEN** the review stops before a second load
+- **AND** cancellation during reload or changed definitions prevent advancement even after explicit consent
+
+### Requirement: Guard the offline approval candidate
+The isolated review SHALL preserve unrelated entries and reject stale configurations before producing an updated snapshot.
+
+#### Scenario: Manager or saved manual changed
+- **WHEN** an equivalent replacement object or differently ordered stored manual is supplied
+- **THEN** no candidate is returned
+
+#### Scenario: Original configuration remains current
+- **WHEN** the owner approves unchanged definitions and the original configuration matches the saved entry
+- **THEN** only the matching manual gains the digest in the candidate snapshot
+
+### Requirement: Recheck approved manual on reconnect
+The offline review SHALL require a successful fresh load with matching definitions after approval before reporting a matching tool count.
+
+#### Scenario: Reconnect fails or definitions change
+- **WHEN** a saved approval is followed by a failed connection or a newly pending digest
+- **THEN** the approval remains saved and the review reports no success
+
+#### Scenario: Reconnect succeeds
+- **WHEN** the owner reconnects with the approved definitions
+- **THEN** the review reports the approved tool count without executing tools
+
+#### Scenario: An approved name is occupied by another tool
+- **WHEN** an approved reconnect encounters a registry collision
+- **THEN** the offline review reports failure, preserves the existing tool and saved approval, and installs no partial batch
+
+#### Scenario: An approved manual is removed or dropped
+- **WHEN** a different user attempts removal after a successful offline approval
+- **THEN** the installed tools remain available to their owner
+- **AND** owner removal or disposal releases the original registrations while preserving same-name replacements
+
+### Requirement: Offline UTCP listing
+The native interactive tool SHALL return only the authenticated caller’s supported manual metadata.
+
+#### Scenario: Another owner is requested in arguments
+- **WHEN** an authenticated caller lists manuals with a different owner ID in input
+- **THEN** only their own unambiguous supported entries appear, including disabled ones, with disconnected status and zero tools
+- **AND** no templates, vault keys or digest values are disclosed

@@ -38,6 +38,7 @@ struct ToolsState {
 
 #[derive(Clone)]
 pub(crate) struct PersonalTools {
+    pub utcp_dir: PathBuf,
     pub account: super::account_tools::AccountTools,
     pub plans: super::plan_tools::PlanTools,
     pub mail: super::mail_tools::MailTools,
@@ -329,6 +330,7 @@ fn static_tool_list(include_management: bool, include_chat_actions: bool) -> Res
                 }
                 entries.extend(account.iter().map(summarize_tool_definition));
                 entries.extend(plan.iter().map(summarize_tool_definition));
+                entries.push(summarize_tool_definition(super::utcp::definition()));
                 entries.extend(email.iter().map(summarize_tool_definition));
                 let body = serde_json::to_vec(&json!({ "tools": entries })).map_err(|_| ())?;
                 Ok(CachedToolList {

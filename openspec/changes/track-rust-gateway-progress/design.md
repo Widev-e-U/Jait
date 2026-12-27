@@ -66,3 +66,51 @@ Require HTTP and an absent or HTTP-only protocol list before scanning. During th
 
 ## Offline discovery response review
 Use one attempt token per owner-bound plain GET configuration. Reconnect replaces the token. Replacing or dropping the configuration drops its slot. Consume only bounded in-memory replies, require unique nonempty names, object inputs and plain HTTP GET templates, and compare the normalized tool digest only for diagnostics. Keep the 2,000,000 byte wire ceiling even for whitespace or multibyte content. Do not fetch, register, expose definitions, read secrets or grant approval. Exclude persisted response fields from startup candidates.
+
+## Injected UTCP listener
+Keep transport under test configuration. Bind one request to the current manual owner and an explicitly supplied loopback socket. Match the configured port and address or pin localhost to that socket without system DNS. Disable proxies and redirects. Bound connect and total time, cancel by dropping the future, and cap streamed bytes before review. No credentials, registration or production networking.
+
+Limit the Rust comparison to test-only default X-API-Key shorthand with a mapped placeholder and an explicit owner. Compare an injected descriptor with the real bridge's pending digest across two simulated values. Keep the binary offline. Defer OpenAPI parsing, real vault access, registration and invocation.
+
+Check the current owner and exact reviewed descriptor digest before staging a batch. Strip one matching manual prefix, then preflight all qualified names against each other and the native and compatibility registries under one mutable borrow. Set owner and consent metadata from trusted configuration. Use inert test handlers only. Production startup continues to reject persisted descriptors.
+
+Use registry handle identity during cleanup. TypeScript sweeps the entire prefix, which could remove replacements. Bind a registration list to one isolated registry and configuration, authorize before clearing it and invalidate pending work on removal. Keep startup offline.
+
+Plan startup from the entire document. Count IDs before skipping disabled rows. TypeScript keeps the last entry by ID. Preserve Rust’s stricter duplicate rejection across owners and row order. Derive diagnostics from the same borrowed candidates that feed the isolated discovery test. No production networking.
+
+Allow only a narrow OpenAPI 3.0.0 document with one HTTPS origin, one literal GET path, no parameters and a description-only success response. Match SDK title normalization and operation prefixing. Reject unknown fields and mixed formats. Keep conversion in isolated review with no registration or live startup changes.
+
+For isolated registration, return the validated descriptors only after consuming the current attempt and matching their digest. Use that exact batch for collision checks and inert registration. Preserve strict OpenAPI parsing from bytes.
+
+Resolve a namespaced variable before its short form and bind the lookup to the validated manual owner. Pass only the api-key type to the existing secret service. Exercise the result in isolated shorthand review. No prompts, environment access, global fallback or live credentials.
+
+Check sensitive fields during the bounded template walk, including nested headers. Suppress missing-mapping counts for templates rejected for literal credentials. Keep unsupported counts, owner checks and offline behavior. Compare a synthetic file saved and loaded by TypeScript with the same binary fixture.
+
+Observe both sockets during the three worker registrations, including a bounded final wait. Reject the local notification even between expected frames. Retain the ordered permission checks.
+
+Build inert definitions only from reviewed descriptors. Normalize required strings and object properties, retain schema extensions and tags, and compare the serialized definition with a shared OpenAPI fixture. Keep registration atomic and production discovery offline.
+
+Exclude UTCP by source before ranking deferred tools. Exercise the approved fixture beside a matching external control, disabled control and core tool. Leave direct lookup, consent and MCP unchanged.
+
+Use the execution authority user ID for registered list and search. Filter before ranking. Keep identity-free MCP consumers closed and static MCP descriptors unchanged. Discovery never grants execution.
+
+NativeCatalog borrows the authenticated identity from the execution authority. Reuse discovery_candidates before building page counts and search candidates, preserving disabled tools and handoff restrictions.
+
+Share rejection cases between the real TypeScript manager and isolated Rust discovery. Check owner before MCP settings, review before reconnect, and count opens. A passed check permits only another review of the manual.
+
+Carry the immutable configuration reference across review. Check identity and pending reconnect before parsing descriptors. Revoke only handles installed by the current slot on a changed digest. Keep startup offline.
+
+Bind the pending digest to the owner and immutable configuration. Recompute it from fresh descriptors after explicit consent, checking cancellation before and after the second load. Return a candidate for storage review only. Use injected TypeScript responses and stop before storage.
+
+Require the original manager reference and matching ordered JSON in an isolated snapshot. Reject duplicates defensively. Return a candidate without production file writes. Exercise the TS writer in disposable storage.
+
+Pass the saved snapshot through a fresh owner-scoped Discovery attempt. Treat invalid responses and a newly pending digest as activation failures. Compare with injected TypeScript manager results in disposable storage. Keep saved approval distinct from successful registration.
+
+## Approval registration
+Share the inert registry batch installer after digest verification. Reject occupied names before mutation and preserve the saved approval. Compare with the real TypeScript manager using an injected fixture client.
+
+## Lifetime of approved registrations
+Return an OfflineManual holding the verified discovery slot and registered handles. Check the owner before removal. Compare identity on cleanup so replacement tools survive. TypeScript clears by prefix. This stricter Rust rule applies only to the inert fixture.
+
+## Offline manual listing
+Use the authenticated execution user and the application state directory. Read via the bounded scoped loader on a blocking worker, omitting ambiguous IDs, malformed rows and unsupported templates. Include disabled manuals and return only disconnected metadata for the supported plain HTTP subset. No vault resolution or network. Keep the service unmapped.

@@ -14,8 +14,8 @@
     "clientPathCandidates": 294,
     "clientOnlyRoutes": 8,
     "rustOnlyRoutes": 48,
-    "clientRequestCalls": 464,
-    "clientNonLiteralRequestCalls": 132,
+    "clientRequestCalls": 465,
+    "clientNonLiteralRequestCalls": 134,
     "clientReviewedRequestSites": 101,
     "backgroundServices": 41,
     "backgroundServicesMissing": 1,
@@ -12235,7 +12235,7 @@
       "nodeSites": [
         "index.ts:1453 utcpManager.connectAll"
       ],
-      "rustKeywordHint": false,
+      "rustKeywordHint": true,
       "status": "missing",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -16307,8 +16307,10 @@
     },
     {
       "key": "apps/web/src/hooks/useProjects.ts|useProjects",
-      "count": 1,
-      "reason": "url is ${API_URL}/api/projects/{id}/sessions or ${API_URL}/api/sessions, both literal here"
+      "count": 3,
+      "endpoint": "/api/sessions/{}/generate-title",
+      "expression": "`${url}/generate-title`",
+      "reason": "POST /api/projects/{id}/sessions or /api/sessions for creation. Session title uses POST /api/sessions/{id}/generate-title and PATCH /api/sessions/{id} for fallbackName."
     },
     {
       "key": "apps/web/src/hooks/useUpdateChecker.ts|useUpdateChecker",

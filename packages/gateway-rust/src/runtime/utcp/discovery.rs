@@ -1,4 +1,12 @@
-//! Offline structural review only. No transport, registration or authority to execute.
+//! Isolated discovery tests only. No live registry or tool execution.
+mod approval;
+mod batch;
+mod call;
+mod loopback;
+mod openapi;
+mod shorthand;
+mod vault;
+const MAX_BYTES: usize = 2_000_000;
 use super::{digest::digest, plain_get, plain_template, valid_loader};
 use serde_json::Value;
 use std::{collections::HashSet, sync::Arc};
@@ -37,36 +45,54 @@ impl<'a> Discovery<'a> {
     }
 
     pub(super) fn finish(&mut self, attempt: Attempt, body: &[u8]) -> Review {
+        self.approved_tools(attempt, body)
+            .map_or_else(|review| review, |_| Review::DigestMatches)
+    }
+
+    fn approved_tools(&mut self, attempt: Attempt, body: &[u8]) -> Result<Vec<Value>, Review> {
         if !self
             .current
             .as_ref()
             .is_some_and(|t| Arc::ptr_eq(t, &attempt.0))
         {
-            return Review::Stale;
+            return Err(Review::Stale);
         }
         self.current = None;
+        self.review_body(body)
+    }
+
+    fn review_body(&self, body: &[u8]) -> Result<Vec<Value>, Review> {
         let allow_loopback = !plain_template(&self.config["callTemplate"], false);
-        match response_digest(body, allow_loopback) {
-            None => Review::Invalid,
-            Some(hash) if self.config["approvedToolDigest"].as_str() == Some(hash.as_str()) => {
-                Review::DigestMatches
-            }
-            Some(_) => Review::NeedsReview,
+        let id = self.config["id"].as_str().ok_or(Review::Invalid)?;
+        let tools = descriptors(body, allow_loopback, id).ok_or(Review::Invalid)?;
+        let hash = digest(&tools).ok_or(Review::Invalid)?;
+        if self.config["approvedToolDigest"].as_str() != Some(hash.as_str()) {
+            return Err(Review::NeedsReview);
         }
+        Ok(tools)
     }
 }
 
 fn response_digest(body: &[u8], allow_loopback: bool) -> Option<String> {
-    if body.len() > 2_000_000 {
+    digest(&descriptors(body, allow_loopback, "")?)
+}
+
+fn descriptors(body: &[u8], allow_loopback: bool, id: &str) -> Option<Vec<Value>> {
+    if body.len() > MAX_BYTES {
         return None;
     }
-    let manual: Value = serde_json::from_slice(body).ok()?;
-    let tools = manual["tools"].as_array()?;
+    let mut manual: Value = serde_json::from_slice(body).ok()?;
+    if manual.get("openapi").is_some() {
+        return openapi::convert(body, id);
+    }
+    let Value::Array(tools) = manual["tools"].take() else {
+        return None;
+    };
     if !(1..=1000).contains(&tools.len()) {
         return None;
     }
     let mut names = HashSet::new();
-    for tool in tools {
+    for tool in &tools {
         let name = tool["name"].as_str()?;
         if name.is_empty()
             || !names.insert(name)
@@ -76,7 +102,7 @@ fn response_digest(body: &[u8], allow_loopback: bool) -> Option<String> {
             return None;
         }
     }
-    digest(tools)
+    Some(tools)
 }
 
 #[cfg(test)]
@@ -160,5 +186,33 @@ mod tests {
         assert!(response_digest(&body, false).is_some());
         body.push(b' ');
         assert!(response_digest(&body, false).is_none());
+    }
+}
+
+#[test]
+fn utcp_intake_startup_selection() {
+    use serde_json::json;
+    let row = |id: &str, owner: &str, enabled: bool| {
+        json!({
+            "id":id,"ownerId":owner,"enabled":enabled,"vaultVariables":{},
+            "callTemplate":{"name":id,"call_template_type":"http","url":"https://example.org/manual"}
+        })
+    };
+    let enabled = row("shared", "first", true);
+    let unique = row("unique", "second", true);
+    let disabled = row("disabled", "first", false);
+    for active in [true, false] {
+        let sibling = row("shared", "second", active);
+        for pair in [[&enabled, &sibling], [&sibling, &enabled]] {
+            let doc = json!({"manuals":[pair[0], unique, disabled, pair[1]]});
+            let plan = super::startup_plan(&doc).unwrap();
+            assert_eq!(plan.unsupported, if active { 2 } else { 1 });
+            assert_eq!(plan.offline, [&unique]);
+            let mut slot = Discovery::new(plan.offline[0]).unwrap();
+            assert!(slot.begin("first").is_none());
+            let attempt = slot.begin("second").unwrap();
+            let response = include_bytes!("../../../tests/fixtures/utcp-collision.json");
+            assert_eq!(slot.finish(attempt, response), Review::NeedsReview);
+        }
     }
 }

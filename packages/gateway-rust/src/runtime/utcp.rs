@@ -1,4 +1,4 @@
-//! Offline startup diagnostics only. Never use these counts to authorize discovery.
+//! Offline startup diagnostics and owner-scoped manual metadata. Never use these counts to authorize discovery.
 use crate::security::{scoped_file::ScopedFileRoot, ssrf_guard::SsrfGuard};
 use serde_json::{Value, json};
 use std::{
@@ -137,8 +137,6 @@ fn missing_mapping(row: &Value) -> Option<bool> {
     use std::{collections::HashSet, sync::LazyLock};
     static VARIABLE: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"\$\{([a-zA-Z0-9_]+)\}|\$([a-zA-Z0-9_]+)").unwrap());
-    static CAMEL: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"([a-z])([A-Z])").unwrap());
     let id = row["id"].as_str()?;
     let prefix = format!("{}_", id.replace('_', "__"));
     let mut keys = HashSet::new();
@@ -152,27 +150,31 @@ fn missing_mapping(row: &Value) -> Option<bool> {
         }
     }
     let mut missing = false;
-    let mut stack = vec![(row.get("callTemplate")?, 0)];
-    while let Some((value, depth)) = stack.pop() {
+    let mut stack = vec![(row.get("callTemplate")?, 0, false)];
+    while let Some((value, depth, headers)) = stack.pop() {
         if depth > 32 {
             return None;
         }
         match value {
-            Value::Array(items) => stack.extend(items.iter().map(|v| (v, depth + 1))),
+            Value::Array(items) => stack.extend(items.iter().map(|v| (v, depth + 1, headers))),
             Value::Object(items) => {
                 for (key, item) in items {
+                    let (field, sensitive) = crate::tools::registry::utcp_input_field(key, headers);
                     if let Some(kind) = item.as_str() {
-                        let field = CAMEL
-                            .replace_all(key, "${1}_${2}")
-                            .to_lowercase()
-                            .replace('-', "_");
+                        // The stored-config loader rejects plaintext before mapping checks.
+                        if (sensitive || field == "proxyauthorization")
+                            && !kind.is_empty()
+                            && !VARIABLE.is_match(kind)
+                        {
+                            return None;
+                        }
                         if field == "auth_type"
                             && !matches!(kind, "api_key" | "basic" | "oauth2_user")
                         {
                             return None;
                         }
                     }
-                    stack.push((item, depth + 1));
+                    stack.push((item, depth + 1, field == "headers"));
                 }
             }
             Value::String(s) if !missing && !s.contains("$ref") => {
@@ -187,15 +189,77 @@ fn missing_mapping(row: &Value) -> Option<bool> {
     Some(missing)
 }
 
-fn counts(doc: &Value) -> Option<(usize, usize, usize)> {
-    let rows = doc["manuals"].as_array()?;
+struct StartupPlan<'a> {
+    offline: Vec<&'a Value>,
+    unsupported: usize,
+    missing: usize,
+}
+
+fn id_counts(rows: &[Value]) -> HashMap<&str, usize> {
     let mut ids = HashMap::new();
     for row in rows {
         if let Some(id) = row["id"].as_str() {
             *ids.entry(id).or_insert(0usize) += 1;
         }
     }
-    let mut offline = 0;
+    ids
+}
+
+pub(super) const LIST: &str = "utcp.list_manuals";
+
+pub(super) fn definition() -> &'static Value {
+    static DEF: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+        json!({
+            "name":LIST,"displayName":"List UTCP manuals",
+            "description":"List the current user's UTCP manuals and their connection/review status without exposing credentials.",
+            "tier":"standard","category":"gateway","source":"builtin","risk":"low",
+            "defaultConsentLevel":"none","parameters":{"type":"object","properties":{}}
+        })
+    });
+    &DEF
+}
+
+pub(super) fn list(dir: &Path, owner: &str) -> Value {
+    if owner.is_empty() {
+        return json!({"ok":false,"message":"An authenticated Jait chat is required."});
+    }
+    let doc = match read(dir) {
+        Ok(Some(doc)) => doc,
+        Ok(None) => json!({"manuals":[]}),
+        Err(_) => return json!({"ok":false,"message":"Could not read UTCP manuals"}),
+    };
+    let Some(rows) = doc["manuals"].as_array() else {
+        return json!({"ok":false,"message":"Could not read UTCP manuals"});
+    };
+    let ids = id_counts(rows);
+    let manuals: Vec<_> = rows
+        .iter()
+        .filter_map(|row| {
+            let id = row["id"].as_str()?;
+            if row["ownerId"] != owner
+                || ids.get(id) != Some(&1)
+                || !valid_loader(row)
+                || !plain_template(&row["callTemplate"], true)
+            {
+                return None;
+            }
+            let variables: Vec<_> = row["vaultVariables"].as_object()?.keys().collect();
+            Some(
+                json!({"id":id,"name":row["name"].as_str()?,"status":"disconnected",
+            "toolCount":0,"reviewRequired":false,"variables":variables,
+            "allowPrivateNetwork":row["allowPrivateNetwork"] == true,
+            "approved":row["approvedToolDigest"].as_str().is_some_and(|s| !s.is_empty())}),
+            )
+        })
+        .collect();
+    json!({"ok":true,"message":format!("Found {} UTCP manual(s)",manuals.len()),"data":{"manuals":manuals}})
+}
+
+fn startup_plan(doc: &Value) -> Option<StartupPlan<'_>> {
+    // A disabled or malformed sibling still makes ownership ambiguous.
+    let rows = doc["manuals"].as_array()?;
+    let ids = id_counts(rows);
+    let mut offline = Vec::new();
     let mut unsupported = 0;
     let mut missing = 0;
     for row in rows {
@@ -205,7 +269,7 @@ fn counts(doc: &Value) -> Option<(usize, usize, usize)> {
         if !valid_loader(row) || row["id"].as_str().and_then(|id| ids.get(id)) != Some(&1) {
             unsupported += 1;
         } else if plain_get(row) {
-            offline += 1;
+            offline.push(row);
         } else {
             unsupported += 1;
             if http_only(&row["callTemplate"]) && missing_mapping(row) == Some(true) {
@@ -213,7 +277,16 @@ fn counts(doc: &Value) -> Option<(usize, usize, usize)> {
             }
         }
     }
-    Some((offline, unsupported, missing))
+    Some(StartupPlan {
+        offline,
+        unsupported,
+        missing,
+    })
+}
+
+fn counts(doc: &Value) -> Option<(usize, usize, usize)> {
+    let plan = startup_plan(doc)?;
+    Some((plan.offline.len(), plan.unsupported, plan.missing))
 }
 
 pub(super) fn inspect(dir: &Path) {
@@ -298,6 +371,25 @@ mod tests {
                 check(&row, expected);
             }
         }
+    }
+
+    #[test]
+    fn utcp_intake_stored_credentials() {
+        let doc: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/utcp-stored.json")).unwrap();
+        assert_eq!(counts(&doc), Some((1, 2, 1)));
+        let mut row = doc["manuals"][1].clone();
+        for field in [
+            "clientSecret",
+            "proxyAuthorization",
+            "proxyauthorization",
+            "access-token",
+        ] {
+            row["callTemplate"]["nested"] = json!([{(field):"secret-canary"}]);
+            assert_eq!(missing_mapping(&row), None);
+        }
+        row["callTemplate"]["nested"] = json!({"headers":[{"X-Token-Id":"identifier"}]});
+        assert_eq!(missing_mapping(&row), Some(true));
     }
 
     #[test]

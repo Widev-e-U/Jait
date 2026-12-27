@@ -66,5 +66,93 @@
 - [x] 17.2 Verify mixed templates through the binary without network access
 
 ## 18. Offline UTCP discovery review
-- [ ] 18.1 Compare native response and attempt handling with injected TypeScript client results
-- [ ] 18.2 Verify persisted response isolation through the binary
+- [x] 18.1 Compare native response and attempt handling with injected TypeScript client results
+- [x] 18.2 Verify persisted response isolation through the binary
+
+## 19. Injected loopback discovery
+- [x] 19.1 Test owner and endpoint checks, cancellation, redirects, bounded streaming and response review
+- [x] 19.2 Verify approved localhost startup stays offline through the binary
+
+## 20. Offline API-key header review
+- [x] 20.1 Compare the TypeScript pending digest with Rust after header filtering and test owner and auth rejection
+- [x] 20.2 Verify the binary leaves authenticated configuration offline without leaking the mapping
+
+## 21. UTCP registration collisions
+- [x] 21.1 Compare atomic name checks, owner approval and consent metadata against TypeScript in an isolated registry
+- [x] 21.2 Verify the binary rejects saved tool batches even with an approval digest
+
+## 22. Scoped UTCP cleanup
+- [x] 22.1 Compare reconnect and removal against the injected TypeScript client and verify registry identity and owner checks
+- [x] 22.2 Recheck offline startup through the binary
+
+## 23. Startup selection
+- [x] 23.1 Compare TypeScript duplicate handling and exercise selected rows in isolated discovery
+- [x] 23.2 Verify the binary reports only enabled rows and rejects duplicate ownership
+
+## 24. OpenAPI GET
+- [x] 24.1 Compare the TypeScript client and Rust review using a shared document and reject unsafe variants
+- [x] 24.2 Verify local stream behavior and offline binary startup
+
+## 25. Reviewed descriptors
+- [x] 25.1 Compare approved GET registration and rejection paths against TypeScript
+- [x] 25.2 Verify offline binary behavior and matrix checks
+
+## 26. Owner-only variables
+- [x] 26.1 Compare the TypeScript loader with isolated Rust vault lookup and shorthand review
+- [x] 26.2 Check offline binary startup and regenerate the matrix
+
+## 27. Stored credential rejection
+- [x] 27.1 Compare the TypeScript writer and loader to native template validation
+- [x] 27.2 Exercise the shared fixture through the offline binary and check the matrix
+
+## 28. Desktop event isolation
+- [x] 28.1 Check owner and desktop frames across repeated registrations
+- [x] 28.2 Run binary and inventory tests and verify the matrix
+
+## 29. Approved tool metadata
+- [x] 29.1 Compare the TypeScript client with a shared definition fixture
+- [x] 29.2 Verify isolated Rust registration, offline binary and matrix
+
+## 30. Deferred model selection
+- [x] 30.1 Compare the TypeScript selection with the native registry
+- [x] 30.2 Run startup binary checks, regressions and matrix verification
+
+## 31. Owner scoped discovery
+- [x] 31.1 Compare native registered list and search with TypeScript owner checks
+- [x] 31.2 Verify visibility and startup binaries, regressions and matrix
+
+## 32. Catalog owner visibility
+- [x] 32.1 Compare the TypeScript and native catalog with scoped registrations
+- [x] 32.2 Verify the catalog and discovery binaries, startup, regressions and matrix
+
+## 33. UTCP call checks
+- [x] 33.1 Compare pre-open errors and client creation with TypeScript
+- [x] 33.2 Verify warm tests, regressions and matrix
+
+## 34. Call-time manual changes
+- [x] 34.1 Compare replacement and changed definitions with TypeScript
+- [x] 34.2 Verify scoped revocation, regressions, binaries and matrix
+
+## 35. Explicit UTCP review
+- [x] 35.1 Compare the TypeScript review tool and native offline consent checks
+- [x] 35.2 Verify warm tests, regressions and matrix
+
+## 36. Approval storage
+- [x] 36.1 Compare reference identity and serialized entries with TypeScript
+- [x] 36.2 Verify warm tests, regressions and matrix
+
+## 37. Reconnect after approval
+- [x] 37.1 Compare failed, changed and matching reconnect results with TypeScript
+- [x] 37.2 Check isolated review, binary regressions and matrix
+
+## 38. Approval registration
+- [x] 38.1 Compare collision and success with the TypeScript manager
+- [x] 38.2 Verify warm tests, regressions and matrix
+
+## 39. Approved manual lifetime
+- [x] 39.1 Verify owner removal, replacement preservation and disposal after approval
+- [x] 39.2 Check binary regressions, inventory and matrix
+
+## 40. Offline manual listing
+- [ ] 40.1 Compare the TypeScript offline response and native owner filter
+- [ ] 40.2 Verify authenticated binary behavior, inventory and matrix
