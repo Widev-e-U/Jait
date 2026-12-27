@@ -1,5 +1,5 @@
 import { resolve } from 'node:path'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 test('Muse shows its session allowance in the chat usage badge', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 844 })
@@ -113,6 +113,36 @@ test('mobile reasoning selector renders its selected value once', async ({ page 
   await expect(effort).toHaveText('Ultra')
 })
 
+async function expectCenteredIcon(button: Locator) {
+  const offset = await button.evaluate(trigger => {
+    const target = trigger.getBoundingClientRect()
+    const icon = trigger.querySelector('svg')!.getBoundingClientRect()
+    return {
+      x: icon.x + icon.width / 2 - (target.x + target.width / 2),
+      y: icon.y + icon.height / 2 - (target.y + target.height / 2),
+    }
+  })
+  expect(offset).toEqual({ x: 0, y: 0 })
+}
+
+test('Chat actions stays centered on desktop with mouse and keyboard', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 844 })
+  await mockMobileProvider(page)
+  await page.goto('/src/e2e-fixtures/index.html?actions')
+  await page.evaluate(() => import('/src/e2e-fixtures/chat-footer-controls.tsx'))
+  const menu = page.getByRole('button', { name: 'Chat actions' })
+  await menu.hover()
+  await expectCenteredIcon(menu)
+  for (const open of [() => menu.click(), () => menu.press('Enter')]) {
+    await open()
+    await expect(page.getByRole('menuitem', { name: 'Review run' })).toBeVisible()
+    await expectCenteredIcon(menu)
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeFocused()
+    await expectCenteredIcon(menu)
+  }
+})
+
 test.describe('mobile chat spacing', () => {
   test.use({ hasTouch: true, reducedMotion: 'reduce' })
 
@@ -138,7 +168,7 @@ test.describe('mobile chat spacing', () => {
   }
 
   for (const primary of ['Send message', 'Stop generating']) {
-    test(`balances the visible gaps around Chat actions before ${primary}`, async ({ page }) => {
+    test(`matches Chat actions to the original attachment and voice gap before ${primary}`, async ({ page }) => {
       await page.setViewportSize({ width: 390, height: 844 })
       await mockMobileProvider(page)
       await page.goto(`/src/e2e-fixtures/index.html?mobile&actions&toggle-voice${primary === 'Send message' ? '&idle' : ''}`)
@@ -149,7 +179,8 @@ test.describe('mobile chat spacing', () => {
       await expect(composer.locator('.composer-mobile-selectors button:has(svg.lucide-chevron-down)')).toHaveCount(4)
       if (process.env.JAIT_COMPOSER_SCREENSHOT && primary === 'Send message') {
         await page.evaluate(() => document.documentElement.classList.add('dark'))
-        await composer.screenshot({ path: resolve(__dirname, '../../.jait/shots/composer-actions.png') })
+        // Leave room above the composer for the menu, as in a conversation.
+        await page.getByTestId('panel').evaluate(panel => { panel.style.paddingTop = '140px' })
       }
 
       for (const [width, voice] of [[390, true], [320, true], [320, false]] as const) {
@@ -157,6 +188,21 @@ test.describe('mobile chat spacing', () => {
         if (!voice) await page.getByRole('button', { name: 'Hide microphone' }).click()
         const icons = composer.locator('svg:is(.lucide-paperclip, .lucide-mic, .lucide-ellipsis)')
         await expect(icons).toHaveCount(voice ? 3 : 2)
+        await menu.tap()
+        await expect(page.getByRole('menuitem', { name: 'Review run' })).toBeVisible()
+        if (process.env.JAIT_COMPOSER_SCREENSHOT && primary === 'Send message' && width === 390) {
+          const panel = (await composer.boundingBox())!
+          const top = (await page.getByRole('menu').boundingBox())!.y - 12
+          await page.screenshot({
+            path: resolve(__dirname, '../../.jait/shots/composer-actions-open.png'),
+            clip: { x: 0, y: top, width, height: panel.y + panel.height - top },
+          })
+        }
+        await expectCenteredIcon(menu)
+        await page.keyboard.press('Escape')
+        await expect(menu).toBeFocused()
+        await expectCenteredIcon(menu)
+
         const edges = await icons.evaluateAll(svgs => svgs.map(element => {
           const svg = element as SVGSVGElement
           const box = svg.getBBox()
@@ -176,12 +222,11 @@ test.describe('mobile chat spacing', () => {
           expect(target.right).toBeLessThanOrEqual(edges[i + 1]?.target.left ?? button.x)
           return (edges[i + 1]?.left ?? button.x) - right
         })
+        // The original paperclip and microphone were 22.56 CSS pixels apart.
+        // Equal gaps alone would also pass if the whole group were spread out.
+        for (const gap of gaps) expect(Math.abs(gap - 23), JSON.stringify(gaps)).toBeLessThanOrEqual(1.5)
         expect(Math.max(...gaps) - Math.min(...gaps), JSON.stringify(gaps)).toBeLessThanOrEqual(2)
       }
-      await menu.tap()
-      await expect(page.getByRole('menuitem', { name: 'Review run' })).toBeVisible()
-      await page.keyboard.press('Escape')
-      await expect(menu).toBeFocused()
     })
   }
 

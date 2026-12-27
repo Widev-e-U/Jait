@@ -92,7 +92,14 @@ export function useRunWorkspace(id: string | null, token: string | null, worker 
     <DropdownMenu modal={false} onOpenChange={open => { if (open) menuSelected.current = false }}>
       <DropdownMenuTrigger asChild>
         <TooltipHint content={label}>
-          <Button ref={trigger} type="button" variant={pane ? 'selected' : 'ghost'} size="icon" aria-label={label}>
+          <Button
+            ref={trigger}
+            type="button"
+            variant={pane ? 'selected' : 'ghost'}
+            size="icon"
+            aria-label={label}
+            className="aria-expanded:bg-primary/15 aria-expanded:text-foreground"
+          >
             <Ellipsis aria-hidden="true" />
           </Button>
         </TooltipHint>

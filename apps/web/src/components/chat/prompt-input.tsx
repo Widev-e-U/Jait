@@ -2883,6 +2883,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const showDictate = onVoiceInput && !voiceRecording && !voiceTranscribing
   const hasTrailingControls = Boolean(footerTrailingContent || actionMenu)
   const alignMobileIdleIcons = matchSelectorSpacing && showDictate && !actionMenu
+  const mobileActions = matchSelectorSpacing && Boolean(actionMenu)
 
   const dictateButton = showDictate ? (
     <TooltipHint side="bottom" content={compactLayout || variant === 'meeting' ? 'Dictate with your configured speech-to-text provider' : 'Voice input'}>
@@ -3022,6 +3023,9 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     </TooltipHint>
   )
   const secondaryStopButton = !stopTranscription && (showVoiceSend || showStreamingSend) && stopButton
+  // Center the mobile icons in adjacent 40px buttons. The dots' inset plus
+  // the gap to Send or Stop matches the visible gap between icons.
+  const actionMenuGap = matchSelectorSpacing ? 'gap-3' : 'gap-[15px] sm:[@media(pointer:fine)]:gap-[13px]'
   const sendGap = matchSelectorSpacing
     ? compactToolbarGap
     : alignMicAndSend || alignDictationMicAndSend || alignAttachmentAndSend
@@ -3421,15 +3425,16 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
           )}
           <div className={cn(
             'flex min-w-0 items-center',
-            // Send and Stop have a visible surface. Match the inset of the adjacent icon.
-            actionMenu ? 'gap-[15px] sm:[@media(pointer:fine)]:gap-[13px]' : sendGap,
+            actionMenu ? actionMenuGap : sendGap,
             compactToolbar && 'max-w-full shrink-0',
             variant === 'meeting' && '[@media(pointer:fine)]:[&_button]:size-9',
             hasFooterLeftContent && !compactToolbar ? 'pl-1' : 'ml-auto',
           )}>
             <div className={cn(
               'flex min-w-0 items-center',
-              matchSelectorSpacing || actionMenu ? compactToolbarGap : !alignMicAndSend && 'gap-1.5',
+              mobileActions
+                ? '[&_:is(.lucide-paperclip,.lucide-mic,.lucide-ellipsis)]:size-[22px]'
+                : matchSelectorSpacing || actionMenu ? compactToolbarGap : !alignMicAndSend && 'gap-1.5',
               actionMenu && '[&_button]:max-w-10',
             )}>
               {matchSelectorSpacing && secondaryStopButton}

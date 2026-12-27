@@ -95,7 +95,13 @@ The gateway SHALL persist distinct, sanitized failure messages and the composer 
 
 #### Scenario: Composer actions are visible
 - **WHEN** a chat or thread shows the actions menu alongside attachments, voice input and Send or Stop
-- **THEN** the visible gaps in that group are even and the controls keep separate touch targets with or without voice input
+- **THEN** on mobile the original gap of about 23 CSS pixels between the paperclip and microphone is preserved, and the microphone, actions menu and primary button have matching visible gaps
+- **AND** the touch targets remain separate with or without voice input
+
+#### Scenario: The actions menu opens
+- **WHEN** a user opens the actions menu with a tap, click or keyboard
+- **THEN** the three dots remain centered horizontally and vertically inside the highlighted button
+- **AND** closing the menu with Escape returns focus to the same button without moving its icon
 
 #### Scenario: Review after failure
 - **WHEN** a chat has an error already shown in the transcript
