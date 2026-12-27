@@ -297,7 +297,7 @@ export async function runInteractiveTerminal({
     return auth;
   };
 
-  const enterChat = async (base, auth, nodeId, nodeStatus) => {
+  const enterChat = async (base, auth, nodeId, nodeStatus, scope) => {
     const projectPath = await realpath(process.cwd());
     if (!isFolderTrusted(mutableState, auth.origin, nodeId, projectPath)) {
       const decision = prompts
@@ -315,31 +315,40 @@ export async function runInteractiveTerminal({
     }
 
     const savedSelection = readSelections(mutableState)[scopeKey(auth.origin, nodeId)];
-    return openChat({
-      gatewayUrl: base.href,
-      token: auth.token,
-      project: { projectPath, nodeId },
-      role,
-      version,
-      nodeStatus,
-      savedSelection,
-      onSaveSelection: async (selection) => {
-        await persistState({
-          selections: updateSelections(mutableState, auth.origin, nodeId, selection),
-        });
-      },
-      onLogout: async () => {
-        await persistState({ token: undefined });
-      },
-      trustControl: {
-        isRemembered: () => isFolderTrusted(mutableState, auth.origin, nodeId, projectPath),
-        setRemembered: async (remember) => {
+    scope?.setProjectRoot(projectPath);
+    try {
+      return await openChat({
+        gatewayUrl: base.href,
+        token: auth.token,
+        scopedNodeChat: auth.scopedNodeChat,
+        project: { projectPath, nodeId },
+        role,
+        version,
+        nodeStatus,
+        savedSelection,
+        onSaveSelection: async (selection) => {
           await persistState({
-            trustedFolders: updateTrustedFolders(mutableState, auth.origin, nodeId, projectPath, remember),
+            selections: updateSelections(mutableState, auth.origin, nodeId, selection),
           });
         },
-      },
-    });
+        onLogout: async () => {
+          scope?.setProjectRoot(undefined);
+          await scope?.onLogout();
+          await persistState({ token: undefined });
+          await auth.onLogout?.();
+        },
+        trustControl: {
+          isRemembered: () => isFolderTrusted(mutableState, auth.origin, nodeId, projectPath),
+          setRemembered: async (remember) => {
+            await persistState({
+              trustedFolders: updateTrustedFolders(mutableState, auth.origin, nodeId, projectPath, remember),
+            });
+          },
+        },
+      });
+    } finally {
+      scope?.setProjectRoot(undefined);
+    }
   };
 
   if (role === "node") {
@@ -349,6 +358,11 @@ export async function runInteractiveTerminal({
       quiet: Boolean(prompts),
       chat: {
         signIn: (base, signal) => signIn(base, { signal }),
+        useApproval: async (base, token) => {
+          const origin = gatewayAddress(base);
+          await persistState({ role, origin, token: undefined, username: undefined, authMethod: undefined });
+          return { origin, token, scopedNodeChat: true };
+        },
         open: enterChat,
       },
     });

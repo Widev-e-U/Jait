@@ -75,6 +75,7 @@ fn path_for_denied_comparison(path: &Path) -> String {
     text
 }
 
+#[derive(PartialEq, Eq)]
 pub struct PathGuard {
     root: PathBuf,
     denied: Vec<String>,

@@ -351,3 +351,44 @@ fn native_event_reads_observe_cancel_and_deadline() {
         Err(Error::TimedOut)
     ));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn idle_native_watch_skips_short_interval_scans_but_recovers_new_directories() {
+    let fixture = Fixture::new();
+    fs::write(fixture.0.join("marker"), "untouched").unwrap();
+    let visits = Arc::new(AtomicU64::new(0));
+    let counter = visits.clone();
+    let root = fixture.root().with_access(Arc::new(move |path| {
+        if path.ends_with("marker") {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }
+        true
+    }));
+    let options = ProjectWatcherOptions {
+        allow_generated_root: true,
+        ..Default::default()
+    };
+    let watcher = WatcherSupervisor::new(1)
+        .unwrap()
+        .watch(root, options, Cancellation::default())
+        .unwrap()
+        .unwrap();
+    until(|| watcher.watching());
+    let initial = visits.load(Ordering::SeqCst);
+    assert!(initial > 0);
+    thread::sleep(Duration::from_millis(2300));
+    assert_eq!(visits.load(Ordering::SeqCst), initial);
+
+    fs::create_dir(fixture.0.join("added")).unwrap();
+    fs::write(fixture.0.join("added/child.txt"), "new").unwrap();
+    until(|| {
+        watcher.try_recv().is_ok_and(|batch| {
+            batch
+                .changes
+                .iter()
+                .any(|change| change.path == "added/child.txt")
+        })
+    });
+    assert!(visits.load(Ordering::SeqCst) > initial);
+}

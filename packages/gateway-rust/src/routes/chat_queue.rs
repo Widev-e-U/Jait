@@ -321,6 +321,7 @@ mod tests {
             swarm_mode: false,
             plan_mode: false,
             operator_acp: false,
+            terminal_node: None,
             routed_backend: None,
             routed_label: None,
             persona: Default::default(),

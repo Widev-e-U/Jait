@@ -54,6 +54,7 @@ interface ChatOptions {
 export interface ChatContext {
   gatewayUrl?: string;
   token?: string;
+  scopedNodeChat?: boolean;
   project?: ChatProject;
   role?: "gateway" | "node";
   version?: string;
@@ -105,7 +106,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
   const token = context.token ?? process.env.JAIT_ACCESS_TOKEN;
   if (!token) throw new Error("Set JAIT_ACCESS_TOKEN to a Jait access token");
   const gatewayUrl = context.gatewayUrl ?? options.gatewayUrl ?? `http://127.0.0.1:${process.env.PORT ?? (await readConfig() ?? createDefaultConfig()).gatewayPort}`;
-  const gateway = new ChatGateway(chatGatewayUrl(gatewayUrl), token, context.project);
+  const gateway = new ChatGateway(chatGatewayUrl(gatewayUrl), token, context.project, context.scopedNodeChat);
   let sessionId = options.session ?? await gateway.createSession();
   if (options.session !== undefined) await gateway.checkSessionAccess(sessionId);
 
@@ -249,6 +250,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
           ui?.prompt(currentContext());
         },
         () => done(),
+        context.scopedNodeChat,
       );
       return { component: selector, focus: selector };
     });
@@ -540,6 +542,9 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
               }
               if (args.length > 1) throw new Error("Usage: /mode [agent|ask|plan|swarm|supervised|full-access]");
               const arg = args[0]!.toLowerCase();
+              if (context.scopedNodeChat && (arg === "swarm" || arg === "full-access")) {
+                throw new Error("This paired node supports Agent, Ask, and Plan with supervised tools.");
+              }
               if (VALID_MODES.has(arg as ChatMode)) {
                 mode = arg as ChatMode;
               } else if (VALID_RUNTIMES.has(arg as ChatRuntimeMode)) {

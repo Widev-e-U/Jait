@@ -118,3 +118,9 @@ Bind approved registrations to their offline manual so removal and disposal rele
 
 ## Offline manual listing
 Expose read-only utcp.list_manuals for interactive callers while external discovery stays offline.
+
+## Manual listing through MCP
+Let authenticated local Model Context Protocol clients inspect their own disconnected manual metadata without connecting to external services.
+
+## Shutdown checkpoint tracking
+Retain newly detected shutdown checkpoints in the matrix and distinguish recovery evidence from WebSocket traffic.

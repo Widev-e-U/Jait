@@ -1,8 +1,8 @@
 # Jait gateway migration matrix
 
-**747 of 749 interfaces have mapped Rust tests.** 2 remain open.
+**747 of 750 interfaces have mapped Rust tests.** 3 remain open.
 
-**All-green goal · 1/1289 squares.** Each green square requires a completed, tested advantage over TypeScript. Source files, interfaces and comparisons overlap.
+**All-green goal · 1/1290 squares.** Each green square requires a completed, tested advantage over TypeScript. Source files, interfaces and comparisons overlap.
 
 **317 of 538 live TypeScript files (58.92%) have a verified ledger entry and an unchanged fingerprint.** The ledger covers 523 files and marks 369 verified. Review 52 changed references before counting them again.
 
@@ -13,9 +13,9 @@ Test mappings and source reviews measure different things. Neither proves tests 
 | Surface | TS entries | Test mapped | Reference only | Missing or incomplete | Mapped % |
 |---|---:|---:|---:|---:|---:|
 | HTTP | 545 | 545 | 0 | 0 | 100.00 |
-| WebSocket | 163 | 162 | 0 | 1 | 99.39 |
+| WebSocket | 164 | 162 | 1 | 1 | 98.78 |
 | Services | 41 | 40 | 0 | 1 | 97.56 |
-| **Total** | 749 | 747 | 0 | 2 | 99.73 |
+| **Total** | 750 | 747 | 1 | 2 | 99.60 |
 
 Each [inventory entry](../packages/gateway-rust/docs/api-inventory.md) has equal weight. WebSocket candidates are included. Rust-only scanner hits receive no credit.
 
@@ -23,6 +23,7 @@ Each [inventory entry](../packages/gateway-rust/docs/api-inventory.md) has equal
 
 | Surface | Contract | Next check |
 |---|---|---|
+| server-to-client-candidate | `chat.shutdown` | TypeScript persists this recovery checkpoint and filters it from replay. The Rust import test covers recovery only. Verify the socket boundary. |
 | server-to-client-candidate | `resource.worker-changed` | Windows desktop IPC triggers node.hello. No TypeScript gateway broadcast found. Review the event boundary. |
 | Service | `utcpConfiguredConnections` | Verify startup discovery for enabled manuals, owner vault access and tool approval before registration. |
 

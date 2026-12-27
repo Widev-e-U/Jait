@@ -2120,3 +2120,445 @@ async fn outbound_primary_link_reconnects_with_saved_credential_after_registrati
     assert_eq!(next_message(&mut second).await["payload"]["id"], id);
     assert_eq!(next_message(&mut second).await["type"], "fs.register-node");
 }
+
+async fn assert_terminal_device_chat(
+    gateway: &Gateway,
+    client: &reqwest::Client,
+    owner: &str,
+    chat_token: &str,
+) {
+    use axum::{Json, Router, response::IntoResponse, routing::post};
+    use reqwest::{Method, StatusCode};
+
+    let (observed, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let model = Router::new().route(
+        "/v1/chat/completions",
+        post(move |Json(body): Json<Value>| {
+            let observed = observed.clone();
+            async move {
+                if body["stream"] != true {
+                    return Json(
+                        json!({"choices":[{"message":{"content":"Terminal chat finished"}}]}),
+                    )
+                    .into_response();
+                }
+                observed.send(body).unwrap();
+                let delta = json!({"choices":[{
+                    "index":0,
+                    "delta":{"content":"Answer for the approved terminal"},
+                    "finish_reason":"stop",
+                }]});
+                (
+                    [("content-type", "text/event-stream")],
+                    format!("data: {delta}\n\ndata: [DONE]\n\n"),
+                )
+                    .into_response()
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let model_task = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
+    let api = |method, route| client.request(method, format!("{}/api/{route}", gateway.base));
+    let scoped = |method, route| {
+        client
+            .request(
+                method,
+                format!("{}/api/terminal-chat/{route}", gateway.base),
+            )
+            .bearer_auth(chat_token)
+    };
+    api(Method::PATCH, "auth/settings")
+        .bearer_auth(owner)
+        .json(&json!({
+            "api_keys":{"OPENAI_API_KEY":"test-model-key","OPENAI_BASE_URL":model_base},
+            "chat_provider":"jait",
+            "selected_model":"fixture-model"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let settings = scoped(Method::GET, "auth/settings")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(settings["selected_model"], "fixture-model");
+    assert!(settings.get("api_keys").is_none());
+    let providers = scoped(Method::GET, "providers")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(
+        providers["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["id"] == "jait")
+    );
+
+    let session_body = |node| {
+        json!({
+            "name":"Terminal chat", "projectPath":"/home/approved/notes", "nodeId":node
+        })
+    };
+    let denied = scoped(Method::POST, "sessions")
+        .json(&session_body("gateway"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        denied.json::<Value>().await.unwrap()["error"],
+        "TERMINAL_NODE_FORBIDDEN"
+    );
+
+    let private = api(Method::POST, "sessions")
+        .bearer_auth(owner)
+        .json(&session_body("gateway"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let private_session_path = format!("sessions/{}", private["id"].as_str().unwrap());
+    let response = scoped(Method::GET, &private_session_path)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let create = || scoped(Method::POST, "sessions").json(&session_body("terminal-device"));
+    let response = create().send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let session = response.json::<Value>().await.unwrap();
+    let next = create()
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(session["projectId"], next["projectId"]);
+    let other_project = format!("projects/{}", private["projectId"].as_str().unwrap());
+    let response = scoped(Method::GET, &other_project).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_ne!(session["projectId"], private["projectId"]);
+    let project_path = format!("projects/{}", session["projectId"].as_str().unwrap());
+    let project = scoped(Method::GET, &project_path)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(project["nodeId"], "terminal-device");
+    assert_eq!(project["rootPath"], "/home/approved/notes");
+
+    let response = scoped(Method::POST, "chat")
+        .json(&json!({
+            "sessionId": session["id"], "content":"Reply from the approved folder",
+            "provider":"jait", "model":"fixture-model", "mode":"agent", "runtimeMode":"supervised"
+        }))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status();
+    let stream = response.text().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{stream}");
+    assert!(
+        stream.contains("Answer for the approved terminal"),
+        "{stream}"
+    );
+    assert!(stream.contains("\"type\":\"done\""), "{stream}");
+    let seen = tokio::time::timeout(Duration::from_secs(5), requests.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(seen["model"], "fixture-model");
+    model_task.abort();
+}
+
+#[tokio::test]
+async fn terminal_pairing_requires_browser_approval_and_revokes_both_credentials() {
+    use reqwest::StatusCode;
+
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+    let owner = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username": "terminal-owner", "password": "owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let browser_cookie = format!("jait_token={}", owner["access_token"].as_str().unwrap());
+    let pairing_api = format!("{}/api/nodes/pairing", gateway.base);
+    let request_node = async |id: &str| {
+        let response = client
+            .post(&pairing_api)
+            .json(&json!({
+                "id": id, "name": id, "platform": "linux",
+                "capabilities": ["terminal", "filesystem"]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        let body = response.json::<Value>().await.unwrap();
+        (
+            format!("{}/{}", pairing_api, body["requestId"].as_str().unwrap()),
+            body["pollToken"].as_str().unwrap().to_owned(),
+            body["confirmationCode"].as_str().unwrap().to_owned(),
+        )
+    };
+    let (request, poll_token, code) = request_node("terminal-device").await;
+    let poll_api = format!("{request}/poll");
+    let poll = || client.post(&poll_api).bearer_auth(&poll_token);
+    let decision =
+        json!({"approve": true, "confirmationCode": code, "permissions": ["filesystem"]});
+    let browser = || client.post(&request).header("cookie", &browser_cookie);
+
+    assert_eq!(
+        client.get(&request).send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        client.post(&poll_api).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        poll().send().await.unwrap().json::<Value>().await.unwrap(),
+        json!({"status": "pending"})
+    );
+    let preview = client
+        .get(&request)
+        .header("cookie", &browser_cookie)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(preview["id"], "terminal-device");
+    assert_eq!(preview["capabilities"], json!(["terminal", "filesystem"]));
+    assert!(preview.get("pollToken").is_none());
+    assert!(preview.get("confirmationCode").is_none());
+    assert_eq!(
+        browser()
+            .header("origin", "https://other.invalid")
+            .json(&decision)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let wrong = if code == "12345678" {
+        "87654321"
+    } else {
+        "12345678"
+    };
+    assert_eq!(
+        browser()
+            .json(&json!({"approve": true, "confirmationCode": wrong}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        browser()
+            .json(&json!({"approve": true, "confirmationCode": code, "permissions": ["camera"]}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        browser()
+            .json(&decision)
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!({"status": "approved"})
+    );
+    assert_eq!(
+        browser().json(&decision).send().await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    for wrong_token in [
+        owner["access_token"].as_str().unwrap(),
+        "jait-pair-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ] {
+        assert_eq!(
+            client
+                .post(&poll_api)
+                .bearer_auth(wrong_token)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    let approved = poll().send().await.unwrap().json::<Value>().await.unwrap();
+    let credential = approved["credential"].as_str().unwrap();
+    let chat_token = approved["chatToken"].as_str().unwrap();
+    assert!(credential.starts_with("jait-node-"));
+    assert!(chat_token.starts_with("jait-terminal-chat-"));
+    assert_eq!(
+        poll().send().await.unwrap().json::<Value>().await.unwrap(),
+        approved
+    );
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let grants = db
+        .prepare("SELECT capability FROM node_permissions WHERE node_id = 'terminal-device' AND granted = 1")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(grants, ["filesystem"]);
+    assert_eq!(
+        client
+            .get(format!("{}/api/auth/settings", gateway.base))
+            .bearer_auth(chat_token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let node_hello = json!({"type": "node.hello", "payload": {
+        "id": "terminal-device", "name": "terminal-device", "platform": "linux", "role": "remote"
+    }});
+    let mut scoped_chat_socket = node_ws_connect(&gateway.base, Some(chat_token)).await;
+    assert_eq!(
+        node_ws_read(&mut scoped_chat_socket).await["payload"]["authenticated"],
+        false
+    );
+    let mut node = node_ws_connect(&gateway.base, Some(credential)).await;
+    assert_eq!(
+        node_ws_read(&mut node).await["payload"]["authenticated"],
+        true
+    );
+    node_ws_send(&mut node, node_hello).await;
+    node_ws_send(
+        &mut node,
+        json!({"type": "fs.register-node", "payload": {
+            "id": "terminal-device", "name": "terminal-device", "platform": "linux",
+            "confirmRegistration": true
+        }}),
+    )
+    .await;
+    assert_eq!(node_ws_read(&mut node).await["payload"]["ok"], true);
+    assert_terminal_device_chat(
+        &gateway,
+        &client,
+        owner["access_token"].as_str().unwrap(),
+        chat_token,
+    )
+    .await;
+
+    client
+        .delete(format!(
+            "{}/api/nodes/terminal-device/credential",
+            gateway.base
+        ))
+        .header("cookie", &browser_cookie)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let count = db
+        .query_row(
+            "SELECT COUNT(*) FROM rust_terminal_chat_credentials",
+            [],
+            |row| row.get::<_, u64>(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+    assert_eq!(poll().send().await.unwrap().status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        client
+            .get(format!("{}/api/terminal-chat/auth/settings", gateway.base))
+            .bearer_auth(chat_token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    let (denied_request, denied_token, denied_code) = request_node("denied-device").await;
+    client
+        .post(&denied_request)
+        .header("cookie", &browser_cookie)
+        .json(&json!({"approve": false, "confirmationCode": denied_code}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let denied = client
+        .post(format!("{denied_request}/poll"))
+        .bearer_auth(denied_token)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(denied, json!({"status": "denied"}));
+    let (expired_request, expired_token, _) = request_node("expired-device").await;
+    db.execute(
+        "UPDATE rust_terminal_node_pairings SET expires_at = 0 WHERE node_id = 'expired-device'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        client
+            .post(format!("{expired_request}/poll"))
+            .bearer_auth(expired_token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+}

@@ -311,6 +311,46 @@ impl WsHub {
         .await
     }
 
+    /// Deliver only to the session's paired node. The terminal checks the
+    /// requested root against the folder its local user trusted.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn request_terminal_chat_tool(
+        &self,
+        user: &str,
+        node: &str,
+        tool: &str,
+        args: Value,
+        session_id: &str,
+        project_root: &str,
+        authorize: ProviderDispatchCheck,
+    ) -> Result<Value, FilesystemRequestError> {
+        let wait = crate::tools::remote_executor::proxy_timeout_ms(
+            tool,
+            &args,
+            &crate::execution::command_timeout::TimeoutPolicy::from_environment(),
+        )
+        .min(crate::execution::command_timeout::MAX_COMMAND_TIMEOUT_MS + 30_000.0);
+        let payload = json!({
+            "tool": tool,
+            "args": args,
+            "sessionId": session_id,
+            "projectRoot": project_root,
+            "terminalChat": true,
+        });
+        self.request_paired_remote_op_with_timeout(
+            user,
+            node,
+            RemoteOpKind::Tool,
+            Some(capability_for_tool(tool)),
+            session_id,
+            payload,
+            Some(Duration::from_millis(wait as u64)),
+            Some(authorize),
+            None,
+        )
+        .await
+    }
+
     pub(crate) async fn request_provider_op(
         &self,
         user: &str,

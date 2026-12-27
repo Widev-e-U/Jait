@@ -27,6 +27,7 @@ import { createRequire } from "node:module";
 import { NODE_PROTOCOL_VERSION } from "@jait/shared";
 import { prepareUpdate, discardUpdate, launchSystemdUpdate } from "../../bin/safe-update.mjs";
 import { TerminalSurface } from "../surfaces/terminal.js";
+import { PathGuard } from "../security/path-guard.js";
 import type { ToolResult } from "../tools/contracts.js";
 import {
   PROJECT_SEARCH_DEFAULT_RESULTS,
@@ -277,6 +278,7 @@ export class PrimaryLink {
   private readonly terminalSessions = new Map<string, TerminalSurface>();
   readonly nodeId: string;
   private bootstrapToken?: string;
+  private terminalChatScope?: PathGuard;
   private startup?: { ready: () => void; fail: (message: string) => void };
 
   private get credentialPath(): string {
@@ -315,6 +317,12 @@ export class PrimaryLink {
     return Boolean(this.storedCredential());
   }
 
+  setTerminalChatProjectRoot(projectRoot?: string): void {
+    this.terminalChatScope = projectRoot === undefined
+      ? undefined
+      : new PathGuard({ projectRoot, deniedPaths: [getStateDirectory()] });
+  }
+
   startPaired(token?: string): Promise<void> {
     if (this.stopped || this.ws) {
       return Promise.reject(new Error("This node connection has already started or stopped."));
@@ -343,6 +351,7 @@ export class PrimaryLink {
 
   stop(): void {
     this.stopped = true;
+    this.terminalChatScope = undefined;
     this.bootstrapToken = undefined;
     this.startup?.fail("Node setup was interrupted.");
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
@@ -485,9 +494,10 @@ export class PrimaryLink {
           } else if (!issuedCredential && !token?.startsWith("jait-node-")) {
             failRegistration("The gateway did not issue a node credential. Check the gateway version and pair again.");
           } else {
-            if (issuedCredential) {
+            const acceptedCredential = issuedCredential ?? this.bootstrapToken;
+            if (acceptedCredential?.startsWith("jait-node-")) {
               try {
-                this.saveCredential(issuedCredential);
+                this.saveCredential(acceptedCredential);
               } catch {
                 failRegistration("Could not save this node's credential locally.");
                 return;
@@ -614,7 +624,9 @@ export class PrimaryLink {
           ? payload["backgroundId"]
           : undefined;
         try {
-          const result = await this.toolOp(tool, args, projectRoot, backgroundId);
+          const terminalChat = payload["terminalChat"] === true;
+          const checkedArgs = terminalChat ? await this.terminalChatArgs(tool, args, projectRoot) : args;
+          const result = await this.toolOp(tool, checkedArgs, projectRoot, backgroundId, terminalChat);
           this.send({ type: "tool.op-response", payload: { requestId, result } });
         } catch (err) {
           this.send({ type: "tool.op-response", payload: { requestId, error: errMsg(err) } });
@@ -818,11 +830,58 @@ export class PrimaryLink {
     }
   }
 
+  private async terminalChatArgs(
+    tool: string,
+    args: Record<string, unknown>,
+    projectRoot?: string,
+  ): Promise<Record<string, unknown>> {
+    const scope = this.terminalChatScope;
+    if (!scope || projectRoot !== scope.projectRoot) {
+      throw new Error("Open terminal chat in this trusted folder before using its tools.");
+    }
+    if (typeof args !== "object" || Array.isArray(args)) {
+      throw new Error("Invalid terminal chat tool arguments.");
+    }
+
+    let key: "path" | "cwd";
+    let target: unknown;
+    switch (tool) {
+      case "terminal.run":
+        key = "cwd";
+        target = args["cwd"] ?? args["projectRoot"] ?? ".";
+        break;
+      case "search":
+        key = "path";
+        target = args["path"] ?? ".";
+        break;
+      case "read":
+      case "file.read":
+      case "file.list":
+      case "file.stat":
+      case "file.write":
+      case "file.patch":
+        key = "path";
+        target = args["path"];
+        break;
+      default:
+        throw new Error(`Unsupported tool in terminal chat: ${tool}`);
+    }
+    if (typeof target !== "string" || !target) {
+      throw new Error(`Terminal chat requires a valid ${key}.`);
+    }
+    const path = await scope.validateCanonicalPath(target, tool === "file.write");
+    if (scope !== this.terminalChatScope) {
+      throw new Error("Terminal chat has closed or changed trusted folders.");
+    }
+    return { ...args, [key]: path };
+  }
+
   private async toolOp(
     tool: string,
     args: Record<string, unknown>,
     projectRoot?: string,
     backgroundId?: string,
+    terminalChat = false,
   ): Promise<unknown> {
     switch (tool) {
       case "terminal.run":
@@ -859,7 +918,7 @@ export class PrimaryLink {
       }
       case "search":
       case "file.search":
-        return runPrimarySearchTool(args, projectRoot);
+        return runPrimarySearchTool(args, projectRoot, terminalChat ? this.terminalChatScope : undefined);
       case "os.query": {
         const os = await import("node:os");
         return {

@@ -425,3 +425,22 @@ The native interactive tool SHALL return only the authenticated caller’s suppo
 - **WHEN** an authenticated caller lists manuals with a different owner ID in input
 - **THEN** only their own unambiguous supported entries appear, including disabled ones, with disconnected status and zero tools
 - **AND** no templates, vault keys or digest values are disclosed
+
+### Requirement: Scoped manual discovery
+The local MCP adapter SHALL expose manual listing only to authenticated explicit sessions under normal tool policy.
+
+#### Scenario: An owner inspects offline manuals
+- **WHEN** an owner lists tools for an explicit local session
+- **THEN** all and deferred catalogs include the tool and core omits it
+- **AND** invocation returns only that owner's supported metadata even with a different owner in arguments
+
+#### Scenario: The caller lacks permission
+- **WHEN** the session is inferred or absent, the request uses paired or ACP grants, a handoff excludes the tool or the user disables it
+- **THEN** the tool is hidden and invocation cannot return manuals
+
+### Requirement: Recovery checkpoint evidence
+The matrix SHALL retain internal checkpoint candidates without claiming that an import test observed a WebSocket frame.
+
+#### Scenario: An internal checkpoint matches the scanner
+- **WHEN** chat.shutdown appears in the live gateway scan
+- **THEN** the matrix includes it and distinguishes persistence from a broadcast

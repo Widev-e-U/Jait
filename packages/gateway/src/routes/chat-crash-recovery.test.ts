@@ -185,9 +185,21 @@ describe("gateway crash chat recovery", () => {
       expect((await turn).statusCode).toBe(200);
       await app.close();
 
-      expect(sessionState.get(chat.id, ["chat.activeTurn"])["chat.activeTurn"] ?? null).toEqual(
-        explicitStop ? null : expect.objectContaining({ provider: "codex", model: "gpt-5-codex" }),
-      );
+      const checkpoint = sqlite.prepare("SELECT payload FROM session_events WHERE session_id=? AND type='chat.shutdown'")
+        .get(chat.id) as { payload: string } | undefined;
+      const marker = sessionState.get(chat.id, ["chat.activeTurn"])["chat.activeTurn"] as { turnId: string } | undefined;
+      if (explicitStop) {
+        expect(checkpoint).toBeUndefined();
+        expect(marker ?? null).toBeNull();
+      } else {
+        expect(marker).toMatchObject({ provider: "codex", model: "gpt-5-codex" });
+        expect(JSON.parse(checkpoint!.payload)).toEqual({ type: "chat.shutdown", turnId: marker!.turnId });
+        const request = sqlite.prepare("SELECT payload FROM session_events WHERE session_id=? AND type='request'")
+          .get(chat.id) as { payload: string };
+        expect(JSON.parse(request.payload)).toMatchObject({
+          turnId: marker!.turnId, authorUserId: user.id, provider: "codex", model: "gpt-5-codex", mode: "agent",
+        });
+      }
       restarted = await createServer({ ...testConfig, nodeEnv: "development" }, deps);
       await restarted.ready();
       if (explicitStop) {

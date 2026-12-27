@@ -114,3 +114,9 @@ Return an OfflineManual holding the verified discovery slot and registered handl
 
 ## Offline manual listing
 Use the authenticated execution user and the application state directory. Read via the bounded scoped loader on a blocking worker, omitting ambiguous IDs, malformed rows and unsupported templates. Include disabled manuals and return only disconnected metadata for the supported plain HTTP subset. No vault resolution or network. Keep the service unmapped.
+
+## Manual listing through MCP
+Add the descriptor to the local MCP adapter only, outside the account shortcut and ACP tool inventory. Require explicit session identity and deny paired and ACP grants at discovery and invocation. Use normal handoff, disabled-tool, local authority and consent checks. Supply personal services only for the selected listing call. Preserve the existing offline loader. Keep configured connections open in the matrix.
+
+## Shutdown checkpoint tracking
+Keep the scanner and denominator intact. Explain the persisted checkpoint and the limits of the history import test in the open interface row.

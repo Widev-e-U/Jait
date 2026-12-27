@@ -42,6 +42,24 @@ impl SkillRoutes {
             .route("/api/skills/{id}/install-tool", post(install))
             .with_state(self)
     }
+    pub(super) fn terminal_catalog(&self) -> Response {
+        let Ok(records) = (self.list)() else {
+            return auth::internal_error();
+        };
+        let mut skills = Vec::new();
+        for record in records {
+            let Ok(record) = record.lock() else {
+                return auth::internal_error();
+            };
+            if record["enabled"] == true {
+                skills.push(json!({
+                    "id": record["id"], "name": record["name"],
+                    "description": record["description"], "enabled": true,
+                }));
+            }
+        }
+        response(200, json!(skills))
+    }
     fn serialize(&self, record: &SkillRecord) -> Result<Value, String> {
         let skill = record
             .lock()

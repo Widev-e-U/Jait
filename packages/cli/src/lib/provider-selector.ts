@@ -744,6 +744,7 @@ export class ModeSelectorComponent extends Container {
   capturesViewportInput = true;
   private selectedIndex = 0;
   private readonly listContainer = new Container();
+  private readonly options: ModeOption[];
 
   constructor(
     private readonly tui: TUI,
@@ -751,15 +752,19 @@ export class ModeSelectorComponent extends Container {
     private currentRuntimeMode: ChatRuntimeMode,
     private readonly onSelect: (next: { mode: ChatMode; runtimeMode: ChatRuntimeMode }) => void,
     private readonly onCancel: () => void,
+    scopedNodeChat = false,
   ) {
     super();
-    const initial = MODE_OPTIONS.findIndex((item) => item.section === "chat" && item.value === currentMode);
+    this.options = scopedNodeChat
+      ? MODE_OPTIONS.filter((option) => option.section === "chat" && option.value !== "swarm")
+      : MODE_OPTIONS;
+    const initial = this.options.findIndex((item) => item.section === "chat" && item.value === currentMode);
     this.selectedIndex = initial >= 0 ? initial : 0;
 
     this.addChild(new DynamicBorder(theme.blue));
     this.addChild(new Spacer(1));
-    this.addChild(new Text(theme.bold(theme.accent("Chat & Runtime Mode")), 1, 0));
-    this.addChild(new Text(theme.muted("Select a chat mode or runtime permission level."), 1, 0));
+    this.addChild(new Text(theme.bold(theme.accent(scopedNodeChat ? "Chat Mode" : "Chat & Runtime Mode")), 1, 0));
+    this.addChild(new Text(theme.muted(scopedNodeChat ? "This paired node uses supervised tools." : "Select a chat mode or runtime permission level."), 1, 0));
     this.addChild(new Spacer(1));
     this.addChild(this.listContainer);
     this.addChild(new Spacer(1));
@@ -772,8 +777,8 @@ export class ModeSelectorComponent extends Container {
   private updateList(): void {
     this.listContainer.clear();
     let lastSection: string | undefined;
-    for (let i = 0; i < MODE_OPTIONS.length; i++) {
-      const option = MODE_OPTIONS[i]!;
+    for (let i = 0; i < this.options.length; i++) {
+      const option = this.options[i]!;
       if (option.section !== lastSection) {
         if (lastSection !== undefined) this.listContainer.addChild(new Spacer(1));
         this.listContainer.addChild(new Text(
@@ -798,13 +803,13 @@ export class ModeSelectorComponent extends Container {
   handleInput(data: string): void {
     const kb = getKeybindings();
     if (kb.matches(data, "tui.select.up") || data === "k") {
-      this.selectedIndex = this.selectedIndex === 0 ? MODE_OPTIONS.length - 1 : this.selectedIndex - 1;
+      this.selectedIndex = this.selectedIndex === 0 ? this.options.length - 1 : this.selectedIndex - 1;
       this.updateList();
     } else if (kb.matches(data, "tui.select.down") || data === "j") {
-      this.selectedIndex = this.selectedIndex === MODE_OPTIONS.length - 1 ? 0 : this.selectedIndex + 1;
+      this.selectedIndex = this.selectedIndex === this.options.length - 1 ? 0 : this.selectedIndex + 1;
       this.updateList();
     } else if (kb.matches(data, "tui.select.confirm") || data === "\r" || data === "\n") {
-      const picked = MODE_OPTIONS[this.selectedIndex]!;
+      const picked = this.options[this.selectedIndex]!;
       const nextMode = picked.section === "chat" ? (picked.value as ChatMode) : this.currentMode;
       const nextRuntime = picked.section === "runtime" ? (picked.value as ChatRuntimeMode) : this.currentRuntimeMode;
       this.onSelect({ mode: nextMode, runtimeMode: nextRuntime });

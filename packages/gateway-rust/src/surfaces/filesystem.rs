@@ -291,6 +291,14 @@ impl FileSystemSurface {
             .clone()
             .ok_or_else(|| FileSystemError::message("FileSystem surface is not running"))
     }
+    /// A watch is valid only for this exact running session and guard instance.
+    pub(crate) fn watch_guard(&self, session: &str) -> Option<Arc<PathGuard>> {
+        let state = self.state.lock().unwrap();
+        if state.phase != SurfaceState::Running || state.session.as_deref() != Some(session) {
+            return None;
+        }
+        state.guard.clone()
+    }
     pub fn is_path_allowed(&self, path: &str) -> bool {
         self.state
             .lock()

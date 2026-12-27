@@ -455,7 +455,7 @@ impl<'a> ProjectService<'a> {
         let Some(root) = trimmed(Some(root)) else {
             return Ok(None);
         };
-        let exact=self.db.query_row(&format!("SELECT {COLUMNS} FROM projects WHERE root_path=?1 AND node_id=?2 AND status='active' AND (?3 IS NULL OR user_id=?3) LIMIT 1"),params![root,node,nonempty(user)],row).optional()?;
+        let exact = self.find_exact_active_root(&root, node, user)?;
         if exact.is_some() {
             return Ok(exact);
         }
@@ -472,6 +472,20 @@ impl<'a> ProjectService<'a> {
                 }));
         }
         Ok(None)
+    }
+    pub(crate) fn find_exact_active_root(
+        &self,
+        root: &str,
+        node: &str,
+        user: Option<&str>,
+    ) -> rusqlite::Result<Option<ProjectRecord>> {
+        self.db
+            .query_row(
+                &format!("SELECT {COLUMNS} FROM projects WHERE root_path=?1 AND node_id=?2 AND status='active' AND (?3 IS NULL OR user_id=?3) LIMIT 1"),
+                params![root, node, nonempty(user)],
+                row,
+            )
+            .optional()
     }
     pub fn get_or_create_for_root(&self, data: CreateProject) -> rusqlite::Result<ProjectRecord> {
         if let Some(root) = trimmed(data.root_path.as_deref())

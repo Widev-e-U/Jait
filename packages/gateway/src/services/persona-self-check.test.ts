@@ -485,6 +485,16 @@ describe("saved-agent self-checks", () => {
     expect(publishFailure).not.toHaveBeenCalled();
   });
 
+  it("retains the identity check for a team that allows agent.github", async () => {
+    const room = ensureTeam();
+    threads.savePersonaAgent(owner, { ...profile, allowedTools: ["agent.github"],
+      schedule: { kind: "adaptive", rules: "Check assigned pull requests." } });
+    team.setGoal(owner, room.id, "Review changes", ["Check the pull request"], sender);
+    vi.mocked(evaluateDecision).mockResolvedValue(decision("work"));
+    await runner.sweep();
+    expect(startThread.mock.calls[0]![2]).toContain("use agent.github with action=test");
+  });
+
   it("keeps tool and work source instructions specific to the team even for an owned milestone", async () => {
     const room = ensureTeam();
     threads.savePersonaAgent(owner, { ...profile, allowedTools: ["file.read"],
@@ -496,6 +506,7 @@ describe("saved-agent self-checks", () => {
     expect(prompt).toContain("editorial calendar");
     expect(prompt).toContain("refresh the goal and work source");
     expect(prompt).not.toMatch(/\bgit(hub)?\b/i);
+    expect(prompt).toContain("Do not run terminal commands to inspect credentials.");
     expect(threads.handoffAuthority(owner, id)?.allowedTools).toEqual(expect.arrayContaining(["file.read"]));
     expect(threads.handoffAuthority(owner, id)?.allowedTools).not.toContain("jait.terminal");
   });

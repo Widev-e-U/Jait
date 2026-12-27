@@ -38,6 +38,7 @@ pub(crate) mod chat_queue;
 pub(crate) mod chat_usage;
 
 pub mod node_credentials;
+pub(crate) mod node_pairing;
 pub mod reminders;
 
 pub mod security_workbench;
@@ -90,6 +91,7 @@ pub mod messenger;
 pub mod mobile;
 pub mod providers;
 pub mod terminals;
+pub(crate) mod terminal_chat;
 pub mod voice;
 
 pub mod team_chat;

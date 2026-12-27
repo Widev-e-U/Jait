@@ -2046,7 +2046,9 @@ impl TurnPersistence for SqliteTurnStore {
     }
 }
 // Runtime-private metadata: no production schema version is claimed by this opt-in runtime.
-fn ensure_lifecycle_schema(db: &rusqlite::Connection) -> Result<(), crate::routes::auth::Error> {
+pub(super) fn ensure_lifecycle_schema(
+    db: &rusqlite::Connection,
+) -> Result<(), crate::routes::auth::Error> {
     let installed: bool = db
         .prepare_cached(
             "SELECT count(*)=4 FROM main.sqlite_schema WHERE
@@ -2119,16 +2121,23 @@ pub(crate) fn list_restart_candidates(
     db: &Connection,
     after: Option<&str>,
 ) -> rusqlite::Result<Vec<RestartCandidate>> {
-    let mut statement = db.prepare(&format!(
+    // Keep SQLite on the small recovery queue's indexed cursor even when the
+    // sessions table has many active rows.
+    let mut statement = db.prepare_cached(&format!(
         "SELECT r.session_id, r.turn_id, u.id, u.username, r.selection, r.attempts
-         FROM rust_chat_recovery r JOIN rust_chat_turns t ON t.turn_id=r.turn_id
-         JOIN sessions s ON s.id=r.session_id JOIN users u ON u.id=s.user_id
-         WHERE {PENDING_CHAT} AND r.attempts < ?2 AND (?1 IS NULL OR r.session_id > ?1)
+         FROM rust_chat_recovery r
+         CROSS JOIN rust_chat_turns t ON t.turn_id=r.turn_id AND t.session_id=r.session_id
+         CROSS JOIN sessions s ON s.id=r.session_id
+         CROSS JOIN users u ON u.id=s.user_id
+         WHERE {PENDING_CHAT} AND r.attempts < ?2 AND r.session_id > ?1
          ORDER BY r.session_id LIMIT 32"
     ))?;
     statement
         .query_map(
-            params![after, super::execution_sessions::MAX_RESTART_ATTEMPTS],
+            params![
+                after.unwrap_or_default(),
+                super::execution_sessions::MAX_RESTART_ATTEMPTS
+            ],
             |row| {
                 Ok(RestartCandidate {
                     session_id: row.get(0)?,
@@ -2241,7 +2250,7 @@ async fn reconcile_startup_inner(
             let tx = db.unchecked_transaction()?;
             ensure_lifecycle_schema(&tx)?;
             let turns = {
-                let mut statement = tx.prepare("SELECT turn_id,session_id,owner_id FROM rust_chat_turns WHERE state='started' ORDER BY rowid LIMIT ?")?;
+                let mut statement = tx.prepare("SELECT turn_id,session_id,owner_id FROM rust_chat_turns WHERE state='started' ORDER BY session_id LIMIT ?")?;
                 let rows = statement.query_map([BATCH as i64], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?)))?;
                 rows.collect::<rusqlite::Result<Vec<_>>>()?
             };

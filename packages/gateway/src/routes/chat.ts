@@ -2097,7 +2097,7 @@ export function emitTurnDone(sessionId: string, doneEvent: StreamEvent) {
 // (which resets on every turn and is only meaningful to live resume clients).
 // Rust stores durable model history alongside transient stream frames. Keep
 // those rows out of both Node replay and pruning. IDs still share one counter.
-const nodeSessionEvent = sql`${sessionEventsTable.type} NOT GLOB 'rust.chat.*'`;
+const nodeSessionEvent = sql`${sessionEventsTable.type} NOT GLOB 'rust.chat.*' AND ${sessionEventsTable.type} <> 'chat.shutdown'`;
 const MAX_PERSISTED_EVENTS_PER_SESSION = 3_000;
 // Stream events (thinking/token deltas especially) arrive in bursts of dozens
 // per second. Writing each one as its own SQLite transaction put a commit on
@@ -2116,7 +2116,9 @@ const sessionEventBuffer = new Map<string, Array<{ log_id: number; type: string;
 // tells clients to render a notice instead of the payload.
 const MAX_EVENT_PAYLOAD_BYTES = 1_000_000;
 
-function clampEventPayload(event: StreamEvent): string {
+type ShutdownCheckpoint = { type: "chat.shutdown"; turnId: string };
+
+function clampEventPayload(event: StreamEvent | ShutdownCheckpoint): string {
   const payload = JSON.stringify(event);
   if (payload.length <= MAX_EVENT_PAYLOAD_BYTES) return payload;
   return JSON.stringify({
@@ -2204,7 +2206,7 @@ function seedSessionEventCounter(sessionId: string): void {
   }
 }
 
-function persistStreamEvent(sessionId: string, event: StreamEvent, ts: number): number | null {
+function persistStreamEvent(sessionId: string, event: StreamEvent | ShutdownCheckpoint, ts: number): number | null {
   seedSessionEventCounter(sessionId);
   const logId = (sessionEventCounter.get(sessionId) ?? 0) + 1;
   sessionEventCounter.set(sessionId, logId);
@@ -6611,6 +6613,10 @@ export function registerChatRoutes(
       // controller. Keep unfinished turns for restart unless an explicit stop,
       // restart-from, or agent halt already aborted the controller.
       if (executionSessions.isClosed && outcome !== "completed" && !explicitlyCancelled) {
+        // A provider teardown may already have emitted error or done. Record the
+        // interruption for offline handoff without sending a new client event.
+        persistStreamEvent(sessionId, { type: "chat.shutdown", turnId: activeTurnId }, Date.now());
+        flushPendingSessionEvents(sessionId);
         app.log.info(
           { sessionId, turnId: activeTurnId },
           "Turn interrupted during shutdown; keeping durable marker for restart recovery",

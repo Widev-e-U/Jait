@@ -1,6 +1,6 @@
-import { and, desc, eq, gte, isNotNull } from "drizzle-orm";
+import { and, desc, eq, gt, gte, isNotNull, sql } from "drizzle-orm";
 import type { JaitDB } from "../db/connection.js";
-import { messages } from "../db/schema.js";
+import { messages, sessionEvents, sessions } from "../db/schema.js";
 import type { ProviderId, RuntimeMode } from "../providers/contracts.js";
 import { isValidChatMode, type ChatMode } from "../tools/chat-modes.js";
 import { isResponseStyle, type ResponseStyle } from "../tools/prompts/shared-sections.js";
@@ -59,6 +59,10 @@ export class ChatSessionTurns {
     return this.state.getByKey(ACTIVE_TURN_STATE_KEY).flatMap(({ sessionId, value, updatedAt }) => {
       const marker = parseDurableActiveTurn(value);
       if (!marker) return [];
+      if (db && !isActive(sessionId) && this.supersededByRust(db, sessionId, marker)) {
+        this.finish(sessionId, marker.turnId);
+        return [];
+      }
       const attempts = marker.recoveryAttempts ?? 0;
       // Count consecutive crashes. A long-running recovered turn can span
       // several deployments. Only durable tool success after the stability
@@ -68,6 +72,26 @@ export class ChatSessionTurns {
         && this.hasRecoveredProgress(db, sessionId, updatedAt > marker.startedAt ? updatedAt : marker.startedAt);
       return [{ id: sessionId, attempts: progressed ? 0 : attempts, marker }];
     });
+  }
+
+  // Older switchers left the Node marker behind. Only retire it when the
+  // shared event log proves a later human request by the current owner.
+  private supersededByRust(db: JaitDB, sessionId: string, marker: DurableActiveTurn): boolean {
+    const request = db.select({ logId: sessionEvents.logId, payload: sessionEvents.payload })
+      .from(sessionEvents).where(and(eq(sessionEvents.sessionId, sessionId), eq(sessionEvents.type, "request")))
+      .orderBy(desc(sessionEvents.logId)).limit(1).get();
+    if (!request) return false;
+    try {
+      if (JSON.parse(request.payload)?.turnId !== marker.turnId) return false;
+    } catch { return false; }
+    const payload = sessionEvents.payload;
+    return !!db.select({ id: sessionEvents.logId }).from(sessionEvents)
+      .innerJoin(sessions, eq(sessions.id, sessionEvents.sessionId))
+      .where(and(eq(sessionEvents.sessionId, sessionId), gt(sessionEvents.logId, request.logId),
+        eq(sessionEvents.type, "rust.chat.stream"),
+        sql`CASE WHEN json_valid(${payload}) THEN json_extract(${payload}, '$.type') = 'request'
+          AND json_extract(${payload}, '$.authorUserId') = ${sessions.userId} ELSE 0 END`))
+      .limit(1).get();
   }
 
   private hasRecoveredProgress(db: JaitDB, sessionId: string, since: string): boolean {

@@ -1159,6 +1159,7 @@ impl Application {
                  CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status);",
             )?;
             super::chat_projection::ensure_cache_schema(&database)?;
+            crate::routes::node_pairing::ensure_schema(&database)?;
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             crate::services::thread_recovery::queue_restart_recovery(&mut database, &now)
                 .map_err(|error| format!("Thread startup recovery failed: {error}"))?;
@@ -1656,6 +1657,7 @@ impl Application {
                     consent.clone(),
                     config.project_root.clone(),
                 )
+                .with_node_hub(ws_hub.clone())
                 .with_acp(super::chat_settings::SettingsChatFactory::acp_from_env())
                 .with_acp_mcp(acp_mcp.clone())
                 .with_acp_sessions(acp_sessions.clone())
@@ -2037,11 +2039,37 @@ impl Application {
             thread_control: thread_control.clone(),
             chat_terminals: chat_terminals.clone(),
         };
+        let provider_routes = crate::routes::providers::ProviderRoutes {
+            nodes: nodes.clone(),
+            auth: auth.clone(),
+            directory: Some(provider_directory.clone()),
+            providers: Some(provider_runtime.clone()),
+            usage: Some(Arc::new(
+                crate::providers::db_accounts::DbUsageStore::new(
+                    &auth,
+                    provider_directory.accounts(),
+                    nodes.clone(),
+                )
+                .map_err(ApplicationError::from)?,
+            )),
+            settings: Some(Arc::new(crate::routes::providers::DbSettingsStore::new(&auth))),
+            probes: Some(Arc::new(
+                crate::providers::http_probes::HttpProviderProbes::from_env()
+                    .map_err(ApplicationError::from)?,
+            )),
+            ws_hub: ws_hub.clone(),
+            updates: provider_updates.clone(),
+            update_checks_enabled: super::provider_updates::background_checks_enabled(),
+            remote_updates: crate::routes::providers::remote::RemoteUpdates::new(
+                super::provider_updates::background_checks_enabled(),
+            ),
+            login_watches: provider_login_watches.clone(),
+        };
         let router = Router::new()
             .route("/health", get(application_health))
             .with_state((auth.clone(), health))
             .merge(auth.clone().router())
-            .merge(sessions.router_with_chat_trajectory(chat.clone()))
+            .merge(sessions.clone().router_with_chat_trajectory(chat.clone()))
             .merge(terminals.router())
             .merge(super::tools_mount::tools_routes(
                 &auth,
@@ -2053,6 +2081,14 @@ impl Application {
             .merge(projects.router())
             .merge(project_collection.router())
             .merge(crate::routes::node_credentials::NodeCredentialRoutes { auth: auth.clone(), hub: ws_hub.clone() }.router())
+            .merge(crate::routes::node_pairing::router(auth.clone()))
+            .merge(crate::routes::terminal_chat::TerminalChatRoutes {
+                auth: auth.clone(),
+                sessions: sessions.clone(),
+                chat: chat.clone(),
+                providers: provider_routes.clone(),
+                skills: skill_routes.clone(),
+            }.router())
             .merge(
                 thread_routes
                 .with_self_check(persona_self_check.clone())
@@ -2188,34 +2224,7 @@ impl Application {
                 }
                 .router(),
             )
-            .merge(crate::routes::providers::router(
-                crate::routes::providers::ProviderRoutes {
-                    nodes: nodes.clone(),
-                    auth: auth.clone(),
-                    directory: Some(provider_directory.clone()),
-                    providers: Some(provider_runtime.clone()),
-                    usage: Some(Arc::new(
-                        crate::providers::db_accounts::DbUsageStore::new(
-                            &auth,
-                            provider_directory.accounts(),
-                            nodes.clone(),
-                        )
-                        .map_err(ApplicationError::from)?,
-                    )),
-                    settings: Some(Arc::new(crate::routes::providers::DbSettingsStore::new(&auth))),
-                    probes: Some(Arc::new(
-                        crate::providers::http_probes::HttpProviderProbes::from_env()
-                            .map_err(ApplicationError::from)?,
-                    )),
-                    ws_hub: ws_hub.clone(),
-                    updates: provider_updates.clone(),
-                    update_checks_enabled: super::provider_updates::background_checks_enabled(),
-                    remote_updates: crate::routes::providers::remote::RemoteUpdates::new(
-                        super::provider_updates::background_checks_enabled(),
-                    ),
-                    login_watches: provider_login_watches.clone(),
-                },
-            ))
+            .merge(crate::routes::providers::router(provider_routes))
             .merge({
                 let mut proposals = RepoProposalRoutes::new(auth.clone());
                 proposals.generator = Some(repo_generator.clone());
@@ -3206,12 +3215,14 @@ impl Application {
         let preview_runtime = self.preview_runtime;
         let shutdown = async move {
             shutdown.await;
+            // Mark interrupted chats before closing any resources their turns may be using.
+            scheduler_stop.cancel();
+            if let Some(chat) = &shutdown_chat {
+                chat.close();
+            }
             shutdown_provider_login_watches.stop();
             shutdown_terminal_monitor.close();
             shutdown_mcp.close();
-            // Signal scheduled work before stopping terminal surfaces so a scheduled
-            // command observes cancellation even if its shell exits during shutdown.
-            scheduler_stop.cancel();
             shutdown_surfaces.stop_all(Some("shutdown")).await;
             usage_stop.cancel();
             retention_stop.cancel();

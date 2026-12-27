@@ -655,6 +655,101 @@ fn apply_move_provider_fallback(
     Ok(())
 }
 
+pub(super) fn create_session(
+    state: &SessionRoutes,
+    db: &rusqlite::Connection,
+    user: &AuthUser,
+    body: Value,
+    terminal_project: Option<(&str, &str)>,
+) -> Result<Response, Error> {
+    let owner = Some(user.id.as_str());
+    let now = now(db, state)?;
+    let tx = if terminal_project.is_some() {
+        rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?
+    } else {
+        db.unchecked_transaction()?
+    };
+    let sessions = SessionService::with_time(&tx, &now);
+    let projects = ProjectService::with_time(&tx, &now);
+    let mut project_id = value_string(&body, "projectId");
+    if let Some((node, root)) = terminal_project {
+        let project = match projects.find_exact_active_root(root, node, Some(&user.id))? {
+            Some(project) => project,
+            None => projects.create(CreateProject {
+                user_id: Some(user.id.clone()),
+                root_path: Some(root.into()),
+                node_id: Some(node.into()),
+                ..Default::default()
+            })?,
+        };
+        project_id = Some(project.id);
+    } else if let Some(id) = truthy_id(project_id.as_deref()) {
+        if !state.projects || projects.get(id, owner)?.is_none() {
+            return Ok(missing("Project"));
+        }
+    } else if state.projects
+        && body["projectPath"]
+            .as_str()
+            .is_some_and(|v| !crate::text::js_trim(v).is_empty())
+    {
+        let p = projects.get_or_create_for_root(CreateProject {
+            user_id: Some(user.id.clone()),
+            title: value_string(&body, "projectTitle"),
+            root_path: value_string(&body, "projectPath"),
+            node_id: Some(value_string(&body, "nodeId").unwrap_or("gateway".into())),
+            ..Default::default()
+        })?;
+        project_id = Some(p.id);
+    }
+    let s = sessions.create_with_runtime_mode(
+        CreateSession {
+            user_id: Some(user.id.clone()),
+            project_id,
+            name: value_string(&body, "name"),
+            project_path: terminal_project
+                .map(|(_, root)| root.to_owned())
+                .or_else(|| value_string(&body, "projectPath")),
+            ..Default::default()
+        },
+        requested_chat_runtime_mode(&body),
+    )?;
+    new_audit(&tx, &now, &s.id, "create")?;
+    tx.commit()?;
+    state.runtime.hook("session.start",json!({"sessionId":s.id,"projectRoot":s.project_path.as_deref().unwrap_or(&state.project_root)}));
+    if let Some(id) = truthy_id(s.project_id.as_deref()).filter(|_| state.projects) {
+        ProjectService::with_time(db, &now).touch_and_publish(id, state.project_activity.as_ref())?;
+    }
+    state.event(
+        &user.id,
+        "chat.created",
+        json!({"projectId":s.project_id,"session":s}),
+        &now,
+    );
+    Ok((axum::http::StatusCode::CREATED, axum::Json(s)).into_response())
+}
+
+pub(super) fn update_terminal_selection(
+    state: &SessionRoutes,
+    db: &rusqlite::Connection,
+    user: &AuthUser,
+    session: SessionRecord,
+    selection: &Map<String, Value>,
+) -> Result<SessionRecord, Error> {
+    let now = now(db, state)?;
+    let sessions = SessionService::with_time(db, &now);
+    sessions.update_chat_selection(&session.id, selection, Some(&user.id))?;
+    let updated = sessions
+        .get(&session.id, Some(&user.id))?
+        .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+    state.event(
+        &user.id,
+        "chat.updated",
+        json!({"projectId":session.project_id,"session":updated}),
+        &now,
+    );
+    Ok(updated)
+}
+
 fn dispatch(
     state: &SessionRoutes,
     db: &rusqlite::Connection,
@@ -743,52 +838,7 @@ fn dispatch(
         });
     }
     if path == "/api/sessions" {
-        let now = now(db, state)?;
-        let tx = db.unchecked_transaction()?;
-        let sessions = SessionService::with_time(&tx, &now);
-        let projects = ProjectService::with_time(&tx, &now);
-        let mut project_id = value_string(&body, "projectId");
-        if let Some(id) = truthy_id(project_id.as_deref()) {
-            if !state.projects || projects.get(id, owner)?.is_none() {
-                return Ok(missing("Project"));
-            }
-        } else if state.projects
-            && body["projectPath"]
-                .as_str()
-                .is_some_and(|v| !crate::text::js_trim(v).is_empty())
-        {
-            let p = projects.get_or_create_for_root(CreateProject {
-                user_id: Some(user.id.clone()),
-                title: value_string(&body, "projectTitle"),
-                root_path: value_string(&body, "projectPath"),
-                node_id: Some(value_string(&body, "nodeId").unwrap_or("gateway".into())),
-                ..Default::default()
-            })?;
-            project_id = Some(p.id);
-        }
-        let s = sessions.create_with_runtime_mode(
-            CreateSession {
-                user_id: Some(user.id.clone()),
-                project_id,
-                name: value_string(&body, "name"),
-                project_path: value_string(&body, "projectPath"),
-                ..Default::default()
-            },
-            requested_chat_runtime_mode(&body),
-        )?;
-        new_audit(&tx, &now, &s.id, "create")?;
-        tx.commit()?;
-        state.runtime.hook("session.start",json!({"sessionId":s.id,"projectRoot":s.project_path.as_deref().unwrap_or(&state.project_root)}));
-        if let Some(id) = truthy_id(s.project_id.as_deref()).filter(|_| state.projects) {
-            ProjectService::with_time(db, &now).touch_and_publish(id, state.project_activity.as_ref())?;
-        }
-        state.event(
-            &user.id,
-            "chat.created",
-            json!({"projectId":s.project_id,"session":s}),
-            &now,
-        );
-        return Ok((axum::http::StatusCode::CREATED, axum::Json(s)).into_response());
+        return create_session(state, db, user, body, None);
     }
     let remainder = path.trim_start_matches("/api/sessions/");
     let (encoded, operation) = remainder.split_once('/').unwrap_or((remainder, ""));

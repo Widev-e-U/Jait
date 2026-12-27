@@ -10,12 +10,12 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "native-tested": 545,
   "nativeRouteReferencePct": 100,
   "nativeTested": 747,
-  "nativeTestedDenominator": 749,
-  "nativeTestedPct": 99.73,
-  "wsTotal": 163,
+  "nativeTestedDenominator": 750,
+  "nativeTestedPct": 99.6,
+  "wsTotal": 164,
   "wsUpgrades": 6,
   "wsInbound": 48,
-  "wsOutboundCandidates": 109,
+  "wsOutboundCandidates": 110,
   "wsWithoutDirectionalRustReference": 1,
   "clientPathCandidates": 294,
   "clientOnlyRoutes": 8,
@@ -32,7 +32,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   },
   "wsRustStatus": {
     "native-tested": 162,
-    "native-untested": 0,
+    "native-untested": 1,
     "missing": 1
   },
   "serviceRustStatus": {
@@ -607,7 +607,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `personaSelfCheck` (service) — native-tested; Rust keyword hint present; Node: server.ts:560 personaSelfCheck?.start, services/persona-self-check.ts:145 setInterval; Rust: runtime/application.rs; tests: tests/binary_profiles_and_services.rs::persona_self_check_waits_for_its_direct_chat_and_completes_through_the_binary
 - `teamsCalendarAuthorization` (service) — native-tested; Rust keyword hint present; Node: server.ts:337 deps.calendarService?.startTeamsCalendar; Rust: services/calendar/service.rs; tests: tests/binary_profiles_and_services.rs::teams_calendar_denial_through_the_binary
 - `teamChatRecovery` (service) — native-tested; Rust keyword hint present; Node: routes/team-chat.ts:305 service.recover; Rust: runtime/team_chat_mount.rs; tests: tests/binary_thread_routes.rs::gateway_restart_recovers_team_deliveries_before_accepting_requests
-- `chatLoopRecovery` (service) — native-tested; Rust keyword hint absent; Node: routes/chat.ts:3312 wakeLoop; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
+- `chatLoopRecovery` (service) — native-tested; Rust keyword hint absent; Node: routes/chat.ts:3314 wakeLoop; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `threadReviewSync` (service) — native-tested; Rust keyword hint present; Node: index.ts:1110 threadReviewSync.start, services/thread-review-sync.ts:37 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `wsHub` (service) — native-tested; Rust keyword hint present; Node: index.ts:1831 ws.start, ws.ts:328 setInterval; Rust: runtime/application.rs; tests: tests/binary_ws_messages.rs::hub_heartbeat_pings_idle_sockets_through_the_binary
 - `databaseRetention` (service) — native-tested; Rust keyword hint present; Node: index.ts:1852 scheduleDatabaseRetention, services/database-retention-scheduler.ts:13 setTimeout; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::gateway_schedules_database_retention_using_host_policy, tests/binary_session_routes.rs::gateway_skips_disabled_retention_and_cancels_the_initial_delay_on_shutdown
@@ -649,13 +649,13 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `services/messenger-service.ts|Connection.scheduleTypingExpiry` — services/messenger-service.ts:854 setTimeout — clears ephemeral typing indicators as they expire while a connection is active
 - `channels/telegram/connector.ts|TelegramConnector.startTyping` — channels/telegram/connector.ts:565 setInterval — typing indicator while one chat reply is pending
 - `routes/browser-devtools.ts|registerBrowserDevToolsRoutes.upgrade` — routes/browser-devtools.ts:133 setInterval — validity check on one devtools transport, cleared with that transport
-- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:5155 setInterval, routes/chat.ts:7527 setInterval, routes/chat.ts:7642 setInterval, routes/chat.ts:7650 setInterval, routes/chat.ts:7738 setInterval, routes/chat.ts:7772 setInterval, routes/chat.ts:7850 setInterval, routes/chat.ts:7866 setInterval — per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close
+- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:5157 setInterval, routes/chat.ts:7533 setInterval, routes/chat.ts:7648 setInterval, routes/chat.ts:7656 setInterval, routes/chat.ts:7744 setInterval, routes/chat.ts:7778 setInterval, routes/chat.ts:7856 setInterval, routes/chat.ts:7872 setInterval — per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close
 - `routes/mcp-server.ts|registerMcpRoutes` — routes/mcp-server.ts:636 setInterval, routes/mcp-server.ts:761 setInterval — keepalive on one MCP connection
 - `routes/floorplan.ts|registerFloorplanRoutes` — routes/floorplan.ts:355 setInterval — keep-alive pings for one floorplan SSE response, cleared when the request closes
 - `tools/browser-handoff.ts|createBrowserHandoffTool.wait` — tools/browser-handoff.ts:25 setInterval — poll inside one browser handoff tool call
 - `tools/terminal-tools.ts|executeInTerminal` — tools/terminal-tools.ts:1059 setInterval — poll inside one terminal tool execution
 - `evaluation/agent-eval.ts|runEvaluation` — evaluation/agent-eval.ts:361 while (!options.signal?.aborted) — isolated evaluation runner cancelled by the evaluation job
-- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:6038 while (!streamAbort.signal.aborted && !sessionError) — bridge for one SSE response, cancelled on disconnect
+- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:6040 while (!streamAbort.signal.aborted && !sessionError) — bridge for one SSE response, cancelled on disconnect
 - `routes/team-chat.ts|registerTeamChatRoutes` — routes/team-chat.ts:125 while (response.statusCode === 409 && !service.isClosed() && dispatchAttempts++ < 20), routes/team-chat.ts:147 while (!service.isClosed()) — team delivery dispatch retries (bounded) and completion wait, scoped to one delivery and closed with the service
 - `tools/thread-tools.ts|createThreadControlTool.waitForThreadCompletion` — tools/thread-tools.ts:486 while (!context.signal?.aborted) — waits for one thread tool call, bounded by deadline and cancellation
 - `index.ts|listenWithRetryOnConflict` — index.ts:162 for (;;) — startup bind retry, bounded by maxWaitMs
@@ -1164,6 +1164,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `chat.deleted` — native-tested — `tests/binary_ws_messages.rs::chat_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`
 - server-to-client-candidate: `chat.moved` — native-tested — `tests/binary_ws_messages.rs::chat_move_broadcasts_only_after_valid_changes_through_the_binary`
 - server-to-client-candidate: `chat.session` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_persists_ordered_transcripts_for_the_owner`, `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
+- server-to-client-candidate: `chat.shutdown` — native-untested — no binary test
 - server-to-client-candidate: `chat.updated` — native-tested — `tests/binary_state_consent.rs::session_events_reach_only_the_owner_through_the_binary`
 - server-to-client-candidate: `consent.pending-snapshot` — native-tested — `tests/binary_ws_messages.rs::subscribe_and_resource_messages_are_scoped_through_the_binary`
 - server-to-client-candidate: `consent.required` — native-tested — `tests/binary_thread_turns.rs::thread_file_tools_create_files_and_refuse_secret_paths_through_the_binary`, `tests/binary_thread_turns.rs::thread_steer_replaces_a_turn_waiting_for_consent_through_the_binary`, `tests/binary_thread_turns.rs::thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_cannot_write`, `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`

@@ -24,6 +24,16 @@ fn generate_token() -> Result<String, Error> {
     Ok(format!("jait-node-{}", URL_SAFE_NO_PAD.encode(bytes)))
 }
 
+pub(crate) fn ensure_terminal_chat_schema(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS rust_terminal_chat_credentials (
+            token_hash TEXT PRIMARY KEY,
+            node_credential_hash TEXT NOT NULL UNIQUE
+                REFERENCES node_credentials(token_hash) ON DELETE CASCADE
+        )",
+    )
+}
+
 pub(crate) fn digest(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
@@ -111,6 +121,56 @@ impl<'a> NodeCredentialsService<'a> {
         let token = generate_token()?;
         tx.execute("INSERT INTO node_credentials(token_hash,node_id,user_id,created_at) VALUES(?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",params![digest(&token),node_id,user_id])?;
         Ok(Some(token))
+    }
+
+    pub(crate) fn store_terminal_pairing(
+        tx: &rusqlite::Transaction<'_>,
+        node_id: &str,
+        user_id: &str,
+        node_hash: &str,
+        chat_hash: &str,
+    ) -> rusqlite::Result<bool> {
+        let issued = tx.execute(
+            "INSERT INTO node_credentials (token_hash, node_id, user_id, created_at)
+             SELECT ?, n.node_id, n.user_id, strftime('%Y-%m-%dT%H:%M:%fZ','now')
+             FROM nodes n JOIN users u ON u.id = n.user_id
+             WHERE n.node_id = ? AND n.user_id = ?",
+            params![node_hash, node_id, user_id],
+        )?;
+        if issued != 1 {
+            return Ok(false);
+        }
+        tx.execute(
+            "INSERT INTO rust_terminal_chat_credentials (token_hash, node_credential_hash) VALUES (?, ?)",
+            params![chat_hash, node_hash],
+        )?;
+        Ok(true)
+    }
+
+    /// The chat credential has a separate namespace and requires the paired device's live authority.
+    pub(crate) fn resolve_terminal_chat(
+        &self,
+        token: &str,
+    ) -> rusqlite::Result<Option<NodeIdentity>> {
+        let Some(db) = self.db else { return Ok(None) };
+        if !token.starts_with("jait-terminal-chat-") || token.len() != 62 {
+            return Ok(None);
+        }
+        db.query_row(
+            "SELECT c.user_id, c.node_id FROM rust_terminal_chat_credentials t
+             JOIN node_credentials c ON c.token_hash = t.node_credential_hash
+             JOIN nodes n ON n.node_id = c.node_id AND n.user_id = c.user_id
+             JOIN users u ON u.id = c.user_id
+             WHERE t.token_hash = ?",
+            [digest(token)],
+            |row| {
+                Ok(NodeIdentity {
+                    user_id: row.get(0)?,
+                    node_id: row.get(1)?,
+                })
+            },
+        )
+        .optional()
     }
 
     pub fn resolve(&self, token: &str) -> rusqlite::Result<Option<NodeIdentity>> {

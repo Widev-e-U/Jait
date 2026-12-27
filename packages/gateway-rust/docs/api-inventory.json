@@ -4,12 +4,12 @@
     "native-tested": 545,
     "nativeRouteReferencePct": 100,
     "nativeTested": 747,
-    "nativeTestedDenominator": 749,
-    "nativeTestedPct": 99.73,
-    "wsTotal": 163,
+    "nativeTestedDenominator": 750,
+    "nativeTestedPct": 99.6,
+    "wsTotal": 164,
     "wsUpgrades": 6,
     "wsInbound": 48,
-    "wsOutboundCandidates": 109,
+    "wsOutboundCandidates": 110,
     "wsWithoutDirectionalRustReference": 1,
     "clientPathCandidates": 294,
     "clientOnlyRoutes": 8,
@@ -26,7 +26,7 @@
     },
     "wsRustStatus": {
       "native-tested": 162,
-      "native-untested": 0,
+      "native-untested": 1,
       "missing": 1
     },
     "serviceRustStatus": {
@@ -10532,6 +10532,14 @@
       "rustStatus": "native-tested"
     },
     {
+      "type": "chat.shutdown",
+      "direction": "server-to-client-candidate",
+      "rustReference": true,
+      "status": "native-untested",
+      "binaryTests": [],
+      "rustStatus": "native-untested"
+    },
+    {
       "type": "chat.updated",
       "direction": "server-to-client-candidate",
       "rustReference": true,
@@ -12088,7 +12096,7 @@
       "name": "chatLoopRecovery",
       "kind": "service",
       "nodeSites": [
-        "routes/chat.ts:3312 wakeLoop"
+        "routes/chat.ts:3314 wakeLoop"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -12677,14 +12685,14 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5155 setInterval",
-        "routes/chat.ts:7527 setInterval",
-        "routes/chat.ts:7642 setInterval",
-        "routes/chat.ts:7650 setInterval",
-        "routes/chat.ts:7738 setInterval",
-        "routes/chat.ts:7772 setInterval",
-        "routes/chat.ts:7850 setInterval",
-        "routes/chat.ts:7866 setInterval"
+        "routes/chat.ts:5157 setInterval",
+        "routes/chat.ts:7533 setInterval",
+        "routes/chat.ts:7648 setInterval",
+        "routes/chat.ts:7656 setInterval",
+        "routes/chat.ts:7744 setInterval",
+        "routes/chat.ts:7778 setInterval",
+        "routes/chat.ts:7856 setInterval",
+        "routes/chat.ts:7872 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
@@ -12727,7 +12735,7 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:6038 while (!streamAbort.signal.aborted && !sessionError)"
+        "routes/chat.ts:6040 while (!streamAbort.signal.aborted && !sessionError)"
       ],
       "reason": "bridge for one SSE response, cancelled on disconnect"
     },

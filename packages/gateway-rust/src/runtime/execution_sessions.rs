@@ -11,7 +11,7 @@ use crate::{
 use std::{future::Future, sync::Arc, time::Duration};
 
 pub(crate) const MAX_RESTART_ATTEMPTS: i64 = 3;
-pub(crate) const CHAT_RECOVERY_CONCURRENCY: usize = 2;
+pub(crate) const CHAT_RECOVERY_CONCURRENCY: usize = 4;
 pub(crate) const THREAD_RECOVERY_CONCURRENCY: usize = 4;
 const RECOVERY_INTERVAL: Duration = Duration::from_secs(15);
 pub(crate) const RECOVERY_PROMPT: &str = "The gateway process terminated during the previous turn. Continue the unfinished task from the saved conversation and current workspace state. Treat partial output and completed tool calls as progress; verify side effects before repeating actions. Check ongoing commands and existing helper threads before launching replacements. Finish the original task with a user-visible response.";

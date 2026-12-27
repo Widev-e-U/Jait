@@ -1,6 +1,8 @@
 //! Thread and persona-agent routes through the production binary.
 #[path = "thread/chat_actions.rs"]
 mod chat_actions;
+#[path = "thread/node_recovery.rs"]
+mod node_recovery;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},

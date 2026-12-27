@@ -1550,6 +1550,94 @@ async fn application_idle_reaper_stops_the_terminal_and_notifies_only_its_owner(
 }
 
 #[tokio::test]
+async fn filesystem_changes_reach_each_session_sharing_a_root() {
+    let gateway = Gateway::start_fixture(false, true, |_| false);
+    let client = http_client();
+    let owner = register(&client, &gateway.base, "owner", None).await;
+    let root = gateway.directory.join("shared");
+    let other = gateway.directory.join("other");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let mut listeners = Vec::new();
+    for _ in 0..2 {
+        let session = post_json(&client, &gateway.base, "/api/sessions", &owner, json!({})).await;
+        let id = session["id"].as_str().unwrap();
+        let mut socket = WsClient::connect(&gateway.base, &owner).await;
+        socket
+            .send(json!({"type":"subscribe","sessionId":id}))
+            .await;
+        socket
+            .until_where(WAIT, |m| {
+                m["type"] == "session.created" && m["sessionId"] == id
+            })
+            .await
+            .expect("subscribed");
+        let project = post_json(
+            &client,
+            &gateway.base,
+            "/api/project/open",
+            &owner,
+            json!({"path":root,"sessionId":id}),
+        )
+        .await;
+        listeners.push((
+            socket,
+            id.to_owned(),
+            project["surfaceId"].as_str().unwrap().to_owned(),
+        ));
+    }
+    assert_ne!(listeners[0].2, listeners[1].2);
+    let changed = |m: &Value, path: &str| {
+        m["type"] == "fs.changes"
+            && m["payload"]["changes"]
+                .as_array()
+                .is_some_and(|events| events.iter().any(|e| e["path"] == path))
+    };
+    for (socket, session, surface) in &mut listeners {
+        // The initial snapshot is asynchronous. Keep writing until delivery confirms readiness.
+        let deadline = tokio::time::Instant::now() + WAIT;
+        for revision in 0.. {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "missing event for {session}"
+            );
+            std::fs::write(root.join("both.txt"), revision.to_string()).unwrap();
+            if let Some(message) = socket
+                .until_where(Duration::from_millis(300), |m| changed(m, "both.txt"))
+                .await
+            {
+                assert_eq!(message["sessionId"], session.as_str());
+                assert_eq!(message["payload"]["surfaceId"], surface.as_str());
+                break;
+            }
+        }
+    }
+    let (mut second, session, surface) = listeners.pop().unwrap();
+    let (mut first, first_session, _) = listeners.pop().unwrap();
+    post_json(
+        &client,
+        &gateway.base,
+        "/api/project/open",
+        &owner,
+        json!({"path":other,"sessionId":first_session}),
+    )
+    .await;
+    std::fs::write(root.join("second.txt"), "still watched").unwrap();
+    let message = second
+        .until_where(WAIT, |m| changed(m, "second.txt"))
+        .await
+        .unwrap();
+    assert_eq!(message["sessionId"], session);
+    assert_eq!(message["payload"]["surfaceId"], surface);
+    assert!(
+        first
+            .until_where(QUIET, |m| changed(m, "second.txt"))
+            .await
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn filesystem_changes_follow_the_owned_surface_through_the_binary() {
     let gateway = Gateway::start_fixture(false, true, |_| false);
     let client = http_client();

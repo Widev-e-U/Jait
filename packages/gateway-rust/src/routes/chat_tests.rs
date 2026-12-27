@@ -4638,3 +4638,22 @@ async fn repro_chat_reliability_request_sse_frame_carries_turn_metadata() {
     let _ = turn.text().await;
     fixture.finish().await;
 }
+
+#[test]
+fn chat_history_import_restarts_keep_supervision_without_granting_access() {
+    use crate::providers::contracts::RuntimeMode;
+    let mut saved = imported_selection(
+        &json!({"provider":"codex","model":"recorded","mode":"ask","runtimeMode":"full-access"}),
+        &json!({"responseStyle":"normal"}),
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let selection = RestartSelection::decode(&saved).unwrap();
+        assert_eq!(selection.runtime_mode, Some(RuntimeMode::Supervised));
+        assert!(selection.ask_mode);
+        saved = RestartSelection::encode(&selection).unwrap();
+    }
+    let legacy = RestartSelection::decode(r#"{"provider":"codex","runtime_mode":"full-access"}"#).unwrap();
+    assert_eq!(legacy.runtime_mode, None);
+    assert_eq!(legacy.provider.as_deref(), Some("codex"));
+}

@@ -168,7 +168,12 @@ export function validProviderId(value: unknown): value is string {
 }
 
 export class ChatGateway {
-  constructor(private readonly base: URL, private readonly token: string, private readonly project?: ChatProject) {
+  constructor(
+    private readonly base: URL,
+    private readonly token: string,
+    private readonly project?: ChatProject,
+    private readonly scopedNodeChat = false,
+  ) {
     if (!/^[!-~]+$/.test(token)) throw new Error("Set JAIT_ACCESS_TOKEN to a Jait access token");
   }
 
@@ -186,7 +191,8 @@ export class ChatGateway {
     if (body !== undefined) headers["Content-Type"] = "application/json";
     let response: Response;
     try {
-      response = await fetch(new URL(path, this.base), {
+      const route = this.scopedNodeChat ? path.replace(/^api\//u, "api/terminal-chat/") : path;
+      response = await fetch(new URL(route, this.base), {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -232,7 +238,9 @@ export class ChatGateway {
 
   async listSessions(limit = 20): Promise<ChatSessionSummary[]> {
     const clamped = Math.max(1, Math.min(50, Math.floor(limit)));
-    const response = await this.request(`api/sessions?status=active&limit=${clamped}`, AbortSignal.timeout(8_000));
+    const query = new URLSearchParams({ status: "active", limit: String(clamped) });
+    if (this.scopedNodeChat && this.project) query.set("projectPath", this.project.projectPath);
+    const response = await this.request(`api/sessions?${query}`, AbortSignal.timeout(8_000));
     const payload = await readJson(response, MAX_CATALOG_BYTES);
     const list = isJsonObject(payload) && Array.isArray(payload.sessions) ? payload.sessions : [];
     const results: ChatSessionSummary[] = [];

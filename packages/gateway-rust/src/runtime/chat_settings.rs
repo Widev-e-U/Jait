@@ -8,6 +8,8 @@
 //!
 //! A request may name a model, an effort or a registered provider. Each choice is checked against
 //! this owner's configuration, and a choice that cannot be honored is refused, never replaced.
+mod terminal_node;
+
 use super::chat_compaction::INPUT_WINDOW_SHARE;
 use super::chat_instructions::{self, Instructions};
 use super::chat_turn::{
@@ -69,6 +71,7 @@ pub struct SettingsChatFactory {
     default_checkpoint_interval: usize,
     auth: AuthState,
     consent: ConsentManager,
+    node_hub: Option<Arc<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>>,
     project_root: std::path::PathBuf,
     state_dir: Option<std::path::PathBuf>,
     acp: Option<AcpProviderConfig>,
@@ -226,6 +229,7 @@ impl SettingsChatFactory {
             ),
             auth,
             consent,
+            node_hub: None,
             project_root,
             state_dir: None,
             acp: None,
@@ -249,6 +253,14 @@ impl SettingsChatFactory {
             thread_control: None,
             loops: None,
         }
+    }
+
+    pub(crate) fn with_node_hub(
+        mut self,
+        hub: Arc<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>,
+    ) -> Self {
+        self.node_hub = Some(hub);
+        self
     }
 
     pub(crate) fn with_acp_mcp(mut self, grants: super::acp_mcp::Grants) -> Self {
@@ -948,7 +960,11 @@ impl ChatFactory for SettingsChatFactory {
             {
                 return Err(PrepareError::refused(403, "TEAM_TOOL_SCOPE_INVALID"));
             }
+            let terminal_node = selection.terminal_node.as_deref();
             let explicit_native = selection.provider.as_deref() == Some("jait");
+            if terminal_node.is_some() && !explicit_native {
+                return Err(PrepareError::refused(400, "CHAT_OPTION_UNSUPPORTED_FOR_PROVIDER"));
+            }
             let default_acp = selection.operator_acp
                 || (!explicit_native
                     && api_keys.get("JAIT_CHAT_PROVIDER").map(String::as_str) == Some("acp"));
@@ -983,7 +999,14 @@ impl ChatFactory for SettingsChatFactory {
                     allowed.retain(|name| tools.contains(name));
                     allowed
                 });
-            let mut instructions = if isolated {
+            let mut instructions = if let Some(node) = terminal_node {
+                let mut instructions = Instructions::default();
+                instructions.session = format!(
+                    "Project folder on the paired node: {}. Use the available project tools to work in this folder.",
+                    json!({"node": node, "folder": session.project_path}),
+                );
+                instructions
+            } else if isolated {
                 Instructions::default()
             } else {
                 let root = session
@@ -1140,87 +1163,107 @@ impl ChatFactory for SettingsChatFactory {
                 Some(&resolved.openai_api_key),
                 Some(&user.id),
             );
-            let interactive = !read_only
+            let interactive = terminal_node.is_none()
+                && !read_only
                 && handoff.is_none()
                 && todo_delivery.is_none()
                 && team_delivery.is_none();
-            let (mut tools, mut executor) = super::chat_tools::project_tools_with_terminals(
-                &user.id,
-                &session.id,
-                self.consent.clone(),
-                super::chat_tools::ProjectToolOptions {
-                    #[cfg(target_os = "linux")]
-                    secret_files: self.secret_files.clone().filter(|_| interactive),
-                    personal_tools: self.personal_tools.clone().filter(|_| {
-                        interactive && allowed_tools.is_none() && selection.persona.id().is_none()
-                    }),
-                    chat_reviewer: self
-                        .team_tools
-                        .as_ref()
-                        .filter(|_| {
-                            interactive
-                                && allowed_tools.is_none()
-                                && selection.persona.id().is_none()
-                        })
-                        .and_then(|tools| tools.chat_reviewer()),
-                    mcp_manager: match &self.external_mcp {
-                        Some(hub) if interactive => hub.manager_if_owner(is_owner),
-                        _ => None,
-                    },
-                    external: match &self.external_mcp {
-                        Some(hub) if interactive && is_owner && hub.has_servers() => {
-                            hub.tools(&user.id).await
-                        }
-                        _ => Vec::new(),
-                    },
-                    questions: self.questions.clone(),
-                    disabled_tools: disabled_tools.clone(),
-                    terminals: self.terminals.clone(),
-                    file_backups: Some(self.auth.file_backups.clone()),
-                    proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
-                    decision_db: Some(self.auth.worker()),
-                    attachment_db: Some(self.auth.worker()),
-                    meeting_notes_db: Some(self.auth.worker()),
-                    messenger: self.messenger.clone(),
-                    calendar: self.calendar.clone(),
-                    team_tools: self.team_tools.clone(),
-                thread_read_db: Some(self.auth.worker()),
-                thread_control: self.thread_control.clone(),
-                memory_db: Some(self.auth.worker()),
-                conversation_db: Some(self.auth.worker()),
-                    query_tools: self.query_tools.clone(),
-                    browser_tools: self
-                        .browser_tools
-                        .as_ref()
-                        .map(|tools| tools.for_jait_turn(&user.id, &session.id, resolved.clone())),
-                    floorplan: self.floorplan.clone(),
-                    homeassistant: self.homeassistant.clone(),
-                    allowed_tools: allowed_tools.as_ref(),
-                    consent_session_id,
-                    supervised_team_handoff,
-                    persona_read: selection.persona.id().is_some(),
-                    question_resume: None,
-                },
-            )?;
-            super::chat_tools::enforce_session_authority(
-                &mut executor,
-                self.auth.clone(),
-                self.project_root.clone(),
-            );
-            // Loop tools are top-level-chat only, matching TS
-            // `withoutLoopToolsForAgent` in tools/meta-tools.ts.
-            let turn_tools: Arc<dyn TurnTools> = if let Some(loops) = &self.loops
-                && selection.persona.id().is_none()
-            {
-                tools.extend(mounted_loop_tools(allowed_tools.as_ref(), &disabled_tools));
-                Arc::new(SavedLoopTools {
-                    project: executor,
-                    loops: loops.clone(),
-                    api_keys,
-                    questions: self.questions.clone(),
-                })
+            let (mut tools, turn_tools) = if let Some(node) = terminal_node {
+                let hub = self.node_hub.as_ref()
+                    .and_then(|hub| hub.lock().ok()?.clone())
+                    .filter(|hub| hub.has_connected_paired_node(node))
+                    .ok_or_else(|| PrepareError::refused(503, "REMOTE_NODE_UNAVAILABLE"))?;
+                terminal_node::prepare_tools(
+                    &self.auth,
+                    &self.consent,
+                    hub,
+                    &session,
+                    &user.id,
+                    node,
+                    &disabled_tools,
+                    read_only || selection.plan_mode,
+                )
+                .await?
             } else {
-                executor
+                let (mut tools, mut executor) = super::chat_tools::project_tools_with_terminals(
+                    &user.id,
+                    &session.id,
+                    self.consent.clone(),
+                    super::chat_tools::ProjectToolOptions {
+                        #[cfg(target_os = "linux")]
+                        secret_files: self.secret_files.clone().filter(|_| interactive),
+                        personal_tools: self.personal_tools.clone().filter(|_| {
+                            interactive && allowed_tools.is_none() && selection.persona.id().is_none()
+                        }),
+                        chat_reviewer: self
+                            .team_tools
+                            .as_ref()
+                            .filter(|_| {
+                                interactive
+                                    && allowed_tools.is_none()
+                                    && selection.persona.id().is_none()
+                            })
+                            .and_then(|tools| tools.chat_reviewer()),
+                        mcp_manager: match &self.external_mcp {
+                            Some(hub) if interactive => hub.manager_if_owner(is_owner),
+                            _ => None,
+                        },
+                        external: match &self.external_mcp {
+                            Some(hub) if interactive && is_owner && hub.has_servers() => {
+                                hub.tools(&user.id).await
+                            }
+                            _ => Vec::new(),
+                        },
+                        questions: self.questions.clone(),
+                        disabled_tools: disabled_tools.clone(),
+                        terminals: self.terminals.clone(),
+                        file_backups: Some(self.auth.file_backups.clone()),
+                        proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
+                        decision_db: Some(self.auth.worker()),
+                        attachment_db: Some(self.auth.worker()),
+                        meeting_notes_db: Some(self.auth.worker()),
+                        messenger: self.messenger.clone(),
+                        calendar: self.calendar.clone(),
+                        team_tools: self.team_tools.clone(),
+                    thread_read_db: Some(self.auth.worker()),
+                    thread_control: self.thread_control.clone(),
+                    memory_db: Some(self.auth.worker()),
+                    conversation_db: Some(self.auth.worker()),
+                        query_tools: self.query_tools.clone(),
+                        browser_tools: self
+                            .browser_tools
+                            .as_ref()
+                            .map(|tools| tools.for_jait_turn(&user.id, &session.id, resolved.clone())),
+                        floorplan: self.floorplan.clone(),
+                        homeassistant: self.homeassistant.clone(),
+                        allowed_tools: allowed_tools.as_ref(),
+                        consent_session_id,
+                        supervised_team_handoff,
+                        persona_read: selection.persona.id().is_some(),
+                        question_resume: None,
+                    },
+                )?;
+                super::chat_tools::enforce_session_authority(
+                    &mut executor,
+                    self.auth.clone(),
+                    self.project_root.clone(),
+                );
+                // Loop tools are top-level-chat only, matching TS
+                // `withoutLoopToolsForAgent` in tools/meta-tools.ts.
+                let turn_tools: Arc<dyn TurnTools> = if let Some(loops) = &self.loops
+                    && selection.persona.id().is_none()
+                {
+                    tools.extend(mounted_loop_tools(allowed_tools.as_ref(), &disabled_tools));
+                    Arc::new(SavedLoopTools {
+                        project: executor,
+                        loops: loops.clone(),
+                        api_keys,
+                        questions: self.questions.clone(),
+                    })
+                } else {
+                    executor
+                };
+                (tools, turn_tools)
             };
             let mode = chat_instructions::mode(&selection, question_branch);
             let endpoint = crate::prompts::ModelEndpoint {
@@ -1252,7 +1295,8 @@ impl ChatFactory for SettingsChatFactory {
                 system.push_str("\n\n");
                 system.push_str(&style);
             }
-            let delegation_eligible = !read_only
+            let delegation_eligible = terminal_node.is_none()
+                && !read_only
                 && allowed_tools.is_none()
                 && !disabled_tools.contains("agent.spawn")
                 && !disabled_tools.contains("agent");
@@ -1369,7 +1413,7 @@ impl ChatFactory for SettingsChatFactory {
                     timeout: None,
                 },
                 provider: Arc::new(provider_model),
-                tools: if let Some(terminals) = self.terminals.clone() {
+                tools: if let Some(terminals) = self.terminals.clone().filter(|_| terminal_node.is_none()) {
                     Arc::new(MonitoredChatTools {
                         tools: turn_tools,
                         terminals,

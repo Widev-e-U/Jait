@@ -398,3 +398,54 @@ async fn sealed_turn_precedes_node_reply_and_next_rust_turn_once() {
     .unwrap();
     auth.shutdown().await.unwrap();
 }
+
+#[test]
+fn transfer_requires_an_unfinished_current_owner_request() {
+    for case in [
+        "crash",
+        "done",
+        "error",
+        "foreign",
+        "stale",
+        "persona",
+        "exhausted",
+        "archived",
+        "missing-model",
+        "newer",
+    ] {
+        let mut db = fixture();
+        let mut marker = json!({"turnId":"original","provider":"codex","model":"recorded","mode":"ask","responseStyle":"normal"});
+        let mut request = marker.clone();
+        request["type"] = json!("request");
+        request["authorUserId"] = json!("u");
+        match case {
+            "foreign" => request["authorUserId"] = json!("other"),
+            "stale" => marker["turnId"] = json!("stale"),
+            "persona" => request["persona"] = json!({"id":"a"}),
+            "exhausted" => marker["recoveryAttempts"] = json!(3),
+            "archived" => {
+                db.execute("UPDATE sessions SET status='archived'", [])
+                    .unwrap();
+            }
+            "missing-model" => {
+                marker["model"] = Value::Null;
+                request["model"] = Value::Null;
+            }
+            "done" | "error" | "newer" => {
+                db.execute("INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES('s',2,?,'{}',2)",[if case=="newer" {"request"} else {case}]).unwrap();
+            }
+            _ => {}
+        }
+        db.execute("INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES('s',1,'request',?,1)",[request.to_string()]).unwrap();
+        db.execute("INSERT INTO session_state(session_id,key,value,updated_at) VALUES('s','chat.activeTurn',?,'now')",[marker.to_string()]).unwrap();
+        run(&mut db, true).unwrap();
+        let candidates = crate::runtime::chat_store::list_restart_candidates(&db, None).unwrap();
+        assert_eq!(candidates.len(), usize::from(case == "crash"), "{case}");
+        if case == "crash" {
+            let selection: Value = serde_json::from_str(&candidates[0].selection).unwrap();
+            assert_eq!(selection["provider"], "codex");
+            assert_eq!(selection["ask_mode"], true);
+            assert_eq!(selection["supervised"], true);
+        }
+    }
+}

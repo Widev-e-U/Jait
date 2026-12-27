@@ -113,7 +113,9 @@ impl Default for ProjectWatcherOptions {
         Self {
             ignore: DEFAULT_IGNORE.iter().map(|s| (*s).into()).collect(),
             coalesce: Duration::from_millis(150),
-            reconcile_interval: Duration::from_secs(2),
+            // Inotify delivers regular changes and triggers immediate reconciliation on
+            // structural changes or loss. Other platforms rely on this scan for delivery.
+            reconcile_interval: Duration::from_secs(if cfg!(target_os = "linux") { 30 } else { 2 }),
             lifetime: Duration::from_secs(3600),
             max_batch_size: 500,
             max_batch_bytes: 256 * 1024,

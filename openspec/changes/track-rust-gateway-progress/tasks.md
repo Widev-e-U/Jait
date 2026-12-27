@@ -156,3 +156,10 @@
 ## 40. Offline manual listing
 - [ ] 40.1 Compare the TypeScript offline response and native owner filter
 - [ ] 40.2 Verify authenticated binary behavior, inventory and matrix
+
+## 41. Manual listing through MCP
+- [ ] 41.1 Verify deferred discovery and restricted execution
+- [ ] 41.2 Check the binary, regressions, inventory and matrix
+
+## 42. Shutdown checkpoint tracking
+- [x] 42.1 Review inventory changes and regenerate the matrix

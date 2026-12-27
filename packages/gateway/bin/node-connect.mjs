@@ -1,7 +1,10 @@
 import { isIPv4 } from "node:net";
+import { hostname, platform } from "node:os";
 import { join } from "node:path";
 import { gatewayAccessToken, promptText } from "./terminal-auth.mjs";
 import { readPrivateTerminalState, writePrivateTerminalState } from "./terminal-state.mjs";
+
+import { isBrowserCredential, requestBrowserApproval, savedBrowserApprovalIsActive } from "./node-browser-approval.mjs";
 
 const CONNECTION_FILE = "node-connection.json";
 
@@ -63,12 +66,12 @@ export async function connectNode(args, { chat, prompts, quiet = false } = {}) {
     console.log(`Usage: jait node [gateway-url] [--name <name>] [--pair]
 
 Connect this computer to a Jait gateway. Enter the gateway URL at the prompt
-or pass it on the command line. Sign in with an account or a Jait access token.
+or pass it on the command line. Follow the approval link when prompted.
 Run jait node again to reconnect using the saved gateway. Press Ctrl+C to stop.
 
 Options:
   --name <name>  Name shown on the gateway (defaults to this computer's hostname)
-  --pair         Sign in again to replace this gateway's saved credential
+  --pair         Request approval again to replace this gateway's saved credential
 
 Environment:
   JAIT_PRIMARY_GATEWAY  Set a gateway URL for unattended runs
@@ -146,9 +149,33 @@ Environment:
       },
     });
     const base = gatewayHttpUrl(gateway);
-    const chatSignIn = await chat?.signIn(base, stop.signal);
-    let token;
-    if (options.pair || !runner.hasCredential) {
+    let approval;
+    if (!options.pair && saved?.gateway === gateway.href && saved.nodeId === runner.nodeId &&
+        isBrowserCredential(saved.credential, "jait-node-") &&
+        isBrowserCredential(saved.chatToken, "jait-terminal-chat-") &&
+        (!chat || await savedBrowserApprovalIsActive(base, saved.chatToken, stop.signal))) {
+      approval = { credential: saved.credential, chatToken: saved.chatToken };
+    }
+    if (!approval && interactive && !process.env.JAIT_PRIMARY_TOKEN?.trim() &&
+        (chat || options.pair || !runner.hasCredential)) {
+      const os = platform();
+      approval = await requestBrowserApproval(base, {
+        id: runner.nodeId,
+        name: nodeName || hostname(),
+        platform: os === "win32" ? "windows" : os === "darwin" ? "macos" : "linux",
+        capabilities: ["filesystem", "terminal"],
+      }, stop.signal);
+      if (approval) {
+        await writePrivateTerminalState(statePath, {
+          gateway: gateway.href, nodeName, nodeId: runner.nodeId, ...approval,
+        });
+      }
+    }
+    const chatSignIn = approval
+      ? await chat?.useApproval(base, approval.chatToken)
+      : await chat?.signIn(base, stop.signal);
+    let token = approval?.credential;
+    if (!approval && (options.pair || !runner.hasCredential)) {
       token = process.env.JAIT_PRIMARY_TOKEN?.trim();
       if (token && !explicitGateway) {
         throw new Error("Pass a gateway URL explicitly when using JAIT_PRIMARY_TOKEN.");
@@ -167,17 +194,27 @@ Environment:
     if (stop.signal.aborted) return;
     await Promise.race([runner.start(token), stopped]);
     if (stop.signal.aborted) return;
-    await writePrivateTerminalState(statePath, { gateway: gateway.href, nodeName });
+    if (!approval) await writePrivateTerminalState(statePath, { gateway: gateway.href, nodeName });
     if (chat) {
       // Let terminal chat handle interrupts, including cancellation of an active turn.
       removeShutdownHandlers();
       if (!quiet) {
-        console.error("Jait node connected. Manage its capabilities in Settings → Nodes on your gateway.");
+        console.error("Jait node connected.");
       }
-      await chat.open(base, chatSignIn, runner.nodeId, nodeStatus);
+      const scope = approval && chatSignIn?.scopedNodeChat ? {
+        setProjectRoot: runner.setTerminalChatProjectRoot,
+        onLogout: async () => {
+          const saved = await readSavedConnection(statePath);
+          if (saved?.gateway !== gateway.href || saved.nodeId !== runner.nodeId || saved.chatToken !== approval.chatToken) return;
+          const { chatToken, ...connection } = saved;
+          void chatToken;
+          await writePrivateTerminalState(statePath, connection);
+        },
+      } : undefined;
+      await chat.open(base, chatSignIn, runner.nodeId, nodeStatus, scope);
       return;
     }
-    console.log("Jait node connected. Open Settings → Nodes on your gateway to grant capabilities. Press Ctrl+C to stop.");
+    console.log("Jait node connected. Press Ctrl+C to stop.");
     await stopped;
   } catch (error) {
     if (!stop.signal.aborted) throw error;

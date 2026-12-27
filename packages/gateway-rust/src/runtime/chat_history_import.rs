@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 #[cfg(test)]
 mod tests;
 mod tools;
+mod interrupted;
 
 const TABLE: &str = "CREATE TABLE IF NOT EXISTS rust_chat_imports(
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -199,6 +200,9 @@ pub(super) fn run(db: &mut Connection, apply: bool) -> Result<Value, Error> {
             "{conflicts} mixed or invalid chat histories. No changes were committed."
         )
         .into());
+    }
+    if apply && unowned == 0 && has_table(&tx, "session_state")? {
+        interrupted::transfer(&tx)?;
     }
     tx.commit()?;
     Ok(

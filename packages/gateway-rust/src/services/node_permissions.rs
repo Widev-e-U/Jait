@@ -149,6 +149,36 @@ fn reserve_identity(
     Ok(PairedNodeReservation::Registered)
 }
 
+/// Reserve a new terminal node, or reauthorize an owned node after its credentials are revoked.
+pub(crate) fn approve_terminal_node(
+    tx: &rusqlite::Transaction<'_>,
+    hello: &NodeHello,
+    user_id: &str,
+    grants: &[NodeCapability],
+) -> rusqlite::Result<PairedNodeReservation> {
+    let has_credential = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM node_credentials WHERE node_id = ?)",
+        [&hello.id],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if has_credential {
+        return Ok(PairedNodeReservation::Forbidden);
+    }
+    let now = Storage { db: tx, time: None }.now()?;
+    let outcome = reserve_identity(tx, hello, Some(user_id), &now, true)?;
+    if outcome == PairedNodeReservation::Registered {
+        for capability in NODE_CAPABILITIES {
+            tx.execute(
+                "INSERT INTO node_permissions (node_id, capability, granted, updated_at)
+                 VALUES (?, ?, ?, ?)
+                 ON CONFLICT(node_id, capability) DO UPDATE SET granted = excluded.granted, updated_at = excluded.updated_at",
+                params![hello.id, capability.as_str(), grants.contains(&capability), now],
+            )?;
+        }
+    }
+    Ok(outcome)
+}
+
 pub(crate) fn normalize_device_name(value: &str) -> String {
     // ECMAScript whitespace: Unicode space separators, line terminators and BOM.
     static WHITESPACE: LazyLock<Regex> = LazyLock::new(|| {
@@ -347,6 +377,7 @@ impl<'a> NodePermissionsService<'a> {
         {
             return Ok(false);
         }
+        transaction.execute("DELETE FROM node_credentials WHERE node_id=?", [node])?;
         transaction.execute("DELETE FROM node_permissions WHERE node_id=?", [node])?;
         transaction.execute("DELETE FROM nodes WHERE node_id=?", [node])?;
         transaction.commit()?;

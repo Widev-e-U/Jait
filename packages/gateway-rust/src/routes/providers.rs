@@ -1876,6 +1876,44 @@ async fn models_reset(State(state): State<ProviderRoutes>, headers: HeaderMap) -
     }
 }
 
+pub(super) fn is_terminal_chat_provider(id: &str) -> bool {
+    matches!(id, "jait" | "auto")
+}
+
+impl ProviderRoutes {
+    pub(super) fn terminal_catalog(&self, user: &str) -> Response {
+        let runtime = match self.runtime() {
+            Ok(runtime) => runtime,
+            Err(response) => return response,
+        };
+        let mut providers = Vec::new();
+        if let Some(info) = runtime.info("jait", user) {
+            providers.push(provider_entry(&info, None));
+        }
+        if !providers.is_empty() {
+            providers.push(provider_entry(&json!({
+                "id":"auto",
+                "name":"Auto",
+                "description":"Automatically select a model for this message.",
+                "installed":true,
+                "available":true,
+            }), None));
+        }
+        ok_json(json!({"providers":providers}))
+    }
+
+    pub(super) async fn terminal_models(&self, user: &str, id: &str, uri: &axum::http::Uri) -> Response {
+        match id {
+            "auto" => ok_json(json!({"models":[]})),
+            "jait" => match self.runtime() {
+                Ok(runtime) => list_gateway_models(self, runtime, user, id, uri).await,
+                Err(response) => response,
+            },
+            _ => fail(404, "Unknown provider"),
+        }
+    }
+}
+
 async fn list_models(
     State(state): State<ProviderRoutes>,
     Path(id): Path<String>,
@@ -1893,7 +1931,17 @@ async fn list_models(
     if let Some(account) = remote::account(&state, &user.id, &id).await {
         return remote::models(&state, &user.id, &account).await;
     }
-    if runtime.info(&id, &user.id).is_none() {
+    list_gateway_models(&state, &runtime, &user.id, &id, &uri).await
+}
+
+async fn list_gateway_models(
+    state: &ProviderRoutes,
+    runtime: &Arc<dyn ProviderRuntime>,
+    user: &str,
+    id: &str,
+    uri: &axum::http::Uri,
+) -> Response {
+    if runtime.info(id, user).is_none() {
         return fail(404, "Unknown provider");
     }
     let mut refresh = uri
@@ -1903,12 +1951,12 @@ async fn list_models(
         .filter_map(|(name, value)| (name == "refresh").then_some(value));
     let refresh_ollama =
         id == "jait" && refresh.next().as_deref() == Some("true") && refresh.next().is_none();
-    match runtime.list_models(&id, &user.id, refresh_ollama).await {
+    match runtime.list_models(id, user, refresh_ollama).await {
         Ok(models) => {
             let mut payload = Map::new();
             if id == "jait"
                 && let Some(settings) = &state.settings
-                && let Some(preferences) = settings.model_preferences(&user.id).await
+                && let Some(preferences) = settings.model_preferences(user).await
             {
                 payload.insert("currentBackend".into(), json!(preferences.backend));
                 if !preferences.recent_models.is_empty() {

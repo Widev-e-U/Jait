@@ -55,7 +55,9 @@ for (const x of pending) {
   page.push(line([x.method ?? x.direction ?? 'Service', '`' + (x.path ?? x.type ?? x.name) + '`',
     x.type === 'resource.worker-changed' && x.clientOnly
       ? 'Windows desktop IPC triggers node.hello. No TypeScript gateway broadcast found. Review the event boundary.'
-      : x.name === 'utcpConfiguredConnections'
+      : x.type === 'chat.shutdown'
+        ? 'TypeScript persists this recovery checkpoint and filters it from replay. The Rust import test covers recovery only. Verify the socket boundary.'
+        : x.name === 'utcpConfiguredConnections'
         ? 'Verify startup discovery for enabled manuals, owner vault access and tool approval before registration.'
         : state(x) === 'missing' ? 'Review TS behavior and implement gaps' : 'Verify with a black-box test']));
 }

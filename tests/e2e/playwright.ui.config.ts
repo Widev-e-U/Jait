@@ -12,6 +12,7 @@ export default defineConfig({
   testMatch: [
     'network-jait-nodes.spec.ts',
     'device-naming.spec.ts',
+    'node-pairing-approval.spec.ts',
     'network-resources.spec.ts',
     'provider-selector-model-list.spec.ts',
     'notification-deck.spec.ts',

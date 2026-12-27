@@ -1,0 +1,5 @@
+Retain only generated Rust binary and release directory settings from the previous override. Keep the existing rollback comparison. During exclusive import, match the saved marker against an owner-authored request and registered history. Reject ambiguous, terminal, unsupported and superseded turns. Transfer the marker and retry count atomically into the existing bounded queue. Use normal session admission and supervised recovery. Check-only imports stay read-only.
+
+The request event supplies the owning user, mode, provider and model. A matching shutdown checkpoint can follow a terminal frame when a provider stops during teardown. Explicit cancellation writes no checkpoint. TypeScript checks for a newer owner request in Rust before retrying legacy markers. The saved recovery selection can require supervision across another crash and cannot grant full access.
+
+The installation that lost its Rust paths still needs a verified Rust deployment. Preserving an existing override cannot recover paths that have already been removed. The local service and live database are outside this change.

@@ -126,6 +126,9 @@ pub struct TurnSelection {
     /// A synthetic turn can pin the operator's ACP provider independently of user defaults.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) operator_acp: bool,
+    /// Set only after validating a terminal session against its paired node.
+    #[serde(skip)]
+    pub(crate) terminal_node: Option<String>,
     /// Resolved by Auto from the owner's model catalogue. Never taken from
     /// request JSON. Persist the backend so recovery cannot reroute the turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -251,6 +254,7 @@ struct ActiveTurn {
     accepted_steers: std::collections::HashSet<String>,
     pending_steers: crate::providers::steering_dispatcher::PendingSteers,
     cancellation: ProcessCancellation,
+    interrupted_by_shutdown: Arc<AtomicBool>,
     done: watch::Sender<bool>,
 }
 #[derive(Default)]
@@ -678,12 +682,17 @@ impl ChatRoutes {
     pub(crate) fn close(&self) {
         self.active.closed.store(true, Ordering::Release);
         self.active.admission_changed.notify_waiters();
-        self.events.close_all();
-        let active = self.active.turns.lock().unwrap();
-        self.active.queue_waiters.lock().unwrap().clear();
-        for turn in active.values() {
-            turn.cancellation.cancel();
+        {
+            let active = self.active.turns.lock().unwrap();
+            self.active.queue_waiters.lock().unwrap().clear();
+            for turn in active.values() {
+                if !turn.thread && !turn.cancellation.is_cancelled() {
+                    turn.interrupted_by_shutdown.store(true, Ordering::Release);
+                }
+                turn.cancellation.cancel();
+            }
         }
+        self.events.close_all();
     }
     #[cfg(test)]
     pub(crate) fn is_closed(&self) -> bool {
@@ -702,10 +711,7 @@ impl ChatRoutes {
             let active = self.active.turns.lock().unwrap();
             active
                 .values()
-                .map(|turn| {
-                    turn.cancellation.cancel();
-                    turn.done.subscribe()
-                })
+                .map(|turn| turn.done.subscribe())
                 .collect::<Vec<_>>()
         };
         let drained = tokio::time::timeout(
@@ -922,6 +928,7 @@ impl ChatRoutes {
             return Err(AdmitError::Capacity);
         }
         let cancellation = ProcessCancellation::default();
+        let interrupted_by_shutdown = Arc::new(AtomicBool::new(false));
         let (done, _) = watch::channel(false);
         active.insert(
             session.into(),
@@ -936,6 +943,7 @@ impl ChatRoutes {
                 accepted_steers: Default::default(),
                 pending_steers: Default::default(),
                 cancellation: cancellation.clone(),
+                interrupted_by_shutdown: interrupted_by_shutdown.clone(),
                 done: done.clone(),
             },
         );
@@ -945,6 +953,7 @@ impl ChatRoutes {
             routes: self.clone(),
             session: session.into(),
             cancellation,
+            interrupted_by_shutdown,
             done,
         })
     }
@@ -992,6 +1001,7 @@ struct TurnLease {
     routes: ChatRoutes,
     session: String,
     cancellation: ProcessCancellation,
+    interrupted_by_shutdown: Arc<AtomicBool>,
     done: watch::Sender<bool>,
 }
 impl TurnLease {
@@ -1096,6 +1106,8 @@ struct ChatBody {
     admission_scope: Option<crate::services::input_requests::QuestionResume>,
     #[serde(skip)]
     controlled: Option<actions::Submission>,
+    #[serde(skip)]
+    terminal_node: Option<String>,
 }
 fn client_message_id(input: &ChatBody) -> Option<String> {
     let id = input.client_message_id.as_ref()?.as_str()?;
@@ -1374,6 +1386,7 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
             swarm_mode,
             plan_mode,
             operator_acp: false,
+            terminal_node: None,
             routed_backend: None,
             routed_label: None,
             persona,
@@ -1386,6 +1399,50 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
         system_notice,
         loop_revision,
     })
+}
+
+// A restart can restrict execution, but it never grants full access. Keep the
+// restriction across repeated interruptions without changing session settings.
+#[derive(Deserialize, serde::Serialize)]
+struct RestartSelection {
+    #[serde(flatten)]
+    selection: TurnSelection,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    supervised: bool,
+}
+
+impl RestartSelection {
+    fn encode(selection: &TurnSelection) -> serde_json::Result<String> {
+        serde_json::to_string(&Self {
+            selection: selection.clone(),
+            supervised: selection.runtime_mode == Some(crate::providers::contracts::RuntimeMode::Supervised),
+        })
+    }
+
+    fn decode(raw: &str) -> serde_json::Result<TurnSelection> {
+        let Self { mut selection, supervised } = serde_json::from_str(raw)?;
+        if supervised {
+            selection.runtime_mode = Some(crate::providers::contracts::RuntimeMode::Supervised);
+        }
+        Ok(selection)
+    }
+}
+
+/// Reuse web validation for the explicitly recorded parts of a stopped Node request.
+pub(crate) fn imported_selection(request: &Value, marker: &Value) -> Option<String> {
+    let mut options = json!({
+        "provider": request["provider"], "model": request["model"], "mode": request["mode"],
+        "personaAgentId": null, "reasoningEffort": marker["reasoningEffort"],
+        "responseStyle": marker["responseStyle"], "runtimeMode": request["runtimeMode"],
+    });
+    let mut selection = chat_selection(&mut options).ok()?.selection;
+    if request["provider"] == "jait" {
+        selection.provider = Some("jait".into());
+    }
+    selection.provider.as_ref()?;
+    selection.model.as_ref()?;
+    selection.runtime_mode = Some(crate::providers::contracts::RuntimeMode::Supervised);
+    RestartSelection::encode(&selection).ok()
 }
 
 fn option_text(value: Option<Value>) -> Result<Option<String>, Box<Response>> {
@@ -1442,6 +1499,33 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
         Ok(input) => input,
         Err(error) => return *error,
     };
+    admit_chat_input(&state, user, input).await
+}
+
+impl ChatRoutes {
+    pub(super) async fn terminal_send(&self, user: AuthUser, node: String, value: Value) -> Response {
+        let mut input = match parse_chat_request(value) {
+            Ok(input) => input,
+            Err(error) => return *error,
+        };
+        if !matches!(input.selection.provider.as_deref(), None | Some("jait" | "auto")) {
+            return response(400, json!({"error":"CHAT_OPTION_UNSUPPORTED_FOR_PROVIDER"}));
+        }
+        input.selection.provider.get_or_insert_with(|| "jait".into());
+        input.selection.runtime_mode = Some(crate::providers::contracts::RuntimeMode::Supervised);
+        input.terminal_node = Some(node);
+        admit_chat_input(self, user, input).await
+    }
+
+    pub(super) async fn terminal_cancel(&self, owner: &str, session: &str) -> Response {
+        match self.stop_owned_chat(owner, session, None, None).await {
+            Ok(cancelled) => response(200, json!({"ok":true,"cancelled":cancelled})),
+            Err(error) => *error,
+        }
+    }
+}
+
+async fn admit_chat_input(state: &ChatRoutes, user: AuthUser, input: ChatBody) -> Response {
     // A turn that carries hidden system text does not need a user message: the reference allows
     // exactly this so an internal continuation can start a turn with no user bubble.
     let carries_notification = input.system_notification.is_some();
@@ -1452,12 +1536,13 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
         return response(400, json!({"error":"INVALID_CHAT_REQUEST"}));
     }
     let client_id = client_message_id(&input);
-    let can_preload = input.queued_message_id.is_none()
+    let can_preload = input.terminal_node.is_none()
+        && input.queued_message_id.is_none()
         && client_id.is_none()
         && input.loop_revision.is_none();
     let preloaded = if can_preload {
         match preload_chat_session(
-            &state,
+            state,
             &user.id,
             &input.session_id,
             input.selection.handoff.is_none(),
@@ -1469,7 +1554,7 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
             Err(error) => return *error,
         }
     } else {
-        if let Err(error) = owned_session(&state, &user.id, &input.session_id).await {
+        if let Err(error) = owned_session(state, &user.id, &input.session_id).await {
             return *error;
         }
         // A queued send whose entry already ran is answered before anything else. It neither starts a
@@ -1553,7 +1638,7 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
     } else {
         Admission::Direct
     };
-    start_scoped_turn_inner(&state, user, input, lease, admission, None, preloaded).await
+    start_scoped_turn_inner(state, user, input, lease, admission, None, preloaded).await
 }
 
 /// How a turn was admitted. A direct send is checked against the queue and claims its entry before
@@ -1874,6 +1959,23 @@ async fn start_scoped_turn_inner(
     let client_id = client_message_id(&input);
     let owner = user.id.clone();
     let (session, saved_runtime_mode, preloaded_persona) = match preloaded {
+        _ if input.terminal_node.is_some() => {
+            let node = input.terminal_node.clone().expect("terminal node");
+            let id = input.session_id.clone();
+            let owner = owner.clone();
+            let lookup = state.auth.with_read_database(move |db| {
+                let Some(session) = SessionService::new(db).get(&id, Some(&owner))? else {
+                    return Ok(None);
+                };
+                Ok(super::terminal_chat::terminal_session_matches(db, &session, &owner, &node)?
+                    .then_some(session))
+            }).await;
+            match lookup {
+                Ok(Some(session)) => (session, None, None),
+                Ok(None) => return response(404, json!({"error":"SESSION_NOT_FOUND"})),
+                Err(_) => return auth::internal_error(),
+            }
+        }
         Some(preloaded) => {
             if !preloaded.local {
                 return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
@@ -1901,7 +2003,7 @@ async fn start_scoped_turn_inner(
         .as_ref()
         .map(PathBuf::from)
         .unwrap_or_else(|| state.project_root.clone());
-    if !project_root.is_absolute() {
+    if input.terminal_node.is_none() && !project_root.is_absolute() {
         return response(409, json!({"error":"SESSION_PROJECT_ROOT_INVALID"}));
     }
     if let Some(source) = &relay
@@ -1920,7 +2022,8 @@ async fn start_scoped_turn_inner(
             Ok(choice) => persona::apply_resolved(&session.id, choice, &mut input.selection),
             Err((status, body)) => return response(status, body),
         }
-    } else if let Err(error) = persona::apply(state, &user.id, &session, &mut input.selection).await
+    } else if input.terminal_node.is_none()
+        && let Err(error) = persona::apply(state, &user.id, &session, &mut input.selection).await
     {
         return *error;
     }
@@ -1967,12 +2070,14 @@ async fn start_scoped_turn_inner(
     };
     // Persist an explicit choice, as the reference does, except for synthetic notifications,
     // queued messages and team-profile turns, whose posture comes from their own authority.
-    if let (Some(mode), None, None, None) = (
-        explicit_runtime_mode,
-        &input.selection.handoff,
-        &input.system_notification,
-        &input.queued_message_id,
-    ) {
+    if !matches!(admission, Admission::Recovery { .. })
+        && let (Some(mode), None, None, None) = (
+            explicit_runtime_mode,
+            &input.selection.handoff,
+            &input.system_notification,
+            &input.queued_message_id,
+        )
+    {
         let wire = match mode {
             crate::providers::contracts::RuntimeMode::FullAccess => "full-access",
             crate::providers::contracts::RuntimeMode::Supervised => "supervised",
@@ -1993,6 +2098,7 @@ async fn start_scoped_turn_inner(
         }
     }
     input.selection.runtime_mode = Some(resolved_runtime_mode);
+    input.selection.terminal_node = input.terminal_node.clone();
     let loop_at_start = crate::services::chat_loops::read_chat_loop(session.metadata.as_deref());
     if input.background_terminal_continuation && loop_at_start.is_some() {
         return response(202, json!({"ok": true, "skipped": "loop-changed"}));
@@ -2024,7 +2130,7 @@ async fn start_scoped_turn_inner(
             .and_then(|slot| slot.lock().ok()?.clone());
         let accounts = state.provider_directory.as_ref();
         let paired = match (remote_node, hub.as_deref(), accounts) {
-            (Some(node), Some(hub), Some(accounts)) => {
+            (Some(node), Some(hub), Some(accounts)) if input.terminal_node.is_none() => {
                 Some(crate::runtime::auto_provider::Paired {
                     node,
                     hub,
@@ -2051,7 +2157,7 @@ async fn start_scoped_turn_inner(
             _=>return response(503,json!({"error":"CHAT_CONFIGURATION_UNAVAILABLE"})),
         },
     };
-    let selection = match serde_json::to_string(&input.selection) {
+    let selection = match RestartSelection::encode(&input.selection) {
         Ok(selection) => selection,
         Err(_) => return auth::internal_error(),
     };
@@ -2082,11 +2188,16 @@ async fn start_scoped_turn_inner(
             // Ordinary send recovery cannot safely replay work tied to its source.
             store
         } else {
-            store
+            let store = store
                 .with_client_message_id(client_id)
                 .with_display_segments(display_segments)
-                .with_recovery(selection, attempts)
-                .with_project_activity(state.project_activity.clone())
+                .with_project_activity(state.project_activity.clone());
+            if input.terminal_node.is_some() {
+                // A restart cannot reauthorize a new terminal turn on the device.
+                store
+            } else {
+                store.with_recovery(selection, attempts)
+            }
         }
     }) {
         Ok(store) => store,
@@ -2381,13 +2492,9 @@ async fn start_scoped_turn_inner(
             .await;
         let _serial = serial.lock().await;
         flags.closed.store(true, Ordering::Release);
-        if matches!(&result, Err(SessionTurnError::Turn(TurnError::Cancelled)))
-            && drain.active.closed.load(Ordering::Acquire)
-        {
-            // Leave the durable turn open so the next process can recover it, but
-            // still tell the connected client it was cancelled. The frame is not
-            // persisted: a persisted terminal would close the turn and delete its
-            // recovery row.
+        if result.is_err() && _lease.interrupted_by_shutdown.load(Ordering::Acquire) {
+            // Cancellation can arrive through a provider or tool error. Leave the durable
+            // turn open for restart recovery and signal only the live client here.
             let terminal = json!({"type":"done","session_id":session_id,"cancelled":true,"prompt_count":null,"remaining_prompts":null});
             let _ = terminal_sender.send(format!("data: {terminal}\n\n"));
             return;
@@ -3760,7 +3867,7 @@ impl ChatRoutes {
         while !stopped.is_cancelled() {
             let candidates = match self
                 .auth
-                .with_database(move |db| {
+                .with_read_database(move |db| {
                     Ok(chat_store::list_restart_candidates(db, after.as_deref())?)
                 })
                 .await
@@ -3794,7 +3901,7 @@ impl ChatRoutes {
         let Ok(lease) = self.try_admit(&candidate.owner.id, &candidate.session_id, false) else {
             return;
         };
-        let Ok(selection) = serde_json::from_str(&candidate.selection) else {
+        let Ok(selection) = RestartSelection::decode(&candidate.selection) else {
             return;
         };
         let attempts = candidate.attempts + 1;
@@ -3827,6 +3934,7 @@ impl ChatRoutes {
                 background_terminal_continuation: false,
                 admission_scope: None,
                 controlled: None,
+                terminal_node: None,
             },
             lease,
             Admission::Recovery { attempts },

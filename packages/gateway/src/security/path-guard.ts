@@ -141,6 +141,39 @@ export class PathGuard {
     return norm;
   }
 
+  /**
+   * Reject all symbolic links under an already canonical, existing root.
+   * For a new file, check the last existing ancestor before allowing new directories.
+   */
+  async validateCanonicalPath(target: string, allowMissing = false): Promise<string> {
+    const path = this.validate(target);
+    const rel = relative(this.root, path);
+    if (isAbsolute(rel)) {
+      throw new PathTraversalError("Path escapes the trusted project folder.", target, this.root);
+    }
+    if (await realpath(this.root) !== this.root) {
+      throw new PathTraversalError("The trusted project folder has moved.", target, this.root);
+    }
+
+    let current = this.root;
+    for (const part of rel.split(sep).filter(Boolean)) {
+      const next = join(current, part);
+      const info = await lstat(next).catch((error: NodeJS.ErrnoException) => {
+        if (allowMissing && error.code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (!info) break;
+      if (info.isSymbolicLink()) {
+        throw new PathTraversalError("Symbolic links are not allowed in terminal chat paths.", target, this.root);
+      }
+      current = next;
+    }
+    if (await realpath(current) !== current) {
+      throw new PathTraversalError("Path changed while checking the trusted project folder.", target, this.root);
+    }
+    return path;
+  }
+
   /** Helper to check if a path is valid without throwing */
   isAllowed(target: string): boolean {
     try {

@@ -63,6 +63,14 @@ under `verifiedGateway` in `activation.json`. A failed Rust activation restores
 the previous launcher on TypeScript. During the first upgrade, recovery disables
 the legacy switcher until a new full Rust deployment succeeds.
 
+When switching to Rust, offline history import can transfer an interrupted
+owner request with an explicit provider and model. The saved turn ID must
+match the latest request. A shutdown checkpoint distinguishes provider
+teardown from a completed turn or explicit stop. Recovery uses supervised
+permissions and keeps the existing retry count. Persona, automatically routed
+and background requests stay with TypeScript. On return, TypeScript retires
+an old marker if the owner has since submitted a newer Rust request.
+
 Every deployment requires the production build, release/artifact guards, workspace
 typechecking and lint. Unit, workflow/deployment, browser-tool and Rust migration/contract
 tests are skipped by default; explicitly include them with `--tests`. Chromium E2E
