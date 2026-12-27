@@ -254,7 +254,9 @@ test('Usage modal Chat usage tab shows range presets, custom datetimes, filters,
   await expect(dialog.getByRole('button', { name: /Mistral Vibe Personal/ })).toBeVisible()
   expect(chatUsageRequests).toBe(0)
 
+  const initial = page.waitForRequest(req => req.url().includes('/api/chat/usage?'))
   await chatTab.click()
+  expect(Object.fromEntries(new URL((await initial).url()).searchParams)).toEqual({ period: 'month' })
   await expect(chatTab).toHaveAttribute('aria-selected', 'true')
   await expect(dialog.getByText('No cost estimates recorded for this period.')).toBeVisible()
 
@@ -267,17 +269,30 @@ test('Usage modal Chat usage tab shows range presets, custom datetimes, filters,
   await expect(timeSpan).toHaveText('30 days')
   await chooseSpan('12 months')
   await expect(dialog.getByText('estimated cost', { exact: false })).toBeVisible()
-  await expect(dialog.locator('.chat-usage-bar').first()).toHaveCSS('animation-name', 'chat-usage-bar-enter')
+  const chart = dialog.locator('[data-slot="chart"]')
+  const plot = chart.getByRole('application', { name: 'Tokens by month, UTC' })
+  await expect(chart.locator('.recharts-bar-rectangle path').first()).toBeVisible()
+  await plot.focus()
+  await expect(plot).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  const detail = chart.getByRole('status')
+  await expect(detail).toContainText('Estimated')
+  const firstPoint = await detail.innerText()
+  await page.keyboard.press('ArrowRight')
+  await expect(detail).not.toHaveText(firstPoint)
+  await chart.locator('.recharts-bar-rectangle path').last().hover()
+  await expect(detail).toContainText('1,440,000')
+  await expect(detail).toContainText('2,160,000')
   await dialog.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/usage-modal-chat-usage-desktop.png'), animations: 'disabled' })
 
-  await dialog.getByText('Show token counts').click()
+  await dialog.getByText('Token counts', { exact: true }).click()
   await expect(dialog.getByRole('row')).toHaveCount(13)
-  await dialog.getByText('Show token counts').click()
+  await dialog.getByText('Token counts', { exact: true }).click()
 
   await chooseSpan('30 days')
   await expect(dialog.getByText('No cost estimates recorded for this period.')).toBeVisible()
   await chooseSpan('7 days')
-  await dialog.getByText('Show token counts').click()
+  await dialog.getByText('Token counts', { exact: true }).click()
   await expect(dialog.getByRole('row')).toHaveCount(8)
   await dialog.getByRole('combobox', { name: 'Provider' }).click()
   const openAi = page.getByRole('option', { name: 'OpenAI' })
@@ -288,7 +303,7 @@ test('Usage modal Chat usage tab shows range presets, custom datetimes, filters,
   await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-usage-provider-menu.png'), animations: 'disabled' })
   await openAi.click()
   const providerFilter = dialog.getByRole('combobox', { name: 'Provider' })
-  await expect(providerFilter.getByText('OpenAI', { exact: true }).and(providerFilter.locator('span.truncate'))).toBeVisible()
+  await expect(providerFilter.getByText('OpenAI', { exact: true }).and(providerFilter.locator('span'))).toBeVisible()
   await expect(providerFilter.locator('span[aria-hidden] svg')).toBeVisible()
   await dialog.getByRole('combobox', { name: 'Model' }).click()
   await expect(page.getByRole('option', { name: 'Claude' })).toHaveCount(0)
@@ -311,7 +326,7 @@ test('Usage modal Chat usage tab shows range presets, custom datetimes, filters,
   await expect(timeSpan).toHaveText('Custom range')
 
   await chooseSpan('90 days')
-  await dialog.getByText('Show token counts').click()
+  await dialog.getByText('Token counts', { exact: true }).click()
   await expect(dialog.getByRole('row')).toHaveCount(91)
   await dialog.getByRole('button', { name: 'Reset filters' }).click()
   await expect(timeSpan).toHaveText('30 days')
@@ -333,11 +348,32 @@ test('Usage modal Chat usage tab shows range presets, custom datetimes, filters,
   await expect(timeSpan).toHaveText('30 days')
 
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await expect(dialog.locator('.chat-usage-bar').first()).toHaveCSS('animation-name', 'none')
+  await expect(chart.locator('.recharts-bar-rectangle path').first()).toHaveCSS('animation-name', 'none')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(chart).toBeInViewport({ ratio: 1 })
+  const axis = chart.locator('.recharts-cartesian-axis-tick-value').first()
+  const checkAxisColor = async () => {
+    const replies = dialog.getByText('380 tracked replies')
+    await expect.poll(async () => {
+      const muted = await replies.evaluate(el => getComputedStyle(el).color)
+      return await axis.evaluate(el => getComputedStyle(el).fill) === muted
+    }).toBe(true)
+  }
+  await checkAxisColor()
+  await dialog.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-usage-dark.png'), animations: 'disabled' })
   await page.evaluate(() => document.documentElement.classList.remove('dark'))
+  await checkAxisColor()
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 })
     await expect.poll(() => dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await expect.poll(() => chart.evaluate(container => {
+      const bounds = container.getBoundingClientRect()
+      const dates = container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')
+      return dates.length >= 3 && Array.from(dates).every(date => {
+        const { left, right } = date.getBoundingClientRect()
+        return left >= bounds.left - 1 && right <= bounds.right + 1
+      })
+    })).toBe(true)
   }
   await page.setViewportSize({ width: 390, height: 844 })
   await dialog.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/usage-modal-chat-usage-mobile.png'), animations: 'disabled' })
@@ -373,4 +409,66 @@ test('shows OpenRouter key spend and the account balance status together', async
   await expect(dialog.getByText('$0.00', { exact: true })).toBeVisible()
   await expect(dialog.getByText('Account balance unavailable. Auto skips paid OpenRouter models.')).toBeVisible()
   await dialog.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/openrouter-key-usage.png'), animations: 'disabled' })
+})
+
+test.describe('Chat usage on touch screens', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+  test('recovers after a failed request and keeps only matching data after a failed refresh', async ({ page }) => {
+    let calls = 0
+    let offline = false
+    const model = 'long-model-name-without-a-short-display-label-v2026'
+    await page.route('**/api/provider-usage/summary*', route => route.fulfill({ json: {
+      generatedAt: new Date().toISOString(), profiles: [],
+    } }))
+    await page.route('**/api/chat/usage*', route => {
+      calls++
+      if (offline || calls === 1) return route.fulfill({ status: 503 })
+      const empty = new URL(route.request().url()).searchParams.has('model')
+      return route.fulfill({ json: {
+        buckets: empty ? [] : [
+          { date: '2026-01-01', reportedTokens: 1100, estimatedTokens: 200 },
+          { date: '2026-01-02', reportedTokens: 2800, estimatedTokens: 400 },
+        ],
+        providers: ['OpenAI'], models: [model], costs: [],
+        refreshedAt: new Date().toISOString(), trackedReplies: empty ? 0 : 2,
+      } })
+    })
+    await page.goto('/src/e2e-fixtures/index.html')
+    await page.evaluate(() => document.documentElement.classList.add('dark'))
+    await page.evaluate(() => import('/src/e2e-fixtures/usage-prefetch.tsx'))
+    await page.getByRole('button', { name: 'Show usage' }).tap()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('tab', { name: 'Chat usage' }).tap()
+    await expect(dialog.getByText('Loading chat usage…')).toBeVisible()
+    const chart = dialog.locator('[data-slot="chart"]')
+    await expect(chart).toBeVisible()
+    expect(calls).toBe(2)
+    await chart.locator('.recharts-bar-rectangle path').last().tap()
+    await expect(chart.getByRole('status')).toContainText('2,800')
+    await expect(chart.getByRole('status')).toContainText('400')
+    offline = true
+    await dialog.getByRole('button', { name: 'Refresh' }).tap()
+    await expect(dialog.getByRole('alert')).toContainText('Showing the last available totals')
+    await expect(chart).toBeVisible()
+    await expect(dialog.getByRole('heading', { name: '4,500 tokens' })).toBeVisible()
+    await dialog.getByRole('combobox', { name: 'Time span' }).tap()
+    await page.getByRole('option', { name: '7 days' }).tap()
+    await expect(chart).toHaveCount(0)
+    await expect(dialog.getByRole('alert')).toContainText('Couldn’t load chat usage')
+    offline = false
+    await dialog.getByRole('button', { name: 'Retry' }).tap()
+    await expect(chart).toBeVisible()
+    await page.setViewportSize({ width: 320, height: 740 })
+    await dialog.getByRole('combobox', { name: 'Model' }).tap()
+    await page.getByRole('option', { name: model }).tap()
+    await expect(dialog.getByText(/No tokens recorded/)).toBeVisible()
+    await expect(chart).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'Reset filters' }).tap()
+    await expect(chart).toBeVisible()
+    const panel = dialog.getByRole('tabpanel')
+    await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
+    await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  })
 })

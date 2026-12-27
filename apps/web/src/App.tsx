@@ -134,7 +134,7 @@ import {
 import { getApiUrl, getStoredGatewayUrl, isGatewayConfigured } from '@/lib/gateway-url'
 import type { AutomationRepository } from '@/lib/automation-repositories'
 import { getLatestProjectSessionId, isReadOnlyChatSession } from '@/lib/project-sessions'
-import { shouldAutoTitleSession } from '@/lib/session-title'
+import { historyTitle, shouldAutoTitleSession } from '@/lib/session-title'
 import { agentsApi, type AgentThread, type ProviderId, type RuntimeMode, type ThreadStatus } from '@/lib/agents-api'
 import { jobsApi } from '@/lib/jobs-api'
 import { agentTaskPrompt } from '@/lib/persona-agents'
@@ -1041,6 +1041,16 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     activeSessionRecord?.lastActiveAt ?? null,
     isReadOnlyChatSession(activeSessionRecord)
   )
+  // viewedActivityAt belongs to this session and is only set for idle,
+  // confirmed history. Never use another chat's cached or partial transcript.
+  const untitledId = activeSessionRecord?.status === 'active' && !isReadOnlyChatSession(activeSessionRecord)
+    && shouldAutoTitleSession(activeSessionRecord.name) ? activeSessionRecord.id : null
+  useEffect(() => {
+    if (!viewedActivityAt || hasMoreMessages || !untitledId) return
+    const name = historyTitle(messages)
+    if (!shouldAutoTitleSession(name)) void generateSessionTitle(untitledId, name)
+  }, [generateSessionTitle, hasMoreMessages, messages, untitledId, viewedActivityAt])
+
   const handleLatestContentViewed = useCallback(() => {
     if (activeSessionId && viewedActivityAt) void markSessionViewed(activeSessionId, viewedActivityAt)
   }, [activeSessionId, markSessionViewed, viewedActivityAt])
@@ -4397,7 +4407,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     }
 
     const promptText = prepared?.promptWithReferences ?? inputValueRef.current.trim()
-    const displayContent = prepared?.displayContent || promptText
+    const displayContent = prepared?.displayContent || getUploadedAttachmentDisplayLabel(fileAttachments) || promptText
     const nextDisplaySegments = mergeAttachmentsIntoSegments(prepared?.displaySegments, fileAttachments)
     const outboundMode: ChatMode = sendTarget === 'swarm' ? 'swarm' : chatMode
 
@@ -5026,6 +5036,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     }
     if (!sid) return
     const outboundMode: ChatMode = sendTarget === 'swarm' ? 'swarm' : chatMode
+    if (shouldAutoTitleSession(activeSessionRecord?.name)) {
+      void generateSessionTitle(sid, message, { provider: chatProvider, model: cliModel ?? undefined })
+    }
     if (fromSuggestion && message === 'Generate architecture diagram') {
       setShowArchitecture(true)
       sendMessage('Scan this project with the floorplan.scan tool, then write floorplan/architecture.json describing its modules, subsystems and main flows, and call floorplan.build so the floor plan is ready to explore.', {

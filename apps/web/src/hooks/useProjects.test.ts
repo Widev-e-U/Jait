@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   applyPersonalSessionMove,
@@ -6,6 +8,7 @@ import {
   getMissingSelectedProjectId,
   isLocalProjectDraft,
   prependProjectSession,
+  useProjects,
   type ProjectRecord,
   type ProjectSession,
 } from '@/hooks/useProjects'
@@ -78,6 +81,64 @@ describe('prependProjectSession', () => {
     const afterCreateResponse = prependProjectSession(afterWebSocketEvent, session)
 
     expect(afterCreateResponse.map((entry) => entry.id)).toEqual(['new-chat'])
+  })
+})
+
+describe('automatic session titles', () => {
+  function setup() {
+    const request = vi.fn()
+    vi.stubGlobal('fetch', request)
+    const login = vi.fn()
+    let generate!: ReturnType<typeof useProjects>['generateSessionTitle']
+    function Probe() {
+      generate = useProjects('test-token', login).generateSessionTitle
+      return null
+    }
+    renderToStaticMarkup(createElement(Probe))
+    return { generate, request, login }
+  }
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('repairs history with one conditional update and no provider request', async () => {
+    const { request, generate } = setup()
+    request.mockResolvedValue(Response.json({ id: 'chat', name: 'Check design' }))
+    await generate('chat', 'Check design\nExtra details')
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request).toHaveBeenCalledWith(expect.stringMatching(/\/sessions\/chat$/), expect.objectContaining({
+      method: 'PATCH', body: JSON.stringify({ fallbackName: 'Check design' }),
+    }))
+  })
+
+  it('keeps recovery from racing a pending suggestion title', async () => {
+    const { request, generate } = setup()
+    request.mockResolvedValue(Response.json({ session: { id: 'chat', name: 'Map modules' } }))
+    const selection = { provider: 'local', model: 'test-model' }
+    await Promise.all([
+      generate('chat', 'Generate architecture diagram', selection),
+      generate('chat', 'Scan the project'),
+    ])
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request).toHaveBeenCalledWith(expect.stringMatching(/\/generate-title$/), expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ prompt: 'Generate architecture diagram', ...selection }),
+    }))
+  })
+
+  it('uses the upload label if the title request is interrupted', async () => {
+    const { request, generate } = setup()
+    request.mockRejectedValueOnce(new Error('disconnected'))
+      .mockResolvedValueOnce(Response.json({ id: 'chat', name: 'Uploaded plan.png' }))
+    await generate('chat', 'Uploaded plan.png', { provider: 'local' })
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls[1][1].body).toBe(JSON.stringify({ fallbackName: 'Uploaded plan.png' }))
+  })
+
+  it('stops at a login challenge', async () => {
+    const { request, generate, login } = setup()
+    request.mockResolvedValue(new Response(null, { status: 401 }))
+    await generate('chat', 'Check design', { provider: 'local' })
+    expect(login).toHaveBeenCalledOnce()
+    expect(request).toHaveBeenCalledTimes(1)
   })
 })
 

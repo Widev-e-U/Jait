@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { JaitClient } from '@jait/api-client'
 import type { ChatUsageHistory, ChatUsagePeriod } from '@jait/shared'
-import { ChartNoAxesColumn, ChevronDown } from 'lucide-react'
+import { ChevronDown, RotateCcw } from 'lucide-react'
 import { providerLabelFor, RemoteProviderLogo } from '@/components/chat/provider-model-selector'
 import { resolveProviderIcon } from '@/components/icons/provider-icons'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -15,7 +14,6 @@ import {
   ChatUsageRangePicker,
   chatUsagePeriodForRange,
   chatUsageRangeForPreset,
-  formatChatUsageRange,
   type ChatUsagePreset,
   type ChatUsagePresetChoice,
   type ChatUsageRange,
@@ -23,88 +21,45 @@ import {
 import './chat-usage-panel.css'
 
 const integer = new Intl.NumberFormat()
-const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 2 })
+const ChatUsageChart = lazy(() => import('./chat-usage-chart'))
 const money = (amount: number, currency: string) => new Intl.NumberFormat(undefined, {
   style: 'currency', currency, maximumFractionDigits: 4,
 }).format(amount)
 
-function TokenChart({ buckets, period }: { buckets: ChatUsageHistory['buckets']; period: ChatUsagePeriod }) {
+function TokenCounts({ buckets, period }: { buckets: ChatUsageHistory['buckets']; period: ChatUsagePeriod }) {
   const monthly = period === 'year'
   const dateLabel = new Intl.DateTimeFormat(undefined, {
     month: 'short', ...(monthly ? { year: 'numeric' } : { day: 'numeric' }), timeZone: 'UTC',
   })
-  const axisLabel = monthly ? new Intl.DateTimeFormat(undefined, { month: 'short', timeZone: 'UTC' }) : dateLabel
-  const peak = Math.max(...buckets.map(({ reportedTokens, estimatedTokens }) => reportedTokens + estimatedTokens), 1)
-  const step = 10 ** Math.floor(Math.log10(peak))
-  const maximum = Math.ceil(peak / step) * step
-  const grid = { gridTemplateColumns: `repeat(${buckets.length}, minmax(0, 1fr))` }
-  const ticks = Array.from({ length: 4 }, (_, index) => buckets[Math.round(index * (buckets.length - 1) / 3)]!)
-
   return (
-    <>
-      <div aria-hidden="true" className="min-w-0 space-y-2">
-        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-stretch gap-x-2">
-          <div className="flex h-36 flex-col justify-between text-right text-xs tabular-nums text-muted-foreground">
-            <span>{compact.format(maximum)}</span>
-            <span>{compact.format(maximum / 2)}</span>
-            <span>0</span>
-          </div>
-          <div className="relative h-36 border-y border-dashed border-border">
-            <div className="absolute inset-x-0 top-1/2 border-t border-dashed border-border" />
-            <div className={`absolute inset-0 grid gap-px ${period === 'quarter' ? '' : 'sm:gap-1'}`} style={grid}>
-              {buckets.map(({ date, reportedTokens, estimatedTokens }) => (
-                <div
-                  key={date}
-                  className="chat-usage-bar flex min-w-0 flex-col justify-end rounded-t-sm transition-colors hover:bg-muted/50"
-                  title={`${dateLabel.format(new Date(date))} · ${integer.format(reportedTokens)} reported · ${integer.format(estimatedTokens)} estimated`}
-                >
-                  <div className="rounded-t-[inherit] bg-primary/40" style={{ height: `${estimatedTokens / maximum * 100}%` }} />
-                  <div className={estimatedTokens > 0 ? 'bg-primary' : 'rounded-t-[inherit] bg-primary'} style={{ height: `${reportedTokens / maximum * 100}%` }} />
-                </div>
-              ))}
-            </div>
-          </div>
-          <div />
-          <div className="mt-1 flex justify-between gap-1 text-xs text-muted-foreground">
-            {ticks.map(({ date }) => (
-              <span key={date} className="truncate">{axisLabel.format(new Date(date))}</span>
-            ))}
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-sm bg-primary" />Reported</span>
-          <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-sm bg-primary/40" />Estimated</span>
-        </div>
-      </div>
-      <Collapsible className="border-t">
-        <CollapsibleTrigger asChild>
-          <Button variant="ghost" className="group w-full justify-between px-0 text-muted-foreground hover:bg-transparent">
-            Show token counts
-            <ChevronDown aria-hidden="true" className="size-icon-sm transition-transform motion-reduce:transition-none group-data-[state=open]:rotate-180" />
-          </Button>
-        </CollapsibleTrigger>
-        <CollapsibleContent className="chat-usage-counts overflow-hidden">
-          <table className="w-full table-fixed text-left text-xs tabular-nums">
-            <thead>
-              <tr className="text-muted-foreground">
-                <th scope="col">{monthly ? 'Month' : 'Day'}</th>
-                <th scope="col" className="text-right">Reported</th>
-                <th scope="col" className="text-right">Estimated</th>
+    <Collapsible className="border-t">
+      <CollapsibleTrigger asChild>
+        <Button variant="ghost" className="group w-full justify-between px-0 hover:bg-transparent [@media(pointer:coarse)]:min-h-11">
+          Token counts
+          <ChevronDown aria-hidden="true" className="size-icon-sm transition-transform motion-reduce:transition-none group-data-[state=open]:rotate-180" />
+        </Button>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="chat-usage-counts overflow-hidden">
+        <table className="w-full table-fixed break-words text-start text-xs tabular-nums">
+          <thead>
+            <tr className="text-muted-foreground">
+              <th scope="col">{monthly ? 'Month' : 'Day'}</th>
+              <th scope="col" className="text-right">Reported</th>
+              <th scope="col" className="text-right">Estimated</th>
+            </tr>
+          </thead>
+          <tbody>
+            {buckets.map(({ date, reportedTokens, estimatedTokens }) => (
+              <tr key={date} className="border-t border-border">
+                <th scope="row" className="py-1 font-normal">{dateLabel.format(new Date(date))}</th>
+                <td className="break-all text-right">{integer.format(reportedTokens)}</td>
+                <td className="break-all text-right">{integer.format(estimatedTokens)}</td>
               </tr>
-            </thead>
-            <tbody>
-              {buckets.map(({ date, reportedTokens, estimatedTokens }) => (
-                <tr key={date} className="border-t border-border">
-                  <th scope="row" className="py-1 font-normal">{dateLabel.format(new Date(date))}</th>
-                  <td className="break-all text-right">{integer.format(reportedTokens)}</td>
-                  <td className="break-all text-right">{integer.format(estimatedTokens)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </CollapsibleContent>
-      </Collapsible>
-    </>
+            ))}
+          </tbody>
+        </table>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
@@ -116,8 +71,7 @@ const presetLabels: Record<ChatUsagePresetChoice, string> = {
   all: 'All time',
 }
 
-const selectTrigger = 'h-9 min-w-0 gap-1.5 border-border px-2.5 [&>span]:block [&>span]:truncate'
-const filterLabel = 'block min-w-0 space-y-1.5 text-xs font-medium text-muted-foreground'
+const selectTrigger = 'h-9 [@media(pointer:coarse)]:h-11 min-w-0 gap-1.5 border-border px-2.5 [&>span]:block [&>span]:truncate'
 
 function UsageFilter({ label, value, options = [], profiles, onChange }: {
   label: string
@@ -128,11 +82,10 @@ function UsageFilter({ label, value, options = [], profiles, onChange }: {
 }) {
   const choices = value && !options.includes(value) ? [value, ...options] : options
   return (
-    <div className={filterLabel}>
-      <span>{label}</span>
+    <div className="min-w-0">
       <Select value={`:${value}`} onValueChange={next => onChange(next.slice(1))}>
-        <SelectTrigger aria-label={label} className={selectTrigger}><SelectValue /></SelectTrigger>
-        <SelectContent className="max-w-[var(--radix-select-content-available-width)]">
+        <SelectTrigger aria-label={label} className={`${selectTrigger} [&>span>span>span:last-child]:truncate`}><SelectValue /></SelectTrigger>
+        <SelectContent className="max-w-[min(22rem,var(--radix-select-content-available-width))]">
           <SelectItem value=":">All {label.toLowerCase()}s</SelectItem>
           {choices.map(option => {
             if (!profiles) return <SelectItem key={option} value={`:${option}`} className="break-all">{option}</SelectItem>
@@ -151,7 +104,7 @@ function UsageFilter({ label, value, options = [], profiles, onChange }: {
                       ? <RemoteProviderLogo url={remoteIconUrl} className="block size-icon-md" />
                       : <Icon size={16} className="size-icon-md" />}
                   </span>
-                  <span className="truncate" title={name}>{name}</span>
+                  <span className="min-w-0 break-words [overflow-wrap:anywhere]">{name}</span>
                 </span>
               </SelectItem>
             )
@@ -174,49 +127,50 @@ export function ChatUsagePanel({
   onLoadingChange?: (loading: boolean) => void
 }) {
   const [preset, setPreset] = useState<ChatUsagePreset>('month')
-  const [range, setRange] = useState<ChatUsageRange>(() => chatUsageRangeForPreset('month'))
+  const [range, setRange] = useState<ChatUsageRange>({ from: null, to: null })
   const [provider, setProvider] = useState('')
   const [model, setModel] = useState('')
   const period = chatUsagePeriodForRange(preset, range)
-  const start = range.from?.toISOString() ?? ''
-  const end = range.to?.toISOString() ?? ''
-  const allTime = preset === 'all'
+  // The gateway owns "now" for rolling periods. Even small clock skew can
+  // turn a client-supplied end into an invalid future timestamp.
+  const start = preset === 'custom' ? range.from?.toISOString() : undefined
+  const end = preset === 'custom' ? range.to?.toISOString() : undefined
+  const all = preset === 'all'
   const [retry, setRetry] = useState(0)
-  const [history, setHistory] = useState<ChatUsageHistory | null>(null)
   const [failed, setFailed] = useState(false)
-  const loadedQueryRef = useRef<string | null>(null)
   const onLoadingChangeRef = useRef(onLoadingChange)
   onLoadingChangeRef.current = onLoadingChange
   const client = useMemo(() => new JaitClient({ baseUrl: getApiUrl(), wsUrl: '', token: token ?? undefined }), [token])
 
+  const query = useMemo(() => ({
+    client, period, filters: { provider, model, start, end, all },
+  }), [client, period, provider, model, start, end, all])
+  const [loaded, setLoaded] = useState<{ query: typeof query; history: ChatUsageHistory } | null>(null)
+  const history = loaded?.query === query ? loaded.history : null
+
   useEffect(() => {
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
-    const queryKey = `${period}\0${provider}\0${model}\0${start}\0${end}\0${allTime}`
-    if (loadedQueryRef.current !== queryKey) {
-      setHistory(null)
-    }
     setFailed(false)
-    const load = async (notifyLoading: boolean) => {
+    const load = async (notifyLoading: boolean, retryOnce = true) => {
       if (notifyLoading) onLoadingChangeRef.current?.(true)
       try {
-        const result = await client.getChatUsageHistory(period, controller.signal, {
-          provider,
-          model,
-          ...(start ? { start } : {}),
-          ...(end ? { end } : {}),
-          ...(allTime ? { all: true } : {}),
-        })
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)])
+        const result = await query.client.getChatUsageHistory(query.period, signal, query.filters)
         if (controller.signal.aborted) return
-        loadedQueryRef.current = queryKey
-        setHistory(result)
+        setLoaded({ query, history: result })
         setFailed(false)
         timer = setTimeout(() => { void load(false) }, result.refreshedAt === null ? 3000 : 15 * 60_000)
       } catch {
-        if (!controller.signal.aborted) setFailed(true)
-      } finally {
-        if (notifyLoading && !controller.signal.aborted) onLoadingChangeRef.current?.(false)
+        if (controller.signal.aborted) return
+        if (retryOnce) {
+          timer = setTimeout(() => { void load(notifyLoading, false) }, 1000)
+          return
+        }
+        setFailed(true)
+        timer = setTimeout(() => { void load(false) }, 15 * 60_000)
       }
+      if (notifyLoading) onLoadingChangeRef.current?.(false)
     }
     void load(true)
     return () => {
@@ -224,23 +178,40 @@ export function ChatUsagePanel({
       clearTimeout(timer)
       onLoadingChangeRef.current?.(false)
     }
-  }, [client, period, provider, model, start, end, allTime, retry, refreshNonce])
+  }, [query, retry, refreshNonce])
 
   const total = history?.buckets.reduce((sum, bucket) => sum + bucket.reportedTokens + bucket.estimatedTokens, 0) ?? 0
   const hasActiveFilters = Boolean(provider || model || preset !== 'month')
 
+  const rangeValue = preset === 'custom' ? range : chatUsageRangeForPreset(preset)
+  const importing = history?.refreshedAt === null
+  const chartLoading = <LoadingState label="Loading chart…" className="min-h-[clamp(12rem,31dvh,17rem)]" />
+
   return (
-    <div className="min-w-0 space-y-4">
-      <div className="grid grid-cols-2 items-end gap-x-3 gap-y-3">
-        <div className={`${filterLabel} col-span-2 sm:col-span-1`}>
-          <span>Time span</span>
+    <div className="min-w-0 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 tabular-nums" aria-live="polite">
+          <h3 className="flex flex-wrap items-baseline gap-x-1.5 text-sm font-medium">
+            {history && (!importing || total > 0) ? (
+              <>
+                <span className="text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">{integer.format(total)}</span>
+                <span className="text-muted-foreground">tokens</span>
+              </>
+            ) : 'Token usage'}
+          </h3>
+          {history && total > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {integer.format(history.trackedReplies)} {history.trackedReplies === 1 ? 'tracked reply' : 'tracked replies'}
+            </p>
+          )}
+        </div>
+        <div className="max-w-full">
           <Select
             value={preset}
             onValueChange={value => {
               const next = value as ChatUsagePreset
               if (next === 'custom') return
               setPreset(next)
-              setRange(chatUsageRangeForPreset(next))
             }}
           >
             <SelectTrigger aria-label="Time span" className={selectTrigger}>
@@ -254,98 +225,82 @@ export function ChatUsagePanel({
             </SelectContent>
           </Select>
         </div>
-        <div className={`${filterLabel} col-span-2 sm:col-span-1`}>
-          <span>Date range (UTC)</span>
-          <ChatUsageRangePicker
-            value={range}
-            onApply={next => { setPreset('custom'); setRange(next) }}
-          />
-        </div>
-        <UsageFilter
-          label="Provider"
-          options={history?.providers}
-          profiles={profiles}
-          value={provider}
-          onChange={value => { setProvider(value); setModel('') }}
-        />
-        <UsageFilter label="Model" options={history?.models} value={model} onChange={setModel} />
       </div>
 
-      <Card className="min-w-0 bg-card">
-        <CardHeader className="flex-row items-start justify-between gap-2 space-y-0">
-          <div className="min-w-0 space-y-1">
-            <CardTitle className="flex items-center gap-2">
-              <ChartNoAxesColumn aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
-              Token usage
-            </CardTitle>
-            <CardDescription>
-              {preset === 'all'
-                ? 'All time'
-                : `${preset === 'custom' ? 'Custom range' : presetLabels[preset]} · ${formatChatUsageRange(range)}`}
-            </CardDescription>
-          </div>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={!hasActiveFilters}
-            onClick={() => {
-              setPreset('month')
-              setRange(chatUsageRangeForPreset('month'))
-              setProvider('')
-              setModel('')
-            }}
-          >
-            Reset filters
-          </Button>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {failed && (
-            <div className="flex flex-wrap items-center gap-2 text-sm" role="status">
-              <span>Chat usage could not be loaded.</span>
-              <Button size="sm" variant="outline" onClick={() => setRetry(value => value + 1)}>Retry</Button>
-            </div>
-          )}
-          {history ? (
-            <>
-              {history.refreshedAt === null && (
-                <p role="status" className="text-sm text-muted-foreground">
-                  Importing chat usage… Totals may be incomplete.
-                </p>
-              )}
-              {total > 0 ? (
-                <>
-                  <div>
-                    <p className="text-2xl font-semibold tabular-nums" title={integer.format(total)}>
-                      {compact.format(total)} tokens
-                    </p>
-                    <p className="text-sm text-muted-foreground">
-                      {integer.format(history.trackedReplies)} replies with token data
-                    </p>
-                  </div>
-                  <TokenChart buckets={history.buckets} period={period} />
-                  <div className="space-y-1 border-t border-border pt-3 text-sm text-muted-foreground">
-                    {history.costs.length ? history.costs.map(({ currency, amount, replies }) => (
-                      <p key={currency}>
-                        <span className="font-medium text-foreground">{money(amount, currency)} estimated cost</span>
-                        {' · '}{money(amount / replies, currency)} per priced reply across {integer.format(replies)} replies
-                      </p>
-                    )) : <p>No cost estimates recorded for this period.</p>}
-                  </div>
-                </>
-              ) : history.refreshedAt !== null && (
-                <p role="status" className="text-sm text-muted-foreground">
-                  No token usage recorded for these filters.
-                </p>
-              )}
-            </>
-          ) : !failed && <LoadingState label="Loading chat usage…" className="min-h-36" />}
-        </CardContent>
-      </Card>
+      {failed && (
+        <LoadingState
+          label="Loading chat usage…"
+          variant={history ? 'inline' : 'section'}
+          className={history ? undefined : 'min-h-52'}
+          error={history ? 'Refresh failed. Showing the last available totals.' : 'Couldn’t load chat usage. Check your connection and retry.'}
+          onRetry={() => setRetry(value => value + 1)}
+        />
+      )}
+      {!failed && (!history || (importing && total === 0)) && (
+        <LoadingState label={importing ? 'Importing chat usage…' : 'Loading chat usage…'} className="min-h-52" />
+      )}
+      {history && total > 0 && (
+        <>
+          {importing && <p role="status" className="text-xs text-muted-foreground">Importing chat usage… Totals may be incomplete.</p>}
+          <Suspense fallback={chartLoading}>
+            <ChatUsageChart buckets={history.buckets} period={period} />
+          </Suspense>
+        </>
+      )}
+      {history && total === 0 && !importing && (
+        <p role="status" className="grid min-h-52 place-items-center text-pretty px-4 text-center text-sm text-muted-foreground">
+          No tokens recorded. Try a different period or change the filters.
+        </p>
+      )}
 
-      <p className="text-xs text-muted-foreground">
-        {history?.refreshedAt ? `Updated ${new Date(history.refreshedAt).toLocaleString()} · ` : ''}
-        Refreshes every 15 minutes
-      </p>
+      <div className="space-y-1 border-t pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-x-2">
+          <ChatUsageRangePicker
+            value={rangeValue}
+            custom={preset === 'custom'}
+            onApply={next => { setPreset('custom'); setRange(next) }}
+          />
+          {hasActiveFilters && (
+            <Button
+              size="panel"
+              variant="ghost"
+              aria-label="Reset filters"
+              className="text-muted-foreground"
+              onClick={() => { setPreset('month'); setProvider(''); setModel('') }}
+            >
+              <RotateCcw aria-hidden="true" />
+              Reset
+            </Button>
+          )}
+        </div>
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-2">
+          <UsageFilter
+            label="Provider"
+            options={history?.providers}
+            profiles={profiles}
+            value={provider}
+            onChange={value => { setProvider(value); setModel('') }}
+          />
+          <UsageFilter label="Model" options={history?.models} value={model} onChange={setModel} />
+        </div>
+      </div>
+
+      {history && total > 0 && (
+        <div className="space-y-1 text-xs tabular-nums text-muted-foreground">
+          {history.costs.length ? history.costs.map(({ currency, amount, replies }) => (
+            <p key={currency} className="text-pretty">
+              <span className="font-medium text-foreground">{money(amount, currency)} estimated cost</span>
+              {' · '}{money(amount / replies, currency)} per priced reply across {integer.format(replies)} replies
+            </p>
+          )) : <p>No cost estimates recorded for this period.</p>}
+          <TokenCounts buckets={history.buckets} period={period} />
+        </div>
+      )}
+      {history?.refreshedAt && (
+        <p className="text-xs tabular-nums text-muted-foreground">
+          Updated {new Date(history.refreshedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })} · Refreshes every 15 min
+        </p>
+      )}
     </div>
   )
 }

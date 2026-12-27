@@ -80,15 +80,20 @@ function asDateRange(range: ChatUsageRange): DateRange {
 
 export function ChatUsageRangePicker({
   value,
+  custom,
   onApply,
 }: {
   value: ChatUsageRange
+  custom: boolean
   onApply: (range: ChatUsageRange) => void
 }) {
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState<ChatUsageRange>(value)
   const now = new Date()
   const label = formatChatUsageRange(value)
+  const summary = !custom && value.from && value.to
+    ? new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).formatRange(value.from, value.to) + ' UTC'
+    : label
   const valid = Boolean(
     draft.from && draft.to && draft.from <= draft.to && draft.to <= now,
   )
@@ -120,13 +125,14 @@ export function ChatUsageRangePicker({
       <PopoverTrigger asChild>
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
+          size="panel"
           aria-label="Date range (UTC)"
           aria-description={label}
-          className="h-9 w-full min-w-0 justify-start gap-2 border-border px-2.5 text-left font-normal"
+          className="h-auto min-h-11 min-w-0 max-w-full justify-start whitespace-normal px-1 py-1 text-start font-normal text-muted-foreground [@media(pointer:fine)]:h-auto [@media(pointer:fine)]:min-h-9"
         >
           <CalendarRange aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate">{label}</span>
+          <span className="min-w-0 text-pretty tabular-nums">{summary}</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -134,7 +140,7 @@ export function ChatUsageRangePicker({
         collisionPadding={16}
         className="flex max-h-[var(--radix-popover-content-available-height)] w-auto max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-0"
       >
-        <div className="min-h-0 overflow-y-auto">
+        <div className="min-h-0 overflow-y-auto overscroll-contain">
           <Calendar
             mode="range"
             selected={asDateRange(draft)}
@@ -161,7 +167,7 @@ export function ChatUsageRangePicker({
                 max={inputValue(now)}
                 value={inputValue(draft.from)}
                 onChange={event => changeTime('from', event.target.value)}
-                className="h-9 min-w-0 border-border px-2 text-foreground"
+                className="h-11 min-w-0 border-border px-2 text-base text-foreground sm:text-sm"
               />
             </label>
             <label className="block min-w-0 space-y-1.5 text-xs font-medium text-muted-foreground">
@@ -174,7 +180,7 @@ export function ChatUsageRangePicker({
                 max={inputValue(now)}
                 value={inputValue(draft.to)}
                 onChange={event => changeTime('to', event.target.value)}
-                className="h-9 min-w-0 border-border px-2 text-foreground"
+                className="h-11 min-w-0 border-border px-2 text-base text-foreground sm:text-sm"
               />
             </label>
           </div>

@@ -15,7 +15,8 @@ import type { LucideIcon } from 'lucide-react'
 import { AgentAvatar } from '@/components/manager/agent-avatar'
 import type { TeamAvatarMember } from '@/components/manager/team-avatar'
 import './session-row.css'
-import { useId } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { revealTitle, shouldAutoTitleSession } from '@/lib/session-title'
 import type {
   HTMLAttributes,
   MouseEventHandler,
@@ -33,6 +34,7 @@ import { parseSessionChatError, type SessionChatSelection } from '@/lib/session-
 export interface SessionRowSession {
   id: string
   name?: string | null
+  autoTitle?: boolean
   metadata?: string | null
   lastActiveAt?: string | null
   createdAt?: string | null
@@ -95,6 +97,29 @@ const SESSION_WAIT_ICONS: Partial<Record<SessionWaitKind, LucideIcon>> = {
   secret: ShieldQuestion,
   browser: MousePointerClick,
   terminal: TerminalSquare,
+}
+
+// Only animate an existing row changing from a placeholder. A fresh mount
+// (including cached history) already has its complete accessible label.
+function SessionTitle({ name, autoTitle, fallback }: {
+  name?: string | null
+  autoTitle?: boolean
+  fallback: string
+}) {
+  const previous = useRef(name)
+  const [partial, setPartial] = useState<string | null>(null)
+
+  useLayoutEffect(() => {
+    const wasPlaceholder = shouldAutoTitleSession(previous.current)
+    previous.current = name
+    setPartial(null)
+    if (autoTitle && name && wasPlaceholder && !shouldAutoTitleSession(name)) {
+      return revealTitle(name, setPartial)
+    }
+  }, [name, autoTitle])
+
+  if (partial === null) return name || fallback
+  return <><span className="sr-only">{name}</span><span aria-hidden="true">{partial}</span></>
 }
 
 /** Icon for a wait reason, or undefined when the wait needs no row badge. */
@@ -239,7 +264,7 @@ export function SessionRow({
       </span>
       <span className="min-w-0 flex-1">
         <span className={`block truncate text-compact-label ${unread ? 'font-bold text-foreground' : 'font-normal'}`}>
-          {session.name || fallbackLabel}
+          <SessionTitle key={session.id} name={session.name} autoTitle={session.autoTitle} fallback={fallbackLabel} />
         </span>
         {buttonRow && unread && <span id={`${descriptionId}-unread`} className="sr-only">Unread</span>}
         {preview && <span id={`${descriptionId}-preview`} className="block truncate text-2xs text-muted-foreground">{preview}</span>}

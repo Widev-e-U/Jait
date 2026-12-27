@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { isSessionUnread, type ProjectKind } from '@jait/shared'
+import { deriveSessionTitle, shouldAutoTitleSession } from '@/lib/session-title'
 import { getApiUrl } from '@/lib/gateway-url'
 import type { AutomationRepo, RuntimeMode } from '@/lib/agents-api'
 import { getLatestProjectSessionId, isReadOnlyChatSession } from '@/lib/project-sessions'
@@ -39,6 +40,7 @@ export interface ProjectSession {
   id: string
   projectId: string | null
   name: string | null
+  autoTitle?: boolean
   projectPath: string | null
   status: 'active' | 'archived' | 'deleted'
   createdAt: string
@@ -1369,32 +1371,57 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
     }
   }, [token])
 
-  const generateSessionTitle = useCallback(async (sessionId: string, prompt: string, selection: { provider: string; model?: string }) => {
-    if (!token || !prompt.trim()) return null
+  const pendingTitles = useMemo(() => new Set<string>(), [token])
+  // Only a new submission supplies a provider. Recovery must stay local.
+  const generateSessionTitle = useCallback(async (sessionId: string, prompt: string, selection?: { provider: string; model?: string }) => {
+    if (!token || !prompt.trim() || pendingTitles.has(sessionId)) return
+    pendingTitles.add(sessionId)
     try {
-      const response = await fetch(`${API_URL}/api/sessions/${sessionId}/generate-title`, {
-        method: 'POST',
-        headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, ...selection }),
-      })
-      if (response.status === 401) {
-        onLoginRequired?.()
-        return null
+      const url = `${API_URL}/api/sessions/${sessionId}`
+      const headers = { ...authHeaders(token), 'Content-Type': 'application/json' }
+      let session: ProjectSession | undefined
+      if (selection) {
+        const response = await fetch(`${url}/generate-title`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ prompt, ...selection }),
+          signal: AbortSignal.timeout(60_000),
+        }).catch(() => null)
+        if (response?.status === 401) return onLoginRequired?.()
+        if (response?.status === 403 || response?.status === 404) return
+        if (response?.ok) {
+          const data = await response.json().catch(() => null)
+          session = data?.session
+        }
       }
-      if (!response.ok) return null
-      const data = await response.json() as { session: ProjectSession }
-      const session = data.session
-      setProjects((prev) => prev.map((project) => ({
-        ...project,
-        sessions: project.sessions.map((entry) => entry.id === sessionId ? { ...entry, name: session.name } : entry),
-      })))
-      setPersonalSessions((prev) => prev.map((entry) => entry.id === sessionId ? { ...entry, name: session.name } : entry))
-      return session
+      if (cacheScopeRef.current !== cacheScope) return
+      if (!session || shouldAutoTitleSession(session.name)) {
+        const fallbackName = deriveSessionTitle(prompt)
+        if (shouldAutoTitleSession(fallbackName)) return
+        const response = await fetch(url, {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ fallbackName }),
+          signal: AbortSignal.timeout(15_000),
+        })
+        if (response.status === 401) return onLoginRequired?.()
+        if (!response.ok) return
+        session = await response.json()
+      }
+      if (cacheScopeRef.current !== cacheScope || session?.id !== sessionId || shouldAutoTitleSession(session.name)) return
+      // The WebSocket may already have delivered this title or a manual rename.
+      const apply = (entry: ProjectSession) => entry.id === sessionId && shouldAutoTitleSession(entry.name)
+        ? { ...entry, name: session.name, autoTitle: true }
+        : entry
+      sidebarEventVersionRef.current += 1
+      setProjects(prev => prev.map(project => ({ ...project, sessions: project.sessions.map(apply) })))
+      setPersonalSessions(prev => prev.map(apply))
     } catch (err) {
       console.error('Failed to generate session title:', err)
-      return null
+    } finally {
+      pendingTitles.delete(sessionId)
     }
-  }, [onLoginRequired, token])
+  }, [cacheScope, onLoginRequired, pendingTitles, token])
 
   const showMoreProjects = useCallback(() => {
     setVisibleLimit((prev) => prev + PROJECT_LIST_LIMIT)
@@ -1489,18 +1516,18 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
         break
       }
       case 'chat.updated': {
-        const session = payload.session as ProjectSession | undefined
-        if (!session) break
-        setProjects((prev) => prev.map((project) => ({
-          ...project,
-          sessions: project.sessions.map((entry) => (entry.id === session.id ? { ...entry, ...session } : entry)),
-        })))
-        setPersonalSessions((prev) => prev.map((entry) => (entry.id === session.id ? { ...entry, ...session } : entry)))
-        setArchivedSessionsByProject((prev) => Object.fromEntries(
-          Object.entries(prev).map(([pid, sessions]) => [
-            pid,
-            sessions.map((entry) => (entry.id === session.id ? { ...entry, ...session } : entry)),
-          ]),
+        const updated = payload.session as ProjectSession | undefined
+        if (!updated) break
+        // A read receipt for the same name must not interrupt a title reveal.
+        const merge = (entry: ProjectSession) => entry.id === updated.id ? {
+          ...entry,
+          ...updated,
+          autoTitle: entry.name === updated.name ? entry.autoTitle : payload.autoTitle === true,
+        } : entry
+        setProjects(prev => prev.map(project => ({ ...project, sessions: project.sessions.map(merge) })))
+        setPersonalSessions(prev => prev.map(merge))
+        setArchivedSessionsByProject(prev => Object.fromEntries(
+          Object.entries(prev).map(([pid, sessions]) => [pid, sessions.map(merge)]),
         ))
         break
       }

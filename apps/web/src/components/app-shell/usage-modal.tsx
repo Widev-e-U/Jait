@@ -585,34 +585,36 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85vh] min-h-[26rem] flex-col overflow-hidden sm:max-w-2xl">
+      <DialogContent className="flex max-h-[92dvh] min-h-[min(26rem,92dvh)] flex-col gap-2 overflow-hidden p-4 sm:max-w-2xl sm:p-6">
         <DialogHeader className="text-left">
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex min-h-6 flex-wrap items-center justify-between gap-1">
             <div>
               <DialogTitle>Usage</DialogTitle>
-              <DialogDescription>
+              <DialogDescription className="sr-only">
                 Subscription limits and chat token history.
               </DialogDescription>
             </div>
-            <button
+            <Button
               type="button"
+              size="panel"
+              variant="ghost"
               onClick={() => activeSection === 'chat' ? setChatRefreshNonce((n) => n + 1) : void load()}
               disabled={refreshBusy}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+              className="-my-2 text-muted-foreground [@media(pointer:fine)]:-my-1"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${refreshBusy ? 'animate-spin' : ''}`} />
+              <RefreshCw aria-hidden="true" className={refreshBusy ? 'motion-safe:animate-spin' : undefined} />
               {isRefreshing ? 'Refreshing…' : 'Refresh'}
-            </button>
+            </Button>
           </div>
         </DialogHeader>
 
         <Tabs
           value={activeSection}
           onValueChange={(value) => setActiveSection(value as 'providers' | 'chat')}
-          className="flex min-h-0 flex-1 flex-col gap-4"
+          className="flex min-h-0 flex-1 flex-col gap-3"
         >
           <div className="shrink-0 overflow-x-auto p-0.5">
-            <TabsList aria-label="Usage sections" className="w-max justify-start">
+            <TabsList aria-label="Usage sections" className="h-auto w-max justify-start [@media(pointer:coarse)]:[&>button]:min-h-11">
               <TabsTrigger value="providers">Provider limits</TabsTrigger>
               <TabsTrigger value="chat">Chat usage</TabsTrigger>
             </TabsList>
@@ -654,7 +656,7 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
             )}
           </TabsContent>
 
-          <TabsContent value="chat" className="-mx-1 mt-0 min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-1 py-1 data-[state=active]:flex">
+          <TabsContent value="chat" className="-mx-1 mt-0 min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-1 py-1 data-[state=active]:flex">
             <ChatUsagePanel
               token={token}
               profiles={profiles}
