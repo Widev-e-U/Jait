@@ -196,3 +196,18 @@ Offline startup SHALL omit unsupported transport and authentication flows from m
 #### Scenario: Mixed templates
 - **WHEN** a supported HTTP template and rejected protocol or nested auth templates all reference missing variables
 - **THEN** count only the supported template toward missing mappings and keep the listener idle
+
+### Requirement: Offline UTCP discovery review
+Rust SHALL distinguish stale, malformed, changed and matching plain HTTP replies without granting access.
+
+#### Scenario: Superseded attempt
+- **WHEN** a second attempt starts or an owner configuration is replaced
+- **THEN** discard the old reply without consuming the current attempt
+
+#### Scenario: Invalid response
+- **WHEN** tools are absent, empty, duplicated, above 1000, malformed or use unsupported templates
+- **THEN** reject the entire response before digest comparison
+
+#### Scenario: Saved response injection
+- **WHEN** configuration embeds tools, a manual or a pending digest
+- **THEN** exclude that row from offline candidates without connecting or logging definitions

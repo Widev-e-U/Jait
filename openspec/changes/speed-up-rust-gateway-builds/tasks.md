@@ -24,6 +24,6 @@
 
 ## 5. Incremental local gateway rebuilds
 
-- [ ] Measure memory and compile time on the 12 GiB host.
-- [ ] Enable bounded incremental compilation for focused local gateway builds.
-- [ ] Verify override handling, other workflows, rebuild timings and gateway health.
+- [x] Measure memory and compile time on the 12 GiB host.
+- [x] Enable bounded incremental compilation for focused local gateway builds.
+- [x] Verify override handling, other workflows, rebuild timings and gateway health.

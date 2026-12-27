@@ -62,5 +62,9 @@
 - [x] 16.2 Verify invalid row isolation through binary startup
 
 ## 17. UTCP transport isolation
-- [ ] 17.1 Compare protocol lists and normalized auth fields with the TypeScript validator
-- [ ] 17.2 Verify mixed templates through the binary without network access
+- [x] 17.1 Compare protocol lists and normalized auth fields with the TypeScript validator
+- [x] 17.2 Verify mixed templates through the binary without network access
+
+## 18. Offline UTCP discovery review
+- [ ] 18.1 Compare native response and attempt handling with injected TypeScript client results
+- [ ] 18.2 Verify persisted response isolation through the binary

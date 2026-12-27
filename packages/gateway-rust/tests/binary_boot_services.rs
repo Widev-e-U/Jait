@@ -1449,6 +1449,14 @@ async fn utcp_intake_through_the_binary_stays_offline() {
     let saved = fixtures[0]["digest"].as_str().unwrap();
     let mut reviewed = mixed.clone();
     reviewed["manuals"][0]["approvedToolDigest"] = json!(saved);
+    let mut embedded = reviewed.clone();
+    for field in ["manual", "tools", "pendingToolDigest", "digest"] {
+        let mut row = reviewed["manuals"][0].clone();
+        row["id"] = json!(field);
+        row["callTemplate"]["name"] = json!(field);
+        row[field] = json!([{"name":"secret-canary"}]);
+        embedded["manuals"].as_array_mut().unwrap().push(row);
+    }
     let mut mapped = mixed.clone();
     mapped["manuals"][0]["vaultVariables"] = json!({"A":"secret-canary","fixture_B":"secret-canary"});
     mapped["manuals"][0]["callTemplate"]["headers"] = json!({"X":"$A ${B} $MISSING_CANARY $MISSING_CANARY"});
@@ -1481,6 +1489,7 @@ async fn utcp_intake_through_the_binary_stays_offline() {
         rows.push(row);
     }
     for (body, expected, _mode) in [
+        (embedded.to_string(), json!({"event":"utcp.offline","offline":1,"unsupported":5}), 0o600),
         (transports.to_string(), json!({"event":"utcp.offline","offline":0,"unsupported":4,"missingMappings":1}), 0o600),
         (isolated.to_string(), json!({"event":"utcp.offline","offline":1,"unsupported":4}), 0o600),
         (mapped.to_string(), json!({"event":"utcp.offline","offline":0,"unsupported":2,"missingMappings":1}), 0o600),

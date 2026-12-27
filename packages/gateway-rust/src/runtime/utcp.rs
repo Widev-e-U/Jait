@@ -77,7 +77,17 @@ fn plain_get(row: &Value) -> bool {
         || !row["vaultVariables"]
             .as_object()
             .is_some_and(|v| v.is_empty())
-        || !http_only(template)
+        || ["tools", "manual", "pendingToolDigest", "digest"]
+            .iter()
+            .any(|key| row.get(*key).is_some())
+    {
+        return false;
+    }
+    plain_template(template, true)
+}
+
+fn plain_template(template: &Value, allow_loopback: bool) -> bool {
+    if !http_only(template)
         || template.get("http_method").is_some_and(|m| m != "GET")
         || !template.as_object().is_some_and(|o| {
             o.keys().all(|k| {
@@ -116,8 +126,10 @@ fn plain_get(row: &Value) -> bool {
         Some(url::Host::Domain("localhost")) => true,
         _ => false,
     };
-    (local && matches!(url.scheme(), "http" | "https"))
-        || (url.scheme() == "https" && SsrfGuard::default().validate(raw).is_ok())
+    if local {
+        return allow_loopback && matches!(url.scheme(), "http" | "https");
+    }
+    url.scheme() == "https" && SsrfGuard::default().validate(raw).is_ok()
 }
 
 // Presence only. Never resolve a vault key or use this result to grant access.
@@ -329,6 +341,8 @@ mod tests {
     }
 }
 
-// Keep comparison out of the approval path until native discovery is reviewed.
+// Only injected clients until the guarded transport is integrated.
 #[cfg(test)]
 mod digest;
+#[cfg(test)]
+mod discovery;

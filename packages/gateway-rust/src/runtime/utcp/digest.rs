@@ -45,7 +45,7 @@ fn encode(value: &Value, order: &CollatorBorrowed<'_>, out: &mut String) -> Opti
     Some(())
 }
 
-fn digest(tools: &[Value]) -> Option<String> {
+pub(super) fn digest(tools: &[Value]) -> Option<String> {
     let order = Collator::try_new(Default::default(), CollatorOptions::default()).ok()?;
     let mut sorted = tools.to_vec();
     if sorted.iter().any(|t| !t["name"].is_string()) {

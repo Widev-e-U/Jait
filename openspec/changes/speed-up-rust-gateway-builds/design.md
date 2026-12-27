@@ -109,3 +109,32 @@ policies. Respect explicit Cargo settings and avoid switching toolchains.
 Compare the first build with a repeat after a small implementation change and
 a no-change run. Check for memory throttling, record queue waits separately,
 and verify the resulting executable with isolated state.
+
+### Measurements on the 12 GiB terminal
+
+The focused local dev command enables incremental compilation with up to two
+jobs at limits from 12 GiB to below 16 GiB. Additional targets, profile or
+job flags, CI and explicit incremental settings keep the existing policy.
+Nine CLI fixture cases verified the environment passed to Cargo. The 22
+runner and compiler queue tests passed.
+
+With warm external dependencies, the first Rust 1.98 incremental build took
+247.46 s after admission plus 262.12 s waiting for the queue. Peak terminal
+memory was 8.68 GiB with no memory.high or OOM events. A separate nightly
+build took 170.82 s with a different starting cache. Both used two jobs.
+The initial cost matters for one-off builds.
+
+Using the new defaults on Rust 1.98, rebuilding after edits to the gateway
+library took 83.50 s after admission plus 380.58 s waiting. This included
+an edit to small_utils.rs and a concurrent runtime/utcp.rs change before
+admission. The earlier non-incremental Rust 1.98 measurement took about
+183 s after admission in a different target directory and source state.
+These runs measure local workflows, not a controlled speedup ratio.
+
+Restoring only the body of small_utils::is_record took 55.26 s in Cargo
+(55.52 s including runner overhead after admission). The queue added
+205.34 s, for 260.86 s total. Source hashes were stable throughout that run.
+The terminal recorded no memory throttling or OOM events. The resulting
+gateway returned HTTP 200 and healthy=true on /health with isolated state.
+The additional no-change timing was cancelled while waiting behind a
+release build, so the earlier 1.04 s result applies only to the old setup.

@@ -63,3 +63,6 @@ Validate each enabled row before scanning placeholders. Require an exact templat
 
 ## Offline transport checks
 Require HTTP and an absent or HTTP-only protocol list before scanning. During the bounded walk reject unsupported string auth types anywhere, including arrays, using the bridge's field normalization. Preserve unsupported counts and offline defaults.
+
+## Offline discovery response review
+Use one attempt token per owner-bound plain GET configuration. Reconnect replaces the token. Replacing or dropping the configuration drops its slot. Consume only bounded in-memory replies, require unique nonempty names, object inputs and plain HTTP GET templates, and compare the normalized tool digest only for diagnostics. Keep the 2,000,000 byte wire ceiling even for whitespace or multibyte content. Do not fetch, register, expose definitions, read secrets or grant approval. Exclude persisted response fields from startup candidates.

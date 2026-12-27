@@ -67,3 +67,6 @@ Exclude manuals rejected by the TypeScript vault loader from offline candidates 
 
 ## UTCP transport and authentication
 Avoid misleading missing-vault diagnostics for unsupported transports and authentication flows.
+
+## UTCP discovery response review
+Model the lifecycle of a plain HTTP discovery attempt offline. Prevent stale replies and persisted response fields from being treated as fresh tool definitions.
