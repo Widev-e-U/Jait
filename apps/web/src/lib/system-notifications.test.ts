@@ -494,7 +494,7 @@ describe('in-app agent identity fallback', () => {
     // ...and the app compensates with the agent's own avatar.
     const html = renderedToast()
     expect(html).toContain('agent-creature')
-    expect(html).toContain('fill="#a78bfa"')
+    expect(html).toContain('agent-avatars/nova.png')
     expect(html).toContain('Lady Merge-a-Lot')
   })
 

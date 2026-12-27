@@ -51,11 +51,9 @@ describe('agent identity toast rendering', () => {
     expect(html).toContain('agent-identity-toast-role')
     expect(html).toContain('Junior Software Engineer')
 
-    // The avatar is the real creature component, painted in this agent's colour
-    // (PERSONA_AVATARS[2] === 'Pixel' -> #fb7185), so it is that agent's avatar
-    // rather than a generic app glyph.
+    // Verify that the toast uses Pixel’s own portrait.
     expect(html).toContain('agent-creature')
-    expect(html).toContain('fill="#fb7185"')
+    expect(html).toContain('agent-avatars/pixel.png')
     expect(html).toContain('data-agent-avatar="Pixel"')
 
     // Original notification text is passed through untouched.
@@ -71,9 +69,9 @@ describe('agent identity toast rendering', () => {
     const nova = render({ ...base, agentName: 'Lady Merge-a-Lot', agentAvatar: 'Nova' })
     const pixel = render({ ...base, agentName: 'Sir Push-a-Lot', agentAvatar: 'Pixel' })
 
-    expect(nova).toContain('fill="#a78bfa"')
+    expect(nova).toContain('agent-avatars/nova.png')
     expect(nova).toContain('data-agent-avatar="Nova"')
-    expect(pixel).toContain('fill="#fb7185"')
+    expect(pixel).toContain('agent-avatars/pixel.png')
     expect(pixel).toContain('data-agent-avatar="Pixel"')
     expect(nova).not.toBe(pixel)
   })

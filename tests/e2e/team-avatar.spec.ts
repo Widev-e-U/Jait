@@ -18,7 +18,7 @@ test(`team identity reflects membership and confirmed ${kind} execution, respect
   const avatar = page.getByRole('img', { name: /^Team:/ })
   await expect(avatar.locator('[data-member-id]')).toHaveCount(4)
   await expect(avatar).toContainText('+2')
-  await expect(avatar.locator('[data-member-id="agent-0"] path').first()).toHaveAttribute('fill', '#a78bfa')
+  await expect(avatar.locator('[data-member-id="agent-0"] image').first()).toHaveAttribute('href', /nova(?:-[\w-]+)?\.png/)
   await expect(avatar).toHaveAccessibleName('Team: Nova, Cosmo (failed), Atlas, Pixel, Sage, Bolt')
   await expect(avatar.locator('.agent-creature-working')).toHaveCount(0)
   const body = avatar.locator('[data-member-id="agent-0"] .agent-creature-body')

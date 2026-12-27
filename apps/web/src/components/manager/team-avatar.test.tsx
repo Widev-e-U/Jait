@@ -14,7 +14,7 @@ describe('TeamAvatar identity', () => {
     expect(html).toContain('data-agent-state="running"')
     expect(html).toContain('data-member-id="agent-3" data-member-state="waiting"')
     expect(html).toContain('team-avatar-waiting')
-    expect(html).toContain('fill="#a78bfa"')
+    expect(html).toContain('agent-avatars/nova.png')
     expect(html).toContain('aria-label="Team: Agent 0, Agent 1, Agent 2 (working), Agent 3 (waiting for you), Agent 4, Agent 5, Agent 6"')
   })
   it('escapes member names and renders an accessible empty team', () => {

@@ -519,7 +519,7 @@ test.describe('Composite team SVG avatars', () => {
       }
       const firstMember = clusters.nth(3).locator('[data-member-id="member-0"]')
       await expect(firstMember.locator('svg')).toHaveCount(1)
-      await expect(firstMember.locator('path').first()).toHaveAttribute('fill', '#a78bfa')
+      await expect(firstMember.locator('image').first()).toHaveAttribute('href', /nova(?:-[\w-]+)?\.png/)
       await expect.poll(() => firstMember.locator('.agent-creature-body').evaluate(element => getComputedStyle(element).animationName)).toBe('none')
       await page.emulateMedia({ reducedMotion: 'reduce' })
       await expect.poll(() => firstMember.locator('.agent-creature-eyes').evaluate(element => getComputedStyle(element).animationName)).toBe('none')

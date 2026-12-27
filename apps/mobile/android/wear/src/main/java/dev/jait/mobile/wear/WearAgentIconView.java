@@ -1,6 +1,8 @@
 package dev.jait.mobile.wear;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -8,21 +10,12 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.view.View;
 import androidx.core.graphics.PathParser;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.List;
+import java.util.Locale;
 
-/**
- * Native drawing of the web agent creature ({@code AgentAvatar} in
- * apps/web/src/components/manager/agent-avatar.tsx): one of ten colored
- * blob bodies chosen by the agent's avatar key (persona name or legacy
- * emoji), with eyes, mouth, and — while running — the spinner ring plus
- * lightning badge. Keeping the same index tables means the same agent
- * wears the same colors/body on the wrist as in the chat panel.
- *
- * <p>With no avatar key it draws the plain-chat fallback (a filled circle
- * with message lines, mirroring the web row's chat icon slot), and with a
- * member list it draws up to three overlapping mini creatures, mirroring
- * the web team avatar.
- */
+/** Shared 3D portraits with native team layout, activity ring and plain chat fallback. */
 final class WearAgentIconView extends View {
     private static final String[] AVATAR_NAMES = {
         "Nova", "Atlas", "Pixel", "Orbit", "Echo", "Sage", "Bolt", "Muse", "Scout", "Cosmo"
@@ -35,20 +28,8 @@ final class WearAgentIconView extends View {
         0xFFA78BFA, 0xFF60A5FA, 0xFFFB7185, 0xFF2DD4BF, 0xFFFBBF24,
         0xFF86EFAC, 0xFFFB923C, 0xFFE879F9, 0xFF38BDF8, 0xFFC4B5FD
     };
-    private static final String[] BODIES = {
-        "M18 42 Q12 20 32 20 Q35 8 45 19 Q68 9 76 31 Q89 51 73 72 Q49 85 26 72 Q13 63 18 42Z",
-        "M22 30 Q20 12 32 17 L41 25 Q50 21 59 25 L69 15 Q81 12 76 33 Q90 68 69 77 Q48 86 28 75 Q10 64 22 30Z",
-        "M19 43 Q10 27 26 23 Q26 9 40 17 Q51 6 61 20 Q83 15 80 39 Q94 58 76 75 Q51 87 27 74 Q9 62 19 43Z",
-        "M17 51 Q15 28 33 24 Q45 10 59 23 Q84 23 82 51 Q82 80 50 81 Q18 81 17 51Z",
-        "M22 35 L25 15 Q37 15 40 28 Q49 24 58 28 Q62 13 74 16 L77 38 Q86 66 68 77 Q47 86 29 75 Q14 61 22 35Z"
-    };
-    private static final String ARMS = "M25 57 Q18 51 17 60 M75 57 Q83 51 84 60";
-    private static final String[] MOUTHS = {
-        "M43 62 Q50 69 57 62",
-        "M46 63 Q50 66 54 63",
-        "M44 62 Q50 66 56 62"
-    };
-    private static final String HORN = "M44 25 Q49 17 55 25";
+    // A bounded cache of ten small portraits, shared across dashboard redraws.
+    private static final Bitmap[] PORTRAITS = new Bitmap[AVATAR_NAMES.length];
     private static final String BOLT = "M80 70 L75 78 H80 L78 84 L84 76 H79Z";
     private static final int INK = 0xFF243047;
 
@@ -64,6 +45,14 @@ final class WearAgentIconView extends View {
         this.avatar = avatar == null ? "" : avatar;
         this.memberAvatars = memberAvatars;
         this.running = running;
+        fillPaint.setFilterBitmap(true);
+        if (memberAvatars != null && memberAvatars.size() > 1) {
+            for (int i = 0; i < Math.min(3, memberAvatars.size()); i++) {
+                loadPortrait(context, avatarIndex(memberAvatars.get(i)));
+            }
+        } else if (!this.avatar.isEmpty() || (memberAvatars != null && !memberAvatars.isEmpty())) {
+            loadPortrait(context, avatarIndex(this.avatar.isEmpty() ? memberAvatars.get(0) : this.avatar));
+        }
         setContentDescription("Agent");
     }
 
@@ -110,57 +99,25 @@ final class WearAgentIconView extends View {
         if (running) drawRunningRing(canvas, new RectF(0, 0, size, size), WearTheme.success(getContext()));
     }
 
+    private static void loadPortrait(Context context, int index) {
+        if (PORTRAITS[index] != null) return;
+        String asset = "agent-avatars/" + AVATAR_NAMES[index].toLowerCase(Locale.ROOT) + ".png";
+        try (InputStream stream = context.getAssets().open(asset)) {
+            PORTRAITS[index] = BitmapFactory.decodeStream(stream);
+        } catch (IOException ignored) {
+            // The color remains a usable identity if the packaged portrait is missing.
+        }
+    }
+
     private void drawCreature(Canvas canvas, int index, RectF bounds, boolean creatureRunning, boolean stateBadge) {
         int color = colorForIndex(index);
-        canvas.save();
-        canvas.translate(bounds.left, bounds.top);
-        float scale = Math.min(bounds.width(), bounds.height()) / 100f;
-        canvas.scale(scale, scale);
-
-        // Ground shadow.
-        fillPaint.setStyle(Paint.Style.FILL);
-        fillPaint.setColor(color);
-        fillPaint.setAlpha(36);
-        canvas.drawOval(26, 83, 74, 91, fillPaint);
-        fillPaint.setAlpha(255);
-
-        Path body = parsePath(BODIES[index % BODIES.length]);
-        if (body != null) {
-            fillPaint.setColor(color);
-            canvas.drawPath(body, fillPaint);
-            strokePaint.setStyle(Paint.Style.STROKE);
-            strokePaint.setColor(color);
-            strokePaint.setStrokeWidth(8);
-            strokePaint.setStrokeCap(Paint.Cap.ROUND);
-            Path arms = parsePath(ARMS);
-            if (arms != null) canvas.drawPath(arms, strokePaint);
+        Bitmap portrait = PORTRAITS[index];
+        if (portrait != null) {
+            canvas.drawBitmap(portrait, null, bounds, fillPaint);
         } else {
             fillPaint.setColor(color);
-            canvas.drawOval(14, 14, 86, 86, fillPaint);
+            canvas.drawOval(bounds, fillPaint);
         }
-
-        // Eyes: white sclera with dark pupils, gaze alternating by creature.
-        fillPaint.setColor(Color.WHITE);
-        canvas.drawOval(31, 37, 45, 55, fillPaint);
-        canvas.drawOval(55, 37, 69, 55, fillPaint);
-        fillPaint.setColor(INK);
-        float pupilOffset = index % 2 == 0 ? -1 : 1;
-        canvas.drawOval(38 + pupilOffset - 3, 42.5f, 38 + pupilOffset + 3, 51.5f, fillPaint);
-        canvas.drawOval(62 + pupilOffset - 3, 42.5f, 62 + pupilOffset + 3, 51.5f, fillPaint);
-
-        strokePaint.setStyle(Paint.Style.STROKE);
-        strokePaint.setColor(INK);
-        strokePaint.setStrokeWidth(2.5f);
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        Path mouth = parsePath(MOUTHS[index % MOUTHS.length]);
-        if (mouth != null) canvas.drawPath(mouth, strokePaint);
-        if (index >= 5) {
-            strokePaint.setAlpha(128);
-            Path horn = parsePath(HORN);
-            if (horn != null) canvas.drawPath(horn, strokePaint);
-            strokePaint.setAlpha(255);
-        }
-        canvas.restore();
 
         if (creatureRunning) {
             drawRunningRing(canvas, bounds, color);
