@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { execFileSync, spawn } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { main, verificationSteps, VERIFY_STEPS, verifyAndActivate, activateLocal, snapshotSource, sourceFiles, digestFiles, treeDigest, overrideUnit, userSystemdConfigDir } from './local-deploy.mjs';
+import { main, prepareDeploymentRoot, verificationSteps, VERIFY_STEPS, verifyAndActivate, activateLocal, snapshotSource, sourceFiles, digestFiles, treeDigest, overrideUnit, userSystemdConfigDir } from './local-deploy.mjs';
 const artifacts=fileURLToPath(new URL('../.jait/artifacts/local-deploy-tests/',import.meta.url));
 async function fixture(t){await fs.mkdir(artifacts,{recursive:true});const root=await fs.mkdtemp(join(artifacts,'case-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));return root;}
 function git(root,args){return execFileSync('git',['-C',root,...args],{encoding:'utf8'});}
@@ -579,5 +579,21 @@ test('Linux inspection distinguishes a supervised launcher from a different exec
         await exited;
       }
     }
+  }
+});
+
+test('linked release checkouts hand off both controllers by physical path', async t => {
+  const root = await fixture(t);
+  const shared = fileURLToPath(new URL('../', import.meta.url));
+  const linked = join(root, 'linked');
+  await fs.symlink(shared, linked, 'dir');
+  const base = await prepareDeploymentRoot(linked);
+  const plan = join(root, 'plan.json');
+  await fs.writeFile(plan, '{}');
+  for (const script of ['local-deploy.mjs', 'local-deploy-rust.mjs']) {
+    const controller = join(base, 'scripts', script);
+    assert.throws(() => execFileSync(process.execPath, [controller, '--activate', plan], {
+      stdio: 'pipe', timeout: 10000,
+    }), error => error.status === 1 && /Missing mandatory verification evidence/.test(error.stderr));
   }
 });

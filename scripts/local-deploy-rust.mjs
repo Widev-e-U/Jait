@@ -38,6 +38,7 @@ import {
 } from '../packages/gateway/bin/gateway-switch-supervisor.mjs';
 import {
   systemdQuote,
+  prepareDeploymentRoot,
   snapshotSource,
   digestFiles,
   treeDigest,
@@ -48,7 +49,7 @@ import { readGatewayIdentity, verifyGatewayIdentity } from './local-deploy-ident
 import { rustBuildCommand, rustcQueueEnv } from '../packages/gateway-rust/tooling/rust-build-queue.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
-const BASE = join(ROOT, '.jait/artifacts/local-deploy');
+const DEPLOY_DIR = join(ROOT, '.jait/artifacts/local-deploy');
 const RUST_TARGET_DIR = join(ROOT, '.jait/artifacts/gateway-rust-target');
 const IGNORED = new Set(['.git', '.jait', 'node_modules']);
 const RUST_BIN_REL = RUST_RELEASE_BINARY;
@@ -1012,7 +1013,7 @@ export async function main(argv = process.argv.slice(2)) {
           activation: stageRust
             ? 'publish verified Rust build for the next switch, without a service restart'
             : 'validated staged runtime, isolated Rust + TS fallback canaries, systemd handoff with identity verification and TypeScript recovery',
-          artifacts: BASE,
+          artifacts: DEPLOY_DIR,
         },
         null,
         2,
@@ -1024,7 +1025,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (process.platform !== 'linux') {
     throw new Error('Local deployment currently supports the Linux systemd gateway');
   }
-  await fs.mkdir(BASE, { recursive: true, mode: 0o700 });
+  const BASE = await prepareDeploymentRoot(DEPLOY_DIR);
   await fs.mkdir(join(BASE, 'lock'));
   await fs.writeFile(
     join(BASE, 'lock', 'owner.json'),

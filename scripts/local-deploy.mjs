@@ -12,7 +12,7 @@ import { validatePackage, waitForVersion } from '../packages/gateway/bin/safe-up
 import { launcherTarget, readGatewayIdentity, verifyGatewayIdentity } from './local-deploy-identity.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
-const BASE = join(ROOT, '.jait/artifacts/local-deploy');
+const DEPLOY_DIR = join(ROOT, '.jait/artifacts/local-deploy');
 const IGNORED = new Set(['.git', '.jait', 'node_modules']);
 export const VERIFY_STEPS = Object.freeze([
   ['release-guard', 'bun', ['run', 'release:check']],
@@ -312,6 +312,13 @@ function validatePlanTarget(plan) {
   if (plan.unitText !== overrideUnit(plan.previousArgv,join(plan.runtime,'packages/gateway/bin/jait.mjs'))) throw new Error('Unexpected local service override');
 }
 
+// Node resolves the activation module to its physical path. Use that same
+// path in the handoff and keep service paths independent of checkout links.
+export async function prepareDeploymentRoot(directory) {
+  await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+  return fs.realpath(directory);
+}
+
 export async function main(argv = process.argv.slice(2)) {
   if (argv.includes('--e2e') && argv.includes('--skip-e2e')) throw new Error('Choose either --e2e or --skip-e2e');
   const skipE2e = !argv.includes('--e2e');
@@ -391,10 +398,10 @@ export async function main(argv = process.argv.slice(2)) {
   if (argv.includes('--plan')) {
     console.log(JSON.stringify({ publicVersion: 'unchanged', publish: false, push: false, testsAlwaysRun: true, skipE2e, skipTests, verificationReuse: false,
       preparation: ['frozen source snapshot', 'frozen dependencies', 'production build'], checks: verificationSteps(skipE2e, skipTests).map(([id, command, args]) => ({ id, command, args })),
-      activation: 'validated staged runtime, isolated canary, systemd handoff with health rollback', artifacts: BASE }, null, 2)); return;
+      activation: 'validated staged runtime, isolated canary, systemd handoff with health rollback', artifacts: DEPLOY_DIR }, null, 2)); return;
   }
   if (process.platform !== 'linux') throw new Error('Local deployment currently supports the Linux systemd gateway');
-  await fs.mkdir(BASE, { recursive: true, mode: 0o700 });
+  const BASE = await prepareDeploymentRoot(DEPLOY_DIR);
   await fs.mkdir(join(BASE, 'lock')); // atomic: a second run must not replace an active verification workspace
   await fs.writeFile(join(BASE,'lock','owner.json'),JSON.stringify({pid:process.pid,startedAt:new Date().toISOString()}),{mode:0o600});
   let handedOff = false;

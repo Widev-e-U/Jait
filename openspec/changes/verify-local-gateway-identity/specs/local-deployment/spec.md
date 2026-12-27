@@ -22,3 +22,7 @@ Local activation SHALL verify the running launcher and Rust selection against th
 #### Scenario: Standalone TypeScript
 - **WHEN** a service has no Rust switcher
 - **THEN** the matching healthy TypeScript launcher can activate without Rust
+
+#### Scenario: Release checkout shares a deployment directory
+- **WHEN** a checkout links its deployment directory to the project’s existing deployment directory
+- **THEN** both controllers use the physical directory for activation and service paths, and activation still checks the verification proof
