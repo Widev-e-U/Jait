@@ -192,8 +192,13 @@ describe("chat loop automatic continuation", () => {
     expect(calls).toHaveLength(4);
   });
 
-  it("tracks a background terminal without creating a chat and resumes the main loop with its result", async () => {
+  it.each([
+    { review: true, pause: false },
+    { review: false, pause: false },
+    { review: false, pause: true },
+  ])("handles a queued build without polling (review=$review, pause=$pause)", async ({ review, pause }) => {
     const execution = { terminalId: "test-terminal", executionId: "test-execution" };
+    const comparisons: string[][] = [];
     let resumedWithWait: unknown;
     let finishCommand!: () => void;
     const exitPromise = new Promise<{ exitCode: number; output: string }>(resolve => {
@@ -206,32 +211,56 @@ describe("chat loop automatic continuation", () => {
       if (loop.iteration === 0) {
         backgroundCommandMonitor.trackExternal({ ...execution, sessionId, command: "test build", startedAt: Date.now(), exitPromise });
         sessionWaits.raise({ key: backgroundWaitKey(execution.terminalId), kind: "background", sessionId });
-        loops.check(sessionId, { revision: loop.revision, outcome: "continue", summary: "Build running", nextMessage: "Review independent work" });
-      } else if (loop.iteration === 1) {
-        loops.check(sessionId, { revision: loop.revision, outcome: "continue", summary: "Independent work reviewed", nextMessage: "Verify build", waitForExecution: execution });
+        backgroundCommandMonitor.announceYield(sessionId, execution.executionId);
+        if (review) {
+          loops.check(sessionId, { revision: loop.revision, outcome: "continue", summary: "Build running", nextMessage: "Compare existing fixture keys" });
+          return;
+        }
+      }
+      if (loop.iteration < turnsBeforeExit) {
+        if (review) comparisons.push(Object.keys(execution).sort());
+        const summary = review
+          ? `Fixture keys: ${comparisons[0]!.join(", ")}. Verification needs the build exit code.`
+          : "Only the build exit code remains.";
+        loops.check(sessionId, { revision: loop.revision, outcome: "continue", summary, nextMessage: "Verify build", waitForExecution: execution });
       } else {
         resumedWithWait = loop.waitForExecution;
         checkpoint({ revision: loop.revision, outcome: "waiting", summary: "Build received" });
       }
     };
-    loops.goal(sessionId, "Finish build", ["Verification"], userId);
-    await vi.waitFor(() => expect(loops.get(sessionId)?.iteration).toBe(2), { timeout: 5000 });
-    expect(calls).toHaveLength(2);
+    const turnsBeforeExit = review ? 2 : 1;
+    loops.goal(sessionId, "Finish build", review ? ["Compare fixture keys", "Verification"] : ["Verification"], userId);
+    await vi.waitFor(() => expect(loops.get(sessionId)).toMatchObject({
+      iteration: turnsBeforeExit, waitForExecution: execution,
+    }), { timeout: 5000 });
+    expect(calls).toHaveLength(turnsBeforeExit);
+    expect(JSON.stringify(calls[0])).toContain("omit waitForExecution");
+    if (review) expect(JSON.stringify(calls[1])).toContain("Compare existing fixture keys");
     expect(activeWatchers()).toEqual([]);
     expect(sessionWaits.list(sessionId)).toMatchObject([{ kind: "background", blocking: false }]);
     await new Promise(resolve => setTimeout(resolve, 350));
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(turnsBeforeExit);
+    expect(comparisons).toEqual(review ? [["executionId", "terminalId"]] : []);
+    if (pause) loops.control(sessionId, "pause", userId);
     finishCommand();
-    await vi.waitFor(() => expect(loops.get(sessionId)).toMatchObject({ iteration: 3, status: "waiting" }), { timeout: 5000 });
+    if (pause) {
+      await vi.waitFor(() => expect(readMessages()).toContainEqual(expect.objectContaining({
+        role: "system", content: expect.stringContaining("(exit 0)"),
+      })));
+      expect(loops.get(sessionId)?.status).toBe("paused");
+      expect(calls).toHaveLength(turnsBeforeExit);
+      return;
+    }
+    await vi.waitFor(() => expect(loops.get(sessionId)).toMatchObject({ iteration: turnsBeforeExit + 1, status: "waiting" }), { timeout: 5000 });
     const parentTurns = calls.filter(call => JSON.stringify(call).includes("Next message to yourself:"));
     expect(resumedWithWait).toBeUndefined();
-    expect(parentTurns).toHaveLength(3);
+    expect(parentTurns).toHaveLength(turnsBeforeExit + 1);
     expect(JSON.stringify(parentTurns.at(-1))).toContain("Background terminal result");
     expect(activeWatchers()).toEqual([]);
     expect(sessionWaits.list(sessionId).filter(wait => wait.kind === "background")).toEqual([]);
     expect(readMessages()).toContainEqual(expect.objectContaining({ role: "system", content: expect.stringContaining("(exit 0)") }));
     expect(JSON.stringify(parentTurns.at(-1))).toContain("Fixture build passed");
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(turnsBeforeExit + 1);
   });
 
   it("wakes a normal idle chat once after a yielded command finishes", async () => {

@@ -77,6 +77,7 @@ struct AcpSessionFingerprint {
     response_style: Option<String>,
     runtime_mode: Option<RuntimeMode>,
     persona: Option<String>,
+    session_instructions: Option<(String, super::chat_instructions::WorkflowTools)>,
     mcp: Option<McpGrantFingerprint>,
 }
 
@@ -92,6 +93,9 @@ struct PooledAcpEntry {
     identity: Arc<()>,
     fingerprint: AcpSessionFingerprint,
     is_busy: Arc<AtomicBool>,
+    live_mode: Option<Arc<Mutex<RuntimeMode>>>,
+    uses_muse_host_access: bool,
+    muse_revoke: Option<ProcessCancellation>,
     parked: Option<ParkedAcpSession>,
 }
 
@@ -99,6 +103,8 @@ enum CheckoutOutcome {
     Reused {
         identity: Arc<()>,
         parked: ParkedAcpSession,
+        live_mode: Option<Arc<Mutex<RuntimeMode>>>,
+        muse_revoke: Option<ProcessCancellation>,
     },
     Fresh {
         evicted: Option<ParkedAcpSession>,
@@ -176,7 +182,13 @@ impl AcpSessionPool {
         &self.0.processes
     }
 
-    fn checkout(&self, session_id: &str, fingerprint: &AcpSessionFingerprint) -> CheckoutOutcome {
+    fn checkout(
+        &self,
+        session_id: &str,
+        fingerprint: &AcpSessionFingerprint,
+        allow_live_update: bool,
+        uses_muse_host_access: bool,
+    ) -> CheckoutOutcome {
         let mut sessions = self.0.sessions.lock().unwrap_or_else(|e| e.into_inner());
         if self.0.draining.load(Ordering::SeqCst) {
             return CheckoutOutcome::Fresh { evicted: None };
@@ -193,10 +205,21 @@ impl AcpSessionPool {
             && let Some(entry) = sessions.get_mut(session_id)
             && let Some(parked) = entry.parked.take()
         {
+            let live_mode = allow_live_update.then(|| {
+                Arc::new(Mutex::new(
+                    fingerprint.runtime_mode.unwrap_or(RuntimeMode::Supervised),
+                ))
+            });
+            let muse_revoke = uses_muse_host_access.then(ProcessCancellation::default);
+            entry.live_mode = live_mode.clone();
+            entry.uses_muse_host_access = uses_muse_host_access;
+            entry.muse_revoke = muse_revoke.clone();
             entry.is_busy.store(true, Ordering::SeqCst);
             return CheckoutOutcome::Reused {
                 identity: Arc::clone(&entry.identity),
                 parked,
+                live_mode,
+                muse_revoke,
             };
         }
         let evicted = sessions.remove(session_id).and_then(|entry| entry.parked);
@@ -204,14 +227,30 @@ impl AcpSessionPool {
         CheckoutOutcome::Fresh { evicted }
     }
 
-    fn register_active(&self, session_id: &str, fingerprint: AcpSessionFingerprint) -> Arc<()> {
+    fn register_active(
+        &self,
+        session_id: &str,
+        fingerprint: AcpSessionFingerprint,
+        allow_live_update: bool,
+        uses_muse_host_access: bool,
+    ) -> (
+        Arc<()>,
+        Option<Arc<Mutex<RuntimeMode>>>,
+        Option<ProcessCancellation>,
+    ) {
         let identity = Arc::new(());
         let is_busy = Arc::new(AtomicBool::new(true));
         let probe = Arc::clone(&is_busy);
+        let live_mode = allow_live_update.then(|| {
+            Arc::new(Mutex::new(
+                fingerprint.runtime_mode.unwrap_or(RuntimeMode::Supervised),
+            ))
+        });
+        let muse_revoke = uses_muse_host_access.then(ProcessCancellation::default);
         let (evicted, token) = {
             let mut sessions = self.0.sessions.lock().unwrap_or_else(|e| e.into_inner());
             if self.0.draining.load(Ordering::SeqCst) {
-                return identity;
+                return (identity, live_mode, muse_revoke);
             }
             let evicted = sessions
                 .insert(
@@ -220,6 +259,9 @@ impl AcpSessionPool {
                         identity: Arc::clone(&identity),
                         fingerprint,
                         is_busy,
+                        live_mode: live_mode.clone(),
+                        uses_muse_host_access,
+                        muse_revoke: muse_revoke.clone(),
                         parked: None,
                     },
                 )
@@ -237,7 +279,44 @@ impl AcpSessionPool {
         if let Some(token) = token {
             self.spawn_idle_driver(token);
         }
-        identity
+        (identity, live_mode, muse_revoke)
+    }
+
+    /// Synchronize the live runtime mode of an active or parked ACP session.
+    ///
+    /// Ordinary owner chats apply the updated mode immediately to subsequent
+    /// permission requests. Muse processes spawned with host access (`full-access`)
+    /// are revoked and stopped on downgrade to `supervised`, since Muse's sandbox
+    /// is fixed at process startup.
+    pub fn set_runtime_mode(&self, session_id: &str, mode: RuntimeMode) {
+        let (revoke, parked) = {
+            let mut sessions = self.0.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(entry) = sessions.get_mut(session_id) else {
+                return;
+            };
+            if let Some(live_mode) = &entry.live_mode {
+                *live_mode.lock().unwrap_or_else(|e| e.into_inner()) = mode;
+            }
+            let revoke_muse_access = mode == RuntimeMode::Supervised && entry.uses_muse_host_access;
+            if revoke_muse_access {
+                self.0.idle.forget(session_id);
+                let removed = sessions.remove(session_id);
+                (
+                    removed.as_ref().and_then(|entry| entry.muse_revoke.clone()),
+                    removed.and_then(|entry| entry.parked),
+                )
+            } else {
+                (None, None)
+            }
+        };
+        if let Some(cancel) = revoke {
+            cancel.cancel();
+        }
+        if let Some(parked) = parked
+            && let Ok(handle) = tokio::runtime::Handle::try_current()
+        {
+            handle.spawn(stop_parked(parked));
+        }
     }
 
     fn park(&self, session_id: &str, identity: &Arc<()>, parked: ParkedAcpSession) {
@@ -253,6 +332,7 @@ impl AcpSessionPool {
             let mut sessions = self.0.sessions.lock().unwrap_or_else(|e| e.into_inner());
             match sessions.get_mut(session_id) {
                 Some(entry) if Arc::ptr_eq(&entry.identity, identity) => {
+                    entry.muse_revoke = None;
                     entry.parked = Some(parked);
                     entry.is_busy.store(false, Ordering::SeqCst);
                     None
@@ -405,6 +485,7 @@ pub struct AcpModel {
     /// advertise session modes also receive a best-effort `session/set_mode`.
     pub(crate) runtime_mode: Option<RuntimeMode>,
     pub(crate) persona: Option<String>,
+    pub(crate) instructions: Option<super::chat_instructions::Instructions>,
     pub(crate) question_branch: bool,
     pub(crate) steering: std::sync::Mutex<Option<tokio::sync::mpsc::Receiver<AcpSteeringMessage>>>,
     pub(crate) mcp: Option<(
@@ -718,6 +799,10 @@ impl AcpModel {
             response_style: self.response_style.clone(),
             runtime_mode: self.runtime_mode,
             persona: self.persona.clone(),
+            session_instructions: self
+                .instructions
+                .as_ref()
+                .map(|value| (value.session.clone(), value.workflow_tools)),
             mcp: self
                 .mcp
                 .as_ref()
@@ -905,6 +990,13 @@ impl AcpModel {
     }
 }
 
+async fn wait_optional_cancel(cancel: Option<&ProcessCancellation>) {
+    match cancel {
+        Some(cancel) => cancel.wait_cancelled().await,
+        None => std::future::pending::<()>().await,
+    }
+}
+
 impl TurnProvider for AcpModel {
     fn stream<'a>(
         &'a self,
@@ -963,6 +1055,16 @@ impl AcpModel {
             // so provider-side refreshes would keep sessions alive for tool turns and
             // system notifications.
 
+            let allow_live_update = self.allow_session_approve_all
+                && approval_authority.is_none()
+                && self.persona.is_none()
+                && self.mcp.as_ref().is_none_or(|(_, _, scope)| {
+                    !scope.selection.ask_mode && scope.selection.persona.id().is_none()
+                });
+            let uses_muse_host_access = allow_live_update
+                && self.runtime_mode == Some(RuntimeMode::FullAccess)
+                && (self.config.uses_native_muse_host() || self.config.uses_muse_acp_adapter());
+
             let mut steering_rx = self.steering.lock().unwrap().take();
             let mut tried_reuse = false;
 
@@ -975,11 +1077,18 @@ impl AcpModel {
                     mcp_lease,
                     reused,
                     pool_identity,
+                    live_mode,
+                    muse_revoke,
                 ) = if !tried_reuse
                     && let (Some(pool), Some(fp)) = (reusable_pool, fingerprint.as_ref())
                 {
-                    match pool.checkout(&self.session_id, fp) {
-                        CheckoutOutcome::Reused { identity, parked } => {
+                    match pool.checkout(&self.session_id, fp, allow_live_update, uses_muse_host_access) {
+                        CheckoutOutcome::Reused {
+                            identity,
+                            parked,
+                            live_mode,
+                            muse_revoke,
+                        } => {
                             let account_ok = self
                                 .account
                                 .as_ref()
@@ -998,6 +1107,8 @@ impl AcpModel {
                                     parked.mcp_lease,
                                     true,
                                     Some(identity),
+                                    live_mode,
+                                    muse_revoke,
                                 )
                             } else {
                                 pool.discard(&self.session_id, &identity);
@@ -1007,8 +1118,13 @@ impl AcpModel {
                                         Ok(parts) => parts,
                                         Err(early) => return early,
                                     };
-                                let id = pool.register_active(&self.session_id, fp.clone());
-                                (t, ev, s, sm, lease, false, Some(id))
+                                let (id, live_mode, muse_revoke) = pool.register_active(
+                                    &self.session_id,
+                                    fp.clone(),
+                                    allow_live_update,
+                                    uses_muse_host_access,
+                                );
+                                (t, ev, s, sm, lease, false, Some(id), live_mode, muse_revoke)
                             }
                         }
                         CheckoutOutcome::Fresh { evicted } => {
@@ -1020,8 +1136,13 @@ impl AcpModel {
                                     Ok(parts) => parts,
                                     Err(early) => return early,
                                 };
-                            let id = pool.register_active(&self.session_id, fp.clone());
-                            (t, ev, s, sm, lease, false, Some(id))
+                            let (id, live_mode, muse_revoke) = pool.register_active(
+                                &self.session_id,
+                                fp.clone(),
+                                allow_live_update,
+                                uses_muse_host_access,
+                            );
+                            (t, ev, s, sm, lease, false, Some(id), live_mode, muse_revoke)
                         }
                     }
                 } else {
@@ -1030,11 +1151,19 @@ impl AcpModel {
                             Ok(parts) => parts,
                             Err(early) => return early,
                         };
-                    let id = match (reusable_pool, fingerprint.as_ref()) {
-                        (Some(pool), Some(fp)) => Some(pool.register_active(&self.session_id, fp.clone())),
-                        _ => None,
+                    let (id, live_mode, muse_revoke) = match (reusable_pool, fingerprint.as_ref()) {
+                        (Some(pool), Some(fp)) => {
+                            let (id, live_mode, muse_revoke) = pool.register_active(
+                                &self.session_id,
+                                fp.clone(),
+                                allow_live_update,
+                                uses_muse_host_access,
+                            );
+                            (Some(id), live_mode, muse_revoke)
+                        }
+                        _ => (None, None, None),
                     };
-                    (t, ev, s, sm, lease, false, id)
+                    (t, ev, s, sm, lease, false, id, live_mode, muse_revoke)
                 };
 
                 if let Some(allowed) = approval_authority
@@ -1058,13 +1187,35 @@ impl AcpModel {
 
                 let turn_id = uuid::Uuid::new_v4().to_string();
                 let mut turn_body = body.clone();
-                if !reused
-                    && let Some(instructions) = mcp_lease
+                if let Some(messages) = turn_body["messages"].as_array_mut() {
+                    let mut guidance = Vec::new();
+                    if !reused {
+                        guidance.extend(
+                            mcp_lease
+                                .as_ref()
+                                .and_then(|lease| {
+                                    lease.instructions(
+                                        &self.config.provider_type,
+                                        self.instructions.as_ref()?.workflow_tools,
+                                    )
+                                }),
+                        );
+                        if let Some(chat) = &self.instructions {
+                            guidance.push(chat.session.clone());
+                        }
+                    }
+                    // Goals can change on every turn, including live follow-ups.
+                    if let Some(goal) = self
+                        .instructions
                         .as_ref()
-                        .and_then(|lease| lease.instructions(&self.config.provider_type))
-                    && let Some(messages) = turn_body["messages"].as_array_mut()
-                {
-                    messages.insert(0, json!({"role":"system","content":instructions}));
+                        .and_then(|chat| chat.goal.as_ref())
+                    {
+                        guidance.push(goal.clone());
+                    }
+                    if !guidance.is_empty() {
+                        messages
+                            .insert(0, json!({"role":"system","content":guidance.join("\n\n")}));
+                    }
                 }
                 let mut text = if reused || generation.is_some() {
                     reused_prompt_text(&turn_body)
@@ -1113,6 +1264,11 @@ impl AcpModel {
                     tokio::select! {
                         biased;
                         _ = cancellation.wait_cancelled(), if !interrupted => {
+                            interrupted = true;
+                            waiting.clear();
+                            owner.cancel();
+                        }
+                        _ = wait_optional_cancel(muse_revoke.as_ref()), if !interrupted => {
                             interrupted = true;
                             waiting.clear();
                             owner.cancel();
@@ -1234,7 +1390,11 @@ impl AcpModel {
                                         owner.cancel();
                                         continue;
                                     }
-                                    if self.runtime_mode == Some(RuntimeMode::FullAccess)
+                                    let effective_runtime_mode = live_mode
+                                        .as_ref()
+                                        .map(|mode| *mode.lock().unwrap_or_else(|e| e.into_inner()))
+                                        .or(self.runtime_mode);
+                                    if effective_runtime_mode == Some(RuntimeMode::FullAccess)
                                         || (self.allow_session_approve_all && approval_authority.is_none()
                                             && self.consent.is_approve_all_enabled_for_session(session_id))
                                     {
@@ -1253,9 +1413,14 @@ impl AcpModel {
                                     tokio::select! {
                                         biased;
                                         _ = cancellation.wait_cancelled() => continue,
+                                        _ = wait_optional_cancel(muse_revoke.as_ref()) => continue,
                                         result = sink(event) => result.map_err(failure)?,
                                     }
-                                    if cancellation.is_cancelled() {
+                                    if cancellation.is_cancelled()
+                                        || muse_revoke
+                                            .as_ref()
+                                            .is_some_and(ProcessCancellation::is_cancelled)
+                                    {
                                         continue;
                                     }
                                     let mut preview = Map::new();
@@ -1358,6 +1523,9 @@ impl AcpModel {
                             && !emitted_output
                             && !settled.steering_started
                             && !cancellation.is_cancelled()
+                            && !muse_revoke
+                                .as_ref()
+                                .is_some_and(ProcessCancellation::is_cancelled)
                             && !tried_reuse
                             && !is_free_usage_limit_message(&err)
                         {
@@ -1494,6 +1662,7 @@ IFS= read -r done
             response_style: None,
             runtime_mode: Some(RuntimeMode::Supervised),
             persona: None,
+            instructions: None,
             question_branch: false,
             steering: std::sync::Mutex::new(None),
         };
@@ -1565,6 +1734,7 @@ IFS= read -r done
             response_style: None,
             runtime_mode: None,
             persona: None,
+            instructions: None,
             question_branch: false,
             steering: std::sync::Mutex::new(None),
         };
@@ -1798,6 +1968,7 @@ for line in sys.stdin:
             response_style: None,
             runtime_mode: None,
             persona: None,
+            instructions: None,
             question_branch: false,
             steering: std::sync::Mutex::new(None),
         };
@@ -1968,6 +2139,7 @@ for line in sys.stdin:
             response_style: None,
             runtime_mode: None,
             persona: None,
+            instructions: None,
             question_branch: false,
             steering: std::sync::Mutex::new(None),
         };
@@ -2083,6 +2255,7 @@ for line in sys.stdin:
             response_style: None,
             runtime_mode: None,
             persona: None,
+            instructions: None,
             question_branch: false,
             steering: std::sync::Mutex::new(steer_rx),
         };

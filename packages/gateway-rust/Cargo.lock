@@ -2027,6 +2027,7 @@ dependencies = [
  "jait-gateway-db",
  "jait-gateway-evaluation",
  "jait-gateway-execution",
+ "jait-gateway-providers",
  "jait-gateway-security",
  "jiff 0.2.35",
  "jsonschema",
@@ -2063,6 +2064,20 @@ dependencies = [
  "wildmatch",
  "windows-sys 0.61.2",
  "zip",
+]
+
+[[package]]
+name = "jait-gateway-build-tools"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hex",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio-rustls",
+ "uuid",
 ]
 
 [[package]]
@@ -2128,6 +2143,28 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tokio",
+]
+
+[[package]]
+name = "jait-gateway-providers"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "futures-util",
+ "hex",
+ "icu_collator",
+ "jait-gateway-core",
+ "libc",
+ "regex",
+ "reqwest",
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "url",
+ "uuid",
 ]
 
 [[package]]

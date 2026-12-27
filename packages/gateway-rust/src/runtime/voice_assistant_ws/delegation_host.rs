@@ -424,6 +424,7 @@ impl DelegationHost for LiveVoiceHost {
                     session_id: helper_session_id.clone(),
                     model,
                     persona: None,
+                    instructions: None,
                     reasoning_effort: request.reasoning_effort,
                     response_style: None,
                     runtime_mode: Some(runtime_mode),

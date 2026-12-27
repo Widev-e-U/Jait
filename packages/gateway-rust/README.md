@@ -1588,8 +1588,9 @@ throttling). With 4 jobs the lib-test compile can still stall when it runs in a 
 cache from an earlier build (peak 6.6 GB); with 2 jobs in a fresh scope it peaked at 6.44 GB with no throttling,
 and `cargo test --lib` then passed 2595 tests (4 ignored, 0 failed) in 206 s end to end. `run.mjs` therefore
 defaults, below a 16 GiB cgroup limit, to non-incremental builds and to at most 2 jobs for builds that compile
-the lib unit tests; set `CARGO_INCREMENTAL=1` or `CARGO_BUILD_JOBS` to override. Run each heavy build in its own
-terminal scope. Warm incremental builds remain faster on a host without that cap.
+the lib unit tests. The [local gateway dev build](../../docs/map/release-deployment-rust.md#local-rust-verification)
+uses incremental compilation with at most two jobs from 12 GiB up to the 16 GiB threshold.
+Set `CARGO_INCREMENTAL` or `CARGO_BUILD_JOBS` to override. Run each heavy build in its own terminal scope.
 
 ## Network git and GitHub forge consent — 2026-11-11
 
@@ -4459,8 +4460,8 @@ Portability wave for seven previously absent newer paths (2026-11-05): native po
 exist for `voice/wake-candidate.ts` → `src/voice/wake_candidate.rs`,
 `voice-assistant/router.ts` → `src/voice_assistant/router.rs`,
 `voice-assistant/tier-catalog.ts` → `src/voice_assistant/tier_catalog.rs`,
-`providers/session-idle.ts` → `src/providers/session_idle.rs`,
-`providers/session-process.ts` → `src/providers/session_process.rs`,
+`providers/session-idle.ts` → `crates/providers/src/providers/session_idle.rs`,
+`providers/session-process.ts` → `crates/providers/src/providers/session_process.rs`,
 `services/screen-share-control.ts` → `src/services/screen_share_control.rs` and
 `tools/browser-handoff.ts` → `src/tools/browser_handoff.rs`. Focused actual-crate runs
 reported no failures: 22, 21, 26, 9, 13, 39 and 19 tests respectively (evidence
@@ -4472,7 +4473,7 @@ seven remain implemented but unverified and no component credit is claimed.
 `surfaces/browser-cursor.cjs` stays unported: it is page-context cursor rendering (DOM
 mutation, pointer capture, `requestAnimationFrame`) with no server-side analogue, so any
 native claim would require both the missing browser transport and a client-side effect
-surface. `src/providers/session_idle.rs` and `src/providers/session_process.rs` reuse the
+surface. `crates/providers/src/providers/session_idle.rs` and `crates/providers/src/providers/session_process.rs` reuse the
 existing `Clock`, `text` and jait-models helpers rather than duplicating them.
 
 
@@ -4610,7 +4611,7 @@ Process-group identity remains an unresolved safety constraint: the concurrent c
 
 Linux focused test `waitid_wnowait_observes_exit_without_reaping_leader` passed (1/1): `waitid(WNOWAIT)` observed a real child exit and Tokio subsequently reaped its successful status. Tested `src/execution/process_runner.rs` SHA-256 `e42652881cdac4278174484c55a08d181f90a5abb57d12ead73d4aa841158635`; log `.jait/artifacts/gateway-rust/preview-history/waitid-wnowait-focused.log` SHA-256 `0c7e873b12461eefa924ca8a1e447d75417d97ca5c10e1bbca4710536629c0cd`. This is isolated feasibility evidence, not a runner fix: exclusive reaping, future-drop supervision, platform behavior, group identity through signalling, escaped descendants, and compatibility remain unresolved. No component is promoted.
 
-A separate Linux desktop-packaging runtime probe in `src/packaging/package_desktop.rs` also observes a child with `waitid(WNOWAIT)` and later signals its numeric group ID. This relies on exclusive child reaping: another reaper or an auto-reap disposition can invalidate that assumption, and the error path returns through a drop guard that can still signal the saved ID. The source inspection found no other explicit `waitpid` calls in this crate, but does not establish process-wide or dependency-wide exclusivity. The probe needs its own ownership and error-path review; the process-runner feasibility test is not evidence that the probe is safe.
+A separate Linux desktop-packaging runtime probe in `crates/build-tools/src/packaging/package_desktop.rs` also observes a child with `waitid(WNOWAIT)` and later signals its numeric group ID. This relies on exclusive child reaping: another reaper or an auto-reap disposition can invalidate that assumption, and the error path returns through a drop guard that can still signal the saved ID. The source inspection found no other explicit `waitpid` calls in this crate, but does not establish process-wide or dependency-wide exclusivity. The probe needs its own ownership and error-path review; the process-runner feasibility test is not evidence that the probe is safe.
 
 The Linux desktop runtime probe now treats `waitid` returning `ECHILD` as lost
 child ownership and skips signalling the saved process and process-group IDs

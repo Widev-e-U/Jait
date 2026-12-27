@@ -26,7 +26,7 @@ const CLIENT_PATH_PREFIX_USES = new Map([
   ]],
   ['apps/web/src/lib/chat-image-url.ts', ["trimmed.startsWith('/api/dev-proxy/')"]],
   ['packages/api-client/src/meeting-recordings.ts', ["fetchRequest('/api/meeting-recordings' + path,"]],
-  ['packages/api-client/src/client.ts', ['this.assessmentRequest("/api/security/findings/" + encodeURIComponent(id) +']],
+  ['packages/api-client/src/client.ts', ['this.jsonRequest("/api/security/findings/" + encodeURIComponent(id) +']],
 ]);
 
 export function clientEndpointCandidates(path, source) {
@@ -219,7 +219,7 @@ export const CLIENT_REQUEST_SITES = [
   { key: "apps/web/src/lib/version-watchdog.ts|currentBuildStamp", count: 1, reason: "the web origin's own root document for the build stamp; not a gateway route" },
   { key: "apps/web/src/lib/meeting-recording.ts|(top level)", count: 1, reason: "forwards the API client’s /api/meeting-recordings paths to the configured gateway" },
   { key: "packages/api-client/src/client.ts|JaitClient", count: 1, reason: "forwards the API client meeting recording paths to the configured gateway" },
-  { key: "packages/api-client/src/client.ts|JaitClient.assessmentRequest", count: 1, reason: "helper; callers pass literal /api/security paths in this file" },
+  { key: "packages/api-client/src/client.ts|JaitClient.jsonRequest", count: 1, reason: "helper for security, session and thread endpoints built in this file with encoded IDs" },
   { key: "packages/api-client/src/client.ts|JaitClient.health", count: 1, reason: "health probe (${baseUrl}/health)" },
   { key: "packages/api-client/src/meeting-recordings.ts|createMeetingRecordingApi", count: 22, reason: "request adds /api/meeting-recordings to speaker profile, settings, preview, recording job, meeting note, ask, and attachment paths" },
   { key: "packages/cli/src/commands/resources.ts|runCronList", count: 1, reason: "GET ${baseUrl}/jobs from the gateway root; the Node gateway serves no /jobs route (see the report)" },

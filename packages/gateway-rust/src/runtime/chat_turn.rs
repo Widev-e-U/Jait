@@ -138,6 +138,10 @@ pub trait TurnPersistence: Send + Sync {
     }
 }
 pub trait TurnProvider: Send + Sync {
+    fn periodic_reminder(&self) -> Option<&str> {
+        None
+    }
+
     /// Remaining estimated input tokens after provider-specific instructions.
     /// No advertised limit still leaves history, tool and time bounds in force.
     fn input_token_budget(&self) -> usize {
@@ -810,7 +814,16 @@ impl TurnCoordinator<'_> {
             } else {
                 None
             };
-            let prompt_index = current_prompt + usize::from(live_view.is_some());
+            // The reference refreshes one model-only reminder every four
+            // completed rounds. Keep it out of history and compaction.
+            let reminder =
+                if round > 4 && matches!(self.config.rounds, TurnRounds::Continuous { .. }) {
+                    self.provider.periodic_reminder()
+                } else {
+                    None
+                };
+            let prompt_index =
+                current_prompt + usize::from(live_view.is_some()) + usize::from(reminder.is_some());
             // Rebuild only for retry. The provider owns and can adjust its copy
             // of the request without cloning it on the successful path.
             let build_body = || {
@@ -822,6 +835,9 @@ impl TurnCoordinator<'_> {
                 });
                 let mut messages = history.clone();
                 if let Some(text) = &live_view {
+                    messages.insert(0, json!({"role":"system","content":text}));
+                }
+                if let Some(text) = reminder {
                     messages.insert(0, json!({"role":"system","content":text}));
                 }
                 body["messages"] = Value::Array(messages);
@@ -854,6 +870,7 @@ impl TurnCoordinator<'_> {
             // Fast upper-bound avoids walking the entire request body on normal turns.
             let fast_upper = history_bytes
                 .saturating_add(schemas_bytes)
+                .saturating_add(reminder.map_or(0, |v| v.len().saturating_mul(6) + 64))
                 .saturating_add(self.config.model.len())
                 .saturating_add(live_view.as_ref().map_or(0, |v| v.len().saturating_mul(6) + 64))
                 .saturating_add(256);

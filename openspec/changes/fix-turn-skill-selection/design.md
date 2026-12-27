@@ -1,0 +1,1 @@
+Use the existing scrollable list. Exclude the goal workflow from automatic selection in both ranking paths. Skip the gateway recovery prompt before lookup. For thresholded ranking, return no unverified matches on errors. Report skill IDs, scores and failure codes without prompt text or credentials.

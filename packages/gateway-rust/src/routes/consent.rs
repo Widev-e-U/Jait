@@ -43,6 +43,11 @@ pub type ConsentScopedClaim = Arc<
 /// and returns the ids this call resolved.
 pub type ConsentBatchClaim =
     Arc<dyn Fn(&str, &str, Option<String>) -> Result<Vec<String>, String> + Send + Sync>;
+/// `(user, session)`; switches an owned chat session to full-access mode (persisting
+/// `chat.providerRuntimeMode = "full-access"`, syncing clients, and updating active ACP/MCP
+/// sessions) before pending consents are resolved.
+pub type ConsentSwitchToFullAccess =
+    Arc<dyn Fn(&str, &str) -> Result<(), String> + Send + Sync>;
 pub type ConsentAudit = Arc<dyn Fn(Value) -> Result<(), String> + Send + Sync>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,6 +225,9 @@ pub struct ConsentRoutes {
     pub scoped_claim: Option<ConsentScopedClaim>,
     /// Same lease for the approve-all paths; without it they approve one by one.
     pub batch_claim: Option<ConsentBatchClaim>,
+    /// Invoked before `approve_pending` when `POST /api/consent/:id/approve-all` passes
+    /// `switchToFullAccess: true`.
+    pub on_switch_to_full_access: Option<ConsentSwitchToFullAccess>,
     pub lane: BlockingLane,
     pub active_profile_name: Option<String>,
     /// Preserve the host permission map's insertion order.
@@ -516,10 +524,21 @@ impl ConsentRoutes {
                 if req.individual_approval == Some(true) {
                     return Ok((409, json!({"error":"INDIVIDUAL_APPROVAL_REQUIRED"})));
                 }
+                let switch_to_full_access = body["switchToFullAccess"] == Value::Bool(true);
+                if switch_to_full_access
+                    && let Some(switch) = &self.on_switch_to_full_access
+                {
+                    switch(&user, &req.session_id)?;
+                }
+                let approval_reason = if switch_to_full_access {
+                    "consent.approve-all.full-access"
+                } else {
+                    "notification.approve-all"
+                };
                 let ids = self.approve_pending(
                     &user,
                     &req.session_id,
-                    Some("notification.approve-all".into()),
+                    Some(approval_reason.into()),
                 )?;
                 json!({"ok":true,"sessionId":req.session_id,"approvedCount":ids.len(),"requestIds":ids})
             }
@@ -814,6 +833,7 @@ mod owned_snapshot_tests {
             claim: None,
             scoped_claim: None,
             batch_claim: None,
+            on_switch_to_full_access: None,
             lane: lane(),
             active_profile_name: None,
             permissions: vec![],
@@ -864,6 +884,7 @@ mod owned_snapshot_tests {
                 claim: None,
                 scoped_claim: None,
                 batch_claim: None,
+                on_switch_to_full_access: None,
                 lane: lane(),
                 active_profile_name: None,
                 permissions: vec![],
@@ -920,6 +941,7 @@ mod owned_snapshot_tests {
             claim: None,
             scoped_claim: None,
             batch_claim: None,
+            on_switch_to_full_access: None,
             lane: lane(),
             active_profile_name: None,
             permissions: vec![],
@@ -965,6 +987,7 @@ mod owned_snapshot_tests {
             claim: None,
             scoped_claim: None,
             batch_claim: None,
+            on_switch_to_full_access: None,
             lane: lane(),
             active_profile_name: None,
             permissions: vec![],
@@ -1202,6 +1225,145 @@ mod owned_snapshot_tests {
             subscribe_owned_pending(manager, owns, " ".into(), lane())
                 .await
                 .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn approve_all_with_switch_to_full_access_runs_before_resolving_and_audits_reason() {
+        let manager = ConsentManager::default();
+        let mut req1 = manager.request_consent(request("alice")).unwrap();
+        let mut req2 = manager.request_consent(request("alice")).unwrap();
+        let audits = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let audit_sink = audits.clone();
+        let events = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let switch_events = events.clone();
+        let switch_manager = manager.clone();
+        let req1_id = req1.id.clone();
+        let routes = ConsentRoutes {
+            auth: AuthState::new(
+                rusqlite::Connection::open_in_memory().unwrap(),
+                "consent-switch-fixture".into(),
+            )
+            .unwrap(),
+            manager: manager.clone(),
+            owns_session: Arc::new(|session, user| Ok(session == user)),
+            owns_workflow_session: None,
+            origin_workflows: None,
+            audit: Arc::new(move |event| {
+                audit_sink.lock().unwrap().push(event);
+                Ok(())
+            }),
+            claim: None,
+            scoped_claim: None,
+            batch_claim: None,
+            on_switch_to_full_access: Some(Arc::new(move |user, session| {
+                let status = switch_manager
+                    .get_request(&req1_id)
+                    .unwrap()
+                    .snapshot()
+                    .status;
+                assert_eq!(
+                    status,
+                    ConsentStatus::Pending,
+                    "switchToFullAccess must run before resolving pending consents"
+                );
+                switch_events
+                    .lock()
+                    .unwrap()
+                    .push(format!("{user}:{session}"));
+                Ok(())
+            })),
+            lane: lane(),
+            active_profile_name: None,
+            permissions: vec![],
+            available_tools: vec![],
+        };
+
+        // Non-owner is rejected before switchToFullAccess can run.
+        let (status, _) = routes
+            .run(
+                Method::POST,
+                vec![
+                    "api".into(),
+                    "consent".into(),
+                    req1.id.clone(),
+                    "approve-all".into(),
+                ],
+                "mallory".into(),
+                json!({"switchToFullAccess": true}),
+            )
+            .unwrap();
+        assert_eq!(status, 404);
+        assert!(events.lock().unwrap().is_empty());
+
+        // Owner with switchToFullAccess: true switches first, then approves all pending with
+        // the full-access audit reason.
+        let (status, body) = routes
+            .run(
+                Method::POST,
+                vec![
+                    "api".into(),
+                    "consent".into(),
+                    req1.id.clone(),
+                    "approve-all".into(),
+                ],
+                "alice".into(),
+                json!({"switchToFullAccess": true}),
+            )
+            .unwrap();
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["approvedCount"], 2);
+        assert_eq!(*events.lock().unwrap(), vec!["alice:alice".to_string()]);
+        assert!(req1.wait().await.unwrap().approved);
+        assert!(req2.wait().await.unwrap().approved);
+        let recorded = audits.lock().unwrap().clone();
+        assert_eq!(recorded.len(), 2);
+        for entry in recorded {
+            assert_eq!(entry["inputs"]["reason"], "consent.approve-all.full-access");
+            assert_eq!(entry["inputs"]["bulk"], true);
+        }
+
+        // Individual-approval requests return 409 without invoking switchToFullAccess.
+        let individual = manager
+            .request_individual_consent(request("alice"))
+            .unwrap();
+        let (status, body) = routes
+            .run(
+                Method::POST,
+                vec![
+                    "api".into(),
+                    "consent".into(),
+                    individual.id.clone(),
+                    "approve-all".into(),
+                ],
+                "alice".into(),
+                json!({"switchToFullAccess": true}),
+            )
+            .unwrap();
+        assert_eq!(status, 409, "{body}");
+        assert_eq!(events.lock().unwrap().len(), 1);
+
+        // Omitting switchToFullAccess uses the notification reason and does not switch mode.
+        let mut req3 = manager.request_consent(request("alice")).unwrap();
+        let (status, body) = routes
+            .run(
+                Method::POST,
+                vec![
+                    "api".into(),
+                    "consent".into(),
+                    req3.id.clone(),
+                    "approve-all".into(),
+                ],
+                "alice".into(),
+                json!({}),
+            )
+            .unwrap();
+        assert_eq!(status, 200, "{body}");
+        assert!(req3.wait().await.unwrap().approved);
+        assert_eq!(events.lock().unwrap().len(), 1);
+        assert_eq!(
+            audits.lock().unwrap().last().unwrap()["inputs"]["reason"],
+            "notification.approve-all"
         );
     }
 }

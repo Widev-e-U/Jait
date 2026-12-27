@@ -60,6 +60,19 @@ test.describe('useChat stream resume lifecycle', () => {
     await preview.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-rejoin-steering.png') })
   })
 
+  test('keeps the active stream running when a send is queued', async ({ page }) => {
+    await page.goto('/use-chat-resume-repro.html?steering-queue=rejoin')
+    const preview = page.getByTestId('steering-preview')
+    await expect.poll(() => page.evaluate(() => Reflect.get(window, '__resumeStreamFetchCount'))).toBe(1)
+    await expect(preview).toHaveAttribute('aria-busy', 'true')
+
+    await page.getByRole('button', { name: 'Queue follow-up' }).click()
+    await expect(preview.getByText('Vergleiche danach die Ladeplätze.', { exact: true })).toBeVisible()
+    await expect(preview).toHaveAttribute('aria-busy', 'true')
+    await page.getByRole('button', { name: 'Deliver steer' }).click()
+    await expect(preview.getByText('Ich zeichne die Einfahrt bei den Zapfsäulen ein.')).toBeVisible()
+  })
+
   for (const failure of ['503', 'disconnect']) {
     test(`retries a send across gateway restart (${failure}) with the same message ID`, async ({ page }) => {
       await page.goto(`/use-chat-resume-repro.html?restart-send=${failure}`)
@@ -134,6 +147,16 @@ test.describe('useChat stream resume lifecycle', () => {
     await page.waitForTimeout(1_000)
     expect(await page.evaluate(() => Reflect.get(window, '__startupTranscriptStorageCalls'))).toEqual([])
   })
+
+  for (const [echo, count] of [['upload', '1'], ['other', '2']] as const) {
+    test(`matches live prompts by client ID (${echo})`, async ({ page }) => {
+      await page.goto(`/use-chat-resume-repro.html?early-start=1&echo=${echo}`)
+      await expect(page.getByTestId('stream-fetch-count')).toHaveText('1')
+      await page.getByRole('button', { name: 'Send race prompt' }).click()
+      await expect(page.getByTestId('race-send-result')).toHaveText('sent')
+      await expect(page.getByTestId('race-user-count')).toHaveText(count, { timeout: 2000 })
+    })
+  }
 
   test('does not duplicate a user message when turn start arrives before POST headers', async ({ page }) => {
     await page.goto('/use-chat-resume-repro.html?early-start=1')

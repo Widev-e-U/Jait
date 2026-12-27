@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 
 const FIXTURE = '/src/e2e-fixtures/index.html'
+const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAAKAAAAIf8LTkVUU0NBUEUyLjADAQAAACwAAAAAAQABAAACAkQBACH5BAAKAAAALAAAAAABAAEAAAICVAEAOw==', 'base64')
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
 
 test('desktop screenshot loads with authentication and expands', async ({ page }) => {
@@ -29,9 +30,7 @@ test('desktop screenshot loads with authentication and expands', async ({ page }
 
 test('browser recording GIF plays and can stop in the tool card', async ({ page }) => {
   const sample = process.env.JAIT_BROWSER_GIF_SAMPLE
-  const gif = sample
-    ? await readFile(sample)
-    : Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAAKAAAAIf8LTkVUU0NBUEUyLjADAQAAACwAAAAAAQABAAACAkQBACH5BAAKAAAALAAAAAABAAEAAAICVAEAOw==', 'base64')
+  const gif = sample ? await readFile(sample) : GIF
   await page.route('**/api/browser/screenshot?**', async route => {
     const request = route.request()
     const params = new URL(request.url()).searchParams
@@ -128,20 +127,28 @@ test('blob URLs are released and remote screenshots wait for consent', async ({ 
   await expect.poll(() => page.evaluate(() => (window as any).revokedImages)).toContain(last)
 })
 
-test('screenshots embedded in markdown use authenticated images and links', async ({ page }) => {
+test('screenshots and project GIFs embedded in markdown use authenticated images and links', async ({ page }) => {
+  let servedGif = false
   await page.route('**/api/browser/screenshot?**', async (route) => {
     const request = route.request()
     expect(request.headers().authorization).toBe('Bearer screenshot-test-token')
-    expect(new URL(request.url()).searchParams.get('sessionId')).toBe('screenshot-chat')
+    const params = new URL(request.url()).searchParams
+    expect(params.get('sessionId')).toBe('screenshot-chat')
+    if (params.get('path') === '.jait/artifacts/interaction.gif') {
+      servedGif = true
+      await route.fulfill({ contentType: 'image/gif', body: GIF })
+      return
+    }
     await route.fulfill({ status: 200, contentType: 'image/png', body: PNG })
   })
   await page.goto(`${FIXTURE}?markdown`, { waitUntil: 'domcontentloaded' })
   await page.evaluate(() => import('/src/e2e-fixtures/browser-screenshot.tsx'))
-  for (const name of ['Markdown screenshot', 'Legacy screenshot']) {
+  for (const name of ['Markdown screenshot', 'Legacy screenshot', 'Interaction']) {
     const image = page.getByRole('img', { name })
     await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
     await expect(image.locator('..')).toHaveAttribute('href', /^blob:/)
   }
+  expect(servedGif).toBe(true)
 })
 
 test('markdown contacts only the image host the user chooses', async ({ page }) => {

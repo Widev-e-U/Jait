@@ -5,20 +5,13 @@
 //! directly, and helper functions carry that same type in their `Err` variant.
 #![allow(clippy::result_large_err)]
 pub mod assessments;
-pub mod bundle_web;
 mod channels;
-pub mod copy_shell_integration;
-// Compiled in the lib as well as through src/bin/jait-embed-shell-integration.rs,
-// so the contract crate can link the asset generator instead of it existing
-// only behind a bin-local `#[path]` include.
-pub mod embed_shell_integration;
 pub mod evaluation;
 pub mod execution;
 pub mod integrations;
 pub mod memory;
 pub mod network_scan;
 pub mod os_control;
-pub mod packaging;
 pub mod providers;
 pub mod routes;
 pub mod runtime;
@@ -51,7 +44,6 @@ pub mod small_utils;
 pub mod cli_args;
 pub mod cli_doctor;
 pub mod cli_host;
-pub mod matrix_stack_cli;
 
 pub mod voice;
 

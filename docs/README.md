@@ -4,6 +4,8 @@ Public project documentation for Jait lives primarily in the repository root and
 
 ## Start Here
 
+- [Rust gateway migration matrix](gateway-rust-matrix.md) · [Searchable offline report](gateway-rust-matrix.html) — interface gaps, component coverage and improvement log
+  Run `node packages/gateway-rust/tooling/matrix-server.mjs` and [open the local matrix](http://127.0.0.1:4189/). Refresh after each regeneration.
 - [README.md](../README.md)
 - [what-is-jait.md](what-is-jait.md) — capability summary and what Jait is not
 - [vision.md](vision.md)

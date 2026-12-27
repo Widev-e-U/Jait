@@ -631,9 +631,15 @@ fn is_codex_usage_connection_error(message: &Value) -> bool {
 fn codex_usage_error(error: &Value, fallback: &str, private: bool) -> String {
     if private {
         // The private provider's arbitrary diagnostics may include credential
-        // or host data. Preserve only a recognized connection error category.
-        if is_codex_usage_connection_error(&error["message"]) {
+        // or host data. Return only recognized errors with fixed text.
+        let message = &error["message"];
+        if is_codex_usage_connection_error(message) {
             return CODEX_USAGE_CONNECTION_ERROR.to_owned();
+        }
+        if message.as_str().is_some_and(|text| {
+            text.eq_ignore_ascii_case("codex account authentication required to read rate limits")
+        }) {
+            return "Sign in to this Codex profile to refresh its usage.".into();
         }
         return fallback.to_owned();
     }

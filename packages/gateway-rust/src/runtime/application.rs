@@ -530,11 +530,15 @@ impl crate::routes::environment::EnvironmentControlPlane for EnvironmentNodes {
     }
 }
 
+type RuntimeModeSync =
+    Arc<dyn Fn(&str, crate::providers::contracts::RuntimeMode) + Send + Sync>;
+
 pub struct Application {
     gateway: Gateway,
     auth: AuthState,
     providers: crate::providers::registry::ProviderRegistry,
     chat: Option<ChatOwner>,
+    runtime_mode_sync: RuntimeModeSync,
     loop_wakeups: Option<crate::routes::chat::loops::WakeReceiver>,
     terminal_monitor: crate::services::background_command_monitor::BackgroundCommandMonitor,
     _database_owner: Arc<DatabaseOwner>,
@@ -847,6 +851,7 @@ struct SessionRuntimeAdapter {
     hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>,
     providers: crate::providers::registry::ProviderRegistry,
     nodes: Option<Arc<super::node_ws::ComposedNodes>>,
+    runtime_mode_sync: Option<RuntimeModeSync>,
 }
 
 impl crate::routes::sessions::SessionRuntime for SessionRuntimeAdapter {
@@ -863,9 +868,32 @@ impl crate::routes::sessions::SessionRuntime for SessionRuntimeAdapter {
         }
     }
 
+    fn sync_queue(&self, owner: &str, session: &str, value: serde_json::Value) {
+        if let Ok(slot) = self.hub.lock()
+            && let Some(hub) = slot.as_ref()
+        {
+            hub.broadcast_to_user_session(
+                owner,
+                session,
+                "ui.state-sync",
+                serde_json::json!({"key":"queued_messages","value":value}),
+            );
+        }
+    }
+
     fn drain_queued_chat(&self, owner: &str, session: &str) {
         if let Some(chat) = &self.chat {
             chat.drain_queued_soon(owner, session);
+        }
+    }
+
+    fn sync_active_runtime_mode(
+        &self,
+        session: &str,
+        mode: crate::providers::contracts::RuntimeMode,
+    ) {
+        if let Some(sync) = &self.runtime_mode_sync {
+            sync(session, mode);
         }
     }
 
@@ -1703,8 +1731,63 @@ impl Application {
                 }
             })
         };
-        let consent_routes = settings_chat
-            .then(|| super::consent_mount::composed_consent_routes(&auth, consent.clone()));
+        let runtime_mode_sync: RuntimeModeSync = {
+            let acp_sessions = acp_sessions.clone();
+            let acp_mcp = acp_mcp.clone();
+            let runtime = tokio::runtime::Handle::current();
+            Arc::new(move |session, mode| {
+                let _guard = runtime.enter();
+                acp_mcp.set_session_runtime_mode(session, mode);
+                acp_sessions.set_runtime_mode(session, mode);
+            })
+        };
+        let consent_routes = settings_chat.then(|| {
+            let mut routes = super::consent_mount::composed_consent_routes(&auth, consent.clone());
+            let worker = auth.worker();
+            let runtime = tokio::runtime::Handle::current();
+            let hub = ws_hub.clone();
+            let sync = runtime_mode_sync.clone();
+            routes.on_switch_to_full_access = Some(Arc::new(move |user, session| {
+                let (user_id, session_id) = (user.to_owned(), session.to_owned());
+                let sync = sync.clone();
+                let owned = runtime
+                    .block_on(worker.run(move |db| {
+                        if crate::services::sessions::SessionService::new(db)
+                            .get(&session_id, Some(&user_id))?
+                            .is_none()
+                        {
+                            return Ok(false);
+                        }
+                        let entries = serde_json::Map::from_iter([(
+                            "chat.providerRuntimeMode".into(),
+                            serde_json::json!("full-access"),
+                        )]);
+                        crate::services::json_state::SessionStateService::new(db)
+                            .set(&session_id, &entries)?;
+                        sync(&session_id, crate::providers::contracts::RuntimeMode::FullAccess);
+                        Ok(true)
+                    }))
+                    .map_err(|error| error.to_string())?;
+                if !owned {
+                    return Ok(());
+                }
+                if let Ok(slot) = hub.lock()
+                    && let Some(hub) = slot.as_ref()
+                {
+                    hub.broadcast_to_user_session(
+                        user,
+                        session,
+                        "ui.state-sync",
+                        serde_json::json!({
+                            "key": "chat.providerRuntimeMode",
+                            "value": "full-access",
+                        }),
+                    );
+                }
+                Ok(())
+            }));
+            routes
+        });
         let (skill_routes, turn_skills) = super::skills_mount::composed_skill_routes(
             auth.clone(),
             &config.project_root,
@@ -1792,6 +1875,7 @@ impl Application {
             hub: ws_hub.clone(),
             providers: provider_registry.clone(),
             nodes: Some(nodes.clone()),
+            runtime_mode_sync: Some(runtime_mode_sync.clone()),
         });
         let health = HealthState::new(config.health, HealthSnapshot::default());
         let terminal_routes = terminals.clone();
@@ -1931,7 +2015,8 @@ impl Application {
             browser_profiles.clone(),
         );
         let persona_self_check = Arc::new(
-            crate::services::persona_self_check::PersonaSelfCheck::new(auth.worker()),
+            crate::services::persona_self_check::PersonaSelfCheck::new(auth.worker())
+                .with_chat(chat.clone()),
         );
         let provider_updates =
             super::provider_updates::local_service().map_err(ApplicationError::from)?;
@@ -1969,6 +2054,7 @@ impl Application {
             .merge(crate::routes::node_credentials::NodeCredentialRoutes { auth: auth.clone(), hub: ws_hub.clone() }.router())
             .merge(
                 thread_routes
+                .with_self_check(persona_self_check.clone())
                 .with_thread_lifecycle(owner_events.clone())
                 .with_turn_cancel(turn_cancel.clone())
                 .with_thread_turn_starter({
@@ -2165,11 +2251,13 @@ impl Application {
             )
             .merge({
                 let mut routes = crate::routes::agent_control::AgentControlRoutes::new(auth.clone());
+                let halt_checks = persona_self_check.clone();
                 let halt_chat = chat.clone();
                 let halt_grants = paired_mcp.clone();
                 let halt_plans = plan_worker.clone();
                 let plan_run_events = plan_run_events.clone();
                 routes.on_halt_persisted = Arc::new(move |db, owner| {
+                    halt_checks.halt(owner);
                     if let Some(grants) = &halt_grants {
                         grants.revoke_owner(owner);
                     }
@@ -2595,6 +2683,7 @@ impl Application {
                     team_tools.bind(&owner.0);
                     owner
                 }),
+                runtime_mode_sync,
                 loop_wakeups: settings_chat.then_some(loop_wakeups),
                 terminal_monitor,
                 _database_owner: database_owner,
@@ -2698,6 +2787,7 @@ impl Application {
         }
         config.questions = Some(self.questions.clone());
         config.queued_chat = self.chat.as_ref().map(|owner| Arc::downgrade(&owner.0));
+        config.runtime_mode_sync = Some(self.runtime_mode_sync.clone());
         config.pending_consents = self.consent.clone();
         config.session_authority = Some(Arc::new(crate::ws_user_authority::WsUserAuthority::new(
             self.auth.worker(),
@@ -3028,6 +3118,8 @@ impl Application {
         let boot_mcp = self.external_mcp.clone();
         let boot_stop = scheduler_stop.clone();
         let startup_recovery = tokio::spawn(async move {
+            let config_dir = recovery_state_dir.clone();
+            let _ = tokio::task::spawn_blocking(move || super::utcp::inspect(&config_dir)).await;
             // channelAutoStart: start persisted channels marked enabled (Node ChannelManager.startEnabled).
             auto_start_channels.start_enabled().await;
             // pluginBootstrap: discover and sync local plugin manifests on boot (Node pluginManager.syncAndLoad).
@@ -3520,6 +3612,7 @@ mod ownership_tests {
                 hub: Arc::new(Mutex::new(None)),
                 providers: Default::default(),
                 nodes: None,
+                runtime_mode_sync: None,
             };
             use crate::routes::sessions::SessionRuntime;
             assert!(!runtime.turn_active("test-session"));

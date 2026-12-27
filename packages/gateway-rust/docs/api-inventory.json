@@ -1,38 +1,38 @@
 {
   "summary": {
-    "httpTotal": 537,
-    "native-tested": 537,
+    "httpTotal": 545,
+    "native-tested": 545,
     "nativeRouteReferencePct": 100,
-    "nativeTested": 737,
-    "nativeTestedDenominator": 739,
+    "nativeTested": 747,
+    "nativeTestedDenominator": 749,
     "nativeTestedPct": 99.73,
-    "wsTotal": 162,
+    "wsTotal": 163,
     "wsUpgrades": 6,
     "wsInbound": 48,
     "wsOutboundCandidates": 109,
     "wsWithoutDirectionalRustReference": 1,
-    "clientPathCandidates": 290,
-    "clientOnlyRoutes": 5,
-    "rustOnlyRoutes": 42,
-    "clientRequestCalls": 452,
-    "clientNonLiteralRequestCalls": 119,
-    "clientReviewedRequestSites": 89,
-    "backgroundServices": 40,
+    "clientPathCandidates": 294,
+    "clientOnlyRoutes": 8,
+    "rustOnlyRoutes": 48,
+    "clientRequestCalls": 464,
+    "clientNonLiteralRequestCalls": 132,
+    "clientReviewedRequestSites": 101,
+    "backgroundServices": 41,
     "backgroundServicesMissing": 1,
     "httpRustStatus": {
-      "native-tested": 537,
+      "native-tested": 545,
       "native-untested": 0,
       "missing": 0
     },
     "wsRustStatus": {
-      "native-tested": 161,
-      "native-untested": 1,
+      "native-tested": 162,
+      "native-untested": 0,
       "missing": 1
     },
     "serviceRustStatus": {
-      "native-tested": 39,
+      "native-tested": 40,
       "native-untested": 0,
-      "missing": 2
+      "missing": 1
     }
   },
   "http": [
@@ -2435,11 +2435,16 @@
       "nodeFiles": [
         "routes/agent-work.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/threads.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "persona_subscriptions_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -6879,10 +6884,16 @@
       "nodeFiles": [
         "routes/threads.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/threads.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "manual_persona_self_checks_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6890,11 +6901,16 @@
       "nodeFiles": [
         "routes/agent-work.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/threads.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "persona_subscriptions_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6902,10 +6918,16 @@
       "nodeFiles": [
         "routes/threads.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/threads.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "manual_persona_self_checks_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -9218,11 +9240,16 @@
       "nodeFiles": [
         "routes/agent-work.ts"
       ],
-      "status": "native-untested",
-      "testPathReference": false,
+      "status": "native-tested",
+      "testPathReference": true,
       "rustFile": "routes/threads.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "responsibility_webhook_and_private_runner_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -9576,6 +9603,63 @@
         }
       ],
       "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{}/review",
+      "clientOnly": true,
+      "nodeFiles": [],
+      "clientFiles": [
+        "packages/api-client/src/client.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/chat.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "supervision_side_fork_has_no_tools_and_records_composition"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/threads/{}/question",
+      "clientOnly": true,
+      "nodeFiles": [],
+      "clientFiles": [
+        "packages/api-client/src/client.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/chat.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "supervision_worker_review_and_question_require_the_thread_owner"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/threads/{}/review",
+      "clientOnly": true,
+      "nodeFiles": [],
+      "clientFiles": [
+        "packages/api-client/src/client.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/chat.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "supervision_worker_review_and_question_require_the_thread_owner"
+        }
+      ],
+      "rustStatus": "native-tested"
     }
   ],
   "ws": [
@@ -9817,6 +9901,10 @@
         {
           "file": "tests/binary_node_credentials.rs",
           "name": "credential_issuance_and_revocation_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "desktop_worker_sharing_refresh_preserves_terminal_denial"
         }
       ],
       "rustStatus": "native-tested"
@@ -10663,9 +10751,14 @@
         "apps/web/src/hooks/useUICommands.ts",
         "packages/shared/src/types/message.ts"
       ],
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "yielded_terminal_exits_resume_the_owning_chat_with_its_saved_selection"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "messenger.bridge-status.changed",
@@ -10797,6 +10890,10 @@
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "paired_node_hello_reserves_names_and_fences_replacement_teardown"
+        },
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "desktop_worker_sharing_refresh_preserves_terminal_denial"
         }
       ],
       "rustStatus": "native-tested"
@@ -11816,7 +11913,7 @@
       "kind": "service",
       "nodeSites": [
         "index.ts:186 primaryLink.start",
-        "index.ts:1879 primaryLink.start"
+        "index.ts:1880 primaryLink.start"
       ],
       "rustKeywordHint": true,
       "rustFile": "main.rs",
@@ -11851,7 +11948,7 @@
       "name": "projectWatcher",
       "kind": "service",
       "nodeSites": [
-        "index.ts:405 projectWatcher.watch"
+        "index.ts:406 projectWatcher.watch"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11868,7 +11965,7 @@
       "name": "scheduler",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1108 scheduler.start",
+        "index.ts:1109 scheduler.start",
         "scheduler/service.ts:310 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11948,7 +12045,7 @@
       "binaryTests": [
         {
           "file": "tests/binary_profiles_and_services.rs",
-          "name": "persona_self_check_persists_one_supervised_thread_through_the_binary"
+          "name": "persona_self_check_waits_for_its_direct_chat_and_completes_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -12008,7 +12105,7 @@
       "name": "threadReviewSync",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1109 threadReviewSync.start",
+        "index.ts:1110 threadReviewSync.start",
         "services/thread-review-sync.ts:37 setInterval"
       ],
       "rustKeywordHint": true,
@@ -12026,7 +12123,7 @@
       "name": "wsHub",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1830 ws.start",
+        "index.ts:1831 ws.start",
         "ws.ts:328 setInterval"
       ],
       "rustKeywordHint": true,
@@ -12044,7 +12141,7 @@
       "name": "databaseRetention",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1851 scheduleDatabaseRetention",
+        "index.ts:1852 scheduleDatabaseRetention",
         "services/database-retention-scheduler.ts:13 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -12066,7 +12163,7 @@
       "name": "diskJanitor",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1853 diskJanitor.start",
+        "index.ts:1854 diskJanitor.start",
         "services/disk-janitor.ts:343 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -12084,7 +12181,7 @@
       "name": "sandboxMaintenance",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1857 jaitProvider.startSandboxMaintenance",
+        "index.ts:1858 jaitProvider.startSandboxMaintenance",
         "providers/jait-provider.ts:195 setInterval"
       ],
       "rustKeywordHint": true,
@@ -12102,7 +12199,7 @@
       "name": "channelAutoStart",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1867 channelManager.startEnabled"
+        "index.ts:1868 channelManager.startEnabled"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12119,7 +12216,7 @@
       "name": "mcpConfiguredConnections",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1422 mcpManager.connectAll"
+        "index.ts:1423 mcpManager.connectAll"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12136,7 +12233,7 @@
       "name": "utcpConfiguredConnections",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1452 utcpManager.connectAll"
+        "index.ts:1453 utcpManager.connectAll"
       ],
       "rustKeywordHint": false,
       "status": "missing",
@@ -12147,7 +12244,7 @@
       "name": "pluginBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1379 pluginManager.syncAndLoad"
+        "index.ts:1380 pluginManager.syncAndLoad"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12164,7 +12261,7 @@
       "name": "graphifyBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1848 ensureGraphifyRuntime"
+        "index.ts:1849 ensureGraphifyRuntime"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12184,15 +12281,21 @@
         "services/agent-runner.ts:31 setInterval"
       ],
       "rustKeywordHint": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "responsibility_webhook_and_private_runner_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "previewBrowserUrlRefresh",
       "kind": "service",
       "nodeSites": [
-        "index.ts:361 setInterval"
+        "index.ts:362 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/preview_mount.rs",
@@ -12209,7 +12312,7 @@
       "name": "terminalReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1884 setInterval"
+        "index.ts:1885 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12226,7 +12329,7 @@
       "name": "browserReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1949 setInterval"
+        "index.ts:1950 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12449,7 +12552,7 @@
       "name": "browserSandboxBootCleanup",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1858 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1859 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -12709,42 +12812,42 @@
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.skipTrivia",
       "sites": [
-        "providers/acp-provider.ts:2929 for (;;)"
+        "providers/acp-provider.ts:2982 for (;;)"
       ],
       "reason": "skips whitespace and comments in one literal input, advancing the index"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseString",
       "sites": [
-        "providers/acp-provider.ts:3003 for (;;)"
+        "providers/acp-provider.ts:3056 for (;;)"
       ],
       "reason": "parses one string literal in one input, failing at end of input"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseTemplate",
       "sites": [
-        "providers/acp-provider.ts:3020 for (;;)"
+        "providers/acp-provider.ts:3073 for (;;)"
       ],
       "reason": "parses one template literal in one input, failing at end of input"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseObject",
       "sites": [
-        "providers/acp-provider.ts:3051 for (;;)"
+        "providers/acp-provider.ts:3104 for (;;)"
       ],
       "reason": "parses one object literal in one input, failing on unexpected input"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseArray",
       "sites": [
-        "providers/acp-provider.ts:3092 for (;;)"
+        "providers/acp-provider.ts:3145 for (;;)"
       ],
       "reason": "parses one array literal in one input, failing on unexpected input"
     },
     {
       "key": "providers/acp-provider.ts|AcpProvider.sendTurn",
       "sites": [
-        "providers/acp-provider.ts:1801 while (true)"
+        "providers/acp-provider.ts:1840 while (true)"
       ],
       "reason": "bounded provider retry loop inside one agent turn, aborts when the turn is interrupted or the session closes"
     },
@@ -12772,7 +12875,7 @@
     {
       "key": "index.ts|main.reapBrowserResources",
       "sites": [
-        "index.ts:1936 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1937 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "reason": "work already counted by the browser reaper timer"
     }
@@ -13322,6 +13425,22 @@
       "serverPathReference": true,
       "serverRoutes": [
         "GET /api/code-graph/snapshot"
+      ]
+    },
+    {
+      "path": "/api/consent/{}",
+      "files": [
+        "apps/web/src/components/consent/action-card.tsx"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "DELETE /api/consent/tool-approvals",
+        "GET /api/consent/:id",
+        "GET /api/consent/count",
+        "GET /api/consent/pending",
+        "GET /api/consent/policy",
+        "GET /api/consent/tool-approvals",
+        "POST /api/consent/tool-approvals"
       ]
     },
     {
@@ -15313,6 +15432,7 @@
         "apps/web/src/components/chat/prompt-input.tsx",
         "apps/web/src/hooks/usePersonalChatNode.ts",
         "apps/web/src/hooks/useProjects.ts",
+        "packages/api-client/src/client.ts",
         "packages/cli/src/lib/chat-gateway.ts"
       ],
       "serverPathReference": true,
@@ -15381,7 +15501,8 @@
     {
       "path": "/api/sessions/{}/fork",
       "files": [
-        "apps/web/src/hooks/useProjects.ts"
+        "apps/web/src/hooks/useProjects.ts",
+        "packages/api-client/src/client.ts"
       ],
       "serverPathReference": true,
       "serverRoutes": [
@@ -15481,6 +15602,14 @@
       "serverRoutes": [
         "POST /api/sessions/:sessionId/restart-from"
       ]
+    },
+    {
+      "path": "/api/sessions/{}/review",
+      "files": [
+        "packages/api-client/src/client.ts"
+      ],
+      "serverPathReference": false,
+      "serverRoutes": []
     },
     {
       "path": "/api/sessions/{}/share",
@@ -15836,6 +15965,14 @@
       ]
     },
     {
+      "path": "/api/threads/{}/question",
+      "files": [
+        "packages/api-client/src/client.ts"
+      ],
+      "serverPathReference": false,
+      "serverRoutes": []
+    },
+    {
       "path": "/api/threads/{}/resume",
       "files": [
         "apps/web/src/lib/agents-api.ts"
@@ -15844,6 +15981,14 @@
       "serverRoutes": [
         "POST /api/threads/:id/resume"
       ]
+    },
+    {
+      "path": "/api/threads/{}/review",
+      "files": [
+        "packages/api-client/src/client.ts"
+      ],
+      "serverPathReference": false,
+      "serverRoutes": []
     },
     {
       "path": "/api/threads/{}/send",
@@ -16413,9 +16558,9 @@
       "reason": "forwards the API client meeting recording paths to the configured gateway"
     },
     {
-      "key": "packages/api-client/src/client.ts|JaitClient.assessmentRequest",
+      "key": "packages/api-client/src/client.ts|JaitClient.jsonRequest",
       "count": 1,
-      "reason": "helper; callers pass literal /api/security paths in this file"
+      "reason": "helper for security, session and thread endpoints built in this file with encoded IDs"
     },
     {
       "key": "packages/api-client/src/client.ts|JaitClient.health",
@@ -16541,6 +16686,7 @@
     "ALL /bot123456{}-token/{}",
     "ALL /preview/{}/devtools/{}/socket",
     "ALL /preview/{}/live/{}/websockify",
+    "DELETE /api/persona-agents/self-check",
     "DELETE /api/plugins/scan",
     "GET /_matrix/client/v3/rooms/{}/joined_members",
     "GET /_matrix/client/v3/sync",
@@ -16551,6 +16697,8 @@
     "GET /api/meeting-recordings/summary-models",
     "GET /api/plugins/scan",
     "GET /api/projects/{}/skill-proposals",
+    "GET /api/sessions/{}/review",
+    "GET /api/threads/{}/review",
     "GET /stall",
     "POST /_matrix/client/v3/keys/claim",
     "POST /_matrix/client/v3/keys/query",
@@ -16563,6 +16711,8 @@
     "POST /api/consent/pending/reject",
     "POST /api/jait-todos/{}/start",
     "POST /api/jait-todos/{}/work",
+    "POST /api/me",
+    "POST /api/threads/{}/question",
     "POST /botframework.com/oauth2/v2.0/token",
     "POST /chat/completions",
     "POST /v1/chat/completions",
@@ -16572,6 +16722,7 @@
     "PUT /_matrix/client/v3/rooms/{}/send/{}/{}",
     "PUT /_matrix/client/v3/sendToDevice/m.room_key/{}",
     "PUT /_matrix/client/v3/sendToDevice/m.room_key_request/{}",
-    "PUT /api/architecture"
+    "PUT /api/architecture",
+    "PUT /api/persona-agents/self-check"
   ]
 }

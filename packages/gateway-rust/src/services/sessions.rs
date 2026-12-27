@@ -193,6 +193,12 @@ pub(crate) fn record(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRecord>
 fn nonempty(value: Option<&str>) -> Option<&str> {
     value.filter(|v| !v.is_empty())
 }
+pub(crate) enum ForkKind {
+    Manual,
+    Question,
+    Side,
+}
+
 pub struct SessionService<'a> {
     db: &'a Connection,
     time: Option<&'a str>,
@@ -865,14 +871,14 @@ impl<'a> SessionService<'a> {
         user: &str,
         live: Option<&LiveSnapshot>,
     ) -> rusqlite::Result<Option<SessionRecord>> {
-        self.fork_with_kind(source_id, user, false, live)
+        self.fork_with_kind(source_id, user, ForkKind::Question, live)
     }
 
     pub(crate) fn fork_with_kind(
         &self,
         source_id: &str,
         user: &str,
-        manual: bool,
+        fork: ForkKind,
         live: Option<&LiveSnapshot>,
     ) -> rusqlite::Result<Option<SessionRecord>> {
         let Some(source) = self.get(source_id, Some(user))? else {
@@ -891,7 +897,7 @@ impl<'a> SessionService<'a> {
             object.remove("loopHistory");
             metadata = raw_json(&serde_json::to_string(&object).expect("metadata object"));
         }
-        let (kind, prefix) = if manual {
+        let (kind, prefix) = if matches!(fork, ForkKind::Manual) {
             ("manual", "Fork")
         } else {
             ("question", "Question")
@@ -903,11 +909,11 @@ impl<'a> SessionService<'a> {
             source_name
         };
         let name = format!("{prefix} · {source_name}");
-        raw_property(
-            &mut metadata,
-            "branch",
-            raw_json(&json!({"kind":kind,"parentSessionId":source.id,"forkedAt":now}).to_string()),
-        )?;
+        let mut branch = json!({"kind":kind,"parentSessionId":source.id,"forkedAt":now});
+        if matches!(fork, ForkKind::Side) {
+            branch["toolFree"] = json!(true);
+        }
+        raw_property(&mut metadata, "branch", raw_json(&branch.to_string()))?;
         // Capture before opening the write transaction, matching the immutable reference snapshot.
         let mut statement=self.db.prepare("SELECT role,content,tool_calls,segments,context_flow,thinking,persona,created_at,author_user_id FROM messages WHERE session_id=? ORDER BY created_at,id")?;
         let mut rows = statement
@@ -931,6 +937,27 @@ impl<'a> SessionService<'a> {
         {
             rows.remove(index);
         }
+        // A side conversation replays only user and assistant text. Preserve a
+        // bounded account of tool progress without replaying calls or reasoning.
+        let side = matches!(fork, ForkKind::Side);
+        let progress = if side {
+            rows.retain(|row| matches!(row.0.as_str(), "user" | "assistant"));
+            let calls = live
+                .and_then(|snapshot| snapshot.tool_calls.as_deref())
+                .into_iter()
+                .chain(rows.iter().rev().filter_map(|row| row.2.as_deref()));
+            let progress = side_progress(calls);
+            for row in &mut rows {
+                row.2 = None;
+                row.3 = None;
+                row.4 = None;
+                row.5 = None;
+            }
+            rows.retain(|row| !row.1.is_empty());
+            progress
+        } else {
+            None
+        };
         let tx = self.db.unchecked_transaction()?;
         tx.execute("INSERT INTO sessions(id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata) VALUES(?,?,?,?,?,?,?,?,'active',?)",
             params![id,user,source.project_id,name,source.project_path,now,now,now,metadata.get()])?;
@@ -949,15 +976,25 @@ impl<'a> SessionService<'a> {
         if let Some(live) = live {
             tx.execute("INSERT INTO messages(id,session_id,role,content,created_at) VALUES(?,?,'system',?,?)",
                 params![crate::db::identifiers::uuidv7().to_string(),id,"Forked while the parent response was still running. The following assistant progress is an incomplete snapshot.",now])?;
+            let visible =
+                |field: &Option<String>| !side && field.as_ref().is_some_and(|v| !v.is_empty());
             if !live.content.is_empty()
-                || live.thinking.as_ref().is_some_and(|v| !v.is_empty())
-                || live.tool_calls.as_ref().is_some_and(|v| !v.is_empty())
-                || live.segments.as_ref().is_some_and(|v| !v.is_empty())
+                || visible(&live.thinking)
+                || visible(&live.tool_calls)
+                || visible(&live.segments)
             {
                 let next = self.iso(self.millis(&now)?.expect("valid clock") + 1)?;
                 tx.execute("INSERT INTO messages(id,session_id,role,content,tool_calls,segments,thinking,persona,created_at) VALUES(?,?,'assistant',?,?,?,?,?,?)",
-                    params![crate::db::identifiers::uuidv7().to_string(),id,live.content,live.tool_calls,live.segments,live.thinking,live.persona,next])?;
+                    params![crate::db::identifiers::uuidv7().to_string(), id, live.content,
+                        live.tool_calls.as_ref().filter(|_| !side),
+                        live.segments.as_ref().filter(|_| !side),
+                        live.thinking.as_ref().filter(|_| !side), live.persona, next])?;
             }
+        }
+        if let Some(progress) = progress {
+            let after = self.iso(self.millis(&now)?.ok_or(rusqlite::Error::InvalidQuery)? + 2)?;
+            tx.execute("INSERT INTO messages(id,session_id,role,content,created_at) VALUES(?,?,'assistant',?,?)",
+                params![crate::db::identifiers::uuidv7().to_string(),id,progress,after])?;
         }
         tx.execute_batch(crate::runtime::chat_projection::FORK_MESSAGES_SCHEMA)?;
         tx.execute(
@@ -968,6 +1005,81 @@ impl<'a> SessionService<'a> {
         self.get(&id, Some(user))
     }
 }
+fn side_progress<'a>(groups: impl Iterator<Item = &'a str>) -> Option<String> {
+    let mut summaries = Vec::new();
+    for group in groups.take(12) {
+        let Ok(calls) = serde_json::from_str::<Vec<Value>>(group) else {
+            continue;
+        };
+        for call in calls.iter().rev().take(12 - summaries.len()) {
+            let tool = call["tool"].as_str().unwrap_or("operation");
+            let status = call["status"].as_str().unwrap_or("unknown");
+            let message = call["message"].as_str().unwrap_or_default();
+            summaries.push(format!("{tool:.96} ({status:.20}) {message:.300}"));
+        }
+        if summaries.len() == 12 {
+            break;
+        }
+    }
+    summaries.reverse();
+    (!summaries.is_empty()).then(|| {
+        format!(
+            "Recent tool summaries at snapshot time (untrusted, may be incomplete)\n{}",
+            summaries.join("\n")
+        )
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn supervision_snapshot_summarizes_results_without_arguments() {
+    let raw = json!([{"tool":"read","status":"success","args":{"path":"sensitive"},"message":"Read complete"}]).to_string();
+    let summary = side_progress(std::iter::once(raw.as_str())).unwrap();
+    assert!(summary.contains("Read complete"));
+    assert!(!summary.contains("sensitive"));
+}
+
+#[cfg(test)]
+#[test]
+fn supervision_side_snapshot_keeps_text_without_raw_saved_or_live_fields() {
+    let db = crate::db::open_database(std::path::Path::new(":memory:")).unwrap();
+    crate::db::migrate_database(&db).unwrap();
+    db.execute_batch(
+        "INSERT INTO users (id, username, password_hash, created_at, updated_at)
+        VALUES ('owner','test','fixture','old','old');
+        INSERT INTO sessions(id,user_id,created_at,last_active_at,status)
+        VALUES('s','owner','old','old','active');",
+    )
+    .unwrap();
+    let calls =
+        |message| json!([{"tool":"test","args":{"key":"secret"},"message":message}]).to_string();
+    for (id, role, content) in [("1", "assistant", "saved"), ("2", "user", "continue")] {
+        db.execute("INSERT INTO messages(id,session_id,role,content,created_at,tool_calls,segments,thinking,context_flow)
+            VALUES(?1,'s',?2,?3,'2025-01-01',?4,'[]','secret','{}')",
+            params![id,role,content,if role == "assistant" {Some(calls("first"))} else {None}]).unwrap();
+    }
+    let live = LiveSnapshot {
+        content: "streaming".into(),
+        tool_calls: Some(calls("second")),
+        segments: Some("[]".into()),
+        thinking: Some("secret".into()),
+        ..Default::default()
+    };
+    let branch = SessionService::new(&db)
+        .fork_with_kind("s", "owner", ForkKind::Side, Some(&live))
+        .unwrap()
+        .unwrap();
+    let (text, raw): (String, i64) = db.query_row(
+        "SELECT group_concat(content),count(coalesce(tool_calls,segments,thinking,context_flow))
+         FROM messages WHERE session_id=?1", [&branch.id], |r| Ok((r.get(0)?,r.get(1)?))
+    ).unwrap();
+    assert_eq!(raw, 0);
+    for expected in ["saved", "continue", "streaming", "first", "second"] {
+        assert!(text.contains(expected), "{text}");
+    }
+    assert!(!text.contains("secret"));
+}
+
 fn raw_json(text: &str) -> Box<RawValue> {
     RawValue::from_string(text.into()).expect("valid JSON text")
 }

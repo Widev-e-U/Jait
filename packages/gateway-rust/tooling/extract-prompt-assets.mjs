@@ -3,8 +3,8 @@
 import * as api from '../../gateway/src/tools/prompts/index.ts';
 import * as shared from '../../gateway/src/tools/prompts/shared-sections.ts';
 import {SYSTEM_ONE_PROMPT} from '../../gateway/src/services/system-one.ts';
-import {writeFileSync,mkdirSync} from 'node:fs';
-const root=new URL('../src/prompts/',import.meta.url);mkdirSync(root,{recursive:true});
+import {readFileSync,writeFileSync} from 'node:fs';
+const destination = new URL('../crates/core/src/prompts/assets.json', import.meta.url);
 const definitions=api.promptRegistry.resolvers;
 const endpoint=(model,backend)=>({model,backend,baseUrl:'https://fixture.invalid/v1'});
 const extra={
@@ -25,5 +25,12 @@ const data={
     }]))
   }))
 };
-writeFileSync(new URL('assets.json',root),JSON.stringify(data,null,2)+'\n');
+const output = JSON.stringify(data, null, 2) + '\n';
+if (process.argv.includes('--check')) {
+  if (readFileSync(destination, 'utf8') !== output) {
+    throw new Error('Outdated Rust prompts. Run bun packages/gateway-rust/tooling/extract-prompt-assets.mjs');
+  }
+} else {
+  writeFileSync(destination, output);
+}
 console.log(JSON.stringify({resolvers:data.resolvers.map(r=>r.name),shared:Object.keys(data.shared),bytes:JSON.stringify(data).length}));

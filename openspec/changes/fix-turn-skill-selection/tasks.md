@@ -1,0 +1,3 @@
+- [x] Remove the composer limit.
+- [x] Guard routing and add diagnostics.
+- [x] Verify menu and routing regressions.

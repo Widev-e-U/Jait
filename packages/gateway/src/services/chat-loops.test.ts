@@ -307,6 +307,18 @@ describe("persistent chat goal loops", () => {
     expect(chatLoopInstructions(loops.get(sessionId))).toContain("Loop status: waiting");
   });
 
+  it.each(["off", "review"] as const)("limits terminal waits to dependent work (%s)", (steering) => {
+    const goal = loops.goal(sessionId, "Verify build and compare fixtures", ["Build passes", "Fixtures match"],
+      undefined, [], undefined, { steering });
+    const instructions = chatLoopInstructions(goal)!;
+    expect(instructions).toContain("yieldTimeMs");
+    expect(instructions).toContain("keep the command's inputs stable");
+    expect(instructions).toContain("omit waitForExecution");
+    expect(instructions).toContain("explain the dependency in summary");
+    expect(instructions).toContain("waitForExecution set to its terminalId and executionId");
+    expect(chatLoopInstructions(loops.control(sessionId, "pause"))).not.toContain("waitForExecution");
+  });
+
   it("keeps stopped goals visible without granting permission to resume", () => {
     expect(chatLoopInstructions(null)).toBeUndefined();
     loops.goal(sessionId, "Finish migration", ["All components verified"]);

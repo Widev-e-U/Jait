@@ -144,10 +144,6 @@ impl NativeSpawnHost {
         sink: &EventSink,
     ) -> Result<agent_tools::SubAgentRun, String> {
         let started = Instant::now();
-        let provider = (self.provider_for)(
-            request.system_prompt.clone(),
-            sub_agent_id.to_owned(),
-        );
         let allowed: HashSet<String> = request.allowed_tools.iter().cloned().collect();
         let mut child_tools = Vec::new();
         for tool in &self.tool_definitions {
@@ -165,6 +161,12 @@ impl NativeSpawnHost {
         {
             child_tools.push(super::chat_tools::turn_tool(definition, "agent.message"));
         }
+        let mut system = request.system_prompt.clone();
+        for section in super::chat_instructions::scoped_tools(&child_tools) {
+            system.push_str("\n\n");
+            system.push_str(section);
+        }
+        let provider = (self.provider_for)(system, sub_agent_id.to_owned());
         let executor = ChildTools {
             parent: self.tools.clone(),
             mailbox: self.mailbox.clone(),
@@ -342,9 +344,23 @@ impl SpawnHost for NativeSpawnHost {
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned);
-            let allowed_tools = agent_tools::parse_allowed_tools(
-                input["allowedTools"].as_str(),
-            );
+            let allowed_tools = match input["allowedTools"].as_str() {
+                Some(explicit) => agent_tools::parse_allowed_tools(Some(explicit)),
+                // Native search covers both files and content. Do not select
+                // legacy aliases, write tools or an unrestricted terminal by default.
+                None => [
+                    "file.read",
+                    "file.list",
+                    "file.stat",
+                    "search",
+                    "web.search",
+                    "web.fetch",
+                ]
+                .into_iter()
+                .filter(|name| self.known_tool(name))
+                .map(str::to_owned)
+                .collect(),
+            };
             let unknown: Vec<&str> = allowed_tools
                 .iter()
                 .map(String::as_str)

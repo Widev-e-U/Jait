@@ -89,7 +89,7 @@ const MAX_SUBSCRIBERS: usize = 256;
 /// Per-session subscriber queue. A lagging subscriber is terminated rather than
 /// served a silently truncated stream, because truncation would corrupt the
 /// resumed sequence.
-const CAPACITY: usize = 64;
+const CAPACITY: usize = 256;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Frame {
@@ -389,5 +389,28 @@ mod tests {
             first.try_recv(),
             Err(broadcast::error::TryRecvError::Closed)
         ));
+    }
+
+    #[test]
+    fn repro_chat_reliability_event_bus_handles_burst_without_lag() {
+        let bus = EventBus::new();
+        let (mut rx, _) = bus.subscribe("burst-session", "owner").unwrap();
+        for i in 1..=200 {
+            bus.publish_serialized(
+                "burst-session",
+                i,
+                format!(r#"{{"type":"token","content":"{i}"}}"#),
+            )
+            .unwrap();
+        }
+        for i in 1..=200 {
+            let msg = rx
+                .try_recv()
+                .unwrap_or_else(|err| panic!("subscriber lagged at frame {i}: {err:?}"));
+            let Message::Durable(frame) = msg else {
+                panic!("expected durable frame");
+            };
+            assert_eq!(frame.log_id, i);
+        }
     }
 }

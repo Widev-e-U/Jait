@@ -35,12 +35,21 @@ impl WsUserAuthority {
         session: String,
         key: String,
         value: serde_json::Value,
-    ) -> Result<bool, crate::db::worker::DatabaseError> {
+        on_write: impl FnOnce(&str, &str, &serde_json::Value) + Send + 'static,
+    ) -> Result<Option<serde_json::Value>, crate::db::worker::DatabaseError> {
         self.database
             .run(move |db| {
-                Ok(crate::services::json_state::set_browser_state(
-                    db, &owner, &session, key, value,
-                )?)
+                use crate::services::json_state::{SessionStateService, set_browser_state};
+                if !set_browser_state(db, &owner, &session, key.clone(), value.clone())? {
+                    return Ok(None);
+                }
+                on_write(&session, &key, &value);
+                if key == "queued_messages" {
+                    let mut state = SessionStateService::new(db)
+                        .get(&session, Some(std::slice::from_ref(&key)))?;
+                    return Ok(Some(state.remove(&key).unwrap_or_default()));
+                }
+                Ok(Some(value))
             })
             .await
     }

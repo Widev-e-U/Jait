@@ -97,6 +97,29 @@ fn acp_recovery_distinguishes_a_pending_command_from_the_last_actual_check() {
 }
 
 #[test]
+fn acp_recovery_keeps_numeric_command_status_and_redacts_secrets() {
+    let mut history = vec![];
+    for (index, value) in [json!(1), json!("PRIVATE")].into_iter().enumerate() {
+        push_result(
+            &mut history,
+            "provider_tool",
+            &format!("jait-provider-history-{index}"),
+            json!({"tool":"shell","command":"cargo test"}),
+            json!({"ok":false,"data":{"exitCode":value,"accessToken":"PRIVATE"}}),
+        );
+    }
+    let text = build(&history, "/project", "session", false).unwrap();
+    assert!(!text.contains("PRIVATE"));
+    let records = text
+        .lines()
+        .filter(|s| s.starts_with('{'))
+        .map(|s| serde_json::from_str::<Value>(s).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(records[0]["result"]["data"]["exitCode"], 1);
+    assert_eq!(records[1]["result"]["data"]["exitCode"], "[redacted]");
+}
+
+#[test]
 fn acp_recovery_preserves_tool_ids_and_escapes_provider_records() {
     let mut history = vec![];
     for i in 0..15 {

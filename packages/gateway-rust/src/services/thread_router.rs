@@ -217,6 +217,9 @@ pub fn match_skills(message: &str, skills: &[RoutingSkill]) -> Vec<String> {
     match_skills_with_min(message, skills, MIN_AUTO_SKILL_SCORE)
 }
 
+// This workflow changes the stopping rules for a whole task. Require user opt-in.
+const GOAL_WORKFLOW: &str = "goal-driven-work";
+
 /// Non-explicit skills sharing any keyword with the message: the shortlist System One judges.
 pub fn turn_skill_shortlist(message: &str, skills: &[RoutingSkill]) -> Vec<String> {
     let explicit = match_explicit_skill_invocations(message, skills);
@@ -226,7 +229,7 @@ pub fn turn_skill_shortlist(message: &str, skills: &[RoutingSkill]) -> Vec<Strin
     }
     skills
         .iter()
-        .filter(|skill| !explicit.contains(&skill.id))
+        .filter(|skill| skill.id != GOAL_WORKFLOW && !explicit.contains(&skill.id))
         .filter(|skill| {
             skill_words(&skill.name).iter().any(|w| words.contains(w))
                 || skill_words(&skill.description)
@@ -249,7 +252,13 @@ pub fn select_turn_skills(
     let chosen = match system_one_ranked {
         Some(ranked) => {
             let mut explicit = match_explicit_skill_invocations(message, skills);
-            explicit.extend(ranked.iter().take(TURN_SKILL_MAX).cloned());
+            explicit.extend(
+                ranked
+                    .iter()
+                    .filter(|id| id.as_str() != GOAL_WORKFLOW)
+                    .take(TURN_SKILL_MAX)
+                    .cloned(),
+            );
             explicit
         }
         None => match_skills_with_min(message, skills, MIN_TURN_SKILL_SCORE),
@@ -273,7 +282,7 @@ pub fn match_skills_with_min(
     }
     let mut scored = Vec::new();
     for skill in skills {
-        if explicit.contains(&skill.id) {
+        if skill.id == GOAL_WORKFLOW || explicit.contains(&skill.id) {
             continue;
         }
         let names = skill_words(&skill.name);
@@ -440,6 +449,23 @@ mod tests {
         // Repeated description words never count as extra evidence.
         assert!(select_turn_skills("pin", &skills, None).is_empty());
     }
+    #[test]
+    fn goal_workflow_requires_explicit_invocation() {
+        let skills = [skill(
+            GOAL_WORKFLOW,
+            "Goal-Driven Work",
+            "complete every task",
+        )];
+        let message = "goal driven work complete every task";
+        assert!(turn_skill_shortlist(message, &skills).is_empty());
+        assert!(select_turn_skills(message, &skills, None).is_empty());
+        assert!(select_turn_skills(message, &skills, Some(&[GOAL_WORKFLOW.into()])).is_empty());
+        assert_eq!(
+            select_turn_skills("/goal-driven-work", &skills, Some(&[])),
+            vec![GOAL_WORKFLOW]
+        );
+    }
+
     #[test]
     fn turn_explicit_invocation_always_loads() {
         let skills = turn_skills();

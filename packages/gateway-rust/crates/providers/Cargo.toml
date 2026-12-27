@@ -1,0 +1,27 @@
+[package]
+name = "jait-gateway-providers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+jait-gateway-core = { path = "../core" }
+chrono.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+icu_collator = "2"
+libc.workspace = true
+regex.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "brotli", "deflate", "zstd"] }
+ryu-js.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

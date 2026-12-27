@@ -82,12 +82,12 @@ test.describe('prompt suggestion overlays', () => {
     await page.route('**/api/skills', async (route) => {
       await route.fulfill({
         contentType: 'application/json',
-        body: JSON.stringify([{
-          id: 'overlay-regression',
-          name: 'Overlay regression',
+        body: JSON.stringify(Array.from({ length: 25 }, (_, i) => ({
+          id: `overlay-regression-${i}`,
+          name: `Overlay regression ${i}`,
           description: 'Verifies the slash-command menu remains visible',
           enabled: true,
-        }]),
+        }))),
       })
     })
     await page.context().addCookies([{ name: 'jait_token', value: token, url: API_URL, httpOnly: true, sameSite: 'Lax' }])
@@ -99,6 +99,7 @@ test.describe('prompt suggestion overlays', () => {
     await loginInBrowser(page, username, password)
 
     const openResponse = await request.post(`${API_URL}/api/project/open`, {
+      headers: { Authorization: `Bearer ${token}` },
       data: { path: PROJECT_ROOT, sessionId, nodeId: 'gateway' },
     })
     expect(openResponse.ok()).toBeTruthy()
@@ -115,7 +116,12 @@ test.describe('prompt suggestion overlays', () => {
     await expect(fileSuggestions).toBeHidden()
     await composer.fill('')
     await composer.pressSequentially('/')
-    await expectMenuHitTestable(page.getByRole('listbox', { name: 'Skill suggestions' }))
+    const skills = page.getByRole('listbox', { name: 'Skill suggestions' })
+    await expectMenuHitTestable(skills)
+    await expect(skills.getByRole('option')).toHaveCount(25)
+    await composer.pressSequentially('overlay-regression-24')
+    await expect(skills.getByRole('option')).toHaveCount(1)
+    await expect(skills.getByRole('option')).toContainText('Overlay regression 24')
     await expect(composer).toBeFocused()
   })
 })

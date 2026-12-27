@@ -19,7 +19,7 @@ use std::path::Path;
 
 mod paging;
 mod uploads;
-pub(crate) use uploads::Uploads;
+pub(crate) use uploads::{Uploads, image_url};
 
 pub(super) const LIST: &str = "chat.attachment.list";
 pub(super) const READ: &str = "chat.attachment.read";

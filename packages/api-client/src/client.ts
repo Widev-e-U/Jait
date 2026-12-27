@@ -60,12 +60,14 @@ export class JaitClient {
     return data;
   }
 
-  runReview(id: string): Promise<import("@jait/shared").RunReview> {
-    return this.jsonRequest(`/api/sessions/${encodeURIComponent(id)}/review`);
+  runReview(id: string, worker = false): Promise<import("@jait/shared").RunReview> {
+    return worker
+      ? this.jsonRequest(`/api/threads/${encodeURIComponent(id)}/review`)
+      : this.jsonRequest(`/api/sessions/${encodeURIComponent(id)}/review`);
   }
 
   createSideQuestion(id: string, worker: boolean): Promise<import("@jait/shared").SessionInfo> {
-    return this.jsonRequest(worker ? `/api/threads/${encodeURIComponent(id)}/question` : `/api/sessions/${encodeURIComponent(id)}/fork`, {});
+    return this.jsonRequest(worker ? `/api/threads/${encodeURIComponent(id)}/question` : `/api/sessions/${encodeURIComponent(id)}/fork?kind=side`, {});
   }
 
   questionSession(id: string): Promise<import("@jait/shared").SessionInfo> {

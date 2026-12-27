@@ -558,8 +558,8 @@ describe('gateway-drained queue messages', () => {
   it('marks locally initiated sends so turn start does not double-render them', () => {
     const src = source()
     // Set inside the single-consumer send path, cleared inside the turn-start
-    // handler, and matched on trimmed content with a bounded arrival window.
-    expect(src).toContain('const pendingSend = { content, at: Date.now(), confirmed: false }')
+    // handler. Only legacy requests need the bounded text fallback.
+    expect(src).toContain('const pendingSend = { clientMessageId: userMessage.id, content, at: Date.now(), confirmed: false }')
     expect(src).toContain('localPendingSendRef.current = pendingSend')
     expect(src).toContain('localPendingSendRef.current = null')
     expect(src).toContain('LOCAL_SEND_TURN_START_TOLERANCE_MS')
@@ -699,7 +699,10 @@ describe('queued-message steering and 202 live-turn preservation', () => {
     const src = readFileSync(new URL('./useChat.ts', import.meta.url), 'utf8')
     const start = src.indexOf('if (response.status === 202) {')
     expect(start).toBeGreaterThan(-1)
-    const end = src.indexOf("return 'queued'", start)
+    // The 202 block now returns early when the session changed, so slice to
+    // the end of the block rather than the first `return 'queued'`.
+    const end = src.indexOf('// The turn is running.', start)
+    expect(end).toBeGreaterThan(start)
     const block = src.slice(start, end)
     expect(block).toContain('isTurnActive()')
     expect(block).not.toContain("dropOptimisticPair()\n        setState(prev => ({ ...prev, isLoading: false }))")

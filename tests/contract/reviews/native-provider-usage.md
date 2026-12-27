@@ -1,7 +1,7 @@
 # Native provider usage accounting
 
 Reference: `packages/gateway/src/providers/usage.ts`.
-Native: `packages/gateway-rust/src/providers/usage.rs`.
+Native: `packages/gateway-rust/crates/providers/src/providers/usage.rs`.
 Target: `gateway_rust_provider_usage`; driver: `drivers/nativeusage.ts`.
 
 The driver executes the actual TypeScript exports. Fourteen differential tests compare

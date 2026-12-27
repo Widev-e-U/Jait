@@ -1,4 +1,4 @@
-import { RunReviewDialog } from '@/components/chat/run-review'
+import { RunWorkspace, useRunWorkspace } from '@/components/chat/run-workspace'
 import { useChatHistoryNavigation } from '@/hooks/use-chat-history-navigation'
 import { RecordedChangeDialog } from '@/components/chat/recorded-change-dialog'
 import { getChatComposerDraftKey } from '@/lib/chat-composer-draft'
@@ -348,6 +348,7 @@ export function DeveloperChatWorkspace({
   onVoiceInput,
   renderInlineSecretPrompt,
 }: DeveloperChatWorkspaceProps) {
+  const run = useRunWorkspace(readOnly ? null : activeSessionId, token)
   const consent = useConsentQueue(activeSessionId, !!activeSessionId && !readOnly)
   const [reviewRequest, setReviewRequest] = useState<{ id: string }>()
   const handleReviewRequest = useCallback((id: string) => setReviewRequest({ id }), [])
@@ -386,6 +387,7 @@ export function DeveloperChatWorkspace({
   const latestMessageHasError = latestMessage?.role === 'assistant'
     && Array.isArray(latestMessage.segments) && latestMessage.segments.at(-1)?.type === 'error'
 
+  const showErrorNotice = error && error !== 'login_required' && error !== 'limit_reached' && !isLoading
   const [editingQueue, setEditingQueue] = useState(false)
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null)
   // Width of the chat panel, used to hide the floating top indicators when the
@@ -901,12 +903,11 @@ export function DeveloperChatWorkspace({
   const mobileHeaderHeight = isMobile ? 48 : 0
   const goalTop = indicatorTop + (!isMobile && gitDiffIndicatorVisible ? gitDiffRowHeight + controlRowGap : mobileHeaderHeight)
 
-  return (
+  const source = (
     <div
       ref={setChatPanelElement}
       data-browser-chat-scope
-      className="relative flex flex-col min-h-0 min-w-0 overflow-hidden"
-      style={developerChatPanelStyle}
+      className="relative flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden"
     >
       {panelHideButton}
       {!chatCollapsed && (
@@ -1025,10 +1026,11 @@ export function DeveloperChatWorkspace({
             <div data-chat-composer-dock className={getChatComposerBoundaryClassName(isMobile)}>
             <div className={getChatColumnClassName('space-y-1.5')}>
               {draftSettingsError}
-              {error && error !== 'login_required' && error !== 'limit_reached' && !isLoading && (
-                <div className="flex items-center gap-2.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-400 dark:text-red-400 dark:border-red-400/40 dark:bg-red-400/10">
+              {showErrorNotice && (
+                <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-400 dark:text-red-400 dark:border-red-400/40 dark:bg-red-400/10">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
                   <span className="min-w-0 flex-1 break-words">{error}</span>
+                  {!hitMaxRounds && run.recovery}
                   {activeSessionId && !latestMessageHasError && (
                     <Button type="button" variant="outline" size="sm" disabled={retryDisabled} onClick={handleErrorRetry} className="shrink-0 gap-1.5">
                       <RotateCcw className="h-3 w-3" />
@@ -1047,6 +1049,7 @@ export function DeveloperChatWorkspace({
                     <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
                     Continue
                   </button>
+                  {run.recovery}
                   {promptBeforeProcessingQueuedMessage && (
                     <button
                       onClick={onSendQueuedAfterInterruptedExit}
@@ -1087,9 +1090,6 @@ export function DeveloperChatWorkspace({
                     merged
                   />
                 )}
-                {activeSessionId && !readOnly && <div className="flex justify-end">
-                  <RunReviewDialog id={activeSessionId} token={token} messages={liveMessages} todos={todoList} mobile={isMobile} responseStyle={chatResponseStyle} status={isLoading ? 'Running' : hitMaxRounds ? 'Paused at limit' : error ? 'failed' : undefined} />
-                </div>}
                 <ConsentQueue compact merged sessionId={activeSessionId} controller={consent} reviewRequest={reviewRequest} onApproveAll={onApproveAll} />
               </div>
               {inlinePrompts && <div className="border-b border-border p-2">{inlinePrompts}</div>}
@@ -1103,6 +1103,8 @@ export function DeveloperChatWorkspace({
                   syncKey={inputVersion}
                   segments={inputSegments}
                   onChange={onHandleInputChange}
+                  onSideQuestion={run.onSideQuestion}
+                  actionMenu={run.menu}
                   onSubmit={onSubmit}
                   onStop={onCancelRequest}
                   defaultStreamingAction={defaultStreamingAction}
@@ -1146,5 +1148,13 @@ export function DeveloperChatWorkspace({
         </>
       )}
     </div>
+  )
+
+  return (
+    <RunWorkspace run={run} style={developerChatPanelStyle} messages={liveMessages} todos={todoList}
+      mobile={isMobile} responseStyle={chatResponseStyle}
+      status={isLoading ? 'Running' : hitMaxRounds ? 'Paused at limit' : error || latestMessageHasError ? 'Failed' : undefined}>
+      {source}
+    </RunWorkspace>
   )
 }

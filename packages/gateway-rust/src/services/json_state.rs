@@ -289,7 +289,9 @@ impl<'a> SessionStateService<'a> {
         })
     }
     pub fn get(&self, id: &str, keys: Option<&[String]>) -> rusqlite::Result<Map<String, Value>> {
-        Ok(self.0.rows(id, keys)?.own)
+        let mut state = self.0.rows(id, keys)?.own;
+        self.remove_delivered(id, &mut state)?;
+        Ok(state)
     }
     pub fn get_by_key(&self, key: &str) -> rusqlite::Result<Vec<Value>> {
         self.0
@@ -302,7 +304,60 @@ impl<'a> SessionStateService<'a> {
             .collect()
     }
     pub fn set(&self, id: &str, entries: &Map<String, Value>) -> rusqlite::Result<()> {
-        self.0.set(id, entries)
+        if entries.contains_key(CONSUMED_QUEUE_IDS_KEY) || !entries.contains_key("queued_messages")
+        {
+            return self.0.set(id, entries);
+        }
+        let mut filtered = entries.clone();
+        self.remove_delivered(id, &mut filtered)?;
+        self.0.set(id, &filtered)
+    }
+
+    fn remove_delivered(&self, id: &str, state: &mut Map<String, Value>) -> rusqlite::Result<()> {
+        use crate::routes::chat_queue::{QUEUE_KEY, consumed, id_of};
+        let Some(queue) = state.get_mut(QUEUE_KEY).and_then(Value::as_array_mut) else {
+            return Ok(());
+        };
+        if queue.is_empty() {
+            return Ok(());
+        }
+        let db = self.0.storage.db;
+        let mut delivered: std::collections::HashSet<String> =
+            consumed(db, id)?.into_iter().collect();
+        let unresolved: Vec<_> = queue
+            .iter()
+            .filter_map(|item| item.get("steerQueuedMessageId")?.as_str())
+            .map(crate::text::js_trim)
+            .filter(|key| !key.is_empty() && !delivered.contains(*key))
+            .collect();
+        // Pre-upgrade sessions can have receipts but no consumed-ID record.
+        if !unresolved.is_empty() {
+            let mut rows = db.prepare_cached(
+                "SELECT DISTINCT json_extract(payload,'$.queuedMessageId') FROM session_events
+                 WHERE session_id=? AND type IN ('rust.chat.stream','steering')
+                 AND CASE WHEN json_valid(payload) THEN
+                    (type='steering' OR json_extract(payload,'$.type')='steering')
+                    AND json_extract(payload,'$.queuedMessageId') IN (SELECT value FROM json_each(?))
+                 ELSE 0 END")?;
+            for result in rows.query_map(params![id, json!(unresolved).to_string()], |row| {
+                row.get::<_, String>(0)
+            })? {
+                let key = result?;
+                delivered.insert(format!("steer-{key}"));
+                delivered.insert(key);
+            }
+        }
+        queue.retain(|entry| {
+            let alias = entry.get("steerQueuedMessageId").and_then(Value::as_str);
+            !id_of(entry)
+                .into_iter()
+                .chain(alias)
+                .any(|key| delivered.contains(crate::text::js_trim(key)))
+        });
+        if queue.is_empty() {
+            state.insert(QUEUE_KEY.into(), Value::Null);
+        }
+        Ok(())
     }
     pub fn delete_all(&self, id: &str) -> rusqlite::Result<()> {
         self.0
@@ -416,7 +471,9 @@ mod tests {
         )
         .unwrap();
         let state = svc.get("s", Some(&["queued_messages".to_owned()])).unwrap();
-        let items = state["queued_messages"].as_array().expect("remaining queue array");
+        let items = state["queued_messages"]
+            .as_array()
+            .expect("remaining queue array");
         assert_eq!(items.len(), 1, "delivered steers must be pruned: {items:?}");
         assert_eq!(items[0]["id"], "q-keep");
     }

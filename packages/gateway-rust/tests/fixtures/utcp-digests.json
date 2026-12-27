@@ -1,0 +1,94 @@
+[
+  {
+    "tools": [
+      {
+        "name": "Z",
+        "description": "test Z",
+        "inputs": {
+          "type": "object",
+          "properties": {
+            "2": 1e+21,
+            "10": 1e-7,
+            "01": 0.000001,
+            "a-B": true,
+            "a_b": null,
+            "A": "é",
+            "a": [
+              "one",
+              "two"
+            ]
+          }
+        }
+      },
+      {
+        "name": "a.b",
+        "description": "test a.b"
+      },
+      {
+        "name": "a_B",
+        "description": "test a_B"
+      },
+      {
+        "name": "a-b",
+        "description": "test a-b"
+      },
+      {
+        "name": "A",
+        "description": "test A"
+      },
+      {
+        "name": "a",
+        "description": "test a"
+      }
+    ],
+    "digest": "41cc075e4a1282aadbe57fcf01722296e90eae0c0f25ba7cb41acca72b290f71"
+  },
+  {
+    "tools": [
+      {
+        "name": "Z",
+        "description": "test Z",
+        "inputs": {
+          "type": "object",
+          "properties": {
+            "2": 1e+21,
+            "10": 1e-7,
+            "01": 0.000001,
+            "a-B": true,
+            "a_b": null,
+            "A": "é",
+            "a": [
+              "two",
+              "one"
+            ]
+          }
+        }
+      },
+      {
+        "name": "a.b",
+        "description": "test a.b"
+      },
+      {
+        "name": "a_B",
+        "description": "test a_B"
+      },
+      {
+        "name": "a-b",
+        "description": "test a-b"
+      },
+      {
+        "name": "A",
+        "description": "test A"
+      },
+      {
+        "name": "a",
+        "description": "test a"
+      }
+    ],
+    "digest": "3962b0096d35bfcf4fc8d5df70ec99ce12a6e4dfab170689dff6e30a3d39a283"
+  },
+  {
+    "tools": [],
+    "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  }
+]

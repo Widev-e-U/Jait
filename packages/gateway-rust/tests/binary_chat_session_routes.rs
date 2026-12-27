@@ -204,7 +204,7 @@ async fn chat_stream_explains_provider_credential_errors_without_forwarding_prov
             403,
             "Access denied by the model provider. Please check your API key permissions.",
         ),
-        (500, "Chat turn could not complete"),
+        (500, "The provider returned a server error."),
     ] {
         let (settings_status, _) = call(
             &client,
@@ -238,9 +238,16 @@ async fn chat_stream_explains_provider_credential_errors_without_forwarding_prov
             .filter_map(|line| line.strip_prefix("data: "))
             .map(|payload| serde_json::from_str::<Value>(payload).unwrap())
             .find(|event| event["type"] == "error");
+        let mut error = error.expect("terminal error event");
+        let timestamp = error
+            .as_object_mut()
+            .unwrap()
+            .remove("last_active_at")
+            .unwrap();
+        assert!(timestamp.is_string());
         assert_eq!(
             error,
-            Some(json!({"type":"error","message":message,"status":status}))
+            json!({"type":"error","message":message,"status":status})
         );
     }
     model_task.abort();

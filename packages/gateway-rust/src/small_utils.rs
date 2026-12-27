@@ -31,7 +31,7 @@ pub async fn sleep_until_aborted(
 
 /// True when `value` is a non-null, non-array JSON object.
 pub fn is_record(value: &Value) -> bool {
-    value.is_object()
+    matches!(value, Value::Object(_))
 }
 
 /// Narrow `value` to an object, or `None` when it is not one.

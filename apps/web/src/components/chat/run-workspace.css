@@ -1,0 +1,29 @@
+.run-workspace {
+  container: run-workspace / inline-size;
+}
+
+.run-pane {
+  flex: 0 0 min(46%, 560px);
+  border-inline-start: 1px solid hsl(var(--border));
+}
+
+.run-pane .run-back {
+  display: none;
+}
+
+/* Leave the source mounted so its stream, scroll position and draft survive. */
+@container run-workspace (width < 840px) {
+  .run-workspace[data-open="true"] > :first-child,
+  .run-pane .run-close {
+    display: none;
+  }
+
+  .run-pane {
+    flex: 1;
+    border: 0;
+  }
+
+  .run-pane .run-back {
+    display: inline-flex;
+  }
+}

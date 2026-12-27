@@ -1,7 +1,8 @@
 # Native ACP binary launcher review
 
 Reference: `packages/gateway/src/providers/acp-binary-launcher.ts`.
-Native: `providers/acp_binary_launcher.rs` and `bin/jait-acp-binary-launcher.rs`.
+Native: `packages/gateway-rust/crates/providers/src/providers/acp_binary_launcher.rs`
+and `packages/gateway-rust/crates/providers/src/bin/jait-acp-binary-launcher.rs`.
 Candidate for the full source-bound gate. No production launcher activation.
 
 The native program decodes and validates specifications, resolves state/binary roots,

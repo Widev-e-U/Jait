@@ -77,7 +77,7 @@ impl Gateway {
                     && value["event"] == "gateway.ready"
                 {
                     let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
-                    return;
+                    // Keep draining stdout so the gateway can report graceful shutdown.
                 }
             }
         });
@@ -186,6 +186,12 @@ impl Model {
                     "file_write",
                     json!({"path": "notes/report.md", "content": "report from thread\n"}),
                 ),
+                "delegate a focused read" => tool_call_for(
+                    "call_specialist",
+                    "agent_spawn",
+                    json!({"prompt":"inspect delegated instructions","description":"check scope","details":"stay in docs"}),
+                ),
+                "inspect delegated instructions" => text_event("[QUERY] Which document?"),
                 "read the Ask fixture" => {
                     tool_call_for("call_ask_read", "file_read", json!({"path": "ask.txt"}))
                 }
@@ -2083,7 +2089,7 @@ async fn failed_thread_turn_persists_public_error_before_broadcasting_status() {
     assert!(stranger_activity.is_empty(), "{stranger_activity:?}");
     assert_eq!(owner_activity.len(), 2, "{owner_activity:?}");
     assert_eq!(owner_activity[0]["activity"]["payload"]["role"], "user");
-    let error = "Chat turn could not complete";
+    let error = "The provider failed to complete the reply.";
     let failure = &owner_activity[1];
     assert_eq!(
         failure["event"],
@@ -3725,34 +3731,7 @@ async fn question_fork_restricts_native_chat_to_enabled_ask_tools() {
     assert_eq!(status, 201, "{branch}");
     let branch = branch["id"].as_str().unwrap();
 
-    for (prompt, expected_tools, disable_file_tools) in [
-        (
-            "create the report",
-            vec![
-                "file_read",
-                "file_list",
-                "file_stat",
-                "jait_link",
-                "jait_catalog",
-                "tools_list",
-                "tools_search",
-                "decision_evaluate",
-            ],
-            false,
-        ),
-        (
-            "read the key",
-            vec![
-                "file_stat",
-                "jait_link",
-                "jait_catalog",
-                "tools_list",
-                "tools_search",
-                "decision_evaluate",
-            ],
-            true,
-        ),
-    ] {
+    for (prompt, disable_file_tools) in [("create the report", false), ("read the key", true)] {
         if disable_file_tools {
             let (status, settings) = send_json(
                 client
@@ -3763,6 +3742,19 @@ async fn question_fork_restricts_native_chat_to_enabled_ask_tools() {
             .await;
             assert_eq!(status, 200, "{settings}");
         }
+        // A default fork follows the same enabled Ask policy as its parent.
+        // Capture the actual wire schemas, including platform-specific tools.
+        let ask_index = model.requests.lock().unwrap().len();
+        let ask = client
+            .post(format!("{}/api/chat", gateway.base))
+            .bearer_auth(&owner)
+            .json(&json!({"sessionId":parent,"mode":"ask","content":"follow up please"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        assert_eq!(stream_events(&ask.text().await.unwrap()).last().unwrap()["type"], "done");
         let first = model.requests.lock().unwrap().len();
         let (status, events) = tokio::time::timeout(
             WAIT,
@@ -3792,20 +3784,15 @@ async fn question_fork_restricts_native_chat_to_enabled_ask_tools() {
             .flatten()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<Vec<_>>();
-        // The Ask allowlist includes shared-preview navigation and inspection.
-        // Clicks, form changes, recording and network history stay unavailable.
-        #[cfg(unix)]
-        let expected_tools = [
-            expected_tools,
-            vec![
-                "browser_open",
-                "browser_navigate",
-                "browser_snapshot",
-                "browser_wait",
-            ],
-        ]
-        .concat();
-        assert_eq!(tools, expected_tools);
+        assert_eq!(request["tools"], requests[ask_index]["tools"]);
+        let allowed = jait_gateway::tools::chat_modes::ask_mode_tools();
+        for name in &tools {
+            assert!(allowed.iter().any(|tool| tool.replace('.', "_") == *name), "{name}");
+        }
+        assert!(tools.contains(&"file_stat"));
+        assert_eq!(tools.contains(&"file_read"), !disable_file_tools);
+        assert_eq!(tools.contains(&"file_list"), !disable_file_tools);
+        assert!(!tools.contains(&"file_write"));
         assert!(
             request["messages"][0]["content"]
                 .as_str()
@@ -4589,6 +4576,64 @@ async fn web_shaped_supervised_turn_uses_its_model_and_keeps_display_segments() 
     model_task.abort();
 }
 
+#[tokio::test]
+async fn delegated_worker_receives_scoped_instructions_and_reports_missing_information() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    configure_model(&client, base, &owner, &model_base).await;
+    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    let response = client
+        .post(format!("{base}/api/chat"))
+        .bearer_auth(&owner)
+        .json(
+            &json!({"content":"delegate a focused read","sessionId":session,
+            "clientMessageId":"user-delegate01","provider":"jait"}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let events = stream_events(&response.text().await.unwrap());
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3, "parent, worker, parent result");
+    let worker = &requests[1];
+    let system = worker["messages"][0]["content"].as_str().unwrap();
+    for phrase in [
+        "Task: check scope",
+        "stay in docs",
+        "<projectContext>",
+        "[QUERY]",
+        "[FAILURE]",
+        "[INFORM]",
+    ] {
+        assert!(system.contains(phrase), "missing {phrase}");
+    }
+    assert!(!system.contains("browser.record") && !system.contains("<chatGoalLoop>"));
+    let names = worker["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["function"]["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert!(names.contains(&"file_read"));
+    assert!(!names.contains(&"file_write") && !names.contains(&"terminal_run"));
+    let result = requests[2]["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(result["role"], "tool");
+    assert!(
+        result["content"]
+            .as_str()
+            .unwrap()
+            .contains("Which document?")
+    );
+    model_task.abort();
+}
+
 /// A web-shaped turn that picks a response style reaches the provider's system message, with the
 /// style block after the base prompt. A style the server does not know is refused by the route
 /// before any turn starts, so the provider is not called again.
@@ -4602,6 +4647,7 @@ async fn web_shaped_response_style_reaches_the_provider_system_message() {
     let owner = register(&client, &base).await;
     configure_model(&client, &base, &owner, &model_base).await;
     let session = new_chat_session(&client, &base, &owner, &gateway.directory).await;
+    std::fs::write(gateway.directory.join("SOUL.md"), "Owner fixture instructions").unwrap();
     let style = jait_gateway::prompts::response_style("caveman").unwrap();
 
     let response = client
@@ -4637,6 +4683,32 @@ async fn web_shaped_response_style_reaches_the_provider_system_message() {
         system.iter().any(|content| content.ends_with(&block)),
         "{requests:?}"
     );
+
+    let instructions = system[0];
+    assert!(instructions.contains("Owner fixture instructions"));
+    assert!(instructions.contains("![Interaction](.jait/artifacts/interaction.gif)"));
+    assert!(!instructions.contains("image.view"));
+    assert!(instructions.contains("Rune"));
+    for section in [
+        "jait.catalog",
+        "tools.search",
+        #[cfg(target_os = "linux")]
+        "browser.record",
+        "<openUI>",
+        ".jait/shots/",
+        "<projectContext>",
+    ] {
+        assert!(
+            instructions.contains(section),
+            "native prompt missing {section}"
+        );
+    }
+    assert_eq!(
+        instructions.matches("Use a short GIF").count(),
+        usize::from(cfg!(target_os = "linux"))
+    );
+    assert!(!instructions.contains("isolated JavaScript"));
+    assert!(!instructions.contains("jait.terminal"));
 
     // An unknown style is refused by the route before any turn starts.
     let (status, body) = send_json(
@@ -4693,6 +4765,127 @@ async fn web_shaped_response_style_leads_the_acp_prompt() {
         "{text}"
     );
     assert!(text.ends_with("hello agent"), "{text}");
+    assert!(text.contains("![Interaction](.jait/artifacts/interaction.gif)"));
+    assert!(!text.contains("image.view"));
+    for section in [
+        "jait.catalog",
+        "chat.attachment.list",
+        #[cfg(target_os = "linux")]
+        "browser.record",
+        "<openUI>",
+        ".jait/shots/",
+        "<projectContext>",
+        "jait.terminal",
+    ] {
+        assert!(text.contains(section), "ACP prompt missing {section}");
+    }
+    assert_eq!(
+        text.matches("Use a short GIF").count(),
+        usize::from(cfg!(target_os = "linux"))
+    );
+}
+
+#[tokio::test]
+async fn acp_refreshes_project_and_owner_instructions_without_replaying_them_on_followups() {
+    let gateway = Gateway::start_with(&[
+        ("JAIT_ACP_PROVIDERS", fake_acp_providers("none").to_string()),
+        ("JAIT_SOUL_PATH", "~/owner.md".into()),
+    ]);
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    let root = &gateway.directory;
+    std::fs::write(root.join("owner.md"), "owner guidance").unwrap();
+    let (status, project) = send_json(
+        client
+            .post(format!("{base}/api/projects"))
+            .bearer_auth(&owner)
+            .json(&json!({"title":"Instructions","rootPath":root,"nodeId":"gateway"})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let id = project["id"].as_str().unwrap();
+    let (status, session) = send_json(
+        client
+            .post(format!("{base}/api/sessions"))
+            .bearer_auth(&owner)
+            .json(&json!({"projectId":id,"projectPath":root})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let session = session["id"].as_str().unwrap();
+    for (index, change) in [
+        Some("original folder guidance"),
+        None,
+        Some("updated folder guidance"),
+        None,
+        None,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if let Some(text) = change {
+            client
+                .patch(format!("{base}/api/projects/{id}"))
+                .bearer_auth(&owner)
+                .json(&json!({"instructions":text}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+        }
+        if index == 3 {
+            std::fs::write(root.join("owner.md"), "revised user guidance").unwrap();
+        }
+        if index == 4 {
+            client
+                .patch(format!("{base}/api/auth/settings"))
+                .bearer_auth(&owner)
+                .json(&json!({"disabled_tools": ["browser.record"]}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+        }
+        let (status, events) = acp_turn(
+            &client,
+            base,
+            &owner,
+            session,
+            "hello agent",
+            &format!("user-context-{index}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    }
+    let requests = acp_requests(root);
+    let texts = requests
+        .iter()
+        .filter(|request| request["method"] == "session/prompt")
+        .map(|request| request["params"]["prompt"][0]["text"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(texts.len(), 5);
+    assert_eq!(texts[0].contains("browser.record"), cfg!(target_os = "linux"));
+    assert!(!texts[4].contains("browser.record"));
+    if cfg!(target_os = "linux") {
+        assert!(texts[4].contains("browser.screenshot"));
+    }
+    assert!(
+        texts[0].find("owner guidance").unwrap()
+            < texts[0].find("original folder guidance").unwrap()
+    );
+    assert!(!texts[1].contains("folder guidance") && !texts[1].contains("owner guidance"));
+    assert!(
+        texts[2].contains("updated folder guidance")
+            && !texts[2].contains("original folder guidance")
+    );
+    assert!(texts[3].contains("revised user guidance") && !texts[3].contains("owner guidance"));
+    let history = session_messages(&client, base, &owner, session).await;
+    assert!(!history.contains("folder guidance") && !history.contains("owner guidance"));
 }
 
 #[tokio::test]
@@ -4751,6 +4944,8 @@ async fn question_fork_sends_bounded_ask_context_to_acp() {
     let text = prompt["params"]["prompt"][0]["text"].as_str().unwrap();
     assert!(text.starts_with("<responseStyle>\n"));
     assert!(text.contains("<system>\nYou are in ASK mode."));
+    assert!(!text.contains("browser.record"));
+    assert!(!text.contains("jait.terminal"));
     assert!(text.contains("do NOT make any file modifications"));
     let (context, request) = text
         .split_once("Recent active chat context (last 20 messages before this turn):\n")
@@ -4824,9 +5019,13 @@ while IFS= read -r line; do
             continue ;;
         esac
         prompt_id=$id
+        repeat_permission=no
         case "$line" in
           *'hold after permission'*) hold_prompt=yes ;;
           *) hold_prompt=no ;;
+        esac
+        case "$line" in
+          *'two permission checks'*) repeat_permission=yes ;;
         esac
         printf '%s\n' '{"jsonrpc":"2.0","id":"permission","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{"toolCallId":"inspect-1","title":"Inspect fixture","rawInput":{"fixture":"sample"}},"options":[{"optionId":"yes","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}'
         continue
@@ -4851,7 +5050,12 @@ while IFS= read -r line; do
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"inspect-2","status":"failed","rawOutput":{"items":[]}}}}\n'
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ACP answered."}}}}\n'
       printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
-    *'"id":"permission"'*'"optionId":"yes"'*)
+    *'"id":"permission"'*'"optionId":"yes"'*|*'"id":"permission-2"'*'"optionId":"yes"'*)
+      if [ "$repeat_permission" = yes ]; then
+        repeat_permission=no
+        printf '%s\n' '{"jsonrpc":"2.0","id":"permission-2","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{"toolCallId":"inspect-2","title":"Inspect second fixture","rawInput":{"fixture":"second"}},"options":[{"optionId":"yes","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}'
+        continue
+      fi
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ACP approved."}}}}'
       if [ "$hold_prompt" != yes ]; then
         printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$prompt_id"
@@ -4944,7 +5148,7 @@ async fn acp_turn(
 /// that order. A turn with no choice sends no option, and a replayed message id is refused.
 #[tokio::test]
 async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
-    let gateway = Gateway::start_with(&[(
+    let mut gateway = Gateway::start_with(&[(
         "JAIT_ACP_PROVIDERS",
         fake_acp_providers("advertised").to_string(),
     )]);
@@ -5146,10 +5350,39 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
     assert_eq!(acp_methods(&requests).last(), Some(&"session/prompt"));
     let messages = session_messages(&client, &base, &owner, &session).await;
     assert!(messages.contains("ACP answered."), "{messages}");
-    // Each turn owns its ACP session, so the agent exits and the thread keeps no provider session.
+    let prompt = requests
+        .iter()
+        .find(|r| r["method"] == "session/prompt")
+        .unwrap();
+    let text = prompt["params"]["prompt"][0]["text"].as_str().unwrap();
+    assert_eq!(text.contains("browser.record"), cfg!(target_os = "linux"));
+    assert!(text.contains("<projectContext>"));
+    // The idle lease keeps the live agent available for follow-up turns.
+    // The thread must not persist the provider session or outlive the gateway.
     let saved = thread_json(&client, &base, &owner, id).await;
     assert_eq!(saved["status"], "completed", "{saved}");
     assert_eq!(saved["providerSessionId"], Value::Null, "{saved}");
+    drop(owner_socket);
+    drop(stranger_socket);
+    #[cfg(unix)]
+    {
+        // SAFETY: this test owns the unreaped child and signals only that process.
+        assert_eq!(
+            unsafe { libc::kill(gateway.child.id() as i32, libc::SIGTERM) },
+            0
+        );
+        tokio::time::timeout(WAIT, async {
+            loop {
+                if let Some(status) = gateway.child.try_wait().unwrap() {
+                    assert!(status.success());
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("gateway shutdown");
+    }
     assert_acp_agents_exited(&gateway.directory).await;
 }
 
@@ -5496,6 +5729,14 @@ async fn acp_crash_replacement_receives_task_corrections_and_tool_evidence() {
         .filter(|request| request["method"] == "session/prompt")
         .collect();
     assert_eq!(prompts.len(), 5);
+    for (index, prompt) in prompts.iter().enumerate() {
+        let text = prompt["params"]["prompt"][0]["text"].as_str().unwrap();
+        assert_eq!(
+            text.matches("Use a short GIF").count(),
+            usize::from(cfg!(target_os = "linux") && (index == 0 || index == 4)),
+            "prompt {index}"
+        );
+    }
     let text = prompts[4]["params"]["prompt"][0]["text"].as_str().unwrap();
     for expected in [
         "<chat-recovery-context>",
@@ -5979,6 +6220,126 @@ async fn web_acp_chat_correlates_streamed_approval_with_owner_consent() {
     );
 }
 
+#[tokio::test]
+async fn acp_chat_runtime_mode_applies_to_the_next_permission_in_the_same_turn() {
+    let gateway = Gateway::start_seeded(
+        &[(
+            "JAIT_ACP_PROVIDERS",
+            fake_acp_providers("approval").to_string(),
+        )],
+        |_| {},
+    );
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    for source in ["bulk", "patch", "websocket"] {
+        let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+        let mut ws = WsClient::connect(base, &owner).await;
+        ws.until("session.created", WAIT).await.unwrap();
+        ws.send(json!({"type":"subscribe", "sessionId":session}))
+            .await;
+        assert_eq!(
+            ws.until("session.created", WAIT).await.unwrap()["sessionId"],
+            session
+        );
+
+        let message_id = format!("user-acpmode-{source}");
+        let turn = acp_turn(
+            &client,
+            base,
+            &owner,
+            &session,
+            "two permission checks",
+            &message_id,
+            json!({}),
+        );
+        let update = async {
+            let request = ws
+                .until("consent.required", WAIT)
+                .await
+                .unwrap_or_else(|| panic!("{source}: missing initial ACP approval"));
+            let id = request["payload"]["id"].as_str().unwrap();
+            let mut action = "approve";
+            let mut body = json!({});
+            match source {
+                "bulk" => {
+                    action = "approve-all";
+                    body = json!({"switchToFullAccess":true});
+                }
+                "patch" => {
+                    let response = client
+                        .patch(format!("{base}/api/sessions/{session}/state"))
+                        .bearer_auth(&owner)
+                        .json(&json!({"chat.providerRuntimeMode":"full-access"}))
+                        .send()
+                        .await
+                        .unwrap();
+                    assert!(response.status().is_success(), "{response:?}");
+                }
+                "websocket" => {
+                    let mut observer = WsClient::connect(base, &owner).await;
+                    observer.until("session.created", WAIT).await.unwrap();
+                    observer
+                        .send(json!({"type":"subscribe","sessionId":session}))
+                        .await;
+                    assert_eq!(
+                        observer.until("session.created", WAIT).await.unwrap()["sessionId"],
+                        session
+                    );
+                    ws.send(json!({"type":"ui.state","payload":{
+                        "sessionId":session,"key":"chat.providerRuntimeMode","value":"full-access"
+                    }}))
+                    .await;
+                    observer
+                        .until_where(WAIT, |message| {
+                            message["type"] == "ui.state-sync"
+                                && message["payload"]["key"] == "chat.providerRuntimeMode"
+                                && message["payload"]["value"] == "full-access"
+                        })
+                        .await
+                        .expect("runtime mode update");
+                }
+                _ => unreachable!(),
+            }
+            let (status, response) = post_json(
+                &client,
+                base,
+                &owner,
+                &format!("/api/consent/{id}/{action}"),
+                body,
+            )
+            .await;
+            assert_eq!(status, 200, "{source}: {response}");
+        };
+        let ((status, events), ()) = tokio::join!(turn, update);
+        assert_eq!(status, 200, "{source}: {events:?}");
+        assert_eq!(
+            events.last().unwrap()["type"],
+            "done",
+            "{source}: {events:?}"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| event["content"] == "ACP approved."),
+            "{source}: {events:?}"
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event["type"] == "approval_required")
+                .count(),
+            1,
+            "{source}: {events:?}",
+        );
+        let state = session_state(&client, base, &owner, &session).await;
+        assert_eq!(
+            state["chat.providerRuntimeMode"], "full-access",
+            "{source}: {state}"
+        );
+    }
+}
+
 /// An agent that refuses the model the user chose fails that turn with a fixed message. The effort
 /// is never sent after the refusal, no prompt runs, and the session still runs a turn with no choice.
 #[tokio::test]
@@ -6289,5 +6650,129 @@ async fn delegation_resumes_after_native_interruption_without_approving_pending_
         std::fs::read_to_string(gateway.directory.join("thread-note.txt")).unwrap(),
         "original\n"
     );
+    model_task.abort();
+}
+
+#[tokio::test]
+async fn supervision_worker_review_and_question_require_the_thread_owner() {
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    let (thread, _) = new_thread(&client, base, &owner, &gateway.directory).await;
+    let stranger = register_stranger(&client, base, &owner).await;
+    let review = format!("{base}/api/threads/{thread}/review");
+    let question = format!("/api/threads/{thread}/question");
+    assert_eq!(
+        client
+            .get(&review)
+            .bearer_auth(&stranger)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    let (status, _) = post_json(&client, base, &stranger, &question, json!({})).await;
+    assert_eq!(status, 404);
+    let (status, checkpoint) = send_json(client.get(&review).bearer_auth(&owner)).await;
+    assert_eq!(status, 200, "{checkpoint}");
+    assert!(checkpoint["recovery"]["records"].is_array());
+    let (status, branch) = post_json(&client, base, &owner, &question, json!({})).await;
+    assert_eq!(status, 201, "{branch}");
+    let metadata: Value = serde_json::from_str(branch["metadata"].as_str().unwrap()).unwrap();
+    assert_eq!(metadata["branch"]["threadId"], thread);
+    assert_eq!(metadata["branch"]["toolFree"], true);
+}
+
+#[tokio::test]
+async fn supervision_side_fork_refuses_external_execution_even_in_agent_mode() {
+    let gateway =
+        Gateway::start_with(&[("JAIT_ACP_PROVIDERS", fake_acp_providers("none").to_string())]);
+    let client = client();
+    let owner = register(&client, &gateway.base).await;
+    let parent = new_chat_session(&client, &gateway.base, &owner, &gateway.directory).await;
+    let (status, branch) = post_json(
+        &client,
+        &gateway.base,
+        &owner,
+        &format!("/api/sessions/{parent}/fork?kind=side"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 201, "{branch}");
+    let (status, error) = post_json(
+        &client,
+        &gateway.base,
+        &owner,
+        "/api/chat",
+        json!({"sessionId":branch["id"], "content":"Explain this", "provider":"fake-acp", "mode":"agent"}),
+    )
+    .await;
+    assert_eq!(status, 400, "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("CHAT_OPTION_UNSUPPORTED_FOR_PROVIDER"),
+        "{error}"
+    );
+    assert!(!gateway.directory.join("acp-requests.log").exists());
+}
+
+#[tokio::test]
+async fn supervision_side_fork_has_no_tools_and_records_composition() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let owner = register(&client, &gateway.base).await;
+    configure_model(&client, &gateway.base, &owner, &model_base).await;
+    let parent = new_chat_session(&client, &gateway.base, &owner, &gateway.directory).await;
+    let (status, branch) = post_json(
+        &client,
+        &gateway.base,
+        &owner,
+        &format!("/api/sessions/{parent}/fork?kind=side"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 201, "{branch}");
+    let branch = branch["id"].as_str().unwrap();
+    let (status, events) = chat_send(
+        &client,
+        &gateway.base,
+        &owner,
+        branch,
+        "read the Ask fixture",
+    )
+    .await;
+    assert_eq!(status, 200, "{events:?}");
+    assert!(
+        events
+            .iter()
+            .any(|e| e["type"] == "tool_result" && e["ok"] == false),
+        "{events:?}"
+    );
+    assert!(
+        model
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|body| body.get("tools").is_none())
+    );
+    let (status, review) = send_json(
+        client
+            .get(format!("{}/api/sessions/{branch}/review", gateway.base))
+            .bearer_auth(&owner),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(
+        review["requests"][0]["composition"]["bytes"]["user"].is_number(),
+        "{review}"
+    );
+    assert_eq!(review["requests"][0]["composition"]["bytes"]["schemas"], 0);
+    assert!(!review.to_string().contains("read the Ask fixture"));
     model_task.abort();
 }

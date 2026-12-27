@@ -1,3 +1,4 @@
+import { ReportVerification } from '@/components/chat/report-verification'
 import { downloadJson, makeReport } from '@/lib/run-review'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useEffect, useMemo, useState } from 'react'
@@ -103,12 +104,14 @@ export function SecurityWorkbench({ token, sessionId }: { token: string | null; 
       setRun(await client.getSecurityCheck(result.runId))
     })
   }
-  async function download() {
+  async function download(bundle = false) {
     if (!run) return
     await operation(async () => {
       const report = await client.exportSecurityReport(run.id)
-      const evidence = (report.run as { evidence: unknown[] }).evidence
-      downloadJson(await makeReport('assessment', report, evidence), 'jait-security-report.json')
+      if (bundle) {
+        const evidence = (report.run as { evidence: unknown[] }).evidence
+        downloadJson(await makeReport('assessment', report, evidence), 'jait-security-evidence.json')
+      } else downloadJson(report, 'jait-security-report.json')
       setMessage('Redacted report exported. Review its content before sharing.')
     })
   }
@@ -185,8 +188,10 @@ export function SecurityWorkbench({ token, sessionId }: { token: string | null; 
               <Button variant="outline" disabled={busy || Date.parse(run.scope.expiresAt) <= Date.now()} onClick={() => void operation(async () => { setRun(await client.startSecurityCheck(run.input)) })}>Repeat check</Button>}
             {baseline && !running && <Button variant="outline" disabled={busy} onClick={() => void operation(async () => { setComparison(await client.compareSecurityChecks(baseline.id, run.id)) })}>Compare previous check</Button>}
             <Button variant="outline" disabled={busy || running} onClick={() => void download()}>Export redacted report</Button>
+            <Button variant="outline" disabled={busy || running} onClick={() => void download(true)}>Export with manifest</Button>
           </div>
         </div>
+        <ReportVerification />
         <p className="text-sm">{run.evidence.length} evidence items · {run.findingIds.length} observations · {run.engine} {run.engineVersion}</p>
         <p className="text-xs text-muted-foreground">From {run.scope.vantagePoint} · {new Date(run.startedAt).toLocaleString()} · {run.profileRevision}</p>
         {run.status === 'unavailable' && <p className="text-amber-600 text-sm">The required scanner is unavailable. This run provides no passing result.</p>}

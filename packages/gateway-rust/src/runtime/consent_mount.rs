@@ -240,6 +240,7 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
         claim: Some(claim),
         scoped_claim: Some(scoped_claim),
         batch_claim: Some(batch_claim),
+        on_switch_to_full_access: None,
         lane: BlockingLane::new(NonZeroU16::new(4).unwrap()),
         active_profile_name: None,
         permissions,

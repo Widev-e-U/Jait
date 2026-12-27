@@ -2,6 +2,7 @@
 pub mod blocking;
 pub mod boot_services;
 pub(crate) mod external_mcp;
+mod utcp;
 #[cfg(target_os = "linux")]
 pub(crate) mod secret_files;
 mod server;
@@ -41,6 +42,7 @@ pub(crate) mod chat_attachments;
 mod chat_compaction;
 pub(crate) mod chat_completion;
 mod chat_history_import;
+mod chat_instructions;
 #[cfg(target_os = "linux")]
 pub(crate) mod chat_loop_gate;
 #[cfg(target_os = "linux")]

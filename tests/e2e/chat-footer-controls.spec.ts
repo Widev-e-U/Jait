@@ -137,6 +137,54 @@ test.describe('mobile chat spacing', () => {
     return matrix.e + (bounds.x + bounds.width + halfStroke) * matrix.a
   }
 
+  for (const primary of ['Send message', 'Stop generating']) {
+    test(`balances the visible gaps around Chat actions before ${primary}`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await mockMobileProvider(page)
+      await page.goto(`/src/e2e-fixtures/index.html?mobile&actions&toggle-voice${primary === 'Send message' ? '&idle' : ''}`)
+      await page.evaluate(() => import('/src/e2e-fixtures/chat-footer-controls.tsx'))
+      const composer = page.getByTestId('chat-composer')
+      const menu = composer.getByRole('button', { name: 'Chat actions' })
+      await expect(menu).toBeVisible()
+      await expect(composer.locator('.composer-mobile-selectors button:has(svg.lucide-chevron-down)')).toHaveCount(4)
+      if (process.env.JAIT_COMPOSER_SCREENSHOT && primary === 'Send message') {
+        await page.evaluate(() => document.documentElement.classList.add('dark'))
+        await composer.screenshot({ path: resolve(__dirname, '../../.jait/shots/composer-actions.png') })
+      }
+
+      for (const [width, voice] of [[390, true], [320, true], [320, false]] as const) {
+        await page.setViewportSize({ width, height: 844 })
+        if (!voice) await page.getByRole('button', { name: 'Hide microphone' }).click()
+        const icons = composer.locator('svg:is(.lucide-paperclip, .lucide-mic, .lucide-ellipsis)')
+        await expect(icons).toHaveCount(voice ? 3 : 2)
+        const edges = await icons.evaluateAll(svgs => svgs.map(element => {
+          const svg = element as SVGSVGElement
+          const box = svg.getBBox()
+          const matrix = svg.getScreenCTM()!
+          const stroke = parseFloat(getComputedStyle(svg).strokeWidth) / 2
+          const target = svg.closest('button')!.getBoundingClientRect()
+          return {
+            left: matrix.e + (box.x - stroke) * matrix.a,
+            right: matrix.e + (box.x + box.width + stroke) * matrix.a,
+            target,
+          }
+        }))
+        const button = (await composer.getByRole('button', { name: primary }).boundingBox())!
+        const gaps = edges.map(({ right, target }, i) => {
+          expect(Math.min(target.width, target.height)).toBeGreaterThanOrEqual(40)
+          expect(target.y).toBeCloseTo(button.y, 0)
+          expect(target.right).toBeLessThanOrEqual(edges[i + 1]?.target.left ?? button.x)
+          return (edges[i + 1]?.left ?? button.x) - right
+        })
+        expect(Math.max(...gaps) - Math.min(...gaps), JSON.stringify(gaps)).toBeLessThanOrEqual(2)
+      }
+      await menu.tap()
+      await expect(page.getByRole('menuitem', { name: 'Review run' })).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(menu).toBeFocused()
+    })
+  }
+
   for (const action of ['Send message', 'Stop generating']) {
     test(`keeps the gap before ${action} when the microphone is hidden`, async ({ page }) => {
       await page.setViewportSize({ width: 390, height: 844 })

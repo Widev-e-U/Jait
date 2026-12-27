@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { rustcQueueEnv, spawnRustCommand } from './rust-build-queue.mjs';
-import { cgroupLimitGiB, incrementalOverride } from './rust-build-resources.mjs';
+import { cgroupLimitGiB, incrementalOverride, nativeBuildDefaults } from './rust-build-resources.mjs';
 
 const artifacts = fileURLToPath(new URL('../../../.jait/artifacts/disposable/', import.meta.url));
 // Frozen validation points builds to the live checkout's queue. These fixtures
@@ -79,6 +79,40 @@ test('small-scope defaults preserve explicit incremental settings and the unlimi
   assert.deepEqual(incrementalOverride({}, Infinity), {});
   assert.deepEqual(incrementalOverride({ CARGO_INCREMENTAL: '1' }, 6), {});
   assert.deepEqual(incrementalOverride({ CARGO_INCREMENTAL: '0' }, Infinity), {});
+});
+
+test('only the focused local gateway dev build uses the 12 GiB incremental budget', () => {
+  const gateway = ['--bin', 'jait-gateway'];
+  const defaults = (mode, args, limit = 12, jobs = 8) => nativeBuildDefaults(mode, args, {}, limit, jobs);
+  const bounded = { CARGO_BUILD_JOBS: '2', CARGO_INCREMENTAL: '1' };
+  const guarded = { CARGO_BUILD_JOBS: '8', CARGO_INCREMENTAL: '0' };
+  assert.deepEqual(defaults('build', gateway), bounded);
+  assert.deepEqual(defaults('build', [...gateway, '--timings'], 15.99), bounded);
+  assert.deepEqual(defaults('build', gateway, 12, 1), { ...bounded, CARGO_BUILD_JOBS: '1' });
+  assert.deepEqual(defaults('build', gateway, 11.99), guarded);
+  assert.deepEqual(defaults('build', gateway, 16), { CARGO_BUILD_JOBS: '8' });
+  for (const mode of ['check', 'test', 'run', 'snapshot', 'clippy']) {
+    assert.deepEqual(defaults(mode, gateway), guarded);
+  }
+  for (const args of [[], ['--workspace'], ['--bin', 'jait-package-desktop'],
+    [...gateway, '--release'], [...gateway, '--profile=release'], [...gateway, '-j4'],
+    [...gateway, '--all-targets'], [...gateway, '--bin', 'jait-bundle-web']]) {
+    assert.deepEqual(defaults('build', args), guarded);
+  }
+});
+
+test('gateway dev builds respect CI and explicit incremental and job settings', () => {
+  const defaults = env => nativeBuildDefaults('build', ['--bin', 'jait-gateway'], env, 12, 8);
+  assert.deepEqual(defaults({ CI: 'true' }), { CARGO_BUILD_JOBS: '8', CARGO_INCREMENTAL: '0' });
+  for (const value of ['0', '1']) {
+    assert.deepEqual(defaults({ CARGO_INCREMENTAL: value }), { CARGO_BUILD_JOBS: '8' });
+  }
+  assert.deepEqual(defaults({ JAIT_BUILD_JOBS: '1' }), { CARGO_BUILD_JOBS: '1', CARGO_INCREMENTAL: '1' });
+  assert.deepEqual(defaults({ JAIT_BUILD_JOBS: '3', CARGO_BUILD_JOBS: '2' }),
+    { CARGO_BUILD_JOBS: '2', CARGO_INCREMENTAL: '1' });
+  for (const jobs of ['3', '-1', 'invalid']) {
+    assert.deepEqual(defaults({ CARGO_BUILD_JOBS: jobs }), { CARGO_BUILD_JOBS: jobs, CARGO_INCREMENTAL: '0' });
+  }
 });
 
 function compilerQueue(root) {
@@ -332,7 +366,8 @@ test('snapshot publication pins independent executable bytes and records failed 
   for (const script of ['../run.mjs', 'run-evidence.mjs', 'rust-build-queue.mjs', 'snapshot-binary.mjs', 'rust-build-resources.mjs']) {
     writeFileSync(join(crate, 'tooling', script), readFileSync(new URL(script, import.meta.url)));
   }
-  for (const path of ['Cargo.toml', 'Cargo.lock', 'build.rs', 'src/main.rs', '../gateway/package.json']) {
+  const providerSource = join('crates', 'providers', 'src', 'lib.rs');
+  for (const path of ['Cargo.toml', 'Cargo.lock', 'build.rs', 'src/main.rs', providerSource, '../gateway/package.json']) {
     const filename = join(crate, path);
     mkdirSync(dirname(filename), { recursive: true });
     writeFileSync(filename, 'fixture');
@@ -342,6 +377,7 @@ test('snapshot publication pins independent executable bytes and records failed 
   writeFileSync(fakeCargo, `#!/usr/bin/env node
     const fs = require('node:fs');
     if (process.env.PAYLOAD === 'fail') { console.error('fixture failure'); process.exit(17); }
+    if (process.env.PAYLOAD === 'changed') fs.writeFileSync(${JSON.stringify(join(crate, providerSource))}, 'changed');
     fs.writeFileSync(${JSON.stringify(shared)}, process.env.PAYLOAD, {mode:0o755});
     console.log(JSON.stringify({reason:'compiler-artifact',target:{name:'jait-gateway'},executable:${JSON.stringify(shared)}}));`, { mode: 0o755 });
   const snapshot = payload => spawnSync(process.execPath, [join(crate, 'run.mjs'), 'snapshot'], {
@@ -356,6 +392,11 @@ test('snapshot publication pins independent executable bytes and records failed 
   assert.equal(readFileSync(shared, 'utf8'), 'second');
   const succeeded = JSON.parse(readFileSync(join(dirname(first.stdout.trim()), 'binary.json'), 'utf8'));
   assert.match(succeeded.sha256, /^[0-9a-f]{64}$/);
+  assert.match(succeeded.sources[join('packages', 'gateway-rust', providerSource)], /^[0-9a-f]{64}$/);
+  const changed = snapshot('changed');
+  assert.notEqual(changed.status, 0);
+  assert.equal(changed.stdout.trim(), '');
+  assert.match(changed.stderr, /Gateway source changed during compilation/);
   const failed = snapshot('fail');
   assert.notEqual(failed.status, 0);
   assert.equal(failed.stdout.trim(), '');

@@ -27,6 +27,27 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+/// Match the persona recorded at admission, even if the session has since changed.
+pub(crate) fn persona_chat_busy(
+    db: &Connection,
+    owner: &str,
+    agent: &str,
+) -> rusqlite::Result<bool> {
+    // The lifecycle tables are installed lazily on the first native chat.
+    if !db.table_exists(None, "rust_chat_turns")? {
+        return Ok(false);
+    }
+    db.prepare_cached(
+        "SELECT EXISTS(
+            SELECT 1 FROM rust_chat_turns t
+            JOIN session_events e ON e.session_id=t.session_id AND e.log_id=t.request_log_id
+            WHERE t.state='started' AND t.owner_id=?1 AND e.type=?2
+              AND json_extract(e.payload,'$.persona.id')=?3
+        )",
+    )?
+    .query_row(params![owner, STREAM_EVENT_TYPE, agent], |row| row.get(0))
+}
+
 const EVENT_TYPE: &str = "rust.chat.message";
 const MAX_EVENT_BYTES: usize = 1024 * 1024;
 const MAX_HISTORY_EVENTS: usize = 16_384;
@@ -281,6 +302,9 @@ pub struct SqliteTurnStore {
     turn_id: Option<String>,
     recovery: Option<(String, i64)>,
     database_owner: Option<Arc<dyn Send + Sync>>,
+    queued_message_id: Option<String>,
+    attachment_count: usize,
+    session_events: Option<crate::routes::chat::SessionEventSink>,
     client_message_id: Option<String>,
     display_segments: Option<String>,
     persona: crate::routes::chat::persona::Choice,
@@ -290,6 +314,58 @@ pub struct SqliteTurnStore {
     chat_activity: Option<RepositoryEventSink>,
     project_activity: Option<crate::services::projects::ProjectActivitySink>,
 }
+// Durable receipt and removal of the corresponding queued item must commit together.
+fn consume_steer(
+    tx: &rusqlite::Transaction<'_>,
+    session: &str,
+    event: &Value,
+) -> rusqlite::Result<Option<Value>> {
+    use crate::routes::chat_queue;
+    if event["type"] != "steering" {
+        return Ok(None);
+    }
+    let Some(id) = event["queuedMessageId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+    else {
+        return Ok(None);
+    };
+    let (mut queue, mut consumed) = chat_queue::read(tx, session)?;
+    let alias = format!("steer-{id}");
+    queue.retain(|entry| {
+        chat_queue::id_of(entry) != Some(alias.as_str())
+            && chat_queue::id_of(entry) != Some(id)
+            && entry["steerQueuedMessageId"]
+                .as_str()
+                .map(crate::text::js_trim)
+                != Some(id)
+    });
+    chat_queue::remember(&mut consumed, &alias);
+    chat_queue::remember(&mut consumed, id);
+    chat_queue::write(tx, session, &queue, &consumed)?;
+    Ok(Some(if queue.is_empty() {
+        Value::Null
+    } else {
+        json!(queue)
+    }))
+}
+
+fn sync_queue(
+    sink: Option<crate::routes::chat::SessionEventSink>,
+    owner: &str,
+    session: &str,
+    queue: Option<Value>,
+) {
+    if let (Some(sink), Some(value)) = (sink, queue) {
+        sink(
+            owner,
+            session,
+            "ui.state-sync",
+            json!({"key":"queued_messages","value":value}),
+        );
+    }
+}
+
 impl SqliteTurnStore {
     pub fn new(auth: AuthState, owner: String, session: String) -> Result<Self, String> {
         if owner.is_empty() || session.is_empty() {
@@ -303,6 +379,9 @@ impl SqliteTurnStore {
             turn_id: None,
             recovery: None,
             database_owner: None,
+            queued_message_id: None,
+            attachment_count: 0,
+            session_events: None,
             client_message_id: None,
             display_segments: None,
             persona: Default::default(),
@@ -399,6 +478,18 @@ impl SqliteTurnStore {
                 operation(db)
             })
             .await
+    }
+
+    pub(crate) fn with_request_context(
+        mut self,
+        queued: Option<String>,
+        attachments: usize,
+        sink: Option<crate::routes::chat::SessionEventSink>,
+    ) -> Self {
+        self.queued_message_id = queued;
+        self.attachment_count = attachments;
+        self.session_events = sink;
+        self
     }
 
     pub(crate) fn with_turn(mut self) -> Self {
@@ -827,7 +918,7 @@ impl SqliteTurnStore {
 
     /// Append an ordinary client frame while retaining one terminal frame slot.
     pub(crate) async fn append_stream_event(&self, event: Value) -> Result<(), String> {
-        self.append_stream_frame(event, false, None, None)
+        self.append_stream_frame(event, false, None, None, None)
             .await
             .map(|_| ())
     }
@@ -839,7 +930,7 @@ impl SqliteTurnStore {
         serialized: String,
         client_serialized: Option<String>,
     ) -> Result<(), String> {
-        self.append_stream_frame(event, false, Some(serialized), client_serialized)
+        self.append_stream_frame(event, false, None, Some(serialized), client_serialized)
             .await
             .map(|_| ())
     }
@@ -855,7 +946,7 @@ impl SqliteTurnStore {
         if frames.len() == 1 {
             let (event, serialized, client_serialized) = frames.into_iter().next().unwrap();
             return self
-                .append_stream_frame(event, false, Some(serialized), client_serialized)
+                .append_stream_frame(event, false, None, Some(serialized), client_serialized)
                 .await
                 .map(|_| ());
         }
@@ -925,6 +1016,7 @@ impl SqliteTurnStore {
         let batch_len = prepared.len();
         let owner = self.owner.clone();
         let session = self.session.clone();
+        let session_events = self.session_events.clone();
         let events = self.events.clone();
         let turn_id = self.turn_id.clone();
         let thread_activity = self.thread_activity.clone();
@@ -1085,6 +1177,10 @@ impl SqliteTurnStore {
                 return Err("Stored stream exceeds persistence limits".into());
             }
             let now_ms = chrono::Utc::now().timestamp_millis();
+            let mut queue = None;
+            for frame in &prepared {
+                if let Some(value) = consume_steer(&tx, &session, &frame.event)? { queue = Some(value); }
+            }
             let mut publish_frames = Vec::with_capacity(prepared.len());
             let mut activities = Vec::new();
             {
@@ -1131,6 +1227,7 @@ impl SqliteTurnStore {
             }
             save_stream_stats(&tx, &session, stats)?;
             tx.commit()?;
+            sync_queue(session_events, &owner, &session, queue);
             let _ = events.publish_serialized_batch(&session, publish_frames);
             for (publish, activity, todo) in activities {
                 publish(&owner, "thread.activity", activity);
@@ -1151,13 +1248,24 @@ impl SqliteTurnStore {
 
     /// Append a final done/error frame, which may use the reserved slot.
     pub(crate) async fn append_stream_terminal(&self, event: Value) -> Result<Value, String> {
-        self.append_stream_frame(event, true, None, None).await
+        self.append_stream_frame(event, true, None, None, None)
+            .await
+    }
+
+    pub(crate) async fn finish_turn(
+        &self,
+        event: Value,
+        lease: Box<dyn Send>,
+    ) -> Result<Value, String> {
+        self.append_stream_frame(event, true, Some(lease), None, None)
+            .await
     }
 
     async fn append_stream_frame(
         &self,
         mut event: Value,
         terminal: bool,
+        lease: Option<Box<dyn Send>>,
         pre_serialized: Option<String>,
         pre_client_serialized: Option<String>,
     ) -> Result<Value, String> {
@@ -1187,6 +1295,7 @@ impl SqliteTurnStore {
         let log_bytes = data.len();
         let owner = self.owner.clone();
         let session = self.session.clone();
+        let session_events = self.session_events.clone();
         let events = self.events.clone();
         let turn_id = self.turn_id.clone();
         let thread_event_type = match kind {
@@ -1486,7 +1595,11 @@ impl SqliteTurnStore {
                 }
                 None => None,
             };
+            let queue = consume_steer(&tx, &session, &event)?;
             tx.commit()?;
+            // Release admission before any subscriber can observe done.
+            drop(lease);
+            sync_queue(session_events, &owner, &session, queue);
             if let Some(sink) = chat_activity.as_ref()
                 && let Ok(Some(row)) = crate::services::sessions::SessionService::new(db)
                     .get(&session, Some(&owner))
@@ -1516,7 +1629,20 @@ impl SqliteTurnStore {
 
     async fn append_event(&self, event: TurnEvent) -> Result<(), String> {
         let start = match &event {
-            TurnEvent::User { content } => Some(json!({"type":"request","content":content})),
+            TurnEvent::User { content } => {
+                let mut frame = json!({"type":"request","content":content,"authorUserId":self.owner,"attachmentCount":self.attachment_count});
+                if let Some(id) = &self.turn_id { frame["turnId"] = json!(id); }
+                if let Some(id) = &self.queued_message_id { frame["queuedMessageId"] = json!(id); }
+                if let Some(id) = &self.client_message_id { frame["clientMessageId"] = json!(id); }
+                if let Some(raw) = &self.display_segments
+                    && let Ok(mut rows) = serde_json::from_str::<Vec<Value>>(raw) {
+                    for row in &mut rows {
+                        if let Some(obj) = row.as_object_mut() { obj.remove("data"); }
+                    }
+                    frame["displaySegments"] = json!(rows);
+                }
+                Some(frame)
+            },
             // Preserve the turn boundary and reconnect cursor without exposing model-only text.
             TurnEvent::SyntheticUser { notice, .. } => {
                 Some(synthetic_request_frame(notice.as_deref()))
@@ -1529,6 +1655,10 @@ impl SqliteTurnStore {
             }
             frame.to_string()
         });
+        let receipt = match &event {
+            TurnEvent::Steering { receipt, .. } => Some(receipt.clone()),
+            _ => None,
+        };
         let steering = match &event {
             TurnEvent::Steering { receipt, .. } if !receipt.is_null() => Some(receipt.to_string()),
             _ => None,
@@ -1593,6 +1723,7 @@ impl SqliteTurnStore {
         };
         let owner = self.owner.clone();
         let session = self.session.clone();
+        let session_events = self.session_events.clone();
         let events = self.events.clone();
         let turn_id = self.turn_id.clone();
         let project_activity = if start.is_some() {
@@ -1800,7 +1931,9 @@ impl SqliteTurnStore {
             if !incremental_ok {
                 super::chat_projection::project_log(&tx, &session)?;
             }
+            let queue = receipt.as_ref().map(|value| consume_steer(&tx, &session, value)).transpose()?.flatten();
             tx.commit()?;
+            sync_queue(session_events, &owner, &session, queue);
             if let Some(guard)=submission {guard.confirm_commit();}
             if let Some(sink) = chat_activity
                 && let Ok(Some(row)) = crate::services::sessions::SessionService::new(db)

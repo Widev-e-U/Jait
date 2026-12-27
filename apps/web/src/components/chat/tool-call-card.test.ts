@@ -489,8 +489,10 @@ describe('sub-agent activity', () => {
     const markup = renderToStaticMarkup(createElement(ToolCallCard, { call, childCalls }))
 
     expect(markup).toContain('Load earlier activity')
-    expect(markup).not.toContain('<p>persisted specialist part 1</p>')
-    expect(markup).toContain('<p>persisted specialist part 30</p>')
+    // Adjacent text segments can share one Markdown paragraph.
+    expect(markup.match(/persisted specialist part \d+/g)).toEqual(
+      segments.slice(-24).map(segment => segment.content),
+    )
   })
 })
 
@@ -1158,6 +1160,28 @@ describe('ToolCallGroup', () => {
       ],
       true,
     )).toBe(false)
+  })
+
+  it.each(['browser.record', 'mcp__jait_core__browser_record'])('keeps a completed %s GIF visible in chat', (tool) => {
+    const recording: ToolCallInfo = {
+      callId: '1',
+      tool,
+      args: { action: 'stop' },
+      status: 'success',
+      startedAt: 1,
+      completedAt: 2,
+      result: {
+        ok: true,
+        message: 'Browser GIF ready to play in chat.',
+        data: { path: '.jait/artifacts/browser-example.gif', frames: 12, format: 'gif' },
+      },
+    }
+    expect(isInlineToolCall(recording)).toBe(true)
+    expect(shouldInitiallyCollapseToolCallGroup([
+      recording,
+      { callId: '2', tool: 'read', args: { path: 'b.ts' }, status: 'success', startedAt: 3, completedAt: 4 },
+      { callId: '3', tool: 'read', args: { path: 'c.ts' }, status: 'success', startedAt: 5, completedAt: 6 },
+    ], true)).toBe(false)
   })
 
   it('detects active inline secret prompts in tool calls', () => {

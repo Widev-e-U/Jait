@@ -1,0 +1,13 @@
+[
+  {
+    "item": "Comparisons \u00b7 Archived project access",
+    "advantage": "Rust excludes members from archived project listings. TypeScript still lists them.",
+    "test": "project_membership_is_owner_managed_and_revocable",
+    "execution": "e60a1b36-0a3c-4da7-852f-2425884081d4",
+    "files": {
+      "packages/gateway/src/services/projects.ts": "328126b775a588ee61c4b057413ca0b65bea70098c3f85588c356155b33c3e06",
+      "packages/gateway-rust/src/services/projects.rs": "d0c43765ff91f2e525acd007667bea02c38a4492eea2a7b946a6c5dd326b6246",
+      "packages/gateway-rust/tests/binary_project_membership.rs": "0d61b148ad87f74cba626854ea9f0a533460f0cca3654f991089350bcb61fbdf"
+    }
+  }
+]

@@ -26,6 +26,19 @@ Before choosing a port or reporting progress, reconcile the ledger against curre
 Run a focused suite during implementation and run the complete native gate on
 frozen sources when the batch is ready for coverage evidence.
 
+Use `bun run build:gateway:rust` to build the gateway executable. In a local
+terminal with a limit of 12 GiB to under 16 GiB, this command defaults to
+incremental compilation with at most two jobs. The first build fills the
+cache. Keep the toolchain and target directory stable across edits. If you
+already use nightly for local checks, you can keep that toolchain for builds:
+
+```bash
+RUSTUP_TOOLCHAIN=nightly CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS=2 bun run build:gateway:rust
+```
+
+Use `node packages/gateway-rust/run.mjs build --workspace` for the full build of
+the gateway and its utility binaries.
+
 ```bash
 node packages/gateway-rust/run.mjs check --lib
 node packages/gateway-rust/run.mjs test --lib services::calendar::
@@ -43,9 +56,20 @@ to an extracted crate, select it explicitly to avoid compiling the gateway:
 node packages/gateway-rust/run.mjs test -p jait-gateway-db --lib
 node packages/gateway-rust/run.mjs test -p jait-gateway-evaluation --lib
 node packages/gateway-rust/run.mjs test -p jait-gateway-execution --lib
+node packages/gateway-rust/run.mjs test -p jait-gateway-providers --lib
+node packages/gateway-rust/run.mjs test -p jait-gateway-build-tools --lib
 ```
 
 A plain `test --lib` still runs unit tests from all gateway workspace members.
+
+The desktop and messenger packagers, web and shell asset utilities, Matrix
+setup, ACP helpers, and evaluation replay also build without the gateway
+application. Their workspace binary names still work. For example:
+
+```bash
+node packages/gateway-rust/run.mjs build --bin jait-package-desktop
+node packages/gateway-rust/run.mjs build --bin jait-acp-binary-launcher
+```
 
 The native preflight lists denominator, component-record count, missing or
 duplicate mappings, unsupported statuses, missing-input, and reference-drift
@@ -163,8 +187,11 @@ speed or a measured improvement for the entire Jait contract suite.
 Both Cargo runners share the small-cgroup incremental-compilation guard. The
 effective budget is the tightest `memory.high` or `memory.max` in the current
 scope or its mounted ancestors, even when the leaf reports `max`. Below 16 GiB,
-gateway-dependent builds default to `CARGO_INCREMENTAL=0` to avoid the documented
-query-graph memory/throttling problem. Native automatic job budgeting uses that
+gateway-dependent builds generally default to `CARGO_INCREMENTAL=0` to avoid
+query-graph memory throttling. The local dev build above is the exception.
+The exception also accepts `--timings`, offline and verbosity flags. CI, release
+and workspace builds, tests, and requests for more than two jobs retain the
+general policy. Native automatic job budgeting uses that
 same inherited limit; contract builds default to two compiler jobs. The isolated
 source-review crate keeps its own incremental-compilation default.
 

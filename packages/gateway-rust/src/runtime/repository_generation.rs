@@ -289,6 +289,7 @@ impl ProviderGeneration {
             session_id,
             model,
             persona: None,
+            instructions: None,
             reasoning_effort: None,
             response_style: None,
             runtime_mode: Some(mode),

@@ -127,6 +127,7 @@ pub type ThreadPrRunner = Arc<
 
 #[derive(Clone)]
 pub struct ThreadRoutes {
+    self_check: Option<Arc<crate::services::persona_self_check::PersonaSelfCheck>>,
     auth: AuthState,
     provider_check: Option<ProviderCheck>,
     persona_node_provider_check: Option<PersonaNodeProviderCheck>,
@@ -146,6 +147,11 @@ pub struct ThreadRoutes {
 
 mod responsibilities;
 impl ThreadRoutes {
+    pub(crate) fn with_self_check(mut self, runner: Arc<crate::services::persona_self_check::PersonaSelfCheck>) -> Self {
+        self.self_check = Some(runner);
+        self
+    }
+
     pub(crate) fn with_paired_mcp(
         mut self,
         paired_mcp: Option<crate::providers::paired_mcp::Grants>,
@@ -159,6 +165,7 @@ impl ThreadRoutes {
             auth,
             provider_check: None,
             persona_node_provider_check: None,
+            self_check: None,
             consent: None,
             events: None,
             lifecycle: None,
@@ -176,6 +183,7 @@ impl ThreadRoutes {
             auth,
             provider_check: Some(check),
             persona_node_provider_check: None,
+            self_check: None,
             consent: None,
             events: None,
             lifecycle: None,
@@ -426,6 +434,14 @@ impl ThreadRoutes {
     pub fn router(self) -> Router {
         Router::new()
             .route("/api/persona-agents", get(list_persona_agents))
+            // Axum gives the literal path precedence over {id} for every method.
+            .route(
+                "/api/persona-agents/self-check",
+                post(check_all_personas)
+                    .put(|state, request| save_persona_agent(Path("self-check".into()), state, request))
+                    .delete(|state, request| delete_persona_agent(Path("self-check".into()), state, request)),
+            )
+            .route("/api/persona-agents/{id}/self-check", post(check_one_persona))
             .route("/api/persona-agents/{id}/subscriptions", get(responsibilities::subscriptions).post(responsibilities::subscriptions))
             .route("/hooks/responsibilities/{id}", post(responsibilities::hook))
             .route(
@@ -1293,6 +1309,57 @@ fn read_thread_runtime(
 // ---------------------------------------------------------------------------
 // persona agents
 // ---------------------------------------------------------------------------
+
+async fn check_all_personas(State(state): State<ThreadRoutes>, request: Request) -> Response {
+    manual_persona_check(state, request, None).await
+}
+
+async fn check_one_persona(Path(id): Path<String>, State(state): State<ThreadRoutes>, request: Request) -> Response {
+    manual_persona_check(state, request, Some(id)).await
+}
+
+async fn manual_persona_check(state: ThreadRoutes, request: Request, id: Option<String>) -> Response {
+    let headers = request.headers().clone();
+    drop(request);
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(user) => user,
+        Err(response) => return *response,
+    };
+    let halted = || {
+        let owner = user.id.clone();
+        let routes = &state;
+        async move {
+            let control = run(routes, move |conn| {
+                crate::services::agent_control::AgentControlService::new(conn, &String::new)
+                    .get_state(&owner)
+            }).await?;
+            if control.halted {
+                return Err(Box::new(json_response(409, json!(crate::services::agent_control::agent_halted_body(
+                    &control, Some("agent-self-check")
+                )))));
+            }
+            Ok(())
+        }
+    };
+    if let Err(response) = halted().await {
+        return *response;
+    }
+    const UNAVAILABLE: &str = "Agent self-check runner is unavailable.";
+    let Some(runner) = &state.self_check else {
+        return error_response(503, UNAVAILABLE);
+    };
+    let single = id.is_some();
+    let result = runner.manual(user.id.clone(), id).await;
+    if let Err(response) = halted().await {
+        return *response;
+    }
+    match result {
+        Ok(body) if body["status"] == "not_found" => error_response(404, "Agent profile not found"),
+        Ok(body) => json_response(if single { 200 } else { 202 }, body),
+        Err(_) if single => error_response(502, "Agent self-check failed."),
+        Err(_) => error_response(503, UNAVAILABLE),
+    }
+}
 
 async fn list_persona_agents(State(state): State<ThreadRoutes>, request: Request) -> Response {
     let headers = request.headers().clone();

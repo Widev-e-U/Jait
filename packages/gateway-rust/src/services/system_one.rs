@@ -741,11 +741,24 @@ impl SystemOne {
         }
         let state: Vec<_> = query.encode_utf16().take(8000).collect();
         let endpoint = resolve_system_one(keys).expect("enabled endpoint");
-        let Ok(result) = self
+        // Sorting alone can preserve input order on failure. A relevance gate
+        // requires a verified score before admitting any candidate.
+        let fallback = || match minimum_relevance {
+            Some(_) => Vec::new(),
+            None => candidates.to_vec(),
+        };
+        let result = match self
             .evaluate_inner(endpoint, &state, questions, signal, None)
             .await
-        else {
-            return Ok(candidates.to_vec());
+        {
+            Ok(result) => result,
+            Err(error) => {
+                eprintln!(
+                    "[system-one] ranking failed code={} threshold={minimum_relevance:?}",
+                    error.code
+                );
+                return Ok(fallback());
+            }
         };
         let mut ranked = Vec::new();
         for (index, item) in candidates.iter().take(48).enumerate() {
@@ -753,7 +766,7 @@ impl SystemOne {
                 .as_f64()
                 .expect("validated score");
             if on_score(item, score).is_err() {
-                return Ok(candidates.to_vec());
+                return Ok(fallback());
             }
             ranked.push((index, item, score));
         }
@@ -1043,6 +1056,35 @@ mod tests {
         assert_eq!(peer.dropped.load(Ordering::SeqCst), 1);
         assert_eq!(engine.store.lock().unwrap().failures.len(), 1);
     }
+    #[tokio::test(start_paused = true)]
+    async fn ranking_timeout_rejects_unscored_matches_but_preserves_sort_only_input() {
+        let engine = SystemOne::new(Arc::new(PendingPeer {
+            started: tokio::sync::Notify::new(),
+            dropped: Arc::new(AtomicUsize::new(0)),
+        }));
+        let items = [json!("a"), json!("b")];
+        for threshold in [Some(0.7), None] {
+            let result = engine
+                .rank(
+                    Some(&keys()),
+                    "task",
+                    &items,
+                    |v| Ok(v.to_string()),
+                    "skill",
+                    None,
+                    |_, _| Ok(()),
+                    threshold,
+                )
+                .await
+                .unwrap();
+            if threshold.is_some() {
+                assert!(result.is_empty());
+            } else {
+                assert_eq!(result, items);
+            }
+        }
+    }
+
     struct AnswersPeer(Value);
     impl DecisionTransport for AnswersPeer {
         fn send<'a>(

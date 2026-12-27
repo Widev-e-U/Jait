@@ -51,6 +51,12 @@ export interface SessionPromptIndexEntry {
 }
 
 export interface RunReview {
+  recovery?: {
+    records: Array<{ id: string; tool: string; execution: string | null; exit: number | null; outcome: "Succeeded" | "Failed" | "Outstanding" | "Unverified" }>;
+    todos: Array<{ title: string; done: boolean }>;
+    next: string;
+    truncated: boolean;
+  };
   state: string | null;
   requests: Array<{
     at: number;

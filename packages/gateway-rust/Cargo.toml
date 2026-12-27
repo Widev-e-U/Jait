@@ -1,20 +1,24 @@
 [workspace]
 members = [
     ".",
+    "crates/build-tools",
     "crates/code-mode",
     "crates/core",
     "crates/db",
     "crates/evaluation",
     "crates/execution",
+    "crates/providers",
     "crates/security",
 ]
 default-members = [
     ".",
+    "crates/build-tools",
     "crates/code-mode",
     "crates/core",
     "crates/db",
     "crates/evaluation",
     "crates/execution",
+    "crates/providers",
     "crates/security",
 ]
 resolver = "3"
@@ -57,6 +61,7 @@ jait-gateway-core = { path = "crates/core" }
 jait-gateway-db = { path = "crates/db" }
 jait-gateway-evaluation = { path = "crates/evaluation" }
 jait-gateway-execution = { path = "crates/execution" }
+jait-gateway-providers = { path = "crates/providers" }
 jait-gateway-security = { path = "crates/security" }
 agent-client-protocol = "5.10.0"
 webauthn-kit = "=1.0.0"

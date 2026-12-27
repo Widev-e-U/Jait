@@ -99,6 +99,7 @@ impl PlanWorker {
             session_id: format!("workflow:{}", attempt.run),
             model,
             persona: None,
+            instructions: None,
             reasoning_effort: None,
             response_style: None,
             runtime_mode: None,

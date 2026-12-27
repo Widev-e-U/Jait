@@ -151,10 +151,16 @@ impl Evidence {
             && matches!(name, "provider_tool" | "todo");
         let data = &result["data"];
         if provider {
-            let record = escape(
-                &crate::routes::providers::redact_value(&json!({"call":&input,"result":result}))
-                    .to_string(),
-            );
+            let mut record =
+                crate::routes::providers::redact_value(&json!({"call":&input,"result":result}));
+            // The account redactor treats keys ending in "code" as secrets.
+            // Keep only the numeric process status already shown in the summary.
+            if let Some(code) = data["exitCode"].as_i64()
+                && input["command"].is_string()
+            {
+                record["result"]["data"]["exitCode"] = json!(code);
+            }
+            let record = escape(&record.to_string());
             if record.len() < 16384 {
                 self.bytes += record.len() + 1;
                 self.records.push_back(record);

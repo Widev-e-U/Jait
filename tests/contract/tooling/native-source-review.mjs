@@ -47,7 +47,11 @@ function execute(){
   if (status === 'verified') assert.equal(component.reference_sha256, source.sha256);
   for (const path of [source.path, ...component.native, ...component.contracts, ...source.cases.map(c => c.source)]) sources.add(path);
  }
- for(const p of readdirSync(join(root,'packages/gateway-rust/src'),{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).map(e=>join(e.parentPath,e.name).slice(root.length)))sources.add(p);
+ for (const directory of ['packages/gateway-rust/src', 'packages/gateway-rust/crates']) {
+  for (const entry of readdirSync(join(root, directory), { recursive: true, withFileTypes: true })) {
+   if (entry.isFile()) sources.add(join(entry.parentPath, entry.name).slice(root.length));
+  }
+ }
  const before=snapshot();const sha=Object.fromEntries([...sources].sort().map(p=>[p,hash(read(p))]));
  const directory=join(root,'.jait/artifacts/contracts','native-review-'+randomUUID());mkdirSync(directory,{recursive:true});
  const targets=[...new Set(registry.sources.flatMap(s=>s.cases.map(c=>c.target)))];const cases=[];let good=true;

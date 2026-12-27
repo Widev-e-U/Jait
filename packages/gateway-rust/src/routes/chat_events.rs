@@ -159,7 +159,7 @@ where
                         let query_session = session.clone();
                         let query_owner = owner.clone();
                         let authorized = auth
-                            .with_database(move |db| Ok(is_owner(db, &query_session, &query_owner)?))
+                            .with_read_database(move |db| Ok(is_owner(db, &query_session, &query_owner)?))
                             .await
                             .unwrap_or(false);
                         if !authorized {
@@ -171,7 +171,7 @@ where
                         let query_session = session.clone();
                         let query_owner = owner.clone();
                         let authorized = auth
-                            .with_database(move |db| Ok(is_owner(db, &query_session, &query_owner)?))
+                            .with_read_database(move |db| Ok(is_owner(db, &query_session, &query_owner)?))
                             .await
                             .unwrap_or(false);
                         if !authorized {
@@ -219,6 +219,7 @@ fn durable_text(trajectory: bool, log_id: i64, data: &str, replay: bool) -> Stri
 }
 
 struct SessionEventStream {
+    active: Option<Box<dyn Fn() -> bool + Send>>,
     receiver: Pin<Box<dyn Stream<Item = Result<Message, broadcast::error::RecvError>> + Send>>,
     heartbeat: Interval,
     owner: String,
@@ -301,7 +302,11 @@ impl Stream for SessionEventStream {
                 }
                 Poll::Pending => match self.heartbeat.poll_tick(cx) {
                     Poll::Ready(_) => {
-                        let frame = "data: {\"type\":\"heartbeat\"}\n\n".to_owned();
+                        let streaming = self.active.as_ref().is_some_and(|probe| probe());
+                        let frame = format!(
+                            "data: {}\n\n",
+                            json!({"type":"heartbeat","streaming":streaming})
+                        );
                         if let Some(frame) = self.charge(frame) {
                             return Poll::Ready(Some(Ok(frame)));
                         }
@@ -539,19 +544,6 @@ pub async fn owner_stream(
             return auth::response(503, json!({"error":"STREAM_CAPACITY_UNAVAILABLE"}));
         }
     };
-    let session_key = session.clone();
-    let after = match state
-        .auth
-        .with_database(move |db| current_log_id(db, &session_key).map_err(Into::into))
-        .await
-    {
-        Ok(cursor) => cursor,
-        Err(_) => {
-            drop(receiver);
-            state.events.unsubscribe(&session);
-            return auth::internal_error();
-        }
-    };
     let snapshot = match state.owner_snapshot(&user.id, &session, limit).await {
         Ok(Some(value)) if value.is_null() => {
             drop(receiver);
@@ -571,6 +563,9 @@ pub async fn owner_stream(
         }
     };
     let mut queued = VecDeque::new();
+    let after = snapshot["seq"]
+        .as_i64()
+        .expect("projected snapshot has a cursor");
     let mut snapshot_frame = json!({
         "type":"snapshot",
         "messages":snapshot.get("messages").cloned().unwrap_or(Value::Null),
@@ -679,6 +674,7 @@ impl Stream for OwnerStream {
                     if log_id <= self.last {
                         continue;
                     }
+                    self.last = log_id;
                     let Some((frame, terminal)) = owner_event_frame(&data) else {
                         continue;
                     };
@@ -771,7 +767,12 @@ async fn serve(
                 // seeded counter, so a fresh tab does not re-read history.
                 None => current_log_id(&snapshot, &query)?,
             };
-            let frames = replay(&snapshot, &query, start, 512 * 1024)?;
+            let frames = replay(
+                &snapshot,
+                &query,
+                start,
+                crate::runtime::chat_store::MAX_STREAM_EVENT_BYTES + 128,
+            )?;
             snapshot.commit()?;
             Ok(Some((start, frames)))
         })
@@ -807,6 +808,7 @@ async fn serve(
         tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
     heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let stream = SessionEventStream {
+        active: Some(state.streaming_probe(user.id.clone(), session_id.clone())),
         receiver: Box::pin(frames_stream(receiver)),
         heartbeat,
         owner: user.id.clone(),
@@ -901,6 +903,7 @@ mod tests {
         let heartbeat =
             tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
         let inner = SessionEventStream {
+            active: None,
             receiver: Box::pin(frames_stream(receiver)),
             heartbeat,
             owner: "owner".into(),
@@ -939,6 +942,7 @@ mod tests {
         let heartbeat =
             tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
         let inner = SessionEventStream {
+            active: None,
             receiver: Box::pin(frames_stream(receiver)),
             heartbeat,
             owner: "owner".into(),
@@ -1097,5 +1101,75 @@ mod tests {
         assert!(owner_event_frame(r#"{"type":"done"}"#).unwrap().1);
         assert!(owner_event_frame(r#"{"type":"error"}"#).unwrap().1);
         assert!(owner_event_frame("not json").is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn repro_chat_reliability_events_heartbeat_includes_streaming_flag() {
+        let (_sender, receiver) = broadcast::channel(8);
+        let heartbeat =
+            tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
+        let mut stream = SessionEventStream {
+            active: None,
+            receiver: Box::pin(frames_stream(receiver)),
+            heartbeat,
+            owner: "owner".into(),
+            queued: VecDeque::new(),
+            last: 0,
+            bytes: 0,
+            max_bytes: 4096,
+            done: false,
+            trajectory: false,
+        };
+        tokio::time::advance(HEARTBEAT).await;
+        let frame = stream.next().await.unwrap().unwrap();
+        let payload: Value = serde_json::from_str(
+            frame
+                .strip_prefix("data: ")
+                .unwrap()
+                .strip_suffix("\n\n")
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(payload["type"], "heartbeat");
+        assert_eq!(
+            payload["streaming"],
+            json!(false),
+            "SSE heartbeat must include boolean streaming flag: {payload}"
+        );
+    }
+
+    #[tokio::test]
+    async fn repro_chat_reliability_owner_stream_advances_cursor_and_deduplicates() {
+        let (sender, receiver) = broadcast::channel(8);
+        let heartbeat =
+            tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
+        let mut stream = OwnerStream {
+            receiver: Box::pin(frames_stream(receiver)),
+            heartbeat,
+            queued: VecDeque::new(),
+            last: 4,
+            bytes: 0,
+            max_bytes: 4096,
+            done: false,
+        };
+        let dup = Message::Durable(Frame {
+            log_id: 5,
+            data: r#"{"type":"token","content":"once"}"#.into(),
+        });
+        sender.send(dup.clone()).unwrap();
+        sender.send(dup).unwrap();
+        sender
+            .send(Message::Durable(Frame {
+                log_id: 6,
+                data: r#"{"type":"done"}"#.into(),
+            }))
+            .unwrap();
+        let first = stream.next().await.unwrap().unwrap();
+        assert!(first.contains("once"));
+        let second = stream.next().await.unwrap().unwrap();
+        assert!(
+            second.contains(r#""type":"done""#),
+            "OwnerStream must advance self.last and deduplicate repeated log_id 5, got: {second}"
+        );
     }
 }

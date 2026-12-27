@@ -1055,7 +1055,7 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
                             project_path,
                             metadata,
                         },
-                        body["runtimeMode"].as_str(),
+                        super::sessions::requested_chat_runtime_mode(&body),
                     )
                     .map_err(db_err)?;
                 let timestamp = projects.touch(&id).map_err(db_err)?;

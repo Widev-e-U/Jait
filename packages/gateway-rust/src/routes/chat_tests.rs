@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     db,
     providers::openai_stream::{ParsedStream, SseDecoder, StreamFailure},
-    runtime::chat_turn::TurnEvent,
+    runtime::chat_turn::{TurnEvent, TurnPersistence},
     security::{consent_executor::ToolResult, http_auth::sign_auth_token},
 };
 use futures_util::future::BoxFuture;
@@ -117,7 +117,37 @@ fn free_provider_limits_are_actionable_without_echoing_upstream_details() {
         json!({"type":"error","message":"The provider workspace is out of credits."})
     );
     let unknown = SessionTurnError::Turn(TurnError::Provider("private details".into()));
-    assert_eq!(public_error(&unknown), "Chat turn could not complete");
+    assert_eq!(
+        public_error(&unknown),
+        "The provider failed to complete the reply."
+    );
+}
+
+#[test]
+fn terminal_errors_identify_the_failure_without_private_details() {
+    for (failure, message) in [
+        (
+            TurnError::Provider(
+                "ACP transport error: ACP connection closed before the response arrived private"
+                    .into(),
+            ),
+            "The provider disconnected before the reply finished.",
+        ),
+        (
+            TurnError::Provider("ACP callback reply timed out private".into()),
+            "The provider request timed out.",
+        ),
+        (
+            TurnError::Persistence("private".into()),
+            "The gateway could not read or save the chat.",
+        ),
+        (TurnError::EventConsumer, "Chat event delivery failed."),
+    ] {
+        assert_eq!(
+            public_error_event(&SessionTurnError::Turn(failure)),
+            json!({"type":"error","message":message})
+        );
+    }
 }
 
 struct NoTools;
@@ -4088,5 +4118,523 @@ async fn default_chat_limits_sustain_multi_megabyte_tool_turns() {
     assert!(!cancellation.is_cancelled());
     drop(sink);
     let _ = drain.await;
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn supervision_stopping_a_side_question_keeps_the_parent_streaming() {
+    let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
+    let mut parent = fixture
+        .post("/api/chat")
+        .json(&json!({"sessionId":"session","content":"start work"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    parent.chunk().await.unwrap().unwrap();
+    let branch: Value = fixture
+        .post("/api/sessions/session/fork?kind=side")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = branch["id"].as_str().unwrap();
+    let mut side = fixture
+        .post("/api/chat")
+        .json(&json!({"sessionId":id,"content":"what changed?"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    side.chunk().await.unwrap().unwrap();
+    for (session, stream) in [(id, side), ("session", parent)] {
+        let cancelled: Value = fixture
+            .post(&format!("/api/sessions/{session}/cancel"))
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(cancelled["cancelled"], true);
+        let rest = stream.text().await.unwrap();
+        assert!(
+            frames(&rest)
+                .iter()
+                .any(|e| e["type"] == "done" && e["cancelled"] == true)
+        );
+        if session == id {
+            let source: Value = fixture
+                .get("/api/sessions/session/messages")
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(source["streaming"], true);
+            assert!(!source.to_string().contains("what changed?"));
+        }
+    }
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn supervision_worker_question_is_frozen_and_has_its_own_history() {
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    fixture.auth.with_database(|db| {
+        db.execute_batch("INSERT INTO agent_threads(id,user_id,title,provider_id,status,created_at,updated_at) VALUES('worker','owner','Task','jait','running','now','now'),('other-worker','other','Private','jait','running','now','now');
+            INSERT INTO agent_thread_activities(id,thread_id,kind,summary,created_at) VALUES('a','worker','message','original progress','now');")?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(
+        fixture
+            .get("/api/sessions/foreign/review")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert_eq!(
+        fixture
+            .post("/api/threads/other-worker/question")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert_eq!(
+        fixture
+            .get("/api/threads/other-worker/review")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    fixture.auth.with_database(|db| {
+        db.execute("INSERT INTO agent_thread_activities(id,thread_id,kind,summary,payload,created_at)
+            VALUES('b','worker','tool.result','Running',?1,'now')",
+            [json!({"tool":"terminal","callId":"first","ok":true,"data":{"executionId":"e","yielded":true}}).to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let checkpoint: Value = fixture
+        .get("/api/threads/worker/review")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        checkpoint["recovery"]["records"][0]["outcome"],
+        "Outstanding"
+    );
+    let branch: Value = fixture
+        .post("/api/threads/worker/question")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = branch["id"].as_str().unwrap();
+    let metadata: Value = serde_json::from_str(branch["metadata"].as_str().unwrap()).unwrap();
+    assert_eq!(metadata["branch"]["kind"], "question");
+    fixture.auth.with_database(|db| {
+        db.execute("UPDATE agent_thread_activities SET summary='later progress' WHERE thread_id='worker'", [])?;
+        Ok(())
+    }).await.unwrap();
+    for question in ["How far?", "What next?"] {
+        let response = fixture
+            .post("/api/chat")
+            .json(&json!({"sessionId":id,"content":question}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let body = response.text().await.unwrap();
+        assert_eq!(frames(&body).last().unwrap()["type"], "done");
+    }
+    let sent = fixture.bodies().last().unwrap().to_string();
+    assert!(
+        sent.contains("original progress")
+            && sent.contains("How far?")
+            && !sent.contains("later progress")
+    );
+    let review: Value = fixture
+        .get(&format!("/api/sessions/{id}/review"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(review["state"], "completed");
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn repro_chat_reliability_serve_replay_handles_max_size_stored_frame() {
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    let large = json!({
+        "type": "token",
+        "content": "x".repeat(chat_store::MAX_STREAM_EVENT_BYTES - 128)
+    })
+    .to_string();
+    assert!(large.len() <= chat_store::MAX_STREAM_EVENT_BYTES);
+    fixture
+        .auth
+        .with_database(move |db| {
+            db.execute(
+                "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES('session',1,'rust.chat.stream',?,0)",
+                [r#"{"type":"request","content":"hi"}"#],
+            )?;
+            db.execute(
+                "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES('session',2,'rust.chat.stream',?,0)",
+                [&large],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let events = fixture
+        .get("/api/sessions/session/events")
+        .header("Last-Event-ID", "1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(events.status(), 200);
+    let body = read_until_type(events, &["token", "replay_required"]).await;
+    let payloads = frame_payloads(&body);
+    assert_eq!(
+        payloads.first().map(|p| &p["type"]),
+        Some(&json!("token")),
+        "a valid stored frame near MAX_STREAM_EVENT_BYTES must replay instead of stalling on replay_required: {payloads:?}"
+    );
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn repro_chat_reliability_steer_idempotency_display_segments_and_queue_cleanup() {
+    let synced: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+    let synced_capture = synced.clone();
+    let fixture = Fixture::with_customizer(true, 1, ChatLimits::default(), None, move |routes| {
+        routes.session_events = Some(Arc::new(move |_owner, _session, kind, payload| {
+            synced_capture
+                .lock()
+                .unwrap()
+                .push((kind.to_owned(), payload));
+        }));
+    })
+    .await;
+    let routes = &fixture.routes;
+    let lease = routes.admit("owner", "session", false).unwrap();
+    let (acp_tx, mut acp_rx) = mpsc::channel(4);
+    {
+        let mut turns = routes.active.turns.lock().unwrap();
+        let turn = turns.get_mut("session").unwrap();
+        turn.stream_turn_id = Some("stream-idem".into());
+        turn.steering = Some(SteeringSender::Acp(acp_tx));
+    }
+    fixture
+        .auth
+        .with_database(|db| {
+            SessionStateService::new(db).set(
+                "session",
+                &serde_json::Map::from_iter([(
+                    "queued_messages".to_owned(),
+                    json!([{
+                        "id": "q-steer-1",
+                        "content": "pivot",
+                        "pendingSteer": true,
+                        "steerQueuedMessageId": "steer-idem-1"
+                    }]),
+                )]),
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let payload = json!({
+        "message": "pivot",
+        "queuedMessageId": "steer-idem-1",
+        "displaySegments": [{"type": "text", "text": "pivot"}]
+    });
+    let first = fixture
+        .post("/api/sessions/session/steer")
+        .json(&payload)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(first.status(), 200);
+    let second = fixture
+        .post("/api/sessions/session/steer")
+        .json(&payload)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(second.status(), 200);
+    let delivered = acp_rx.try_recv().expect("first steer should enqueue");
+    assert!(
+        acp_rx.try_recv().is_err(),
+        "duplicate steer with same queuedMessageId must be idempotent"
+    );
+    assert_eq!(
+        delivered.receipt["displaySegments"]
+            .as_array()
+            .map(Vec::len),
+        Some(1),
+        "steering receipt must carry displaySegments: {}",
+        delivered.receipt
+    );
+    let store = SqliteTurnStore::new(fixture.auth.clone(), "owner".into(), "session".into())
+        .unwrap()
+        .with_events(routes.events.clone())
+        .with_request_context(None, 0, routes.session_events.clone())
+        .with_turn();
+    store
+        .append(TurnEvent::User {
+            content: "hi".into(),
+        })
+        .await
+        .unwrap();
+    store.append_stream_event(delivered.receipt).await.unwrap();
+    let (remaining_queue, consumed) = fixture
+        .auth
+        .with_database(|db| Ok(chat_queue::read(db, "session")?))
+        .await
+        .unwrap();
+    assert!(
+        remaining_queue.is_empty(),
+        "persisting a steering receipt must remove matching entry from queued_messages: {remaining_queue:?}"
+    );
+    assert!(
+        consumed.iter().any(|id| id == "steer-idem-1"),
+        "persisting a steering receipt must record queuedMessageId in consumed ids: {consumed:?}"
+    );
+    assert!(
+        synced
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(kind, payload)| kind == "ui.state-sync"
+                && payload == &json!({"key":"queued_messages","value":null}))
+    );
+    drop(lease);
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn repro_chat_reliability_native_steering_large_image_fits_event_limit() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use image::{ImageFormat, Rgb, RgbImage};
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    let rgb = RgbImage::from_pixel(600, 400, Rgb([21, 111, 200]));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    rgb.write_to(&mut bytes, ImageFormat::Png).unwrap();
+    let mut bytes = bytes.into_inner();
+    bytes.resize(1_100_000, 0);
+    let encoded = STANDARD.encode(&bytes);
+    let content = native_steering_content(
+        "look at this",
+        &[json!({"name":"big.png","mimeType":"image/png","data":encoded})],
+    );
+    let store = SqliteTurnStore::new(fixture.auth.clone(), "owner".into(), "session".into())
+        .unwrap()
+        .with_turn();
+    store
+        .append(TurnEvent::User {
+            content: "hi".into(),
+        })
+        .await
+        .unwrap();
+    store
+        .append(TurnEvent::Steering {
+            content,
+            receipt: json!({
+                "type": "steering",
+                "sessionId": "session",
+                "message": "look at this",
+                "queuedMessageId": "steer-big-native"
+            }),
+        })
+        .await
+        .expect("large image in native steering must be bounded to fit MAX_EVENT_BYTES");
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn repro_chat_reliability_turn_end_releases_lease_before_done_and_drains_without_blocking_on_completion()
+ {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let gate_hook = gate.clone();
+    let fixture = Fixture::with_customizer(false, 1, ChatLimits::default(), None, move |routes| {
+        routes.completion = Some(Arc::new(move |_turn| {
+            let gate = gate_hook.clone();
+            Box::pin(async move {
+                gate.notified().await;
+            })
+        }));
+    })
+    .await;
+    // Part A: when `done` arrives on /events, the lease must already be released so an immediate follow-up starts with 200.
+    let events = fixture
+        .get("/api/sessions/session/events")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(events.status(), 200);
+    let turn1 = fixture
+        .post("/api/chat")
+        .json(&json!({"sessionId":"session","content":"turn 1"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(turn1.status(), 200);
+    let _ = read_until_type(events, &["done"]).await;
+    let snapshot: Value = fixture
+        .get("/api/sessions/session/messages?limit=10")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        snapshot["streaming"],
+        json!(false),
+        "after done arrives on /events, snapshot must not report streaming:true"
+    );
+    let turn2 = fixture
+        .post("/api/chat")
+        .json(&json!({"sessionId":"session","content":"turn 2 immediate"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        turn2.status(),
+        200,
+        "follow-up sent immediately after done must start with 200 instead of racing the lease into 202 queued"
+    );
+    assert_eq!(
+        frames(&turn2.text().await.unwrap()).last().unwrap()["type"],
+        "done"
+    );
+    let _ = turn1.text().await;
+
+    // Part B: a queued message must drain promptly even when completion() is blocked.
+    fixture
+        .auth
+        .with_database(|db| {
+            SessionStateService::new(db).set(
+                "session",
+                &serde_json::Map::from_iter([(
+                    "queued_messages".to_owned(),
+                    json!([{"id":"q-drain-fast","content":"turn 3 queued"}]),
+                )]),
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let turn3_trigger = fixture
+        .post("/api/chat")
+        .json(&json!({"sessionId":"session","content":"turn 3 trigger"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(turn3_trigger.status(), 200);
+    let _ = turn3_trigger.text().await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let seen = fixture
+            .bodies()
+            .iter()
+            .any(|body| body.to_string().contains("turn 3 queued"));
+        if seen {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "queued message was blocked from draining while completion() was pending"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    gate.notify_waiters();
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn repro_chat_reliability_request_sse_frame_carries_turn_metadata() {
+    let fixture = Fixture::with_customizer(false, 1, ChatLimits::default(), None, |routes| {
+        routes.upload_slots = Some(Arc::new(tokio::sync::Semaphore::new(2)));
+    })
+    .await;
+    let events = fixture
+        .get("/api/sessions/session/events")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(events.status(), 200);
+    let turn = fixture
+        .post("/api/chat")
+        .json(&json!({
+            "sessionId": "session",
+            "content": "check metadata",
+            "queuedMessageId": "q-meta-1",
+            "displaySegments": [{"type": "text", "text": "check metadata"}],
+            "attachments": [{"name": "note.txt", "mimeType": "text/plain", "data": "aGk="}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(turn.status(), 200);
+    let body = read_until_type(events, &["done"]).await;
+    let payloads = frame_payloads(&body);
+    let req = payloads
+        .iter()
+        .find(|p| p["type"] == "request")
+        .expect("expected request SSE frame");
+    assert_eq!(
+        req["authorUserId"], "owner",
+        "request frame missing authorUserId: {req}"
+    );
+    assert!(
+        req["turnId"].as_str().is_some_and(|s| !s.is_empty()),
+        "request frame missing turnId: {req}"
+    );
+    assert_eq!(
+        req["queuedMessageId"], "q-meta-1",
+        "request frame missing queuedMessageId: {req}"
+    );
+    assert_eq!(
+        req["attachmentCount"], 1,
+        "request frame missing attachmentCount: {req}"
+    );
+    assert!(
+        req["displaySegments"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()),
+        "request frame missing displaySegments: {req}"
+    );
+    let _ = turn.text().await;
     fixture.finish().await;
 }

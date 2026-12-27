@@ -2819,6 +2819,9 @@ fn milestone_lines(s: &ChatLoop) -> Vec<Utf16Text> {
             }
         )),
         Utf16Text::from(
+            "Before starting a long finite command, identify what needs its result and what else can advance the authorized goal. Use a short yieldTimeMs when supported. After it yields, do independent work now (for example, compare existing fixtures or review another criterion) and keep the command's inputs stable. If independent work carries into another turn, use loop.check with outcome=continue, name that work in nextMessage and omit waitForExecution. Only when all remaining work depends on the command, explain the dependency in summary and use loop.check with outcome=continue and waitForExecution set to its terminalId and executionId. Do not poll, rerun a pending command or invent work.",
+        ),
+        Utf16Text::from(
             "Prefer loop.progress with a project JSON ledger or a file containing completed, total and unit. With automatic tracking omit measurement. Otherwise for a known workload, report measurement on loop.check at real checkpoints. Use a stable workId, short unit, observed completed count and known total. Prefer whole-loop counts; include zero-based milestone only for the current step. Never estimate from time or milestones. Send null to clear obsolete counts. A full count does not verify completion.",
         ),
         Utf16Text::from(
@@ -2859,7 +2862,7 @@ fn free_process_instructions(s: &ChatLoop) -> Utf16Text {
         "You decide how to work: whether to plan, split the work, use worktrees or plan runs (or subagents, where the user authorized them), and when to verify. None of these is required.",
     ));
     lines.push(Utf16Text::from(
-        "When the next step depends on a running tracked command and no independent work remains, use loop.check with outcome=continue and waitForExecution. Two unsuccessful completion attempts on the same local source and evidence pause automatic retries.",
+        "Two unsuccessful completion attempts on the same local source and evidence pause automatic retries.",
     ));
     lines.push(Utf16Text::from(
         "Before ending each turn, call loop.check with the revision from loop.status: outcome=continue with a short summary and your own next message, outcome=complete when every criterion is verified, or outcome=waiting only while a user.ask question is pending. Accepted completion marks the loop completed and stops automatic continuation; present the verified result and do not invent additional work. To stop before completion, call loop.pause with the current revision. Report failed verification as a blocker. Existing consent, assessment scopes, exclusions and tool limits still apply; missing approval is never permission. Do not start additional agents unless the user authorized them.",
@@ -2921,9 +2924,6 @@ pub fn chat_loop_instructions(state: Option<&ChatLoop>) -> Option<Utf16Text> {
         "Gateway monitor: {}. System One reviews reported evidence when configured. Two unsuccessful completion attempts on the same local source and evidence pause automatic retries.",
         wire(&s.monitor)
     )));
-    lines.push(Utf16Text::from(
-        "A tracked background terminal can run alongside independent work. If the next checkpoint depends on its result and no independent work remains, use loop.check with outcome=continue and waitForExecution set to its terminalId and executionId.",
-    ));
     lines.push(Utf16Text::from("Before ending this turn, discover and call loop.check. Read loop.status for the current revision first. Report failed or incomplete verification as an explicit blocker and prioritize fixing it before relying on older passes. Cite tracked terminal executions using executionRefs when available; a successful exit alone does not establish a criterion or prove the current workspace is unchanged. Report concrete new progress and its evidence on continue checks, including integrated code, focused passing tests or resolved blockers; an unchanged overall completion count does not mean no progress. Distinguish provider or capacity failures from unresolved work, and do not present a plan or repeated claim as completed progress. Check every criterion against actual evidence; use outcome=complete only after all criteria have passed, supplying one verification evidence entry per criterion. Accepted completion marks the loop completed and stops automatic continuation; present the verified result and do not invent work beyond the authorized goal. Otherwise use outcome=continue and write the next concrete message to yourself. If a user answer is required, use user.ask; only a pending user.ask Q&A request permits outcome=waiting. A text question alone cannot stop the loop. To stop before verified completion, call loop.pause with the current revision; stale or non-running loops are rejected. The user also controls Stop/Pause in the UI. Never treat missing approval as permission. Existing consent, assessment scopes, exclusions and tool limits still apply. Do not start additional agents unless the user authorized them."));
     Some(Utf16Text(
         lines.into_iter().map(|s| s.0).collect::<Vec<_>>().join(&10),
@@ -4351,6 +4351,21 @@ mod loop_budget_tests {
         String::from_utf16(&text.0).expect("utf16")
     }
 
+    #[test]
+    fn terminal_wait_guidance_only_applies_to_running_loops() {
+        for mode in ["off", "review"] {
+            let mut state = fixture(None, Some(mode));
+            let text = steering(&state);
+            assert!(text.contains("yieldTimeMs"));
+            assert!(text.contains("keep the command's inputs stable"));
+            assert!(text.contains("omit waitForExecution"));
+            assert!(text.contains("explain the dependency in summary"));
+            assert!(text.contains("waitForExecution set to its terminalId and executionId"));
+            state.status = "paused".into();
+            assert!(!steering(&state).contains("waitForExecution"));
+        }
+    }
+
     /// Line-for-line against the reference `chatLoopInstructions`
     /// (`packages/gateway/src/services/chat-loops.ts:544-562`); the steering block
     /// had drifted from it without any test noticing.
@@ -4384,7 +4399,7 @@ mod loop_budget_tests {
         );
         assert!(!text.contains("At most 50 turns"), "{text}");
         assert!(
-            text.contains("A tracked background terminal can run alongside independent work."),
+            text.contains("After it yields, do independent work now"),
             "{text}"
         );
         assert!(

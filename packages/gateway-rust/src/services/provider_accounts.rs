@@ -381,9 +381,19 @@ impl ProviderAccountService {
         }
         Ok(self.root.join(id))
     }
+    async fn private_home(&self, id: &str) -> Result<Arc<PrivateHome>, String> {
+        self.files
+            .run(self.prepare_private_home(id)?)
+            .await
+            .map_err(|_| "Account filesystem worker unavailable")?
+    }
+
     // Cache directory identities for this service lifetime. Never silently adopt a
     // replacement home after credentials or a child have used the original.
-    async fn private_home(&self, id: &str) -> Result<Arc<PrivateHome>, String> {
+    fn prepare_private_home(
+        &self,
+        id: &str,
+    ) -> Result<impl FnOnce() -> Result<Arc<PrivateHome>, String> + Send + use<>, String> {
         if self
             .deleting
             .read()
@@ -396,35 +406,32 @@ impl ProviderAccountService {
         let homes = self.homes.clone();
         let deleting = self.deleting.clone();
         let id = id.to_string();
-        self.files
-            .run(move || {
-                let mut homes = homes.write().map_err(|_| "Account storage unavailable")?;
-                if let Some(home) = homes.get(&id) {
-                    home.verify()?;
-                    return Ok(home.clone());
-                }
-                // Retained descriptors are a bounded service resource. Do not
-                // evict identities and silently adopt replacement directories.
-                let retained: usize = homes
+        Ok(move || {
+            let mut homes = homes.write().map_err(|_| "Account storage unavailable")?;
+            if let Some(home) = homes.get(&id) {
+                home.verify()?;
+                return Ok(home.clone());
+            }
+            // Retained descriptors are a bounded service resource. Do not
+            // evict identities and silently adopt replacement directories.
+            let retained: usize = homes
+                .values()
+                .map(|home| home.descriptor_count())
+                .sum::<usize>()
+                + deleting
+                    .read()
+                    .map_err(|_| "Account storage unavailable")?
                     .values()
+                    .filter_map(Option::as_ref)
                     .map(|home| home.descriptor_count())
-                    .sum::<usize>()
-                    + deleting
-                        .read()
-                        .map_err(|_| "Account storage unavailable")?
-                        .values()
-                        .filter_map(Option::as_ref)
-                        .map(|home| home.descriptor_count())
-                        .sum::<usize>();
-                if retained.saturating_add(path.components().count()) > 256 {
-                    return Err("Account directory descriptor capacity reached".into());
-                }
-                let home = Arc::new(PrivateHome::open(&path)?);
-                homes.insert(id, home.clone());
-                Ok(home)
-            })
-            .await
-            .map_err(|_| "Account filesystem worker unavailable")?
+                    .sum::<usize>();
+            if retained.saturating_add(path.components().count()) > 256 {
+                return Err("Account directory descriptor capacity reached".into());
+            }
+            let home = Arc::new(PrivateHome::open(&path)?);
+            homes.insert(id, home.clone());
+            Ok(home)
+        })
     }
     /// A remote account receives no local filesystem paths or inherited secrets.
     pub fn launch_plan(
@@ -1104,15 +1111,16 @@ impl ProviderAccountService {
         }
     }
 
-    // The quota table has no account foreign key. Serialize the binding check
-    // and persistence with account deletion, after the provider request.
+    // Serialize the binding check and local work with account deletion. Holding
+    // this guard across a network request would hold up unrelated accounts.
     async fn lock_usage_account(
         &self,
         account: &ProviderAccountRecord,
-    ) -> Result<Option<tokio::sync::MutexGuard<'_, ()>>, String> {
-        let guard = tokio::time::timeout(Duration::from_secs(10), self.lifecycle.lock())
-            .await
-            .map_err(|_| "Provider accounts are busy")?;
+    ) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, String> {
+        let guard =
+            tokio::time::timeout(Duration::from_secs(10), self.lifecycle.clone().lock_owned())
+                .await
+                .map_err(|_| "Provider accounts are busy")?;
         let current = self
             .get(account.id.clone(), account.user_id.clone())
             .await?;
@@ -1131,6 +1139,25 @@ impl ProviderAccountService {
         Ok(Some(guard))
     }
 
+    async fn read_usage_credential(
+        &self,
+        account: &ProviderAccountRecord,
+        read: fn(&PrivateHome) -> Result<Option<String>, String>,
+    ) -> Result<Option<String>, String> {
+        let Some(guard) = self.lock_usage_account(account).await? else {
+            return Ok(None);
+        };
+        let open_home = self.prepare_private_home(&account.id)?;
+        self.files
+            .run_queued(move || {
+                let _guard = guard;
+                let home = open_home()?;
+                read(&home)
+            })
+            .await
+            .map_err(|_| "Account filesystem worker unavailable")?
+    }
+
     /// Refresh Claude subscription windows over the account's own OAuth session.
     /// The token never leaves the descriptor-pinned home read and the request header.
     async fn refresh_claude_code(
@@ -1139,12 +1166,9 @@ impl ProviderAccountService {
         usage: &ProviderUsageService,
         transport: &UsageTransport,
     ) -> Result<(), RefreshError> {
-        let home = self.private_home(&account.id).await?;
         let token = self
-            .files
-            .run(move || home.read_claude_token())
-            .await
-            .map_err(|_| "Account filesystem worker unavailable")??;
+            .read_usage_credential(account, PrivateHome::read_claude_token)
+            .await?;
         let Some(token) = token else {
             return Err(CLAUDE_NOT_SIGNED_IN.into());
         };
@@ -1172,12 +1196,9 @@ impl ProviderAccountService {
         usage: &ProviderUsageService,
         transport: &UsageTransport,
     ) -> Result<(), RefreshError> {
-        let home = self.private_home(&account.id).await?;
         let key = self
-            .files
-            .run(move || home.read_go())
-            .await
-            .map_err(|_| "Account filesystem worker unavailable")??;
+            .read_usage_credential(account, PrivateHome::read_go)
+            .await?;
         let Some(key) = key else {
             return Ok(());
         };
@@ -2484,7 +2505,8 @@ mod private_storage {
                 Ok(())
             }).await.unwrap();
             let account = service.account_home(claude).unwrap();
-            service.private_home(claude).await.unwrap();
+            let home = Arc::new(fixture.open_account(claude).unwrap());
+            service.homes.write().unwrap().insert(claude.into(), home);
             create_private_dir(account.join(".claude")).unwrap();
             std::fs::OpenOptions::new()
                 .create_new(true)
@@ -2562,22 +2584,20 @@ mod private_storage {
                 .await
                 .unwrap();
             // A scoped request can finish while the same aggregate's Go check waits.
-            assert!(
-                tokio::time::timeout(
-                    Duration::from_secs(3),
-                    service.refresh_usage_for_profile(
-                        "owner".into(),
-                        &usage,
-                        &transport,
-                        false,
-                        Some(claude)
-                    ),
-                )
-                .await
-                .unwrap()
-                .unwrap()
-                .is_empty()
-            );
+            let errors = tokio::time::timeout(
+                Duration::from_secs(3),
+                service.refresh_usage_for_profile(
+                    "owner".into(),
+                    &usage,
+                    &transport,
+                    false,
+                    Some(claude),
+                ),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert!(errors.is_empty(), "{errors:?}");
             assert_eq!(claude_calls.load(Ordering::SeqCst), 2);
             let refreshed = quotas().await.unwrap();
             assert_eq!(refreshed[0]["resetsAt"], "2099-01-01T00:00:00.000Z");

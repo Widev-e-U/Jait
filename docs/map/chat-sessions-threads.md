@@ -110,10 +110,13 @@ Observations leave the loop revision and completion checks alone. Pass
 
 ## Chat turns
 
+- For Rust provider instructions, start with [turn preparation](../../packages/gateway-rust/src/runtime/chat_settings.rs) and [instruction assembly](../../packages/gateway-rust/src/runtime/chat_instructions.rs). Check [ACP session reuse](../../packages/gateway-rust/src/runtime/chat_acp.rs) for changes to persistent provider guidance and [sub-agent scope](../../packages/gateway-rust/src/runtime/sub_agent.rs) for delegated turns. The [prompt contract review](../../tests/contract/reviews/native-prompts.md) covers regeneration and verification.
 - Start at the gateway's [chat routes](../../packages/gateway/src/routes/chat.ts) for send, queue, and streaming behavior. On web, [useChat](../../apps/web/src/hooks/useChat.ts) handles the stream and reconciles it with session snapshots. The [API client](../../packages/api-client/src/client.ts) also exposes a send path.
 - If you change request fields, queued replies, or event ordering, trace the gateway response through `useChat` and any other caller of the changed endpoint. Start verification with the [hook tests](../../apps/web/src/hooks/useChat.test.ts) and the [streaming E2E spec](../../tests/e2e/chat-streaming-auth.spec.ts).
 
 ## Sessions and history
+
+For [run review, side questions and report verification](../run-supervision.md), start with [chat supervision](../../packages/gateway-rust/src/routes/chat_supervision.rs), [fork snapshots](../../packages/gateway-rust/src/services/sessions.rs) and the [workspace pane](../../apps/web/src/components/chat/run-workspace.tsx) with its [review tabs](../../apps/web/src/components/chat/run-review.tsx).
 
 - Start at the [session routes](../../packages/gateway/src/routes/sessions.ts), [SessionService](../../packages/gateway/src/services/sessions.ts), and [shared session types](../../packages/shared/src/types/session.ts) for the durable chat record. For persisted per-session settings such as chat mode or view, follow [SessionStateService](../../packages/gateway/src/services/session-state.ts) and the web [useSessionStateSync](../../apps/web/src/hooks/useSessionStateSync.ts) hook.
 - For recorded-message lookup, follow [SessionSearchService](../../packages/gateway/src/services/session-search.ts) or [ChatTracesService](../../packages/gateway/src/services/chat-traces.ts). Changes to persisted messages or visibility can affect replay, search, and trace output. See the [tool lookup procedure](../../CONTRIBUTING.md#looking-up-a-jait-chat) and [session service tests](../../packages/gateway/src/services/sessions.test.ts).

@@ -17,7 +17,9 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-pub(crate) const THREAD_NOTIFICATION_RULE: &str = "For notifications from saved agent threads, follow this rule. Stay quiet by default. Use user.notify only for a result or alert the user asked for, a problem that needs their action, or a significant change that affects their plans. Skip routine progress, internal handoffs, repeated news and thread completion alone.";
+pub(crate) fn thread_notification_rule() -> &'static str {
+    crate::prompts::shared("THREAD_NOTIFICATION_RULE").expect("embedded notification rule")
+}
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -1774,7 +1776,7 @@ impl<'a> TeamChatService<'a> {
             let mut lines = Vec::from(identity);
             lines.push("This is your direct chat with the user: a one-to-one conversation, not a team chat. Talking here never creates a team chat.".into());
             lines.push(format!(
-                "Reply directly in this chat. {THREAD_NOTIFICATION_RULE}"
+                "Reply directly in this chat. {}", thread_notification_rule()
             ));
             if member_values.len() > 1 {
                 lines.push(format!("Your team: {}", Value::Array(member_values)));
@@ -1791,7 +1793,7 @@ impl<'a> TeamChatService<'a> {
                 "You are a single saved agent without a team; there is no team chat to create."
                     .into(),
             );
-            lines.push(THREAD_NOTIFICATION_RULE.into());
+            lines.push(thread_notification_rule().into());
             return Ok(Some(lines.join("\n")));
         }
         let leads_work = agent.id == root_agent_id
@@ -1857,7 +1859,7 @@ impl<'a> TeamChatService<'a> {
         "Coordinate through team.chat, not by starting other agents.".to_string(),
         "Address team-room recipients by @display name in the text and their listed ID in recipientIds when they need to act. Examples: 'Hey @Captain, my fix is ready for review; the checks pass.' 'Hey @Developer, could you fix the upload bug in ticket #123?' 'Hey @Reviewer, I checked your change; one edge case still fails.' Use these only when the facts support them.".to_string(),
         "Give the room the outcome, needed action or blocker and a useful work link, with detailed plans and evidence in the task thread or issue. Avoid repeated goal summaries and acknowledgement-only wakeups; a brief reply that resolves a question or confirms a handoff is useful. Before finishing, explicitly post your room update with team.chat so your detailed final report is not used as the chat message.".to_string(),
-        THREAD_NOTIFICATION_RULE.to_string(),
+        thread_notification_rule().to_string(),
         format!("Coordinator: {}. Your manager: {}. Your direct reports: {}", root_agent_id, manager, reports.join(", ")),
         "Delegate to the member whose role fits the task. Escalate blockers, conflicts and decisions beyond your role to your manager; the coordinator resolves cross-team priorities. Use recipientIds with the listed IDs, and preserve existing authorization boundaries. Paused members cannot take work.".to_string(),
         format!("{}. Members: {}", match &room {

@@ -58,9 +58,7 @@ const RECONNECT_ATTEMPTS_BEFORE_BANNER = 3
 /** Bounded backoff for chat admission and snapshot reads during gateway restarts. */
 const CHAT_RETRY_DELAYS_MS = [400, 1_200, 3_000, 5_000, 8_000, 12_000]
 
-// How long after a local send the turn-start event is allowed to arrive. In
-// practice the gateway starts the turn immediately; the tolerance only exists
-// so a stale marker can never suppress a bubble for a later, unrelated turn.
+// Bound text matching for legacy turn starts that omit the client message ID.
 const LOCAL_SEND_TURN_START_TOLERANCE_MS = 60_000
 
 function authHeaders(token?: string | null): Record<string, string> {
@@ -887,7 +885,7 @@ export function useChat(
   // Marks a turn this client initiated (direct send or client-side queue
   // drain): its optimistic user bubble is already on screen, so the turn-start
   // handler must not append a second one when the gateway confirms the turn.
-  const localPendingSendRef = useRef<{ content: string; at: number; confirmed: boolean } | null>(null)
+  const localPendingSendRef = useRef<{ clientMessageId: string; content: string; at: number; confirmed: boolean } | null>(null)
   const [contextUsage, setContextUsage] = useState<ContextUsage | null>(null)
   const [sessionInfo, setSessionInfo] = useState<SessionInfo | null>(null)
 
@@ -1246,11 +1244,17 @@ export function useChat(
         const wasLocallySent = (() => {
           const pending = localPendingSendRef.current
           if (!pending || isReplay) return false
-          if (Date.now() - pending.at > LOCAL_SEND_TURN_START_TOLERANCE_MS) {
-            localPendingSendRef.current = null
-            return false
+          // Rust appends attachment markers to the prompt. The echoed ID
+          // survives that rewrite and distinguishes identical concurrent sends.
+          if (typeof data.clientMessageId === 'string' && data.clientMessageId) {
+            if (data.clientMessageId !== pending.clientMessageId) return false
+          } else {
+            if (Date.now() - pending.at > LOCAL_SEND_TURN_START_TOLERANCE_MS) {
+              localPendingSendRef.current = null
+              return false
+            }
+            if (startedContent === null || safeTrim(pending.content) !== startedContent) return false
           }
-          if (startedContent === null || safeTrim(pending.content) !== startedContent) return false
           pending.confirmed = true
           localPendingSendRef.current = null
           return true
@@ -2030,7 +2034,7 @@ export function useChat(
     // The subscription can receive the start before POST headers arrive.
     // Publish the marker before sending so that fast turns do not duplicate
     // the optimistic user message. Clear only our own marker on rejection.
-    const pendingSend = { content, at: Date.now(), confirmed: false }
+    const pendingSend = { clientMessageId: userMessage.id, content, at: Date.now(), confirmed: false }
     localPendingSendRef.current = pendingSend
     const clearPendingSend = () => {
       if (localPendingSendRef.current === pendingSend) localPendingSendRef.current = null
@@ -2133,12 +2137,10 @@ export function useChat(
         clearPendingSend()
         const queued = parseQueuedChatResponse(await response.text())?.message as Partial<QueuedChatMessage> | undefined
         dropOptimisticPair()
-        const activeTurnRunning = activeStreamRef.current?.isTurnActive() === true
-        const serverQueuedOnActiveTurn = Boolean(queued?.id)
-        if (!activeTurnRunning && !serverQueuedOnActiveTurn) {
-          setState(prev => ({ ...prev, isLoading: false }))
-        } else if (serverQueuedOnActiveTurn && !activeTurnRunning && prevSessionIdRef.current === requestSessionId) {
-          resumeSessionStream()
+        if (prevSessionIdRef.current !== requestSessionId) return 'queued'
+        if (activeStreamRef.current?.isTurnActive() !== true) {
+          if (queued?.id) resumeSessionStream()
+          else setState(prev => ({ ...prev, isLoading: false }))
         }
         // Only mirror the server-assigned queue entry into local state for
         // user-initiated sends. When this send itself originated from the queue

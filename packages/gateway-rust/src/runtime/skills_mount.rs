@@ -317,6 +317,9 @@ impl TurnSkills {
         message: &str,
         cancellation: &ProcessCancellation,
     ) -> Option<LoadedTurnSkills> {
+        if message == super::execution_sessions::RECOVERY_PROMPT {
+            return None;
+        }
         // Fast path when no persona filters skills and the skill cache is fresh:
         // check precomputed skill words in O(prompt_words) before allocating or hitting SQLite.
         let preloaded_candidates: Option<Vec<thread_router::RoutingSkill>> = if persona.is_none() {
@@ -404,7 +407,7 @@ impl TurnSkills {
         }
         let keys = api_keys.into_iter().collect();
         let ranked = if let Some(system_one) = &self.system_one
-            && system_one::system_one_enabled(Some(&keys))
+            && let Some(endpoint) = system_one::resolve_system_one(Some(&keys))
         {
             let shortlist: std::collections::HashSet<_> =
                 thread_router::turn_skill_shortlist(message, &candidates)
@@ -420,7 +423,13 @@ impl TurnSkills {
                     |skill| Ok(skill["description"].as_str().unwrap_or_default().to_owned()),
                     "skill to load into the system prompt",
                     None,
-                    |_, _| Ok(()),
+                    |skill, score| {
+                        eprintln!(
+                            "[turn-skills] model={:?} id={} score={score}",
+                            endpoint.model, skill["id"]
+                        );
+                        Ok(())
+                    },
                     Some(0.7),
                 )
                 .await
@@ -435,6 +444,15 @@ impl TurnSkills {
             None
         };
         let ids = thread_router::select_turn_skills(message, &candidates, ranked.as_deref());
+        if !ids.is_empty() {
+            let explicit = thread_router::match_explicit_skill_invocations(message, &candidates);
+            let mode = if ranked.is_some() {
+                "system-one"
+            } else {
+                "keyword"
+            };
+            eprintln!("[turn-skills] mode={mode} explicit={explicit:?} selected={ids:?}");
+        }
         if ids.is_empty() {
             return None;
         }

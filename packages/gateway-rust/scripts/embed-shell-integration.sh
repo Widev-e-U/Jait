@@ -17,5 +17,5 @@ build_dir="$artifact_root/embed-shell-cli-$$"
 mkdir -- "$build_dir"
 trap 'rm -rf -- "$build_dir"' EXIT
 trap 'exit 1' HUP INT TERM
-"${RUSTC:-rustc}" --edition=2024 "$rust_root/src/bin/jait-embed-shell-integration.rs" -o "$build_dir/embed-shell-cli"
+"${RUSTC:-rustc}" --edition=2024 "$rust_root/crates/build-tools/src/bin/jait-embed-shell-integration.rs" -o "$build_dir/embed-shell-cli"
 "$build_dir/embed-shell-cli" "$@"

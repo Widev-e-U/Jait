@@ -72,7 +72,16 @@ pub trait SessionRuntime: Send + Sync {
     fn title_warning(&self, _session: &str, _model: Option<&str>, _error: &str) {}
     /// The owner wrote `queued_messages` to a session. The chat runtime starts the next queued
     /// message when the session is idle; a busy session keeps it for the end of its turn.
+    fn sync_queue(&self, _owner: &str, _session: &str, _value: Value) {}
     fn drain_queued_chat(&self, _owner: &str, _session: &str) {}
+    /// The owner wrote `chat.providerRuntimeMode` (`"full-access"` or `"supervised"`).
+    /// Synchronizes active ACP sessions and ACP MCP grants immediately.
+    fn sync_active_runtime_mode(
+        &self,
+        _session: &str,
+        _mode: crate::providers::contracts::RuntimeMode,
+    ) {
+    }
 }
 struct NoRuntime;
 impl SessionRuntime for NoRuntime {}
@@ -373,6 +382,7 @@ async fn handle(State(state): State<Arc<SessionRoutes>>, request: Request) -> Re
         };
     }
     let queued = queue_write_session(&method, &path, &body);
+    let runtime_mode_write = runtime_mode_write_session(&method, &path, &body);
     let owner = user.id.clone();
     let worker = state.clone();
     match state
@@ -381,21 +391,34 @@ async fn handle(State(state): State<Arc<SessionRoutes>>, request: Request) -> Re
             if !UserService::new(db).exists(&user.id)? {
                 return Ok(auth::denied());
             }
-            dispatch(&worker, db, &user, method, &path, query, body)
+            let response = dispatch(&worker, db, &user, method, &path, query, body)?;
+            if response.status().is_success()
+                && let Some((session, mode)) = runtime_mode_write
+            {
+                worker.runtime.sync_active_runtime_mode(&session, mode);
+            }
+            Ok(response)
         })
         .await
     {
         Ok(r) => {
-            // The write is owner-scoped by `dispatch`; only a write that succeeded reaches the drain.
-            if let Some(session) = queued
-                && r.status().is_success()
-            {
-                state.runtime.drain_queued_chat(&owner, &session);
+            if r.status().is_success() {
+                if let Some(session) = queued {
+                    state.runtime.drain_queued_chat(&owner, &session);
+                }
             }
             r
         }
         Err(e) => session_error(&e),
     }
+}
+/// Reads `chat.runtimeMode` (the web client and TypeScript contract), falling back
+/// to top-level `runtimeMode` for direct API callers.
+pub(crate) fn requested_chat_runtime_mode(body: &Value) -> Option<&str> {
+    body.get("chat")
+        .and_then(|chat| chat.get("runtimeMode"))
+        .or_else(|| body.get("runtimeMode"))
+        .and_then(Value::as_str)
 }
 /// The session a PATCH that writes `queued_messages` names, so the chat runtime can drain it.
 fn queue_write_session(method: &Method, path: &str, body: &Value) -> Option<String> {
@@ -405,6 +428,30 @@ fn queue_write_session(method: &Method, path: &str, body: &Value) -> Option<Stri
     if *method != Method::PATCH || !writes_queue {
         return None;
     }
+    state_patch_session(path)
+}
+/// The session and mode a PATCH that writes `chat.providerRuntimeMode` names, so active ACP
+/// sessions and ACP MCP grants stay synchronized mid-turn.
+fn runtime_mode_write_session(
+    method: &Method,
+    path: &str,
+    body: &Value,
+) -> Option<(String, crate::providers::contracts::RuntimeMode)> {
+    if *method != Method::PATCH {
+        return None;
+    }
+    let mode = match body
+        .as_object()?
+        .get("chat.providerRuntimeMode")
+        .and_then(Value::as_str)
+    {
+        Some("full-access") => crate::providers::contracts::RuntimeMode::FullAccess,
+        Some("supervised") => crate::providers::contracts::RuntimeMode::Supervised,
+        _ => return None,
+    };
+    Some((state_patch_session(path)?, mode))
+}
+fn state_patch_session(path: &str) -> Option<String> {
     let encoded = path
         .strip_prefix("/api/sessions/")?
         .strip_suffix("/state")?;
@@ -727,7 +774,7 @@ fn dispatch(
                 project_path: value_string(&body, "projectPath"),
                 ..Default::default()
             },
-            body["runtimeMode"].as_str(),
+            requested_chat_runtime_mode(&body),
         )?;
         new_audit(&tx, &now, &s.id, "create")?;
         tx.commit()?;
@@ -971,7 +1018,16 @@ fn dispatch(
                 }
             };
             entries.remove(CONSUMED_QUEUE_IDS_KEY);
-            SessionStateService::with_time(db, &now).set(&id, &entries)?;
+            let service = SessionStateService::with_time(db, &now);
+            service.set(&id, &entries)?;
+            if entries.contains_key("queued_messages") {
+                let mut stored = service.get(&id, Some(&["queued_messages".into()]))?;
+                state.runtime.sync_queue(
+                    &user.id,
+                    &id,
+                    stored.remove("queued_messages").unwrap_or_default(),
+                );
+            }
             response(200, json!({"ok":true}))
         }
         _ => response(404, json!({"error":"Not Found"})),
@@ -1117,4 +1173,69 @@ fn session_error(error: &Error) -> Response {
         );
     }
     auth::database_failure(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::contracts::RuntimeMode;
+
+    #[test]
+    fn requested_chat_runtime_mode_prefers_nested_chat_and_supports_top_level() {
+        assert_eq!(
+            requested_chat_runtime_mode(&json!({"chat": {"runtimeMode": "full-access"}})),
+            Some("full-access")
+        );
+        assert_eq!(
+            requested_chat_runtime_mode(&json!({"chat": {"runtimeMode": "supervised"}})),
+            Some("supervised")
+        );
+        assert_eq!(
+            requested_chat_runtime_mode(&json!({"runtimeMode": "full-access"})),
+            Some("full-access")
+        );
+        assert_eq!(
+            requested_chat_runtime_mode(
+                &json!({"chat": {"runtimeMode": 123}, "runtimeMode": "full-access"})
+            ),
+            None
+        );
+        assert_eq!(requested_chat_runtime_mode(&json!({})), None);
+    }
+
+    #[test]
+    fn runtime_mode_write_session_parses_patch_state_updates() {
+        assert_eq!(
+            runtime_mode_write_session(
+                &Method::PATCH,
+                "/api/sessions/sess-1/state",
+                &json!({"chat.providerRuntimeMode": "full-access"})
+            ),
+            Some(("sess-1".into(), RuntimeMode::FullAccess))
+        );
+        assert_eq!(
+            runtime_mode_write_session(
+                &Method::PATCH,
+                "/api/sessions/sess-1/state",
+                &json!({"chat.providerRuntimeMode": "supervised"})
+            ),
+            Some(("sess-1".into(), RuntimeMode::Supervised))
+        );
+        assert_eq!(
+            runtime_mode_write_session(
+                &Method::PATCH,
+                "/api/sessions/sess-1/state",
+                &json!({"chat.providerRuntimeMode": "unknown"})
+            ),
+            None
+        );
+        assert_eq!(
+            runtime_mode_write_session(
+                &Method::GET,
+                "/api/sessions/sess-1/state",
+                &json!({"chat.providerRuntimeMode": "full-access"})
+            ),
+            None
+        );
+    }
 }

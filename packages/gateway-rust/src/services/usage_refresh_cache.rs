@@ -108,6 +108,11 @@ impl<T: Clone + Send + Sync + 'static> UsageRefreshCache<T> {
             start: Mutex::new(None),
         }
     }
+    /// Existing waiters keep their result. The next caller starts a new refresh.
+    pub(crate) fn invalidate(&self, key: &str) {
+        self.entries.lock().unwrap().remove(key);
+    }
+
     /// Starts a request inside Tokio even when every returned waiter is dropped.
     /// Reuses active/throttled requests. Loader and predicate must not panic.
     pub fn run<F, Fut>(&self, key: &str, load: F, options: RefreshOptions<T>) -> RefreshFuture<T>

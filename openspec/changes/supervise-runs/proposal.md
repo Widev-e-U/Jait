@@ -2,6 +2,8 @@
 Long runs need a way to ask questions safely, understand context growth, recover progress and check what a conclusion rests on after the run ends.
 
 ## What Changes
+- Space the actions menu evenly between the other icons and the primary button in chat and thread composers.
+- Move run review into chat and thread actions. Open isolated questions alongside the source and offer recovery where work stops.
 - Extend frozen question branches to workers and prevent tool use.
 - Derive recovery checkpoints and evidence from recorded events. Measure context at request assembly.
 - Surface decisions needing review and export independently checkable reports.
@@ -12,3 +14,6 @@ Long runs need a way to ask questions safely, understand context growth, recover
 
 ## Impact
 Rust chat, thread history, assessments, typed web client and UI. Existing sessions remain readable. No production cutover.
+
+## Failure visibility
+Distinguish provider disconnects, timeouts and gateway failures in saved errors. Keep review in the actions menu without a dedicated composer row.

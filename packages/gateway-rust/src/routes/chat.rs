@@ -248,6 +248,7 @@ struct ActiveTurn {
     stream_turn_id: Option<String>,
     receipt_stream: Option<ReceiptStream>,
     steering: Option<SteeringSender>,
+    accepted_steers: std::collections::HashSet<String>,
     pending_steers: crate::providers::steering_dispatcher::PendingSteers,
     cancellation: ProcessCancellation,
     done: watch::Sender<bool>,
@@ -437,6 +438,22 @@ impl ChatRoutes {
         .await
     }
 
+    pub(super) fn streaming_probe(
+        &self,
+        owner: String,
+        session: String,
+    ) -> Box<dyn Fn() -> bool + Send> {
+        let active = self.active.clone();
+        Box::new(move || {
+            active
+                .turns
+                .lock()
+                .unwrap()
+                .get(&session)
+                .is_some_and(|turn| turn.owner == owner && turn.stream_turn_id.is_some())
+        })
+    }
+
     /// Owner stream snapshot. Unlike the shared view, the owner sees the full
     /// persisted UI message shape, including tool calls and system notices.
     /// Streaming metadata is read under the same revision guard as the history
@@ -612,6 +629,7 @@ impl ChatRoutes {
             .route("/api/sessions/{id}/fork", post(session_fork))
             .route("/api/sessions/{id}/review", get(supervision::review))
             .route("/api/threads/{id}/question", post(supervision::worker_question))
+            .route("/api/threads/{id}/review", get(supervision::worker_review))
             .route(
                 "/api/sessions/{id}/messages/{index}/context-flow",
                 get(message_context_flow),
@@ -745,6 +763,28 @@ impl ChatRoutes {
         kind: &str,
         payload: Value,
     ) -> Result<Value, String> {
+        self.admit_mounted(owner, thread_id, kind, payload, None).await
+    }
+
+    pub(crate) async fn start_scheduled_check(
+        &self,
+        owner: &str,
+        thread_id: &str,
+        message: String,
+        admission: crate::services::persona_self_check::ScheduledAdmission,
+    ) -> Result<Value, String> {
+        self.admit_mounted(owner, thread_id, "start", json!({"message":message}),
+            Some(ThreadStatusGuard::Scheduled(admission))).await
+    }
+
+    async fn admit_mounted(
+        &self,
+        owner: &str,
+        thread_id: &str,
+        kind: &str,
+        payload: Value,
+        guard: Option<ThreadStatusGuard>,
+    ) -> Result<Value, String> {
         let action = match kind {
             "send" => ThreadAction::Send,
             "resume" => ThreadAction::Resume,
@@ -812,7 +852,7 @@ impl ChatRoutes {
             action,
             payload,
             None,
-            None,
+            guard,
         )
         .await;
         let status = response.status().as_u16();
@@ -893,6 +933,7 @@ impl ChatRoutes {
                 stream_turn_id: None,
                 receipt_stream: None,
                 steering: None,
+                accepted_steers: Default::default(),
                 pending_steers: Default::default(),
                 cancellation: cancellation.clone(),
                 done: done.clone(),
@@ -1033,7 +1074,7 @@ struct ChatBody {
     #[serde(skip)]
     uploads: crate::runtime::chat_attachments::Uploads,
     // The queue entry this send was taken from. `parse_chat_request` sets it from the body's
-    // `queuedMessageId`. A queue drain carries none, because its entry is already consumed.
+    // `queuedMessageId`. A drain also carries the ID for request events.
     #[serde(skip)]
     queued_message_id: Option<String>,
     // Hidden system text that starts the turn without a user bubble. The reference calls it
@@ -2029,6 +2070,11 @@ async fn start_scoped_turn_inner(
             .with_events(state.events.clone())
             .with_database_owner(state.active.database_owner.clone())
             .with_turn()
+            .with_request_context(
+                input.queued_message_id.clone(),
+                input.uploads.len(),
+                state.session_events.clone(),
+            )
             .with_chat_activity(state.user_events.clone())
             .with_submission(input.controlled.clone())
             .with_persona(input.selection.persona.clone());
@@ -2364,7 +2410,7 @@ async fn start_scoped_turn_inner(
                 Err(error) => public_error_event(error),
             }
         };
-        let persisted = store.append_stream_terminal(event).await;
+        let persisted = store.finish_turn(event, Box::new(_lease)).await;
         // Reference chat.ts:6446 (guarded by isGoalLoopTurn): the loop records the
         // finished turn — iteration, duration, summary, budget pause, error or pause —
         // before the completion notification reads the updated loop.
@@ -2497,28 +2543,31 @@ async fn start_scoped_turn_inner(
         };
         let _ = terminal_sender.send(format!("data: {terminal}\n\n"));
         drop(sender);
-        // Release the session before draining, so the next queued message can start in its place.
-        drop(_lease);
-        // As in the reference, the notification decision reads the queue before the drain
-        // takes the next message from it.
-        // Each finished command can start its own follow-up. Keep those replies in chat
-        // without sending a separate completion alert for each background command.
-        if let (Some(content), Some(completion)) = (completed, &drain.completion)
-            && !input.background_terminal_continuation
-        {
-            completion(crate::runtime::chat_completion::CompletedChatTurn {
-                owner: owner.clone(),
-                session: session_id.clone(),
-                task,
-                content,
-                model: prepared.notification_model,
-                profile_selected: input.selection.persona.id().is_some(),
-                loop_at_start,
-            })
-            .await;
-        }
-        drain.drain_queued_soon(&owner, &session_id);
-        drain.wake_loop(&session_id);
+        // Poll the notification first so its queue lookup precedes the drain.
+        // Slow summarization or push delivery must not hold up the next turn.
+        let notify = async {
+            // Each finished command can start its own follow-up. Keep those replies in chat
+            // without sending a separate completion alert for each background command.
+            if let (Some(content), Some(completion)) = (completed, &drain.completion)
+                && !input.background_terminal_continuation
+            {
+                completion(crate::runtime::chat_completion::CompletedChatTurn {
+                    owner: owner.clone(),
+                    session: session_id.clone(),
+                    task,
+                    content,
+                    model: prepared.notification_model,
+                    profile_selected: input.selection.persona.id().is_some(),
+                    loop_at_start,
+                })
+                .await;
+            }
+        };
+        let resume = async {
+            drain.drain_queued_soon(&owner, &session_id);
+            drain.wake_loop(&session_id);
+        };
+        tokio::join!(biased; notify, resume);
     });
     let stream = ChatStream {
         receiver,
@@ -2890,11 +2939,12 @@ impl ChatRoutes {
                 if head.get("held") == Some(&Value::Bool(true)) {
                     return Ok(None);
                 }
-                let Some(input) = queued_request(&session_db, &head) else {
+                let Some(mut input) = queued_request(&session_db, &head) else {
                     return Ok(None);
                 };
                 queue.remove(next_index);
                 if let Some(id) = chat_queue::id_of(&head) {
+                    input.queued_message_id = Some(id.to_owned());
                     chat_queue::remember(&mut consumed, id);
                 }
                 chat_queue::store(db, &session_db, &queue, &consumed)?;
@@ -3467,9 +3517,15 @@ struct ThreadStatusUpdate {
     notification: Option<Value>,
 }
 
+fn empty_supervised_check(grant: &team_handoff_authority::ThreadHandoff) -> bool {
+    grant.self_check && grant.requires_supervision()
+        && grant.allowed_tools.as_ref().is_some_and(Vec::is_empty)
+}
+
 enum ThreadStatusGuard {
     Start(Option<team_handoff_authority::ThreadHandoff>),
     TodoStart(String),
+    Scheduled(crate::services::persona_self_check::ScheduledAdmission),
     TeamStart(Box<team_execution::Admission>),
     TeamFinish(String),
     Finish,
@@ -3573,6 +3629,11 @@ async fn write_thread_status(
         } else {
             false
         };
+        if let ThreadStatusGuard::Scheduled(admission) = &guard
+            && !admission.may_start(&transaction, &owner, &id)?
+        {
+            return Ok(None);
+        }
         if let ThreadStatusGuard::TodoStart(todo_id) = &guard
             && !todo_execution::may_admit(&transaction, todo_id, &id, &owner)?
         {
@@ -3621,7 +3682,15 @@ async fn write_thread_status(
         // An intervening delivery can narrow permissions while the provider is
         // preparing. Roll back the start if its grant is no longer current.
         if status == "running" {
+            let scheduled_scope;
             let expected = match &guard {
+                ThreadStatusGuard::Scheduled(_) => {
+                    scheduled_scope = team_handoff_authority::for_thread(&transaction, &owner, &id)?;
+                    if !scheduled_scope.as_ref().is_some_and(empty_supervised_check) {
+                        return Ok(None);
+                    }
+                    scheduled_scope.as_ref()
+                }
                 ThreadStatusGuard::Start(scope) | ThreadStatusGuard::Recovery{handoff:scope,..} => scope.as_ref(),
                 ThreadStatusGuard::TeamStart(admission) => admission.handoff.as_ref(),
                 _ => None,
@@ -4972,7 +5041,15 @@ async fn admit_thread_turn(
     // TS team-handoff fences (threads.ts start/send/steer): a supervised
     // legacy handoff is refused first; a tool-limited handoff may only run
     // on the `jait` provider, which enforces the limit locally.
-    if let Some(grant) = &handoff {
+    if matches!(&start_guard, Some(ThreadStatusGuard::Scheduled(_))) {
+        if action != ThreadAction::Start || !handoff.as_ref().is_some_and(empty_supervised_check)
+            || effective_provider.as_deref() != Some("jait") || provider_session_id.is_some()
+            || execution_node.is_some() || working_directory.is_some()
+        {
+            return response(403, json!({"error":"SELF_CHECK_SCOPE_CHANGED"}));
+        }
+        selection.runtime_mode = Some(crate::providers::contracts::RuntimeMode::Supervised);
+    } else if let Some(grant) = &handoff {
         if grant.requires_supervision() {
             return response(
                 403,
@@ -5668,7 +5745,6 @@ fn public_error_event(error: &SessionTurnError) -> Value {
 }
 
 fn public_error(error: &SessionTurnError) -> &'static str {
-    const DEFAULT_MESSAGE: &str = "Chat turn could not complete";
     match error {
         SessionTurnError::SessionBusy => "A turn is already active",
         SessionTurnError::Capacity => "Chat capacity unavailable",
@@ -5698,19 +5774,62 @@ fn public_error(error: &SessionTurnError) -> &'static str {
             crate::providers::openai_stream::FREE_USAGE_LIMIT
         }
         SessionTurnError::Turn(TurnError::Provider(message))
-            if message.to_ascii_lowercase().contains("your workspace is out of credits") =>
+            if message
+                .to_ascii_lowercase()
+                .contains("your workspace is out of credits") =>
         {
             "The provider workspace is out of credits."
         }
         SessionTurnError::Turn(TurnError::ProviderHttp { status, .. }) => {
-            credential_failure_message(*status).unwrap_or(DEFAULT_MESSAGE)
+            credential_failure_message(*status).unwrap_or(match status {
+                429 => "The provider rate limit was reached.",
+                500..=599 => "The provider returned a server error.",
+                _ => "The provider rejected the request.",
+            })
         }
         SessionTurnError::Turn(TurnError::ProviderStreamRetryExhausted) => {
             "The provider kept failing after 5 retries."
         }
-        _ => DEFAULT_MESSAGE,
+        SessionTurnError::Turn(TurnError::Provider(message)) => {
+            // ACP and streaming clients can include secrets in the diagnostic.
+            let detail = message.to_ascii_lowercase();
+            if detail.contains("connection closed")
+                || detail.contains("stream disconnected")
+                || detail.contains("broken pipe")
+                || detail.contains("connection reset")
+            {
+                "The provider disconnected before the reply finished."
+            } else if detail.contains("timed out")
+                || detail.contains("timeout")
+                || detail.contains("did not start in time")
+            {
+                "The provider request timed out."
+            } else if detail.starts_with("acp owner event capacity exceeded") {
+                "The gateway could not keep up with provider events."
+            } else if detail.starts_with("acp spawn failed") || detail.starts_with("spawn(") {
+                "The gateway could not start the provider."
+            } else if detail.starts_with("acp transport error") {
+                "Communication with the provider failed."
+            } else if detail.contains("stopped retrying after") {
+                "The provider request failed after repeated attempts."
+            } else {
+                "The provider failed to complete the reply."
+            }
+        }
+        SessionTurnError::Storage(_) | SessionTurnError::Turn(TurnError::Persistence(_)) => {
+            "The gateway could not read or save the chat."
+        }
+        SessionTurnError::ContextMismatch => "The chat context changed.",
+        SessionTurnError::Turn(TurnError::InvalidConfiguration) => "Invalid chat configuration.",
+        SessionTurnError::Turn(TurnError::InvalidHistory) => "Invalid chat history.",
+        SessionTurnError::Turn(TurnError::InvalidToolCalls) => {
+            "The provider sent invalid tool calls."
+        }
+        SessionTurnError::Turn(TurnError::EventConsumer) => "Chat event delivery failed.",
+        SessionTurnError::Turn(TurnError::Cancelled) => "Chat turn cancelled.",
     }
 }
+
 // A panic in a detached stream operation must not be mistaken for a
 // successfully persisted stream when the provider has stopped awaiting it.
 struct StreamTaskFailure(Arc<AtomicBool>);
@@ -6413,6 +6532,22 @@ async fn session_steer(
     if let Err(error) = owned_session(&state, &user.id, &session).await {
         return *error;
     }
+    if let Some(id) = value["queuedMessageId"]
+        .as_str()
+        .map(crate::text::js_trim)
+        .filter(|id| !id.is_empty())
+    {
+        match state.queue_id_consumed(&session, id).await {
+            Ok(true) => {
+                return response(
+                    200,
+                    json!({"ok":true,"steered":true,"queuedMessageId":id,"alreadyDelivered":true}),
+                );
+            }
+            Ok(false) => {}
+            Err(()) => return auth::internal_error(),
+        }
+    }
     steer_owned(&state, &user.id, session, value)
 }
 
@@ -6438,6 +6573,15 @@ fn steer_owned(state: &ChatRoutes, owner: &str, session: String, value: Value) -
         .filter(|display| !display.is_empty())
     {
         receipt["displayContent"] = json!(display);
+    }
+    if let Some(segments) = value["displaySegments"].as_array() {
+        let mut segments = segments.clone();
+        for segment in &mut segments {
+            if let Some(obj) = segment.as_object_mut() {
+                obj.remove("data");
+            }
+        }
+        receipt["displaySegments"] = json!(segments);
     }
     let transcript_images: Vec<_> = attachments
         .iter()
@@ -6482,6 +6626,12 @@ fn steer_owned(state: &ChatRoutes, owner: &str, session: String, value: Value) -
             return steering_conflict("Active turn does not match expectedTurnId");
         }
     }
+    if turn.accepted_steers.contains(&id) {
+        return response(
+            200,
+            json!({"ok":true,"steered":true,"deferred":true,"queuedMessageId":id,"turnId":turn_id}),
+        );
+    }
     // A steering message is a human message: it refreshes the ACP idle lease,
     // matching `cliSessionIdle.recordUserMessage` in the TypeScript steer route.
     state.factory.record_user_message(&session);
@@ -6498,6 +6648,9 @@ fn steer_owned(state: &ChatRoutes, owner: &str, session: String, value: Value) -
             });
         }),
     };
+    if sent.is_ok() {
+        turn.accepted_steers.insert(id.clone());
+    }
     match sent {
         Ok(()) => response(
             200,
@@ -6548,6 +6701,7 @@ fn native_steering_content(message: &str, attachments: &[Value]) -> Value {
     if attachments.is_empty() {
         return json!(message);
     }
+    let mut budget = 384 * 1024;
     let mut parts = Vec::new();
     if !crate::text::js_trim(message).is_empty() {
         parts.push(json!({"type":"text","text":message}));
@@ -6556,18 +6710,27 @@ fn native_steering_content(message: &str, attachments: &[Value]) -> Value {
         let mime = attachment["mimeType"].as_str().unwrap_or_default();
         let data = attachment["data"].as_str().unwrap_or_default();
         if mime.starts_with("image/") {
-            let url = if data.starts_with("data:") {
-                data.to_owned()
-            } else {
-                format!("data:{mime};base64,{data}")
-            };
-            parts.push(json!({"type":"image_url","image_url":{"url":url,"detail":"auto"}}));
-        } else {
-            let name = attachment["name"].as_str().unwrap_or_default();
             let bytes = decode_steering_file(steering_base64(data));
-            let text = format!("[File: {name}]\n{}", String::from_utf8_lossy(&bytes));
-            parts.push(json!({"type":"text","text":text}));
+            if let Some(url) =
+                crate::runtime::chat_attachments::image_url(&bytes, mime, &mut budget)
+            {
+                parts.push(json!({"type":"image_url","image_url":{"url":url,"detail":"auto"}}));
+                continue;
+            }
         }
+        let name = attachment["name"].as_str().unwrap_or_default();
+        let mut text = format!("[File: {name}]");
+        if !mime.starts_with("image/") {
+            let bytes = decode_steering_file(steering_base64(data));
+            let preview = String::from_utf8_lossy(&bytes);
+            let size = json!(preview).to_string().len();
+            if size <= budget {
+                budget -= size;
+                text.push('\n');
+                text.push_str(&preview);
+            }
+        }
+        parts.push(json!({"type":"text","text":text}));
     }
     json!(parts)
 }
@@ -7184,9 +7347,11 @@ async fn session_fork(
     }
     let mut kinds = url::form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes())
         .filter_map(|(key, value)| (key == "kind").then_some(value));
-    let manual = match (kinds.next().as_deref(), kinds.next()) {
-        (None, _) => Some(false),
-        (Some("manual"), None) => Some(true),
+    use crate::services::sessions::ForkKind;
+    let kind = match (kinds.next().as_deref(), kinds.next()) {
+        (None, _) => Some(ForkKind::Question),
+        (Some("manual"), None) => Some(ForkKind::Manual),
+        (Some("side"), None) => Some(ForkKind::Side),
         _ => None,
     };
     let owner = user.id.clone();
@@ -7197,7 +7362,7 @@ async fn session_fork(
         .auth
         .with_database(move |db| {
             let sessions = SessionService::new(db);
-            let Some(manual) = manual else {
+            let Some(kind) = kind else {
                 return Ok(if sessions.get(&session, Some(&owner))?.is_some() {
                     Err("Unknown fork kind")
                 } else {
@@ -7224,7 +7389,7 @@ async fn session_fork(
             } else {
                 None
             };
-            let branch = sessions.fork_with_kind(&session, &owner, manual, live.as_ref())?;
+            let branch = sessions.fork_with_kind(&session, &owner, kind, live.as_ref())?;
             if let Some(branch) = &branch {
                 let initialize = || -> Result<(), auth::Error> {
                     let settings = SessionStateService::new(db);

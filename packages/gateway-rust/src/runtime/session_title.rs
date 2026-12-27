@@ -266,6 +266,7 @@ impl SessionTitles {
             session_id: crate::db::identifiers::uuidv7().to_string(),
             model: request.model.clone().filter(|m| !m.is_empty()),
             persona: None,
+            instructions: None,
             reasoning_effort: None,
             response_style: None,
             runtime_mode: None,

@@ -1,4 +1,4 @@
-import { RunReviewDialog } from '@/components/chat/run-review'
+import { RunWorkspace, useRunWorkspace } from '@/components/chat/run-workspace'
 import { ConsentQueue } from '@/components/consent'
 import { LoadingState } from '@/components/ui/loading-state'
 import { ThreadApprovalNotice } from './thread-approval-notice'
@@ -178,6 +178,7 @@ export function ThreadsPage({
     await agentsApi.approveToolCall(activeThreadId, requestId, approved)
     await automation.refreshSelectedThread()
   }, [activeThreadId, automation.refreshSelectedThread])
+  const run = useRunWorkspace(activeThreadId, token, true)
   const threadRunning = automation.selectedThread?.status === 'running'
   const threadProvider = automation.selectedThread?.providerId as ProviderId | undefined
   // While the thread is stopped, its composer selection is editable: the
@@ -325,7 +326,8 @@ export function ThreadsPage({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {automation.selectedThread ? (
-        <div className={`flex flex-1 min-h-0 ${isMobile ? 'flex-col' : ''}`}>
+        <RunWorkspace run={run} messages={automationMessages} todos={automation.selectedThreadTodos}
+          mobile={isMobile} responseStyle={chatResponseStyle} status={automation.selectedThread.status}>
           <div className="flex min-w-0 flex-1 flex-col min-h-0">
             {automation.activityLoadError && (
               <div role="alert" className={getChatColumnClassName('flex items-center justify-between gap-3 py-2 text-sm text-muted-foreground')}>
@@ -380,9 +382,6 @@ export function ThreadsPage({
                   {automation.selectedThreadTodos.length > 0 && (
                     <TodoList items={automation.selectedThreadTodos} merged />
                   )}
-                  <div className="flex justify-end">
-                    <RunReviewDialog worker id={automation.selectedThread.id} token={token} messages={automationMessages} todos={automation.selectedThreadTodos} mobile={isMobile} responseStyle={chatResponseStyle} status={automation.selectedThread.status} />
-                  </div>
                   <ConsentQueue compact merged thread sessionId={automation.selectedThread.id} />
                   {inlinePrompts}
                 </div>
@@ -400,6 +399,8 @@ export function ThreadsPage({
                     value={inputValueRef.current}
                     syncKey={inputVersion}
                     onChange={onHandleInputChange}
+                    onSideQuestion={run.onSideQuestion}
+                    actionMenu={run.menu}
                     onSubmit={onSubmit}
                     onQueue={onManagerQueue}
                     onSteer={automation.selectedThread.status === 'running' ? onSteerManagerMessage : undefined}
@@ -427,7 +428,8 @@ export function ThreadsPage({
                   />
                 </ErrorBoundary>
                 </div>
-                <div className="flex items-center gap-2 px-1 mt-1.5">
+                <div className="flex flex-wrap items-center gap-2 px-1 mt-1.5">
+                  {['error', 'blocked', 'interrupted'].includes(automation.selectedThread.status) && run.recovery}
                   {automation.selectedThread && automation.selectedThread.status !== 'running' && !automation.selectedThread.providerSessionId && automationMessages.length > 0 && (
                     <span className="text-xs text-muted-foreground truncate">Thread finished - send a message to continue this thread with the provider selected above</span>
                   )}
@@ -435,7 +437,7 @@ export function ThreadsPage({
               </div>
             </div>
           </div>
-        </div>
+        </RunWorkspace>
       ) : automation.selectedThreadId ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-4 py-12 text-center">
           {automation.selectedThreadLoadError ? (

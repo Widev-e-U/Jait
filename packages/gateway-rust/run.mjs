@@ -5,7 +5,7 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { ownerCheckout, spawnRustCommand } from './tooling/rust-build-queue.mjs';
 import { finishRun, startRun } from './tooling/run-evidence.mjs';
-import { cgroupLimitGiB, incrementalOverride, SMALL_CGROUP_GIB } from './tooling/rust-build-resources.mjs';
+import { cgroupLimitGiB, nativeBuildDefaults, SMALL_CGROUP_GIB } from './tooling/rust-build-resources.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const manifest = fileURLToPath(new URL('./Cargo.toml', import.meta.url));
@@ -57,16 +57,14 @@ function includesLibTests() {
   return args.includes('--lib') || args.includes('--all-targets') || !targeted;
 }
 
-function buildJobs() {
-  const requested = process.env.CARGO_BUILD_JOBS ?? process.env.JAIT_BUILD_JOBS;
-  if (requested) return requested;
+function automaticJobs() {
   const cores = availableParallelism();
   const byMemory = Math.floor((memoryBudgetGiB() - GIB_RESERVED) / GIB_PER_JOB);
   const jobs = Math.max(1, Math.min(cores - 1, byMemory));
-  return String(cgroupGiB < SMALL_CGROUP_GIB && includesLibTests() ? Math.min(jobs, LIB_TEST_JOB_CAP) : jobs);
+  return cgroupGiB < SMALL_CGROUP_GIB && includesLibTests() ? Math.min(jobs, LIB_TEST_JOB_CAP) : jobs;
 }
 
-const jobs = buildJobs();
+const resources = nativeBuildDefaults(mode, args, process.env, cgroupGiB, automaticJobs());
 const cargoArgs = mode === 'fmt'
   ? ['fmt', '--manifest-path', manifest, '--', '--check']
   : [mode, '--locked', '--manifest-path', manifest, ...args];
@@ -85,7 +83,7 @@ if (mode === 'test' && !process.env.JAIT_PREVIEW_TEST_ARTIFACTS) {
 const started = performance.now();
 const child = spawnRustCommand(root, ...invocation, {
   cwd: root, stdio: run ? ['inherit', 'pipe', 'pipe'] : 'inherit',
-  env: { ...process.env, ...previewTestEnv, ...incrementalOverride(process.env, cgroupGiB), CARGO_TARGET_DIR: target, CARGO_BUILD_JOBS: jobs, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
+  env: { ...process.env, ...previewTestEnv, ...resources, CARGO_TARGET_DIR: target, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
 }, ['check', 'clippy'].includes(mode) ? 'compile-only' : tracked);
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
 if (run) {

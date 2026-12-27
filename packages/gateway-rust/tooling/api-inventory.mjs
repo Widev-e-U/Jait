@@ -585,8 +585,11 @@ const clientCandidates = [...clientFiles.entries()].sort(([a], [b]) => a.localeC
   return candidate;
 });
 const clientOnlyEntries = clientCandidates.filter((candidate) => !candidate.serverPathReference && !candidate.reviewedPrefix).map((candidate) => {
-  // A client call names no method; take the status of the first Rust route with the same shape, if any.
-  const rustKey = [...rustRoutes].sort().find((key) => clientShapeMatchesRoute(candidate.path, key.slice(key.indexOf(' ') + 1)));
+  // Prefer a concrete route such as GET /api/sessions/{}/review over a catch-all.
+  const keys = [...rustRoutes].sort();
+  const routePath = (key) => key.slice(key.indexOf(' ') + 1);
+  const rustKey = keys.find((key) => routePath(key) === candidate.path)
+    ?? keys.find((key) => clientShapeMatchesRoute(candidate.path, routePath(key)));
   return {
     method: rustKey ? rustKey.slice(0, rustKey.indexOf(' ')) : 'ANY',
     path: candidate.path,
@@ -652,6 +655,7 @@ const composedServices = new Map([
   ['teamsReauthFlowPoll', 'routes/messenger.rs'],
   ['teamsCalendarAuthorization', 'services/calendar/service.rs'],
   ['personaSelfCheck', 'runtime/application.rs'],
+  ['agentResponsibilityRunner', 'runtime/application.rs'],
   // NativeChannelHost manages the Teams webhook listener and WhatsApp connector lifecycles.
   ['teamsWebhookListener', 'runtime/channels_host.rs'],
   ['whatsappConnection', 'runtime/channels_host.rs'],

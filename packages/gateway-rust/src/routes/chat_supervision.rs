@@ -48,7 +48,7 @@ pub(super) async fn worker_question(
         let Some(snapshot)=worker_context(&tx,&owner,&thread)? else {return Ok(None)};
         let branch=SessionService::new(&tx).create(crate::services::sessions::CreateSession{
             user_id:Some(owner),name:Some("Question · Worker snapshot".into()),
-            metadata:Some(serde_json::Map::from_iter([("branch".into(),json!({"kind":"question","threadId":thread}))])),
+            metadata:Some(serde_json::Map::from_iter([("branch".into(),json!({"kind":"question","toolFree":true,"threadId":thread}))])),
             ..Default::default()
         })?;
         let message=crate::db::identifiers::uuidv7().to_string();
@@ -78,7 +78,9 @@ fn history(db: &Connection, session: &str, owner: &str) -> rusqlite::Result<Opti
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
     requests.reverse();
     let state = crate::runtime::chat_store::latest_turn_state(db, owner, session)?;
-    Ok(Some(json!({"requests":requests,"state":state})))
+    Ok(Some(
+        json!({"requests":requests,"state":state,"recovery":recovery(db,session,false)?}),
+    ))
 }
 
 pub(super) async fn review(
@@ -122,12 +124,187 @@ fn supervision_review_retains_only_owned_diagnostics() {
     crate::db::migrate_database(&db).unwrap();
     db.execute_batch("INSERT INTO users (id, username, password_hash, created_at, updated_at) VALUES ('owner','test','fixture','old','old'); INSERT INTO sessions(id,user_id,created_at,last_active_at,status) VALUES('s','owner','old','old','active');").unwrap();
     for i in 1..=104 {
-        let event=json!({"type":"context_usage","composition":{"bytes":{"user":32},"largestResults":[]},"total":i,"compactedBytes":0,"content":"secret"});
+        let event = json!({"type":"context_usage","composition":{"bytes":{"user":32},"largestResults":[]},"total":i,"compactedBytes":0,"content":"secret"});
         db.execute("INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES('s',?1,'rust.chat.stream',?2,?1)",rusqlite::params![i,event.to_string()]).unwrap();
     }
-    assert!(history(&db,"s","another").unwrap().is_none());
-    let data=history(&db,"s","owner").unwrap().unwrap();
-    assert_eq!(data["requests"][0]["tokens"],5);
-    assert_eq!(data["requests"][99]["tokens"],104);
+    assert!(history(&db, "s", "another").unwrap().is_none());
+    let data = history(&db, "s", "owner").unwrap().unwrap();
+    assert_eq!(data["requests"][0]["tokens"], 5);
+    assert_eq!(data["requests"][99]["tokens"], 104);
     assert!(!data.to_string().contains("secret"));
+}
+
+// Read the last durable results even if the browser only loaded a page of messages.
+// A start without a matching result is unknown after a crash, never proof of success.
+fn recovery(db: &Connection, source: &str, worker: bool) -> rusqlite::Result<Value> {
+    let sql = if worker {
+        "SELECT kind,payload FROM agent_thread_activities WHERE thread_id=?1
+         AND kind IN ('tool.start','tool.result','tool.error','todo')
+         ORDER BY created_at DESC,id DESC LIMIT 101"
+    } else {
+        "SELECT json_extract(payload,'$.type'),payload FROM session_events WHERE session_id=?1
+         AND type='rust.chat.stream' AND json_valid(payload)
+         AND json_extract(payload,'$.type') IN ('tool_start','tool_result','todo_list')
+         ORDER BY log_id DESC LIMIT 101"
+    };
+    let mut statement = db.prepare(sql)?;
+    let mut rows = statement.query([source])?;
+    let mut seen = std::collections::HashSet::new();
+    let mut settled = std::collections::HashSet::new();
+    let mut records = Vec::new();
+    let mut todos = None;
+    let mut truncated = false;
+    let mut remaining = 4 * 1024 * 1024;
+    let mut count = 0;
+    while let Some(row) = rows.next()? {
+        count += 1;
+        let kind: String = row.get(0)?;
+        let Some(payload) = row.get_ref(1)?.as_str_or_null().ok().flatten() else {
+            continue;
+        };
+        if count > 100 || payload.len() > remaining {
+            truncated = true;
+            break;
+        }
+        remaining -= payload.len();
+        let Ok(event) = serde_json::from_str::<Value>(payload) else {
+            continue;
+        };
+        let data = &event["data"];
+        if todos.is_none() && (kind.starts_with("todo") || event["tool"] == "todo") {
+            todos = [&event["items"], &event["todoList"], &data["items"]]
+                .iter()
+                .find_map(|value| value.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .take(50)
+                        .filter_map(|item| {
+                            let title = item["title"]
+                                .as_str()?
+                                .chars()
+                                .take(256)
+                                .collect::<String>();
+                            Some(json!({"title":title,"done":item["status"]=="completed"}))
+                        })
+                        .collect::<Vec<_>>()
+                });
+        }
+        let Some(id) = event["call_id"]
+            .as_str()
+            .or_else(|| event["callId"].as_str())
+            .filter(|id| id.len() <= 256)
+        else {
+            continue;
+        };
+        if !seen.insert(id.to_owned()) {
+            continue;
+        }
+        let execution = data["executionId"].as_str().filter(|s| s.len() <= 256);
+        if let Some(execution) = execution
+            && !settled.insert(execution.to_owned())
+        {
+            continue;
+        }
+        let exit = data["exitCode"].as_i64();
+        let outcome = if kind == "tool.error"
+            || event["ok"] == false
+            || data["timedOut"] == true
+            || exit.is_some_and(|code| code != 0)
+            || matches!(
+                data["status"].as_str(),
+                Some("failed" | "cancelled" | "timed_out")
+            ) {
+            "Failed"
+        } else if exit.is_none()
+            && (data["yielded"] == true
+                || data["isBackground"] == true
+                || data["status"] == "running")
+        {
+            "Outstanding"
+        } else if event["ok"] != true
+            || (execution.is_some() && exit.is_none() && data["status"] != "completed")
+        {
+            "Unverified"
+        } else {
+            "Succeeded"
+        };
+        let tool = event["tool"]
+            .as_str()
+            .unwrap_or("operation")
+            .chars()
+            .take(128)
+            .collect::<String>();
+        records
+            .push(json!({"id":id,"execution":execution,"tool":tool,"outcome":outcome,"exit":exit}));
+    }
+    let next = if records.iter().any(|r| r["outcome"] == "Outstanding") {
+        "Inspect outstanding executions before repeating work."
+    } else if records.iter().any(|r| r["outcome"] != "Succeeded") {
+        "Check failed or uncertain results before retrying."
+    } else {
+        "Verify the last change and continue any unfinished tasks."
+    };
+    Ok(
+        json!({"records":records,"todos":todos.unwrap_or_default(),"truncated":truncated,"next":next}),
+    )
+}
+
+pub(super) async fn worker_review(
+    State(state): State<ChatRoutes>,
+    Path(thread): Path<String>,
+    request: Request,
+) -> Response {
+    let user = match auth::require_user(&state.auth, request.headers()).await {
+        Ok(user) => user,
+        Err(error) => return *error,
+    };
+    if !valid_session(&thread) {
+        return response(400, json!({"error":"INVALID_THREAD"}));
+    }
+    let result = state
+        .auth
+        .with_database(move |db| {
+            let Some((status, session)) = db
+                .query_row(
+                    "SELECT status,session_id FROM agent_threads WHERE user_id=?1 AND id=?2",
+                    [&user.id, &thread],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+                )
+                .optional()?
+            else {
+                return Ok(None);
+            };
+            let mut data =
+                json!({"state":status,"requests":[],"recovery":recovery(db,&thread,true)?});
+            // Only a dedicated worker session can supply worker-specific request metrics.
+            if session.as_deref() == Some(thread.as_str())
+                && let Some(mut history) = history(db, &thread, &user.id)?
+            {
+                data["requests"] = history["requests"].take();
+            }
+            Ok(Some(data))
+        })
+        .await;
+    match result {
+        Ok(Some(data)) => response(200, data),
+        Ok(None) => response(404, json!({"error":"NOT_FOUND"})),
+        Err(_) => auth::internal_error(),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn supervision_checkpoint_reconciles_finished_execution_and_preserves_open_tasks() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE session_events(session_id,type,payload,log_id)")
+        .unwrap();
+    for (index, event) in [json!({"type":"tool_result","tool":"todo","call_id":"todo","ok":true,"data":{"items":[{"title":"verify","status":"in-progress"}]}}),json!({"type":"tool_result","call_id":"start","ok":true,"data":{"executionId":"e","yielded":true}}),json!({"type":"tool_result","call_id":"inspect","ok":true,"data":{"executionId":"e","exitCode":1}}),json!({"type":"tool_start","call_id":"lost"})].iter().enumerate(){
+        db.execute("INSERT INTO session_events VALUES('s','rust.chat.stream',?1,?2)",rusqlite::params![event.to_string(), index as i64]).unwrap();
+    }
+    let view = recovery(&db, "s", false).unwrap();
+    assert_eq!(view["records"].as_array().unwrap().len(), 3);
+    assert_eq!(view["records"][0]["outcome"], "Unverified");
+    assert_eq!(view["records"][1]["outcome"], "Failed");
+    assert_eq!(view["todos"][0]["title"], "verify");
 }

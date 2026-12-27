@@ -3,7 +3,7 @@
 //!
 //! Every expectation below is transcribed from the TypeScript reference:
 //!   * `packages/gateway/src/config.ts`            -> `jait_gateway::app_config`
-//!   * `packages/gateway/scripts/bundle-web.mjs`   -> `jait_gateway::bundle_web`
+//!   * `packages/gateway/scripts/bundle-web.mjs`   -> `jait_gateway_build_tools::bundle_web`
 //!
 //! The crate is consumed exactly the way a downstream binary consumes it
 //! (`jait_gateway::<module>::<fn>`), not through the module-private test hooks.
@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use jait_gateway::app_config::{self, AppConfig, LlmProvider};
-use jait_gateway::bundle_web::{self, BundleResult};
+use jait_gateway_build_tools::bundle_web::{self, BundleResult};
 
 /// Build an `AppConfig` from a literal environment map, the same way
 /// `loadConfig()` reads `process.env`.
@@ -383,7 +383,7 @@ mod config_ts {
 }
 
 // ===========================================================================
-// (root) scripts/bundle-web.mjs -> jait_gateway::bundle_web
+// (root) scripts/bundle-web.mjs -> jait_gateway_build_tools::bundle_web
 // ===========================================================================
 mod bundle_web_ts {
     use super::*;

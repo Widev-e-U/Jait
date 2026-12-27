@@ -45,7 +45,7 @@ use crate::{
         provider_quota_fetchers::fetch_private_codex_rate_limits,
         provider_usage::ProviderUsageService,
         subscription_usage_fetchers::{UsageTransport, native_transport},
-        usage_refresh_cache::{RefreshOptions, UsageRefreshCache},
+        usage_refresh_cache::{RefreshError, RefreshOptions, UsageRefreshCache},
         users::{UserService, UserSettings},
     },
     text::js_trim,
@@ -693,7 +693,6 @@ impl UsageStore for DbUsageStore {
                         .await?
                         .into_iter()
                         .map(record)
-                        .filter(|row| row["id"].as_str().is_some_and(matches_profile))
                         .collect::<Vec<_>>(),
                 )
             };
@@ -702,40 +701,54 @@ impl UsageStore for DbUsageStore {
             let force = mode == RefreshMode::Force;
             // Accounts and configured backends perform their independent checks concurrently.
             let account_refresh = async {
-                if mode == RefreshMode::Cached || rows.is_empty() {
+                if mode == RefreshMode::Cached
+                    || !rows
+                        .iter()
+                        .any(|row| row["id"].as_str().is_some_and(matches_profile))
+                {
                     return Ok::<_, String>((UsageRefreshResult::default(), rows));
                 }
                 let fingerprint =
                     Sha256::digest(serde_json::to_vec(&rows).map_err(|error| error.to_string())?);
                 let key = format!("{user}:{fingerprint:x}");
                 let (accounts, user, usage) = (accounts.clone(), user.clone(), usage.clone());
-                let profile = profile.clone();
-                let refreshed = refreshes
-                    .run(
-                        &key,
-                        move || async move {
-                            let errors = accounts
-                                .refresh_usage_for_profile(
-                                    user,
-                                    &usage,
-                                    &transport,
-                                    force,
-                                    profile.as_deref(),
-                                )
-                                .await?;
-                            Ok(UsageRefreshResult {
-                                errors,
-                                generated_at: chrono::Utc::now()
-                                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                            })
-                        },
-                        RefreshOptions {
+                let scoped_profile = profile.clone();
+                let load = move || async move {
+                    let errors = accounts
+                        .refresh_usage_for_profile(
+                            user,
+                            &usage,
+                            &transport,
                             force,
-                            ..RefreshOptions::default()
-                        },
-                    )
-                    .await
-                    .map_err(|error| error.as_str().to_owned())?;
+                            scoped_profile.as_deref(),
+                        )
+                        .await?;
+                    Ok::<_, RefreshError>(UsageRefreshResult {
+                        errors,
+                        generated_at: chrono::Utc::now()
+                            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    })
+                };
+
+                let refreshed = if profile.is_some() {
+                    // Scoped checks share provider work directly. An aggregate may
+                    // still hold older diagnostics for this account.
+                    let refreshed = load().await.map_err(|error| error.as_str().to_owned())?;
+                    refreshes.invalidate(&key);
+                    refreshed
+                } else {
+                    refreshes
+                        .run(
+                            &key,
+                            load,
+                            RefreshOptions {
+                                force,
+                                ..RefreshOptions::default()
+                            },
+                        )
+                        .await
+                        .map_err(|error| error.as_str().to_owned())?
+                };
                 Ok((refreshed, read_account_rows().await?))
             };
             let backend_refresh = async {
@@ -774,7 +787,8 @@ impl UsageStore for DbUsageStore {
             };
             let (account_result, backend_results) =
                 futures_util::future::join(account_refresh, backend_refresh).await;
-            let (mut refreshed, rows) = account_result?;
+            let (mut refreshed, mut rows) = account_result?;
+            rows.retain(|row| row["id"].as_str().is_some_and(matches_profile));
             let ids = rows
                 .iter()
                 .filter_map(|row| row["id"].as_str().map(str::to_owned))
@@ -904,4 +918,175 @@ fn backend_usage_profiles(settings: &UserSettings) -> Vec<JaitBackendInstanceCon
     }
     backends.sort_by_key(|backend| backend.backend == JaitBackend::Ollama);
     backends
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        db,
+        services::{node_state_manager::NodePlatform, users::UserSettingsPatch},
+    };
+    use axum::{Router, http::StatusCode, routing::post};
+    use std::{sync::atomic::AtomicUsize, time::Duration};
+    use tokio::{net::TcpListener, sync::Barrier};
+
+    struct CodexProbe {
+        both_started: Arc<Barrier>,
+        calls: AtomicUsize,
+    }
+
+    impl AccountAdapterFactory for CodexProbe {
+        fn build(&self, _: AccountLaunch) -> Result<Arc<dyn ProviderAdapter>, String> {
+            panic!("a usage refresh only needs a read-only probe")
+        }
+
+        fn rename(&self, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn reset_models(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn read_codex_rate_limits(
+            &self,
+            _: &ProviderAccountRecord,
+        ) -> BoxFuture<'static, Result<Value, String>> {
+            let first_call = self.calls.fetch_add(1, Ordering::Relaxed) == 0;
+            let both_started = self.both_started.clone();
+            Box::pin(async move {
+                if first_call {
+                    both_started.wait().await;
+                    return Err("Codex usage unavailable".into());
+                }
+                Ok(json!({
+                    "rateLimits": {"primary": {
+                        "usedPercent": 22, "windowDurationMins": 300, "resetsAt": 4_070_908_800_i64
+                    }}
+                }))
+            })
+        }
+    }
+
+    fn find_profile<'a>(summary: &'a Value, id: &str) -> &'a Value {
+        summary["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|profile| profile["id"] == id)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn usage_refresh_runs_in_parallel_and_replaces_stale_results() {
+        let both_started = Arc::new(Barrier::new(2));
+        let ollama_started = both_started.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ollama_url = format!("http://{}", listener.local_addr().unwrap());
+        let ollama = tokio::spawn(async move {
+            let router = Router::new().route(
+                "/api/me",
+                post(move || async move {
+                    ollama_started.wait().await;
+                    StatusCode::UNAUTHORIZED
+                }),
+            );
+            axum::serve(listener, router).await.unwrap();
+        });
+
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        db::migrate_database(&connection).unwrap();
+        connection.execute("INSERT INTO users(id,username,password_hash,created_at,updated_at) VALUES('owner','owner','unused','now','now')", []).unwrap();
+        connection
+            .execute(
+                "INSERT INTO provider_accounts(id,user_id,provider_type,node_id,label,created_at,updated_at)
+                 VALUES ('codex','owner','codex','gateway','Codex','now','now'),
+                        ('remote-codex','owner','codex','paired','Remote Codex','now','now')",
+                [],
+            )
+            .unwrap();
+        UserService::new(&connection)
+            .update_settings(
+                "owner",
+                UserSettingsPatch {
+                    api_keys: Some(BTreeMap::from([("OLLAMA_URL".into(), ollama_url)])),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let auth =
+            AuthState::new(connection, "fixture-auth-key-with-enough-characters".into()).unwrap();
+        let worker = auth.worker();
+        let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.jait/artifacts");
+        let codex_probe = Arc::new(CodexProbe {
+            both_started,
+            calls: AtomicUsize::new(0),
+        });
+        let accounts = ProviderAccountService::new(
+            worker.clone(),
+            ProviderRegistry::default(),
+            vec![],
+            artifacts.join("provider-accounts"),
+            artifacts,
+            None,
+            BlockingLane::new(NonZeroU16::new(1).unwrap()),
+            codex_probe.clone(),
+        )
+        .unwrap();
+        let nodes = Arc::new(ComposedNodes::new(
+            worker.clone(),
+            tokio::runtime::Handle::current(),
+            "fixture",
+            NodePlatform::Linux,
+        ));
+        let store = DbUsageStore::new(&auth, accounts, nodes).unwrap();
+
+        store
+            .service
+            .record_codex_rate_limits(
+                "codex".into(),
+                json!({"rateLimits": {"primary": {
+                    "usedPercent": 100, "windowDurationMins": 300, "resetsAt": 1_577_836_800_i64
+                }}}),
+            )
+            .await
+            .unwrap();
+
+        // Both provider checks must start before either can finish.
+        let summary = tokio::time::timeout(
+            Duration::from_secs(5),
+            store.summary("owner", RefreshMode::Force, None),
+        )
+        .await
+        .expect("account and backend refreshes must overlap")
+        .unwrap();
+        let codex = find_profile(&summary, "codex");
+        assert_eq!(codex["error"], "Codex usage unavailable");
+        assert_eq!(codex["quotas"][0]["resetsAt"], "2020-01-01T00:00:00.000Z");
+
+        let scoped = store
+            .summary("owner", RefreshMode::Force, Some("codex".into()))
+            .await
+            .unwrap();
+        assert_eq!(scoped["profiles"].as_array().unwrap().len(), 1);
+        let fresh = find_profile(&scoped, "codex");
+        assert!(fresh["error"].is_null());
+        assert_eq!(fresh["quotas"][0]["utilization"], 0.22);
+        assert_eq!(fresh["quotas"][0]["resetsAt"], "2099-01-01T00:00:00.000Z");
+
+        let summary = store
+            .summary("owner", RefreshMode::Refresh, None)
+            .await
+            .unwrap();
+        assert_eq!(find_profile(&summary, "codex"), fresh);
+        assert_eq!(
+            find_profile(&summary, "remote-codex")["locationLabel"],
+            "Remote profile"
+        );
+        assert!(find_profile(&summary, "jait-backend:owner:ollama")["error"].is_string());
+        assert_eq!(codex_probe.calls.load(Ordering::Relaxed), 2);
+        ollama.abort();
+        worker.shutdown().await.unwrap();
+    }
 }

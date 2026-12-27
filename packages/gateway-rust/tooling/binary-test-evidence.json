@@ -2656,6 +2656,46 @@
       ]
     },
     {
+      "method": "POST",
+      "path": "/api/persona-agents/:id/self-check",
+      "tests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "manual_persona_self_checks_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/persona-agents/:id/subscriptions",
+      "tests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "persona_subscriptions_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/persona-agents/:id/subscriptions",
+      "tests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "persona_subscriptions_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/persona-agents/self-check",
+      "tests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "manual_persona_self_checks_through_the_binary"
+        }
+      ]
+    },
+    {
       "method": "GET",
       "path": "/api/plan-runs",
       "tests": [
@@ -5714,6 +5754,46 @@
           "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
         }
       ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{}/review",
+      "tests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "supervision_side_fork_has_no_tools_and_records_composition"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/threads/{}/question",
+      "tests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "supervision_worker_review_and_question_require_the_thread_owner"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/threads/{}/review",
+      "tests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "supervision_worker_review_and_question_require_the_thread_owner"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/hooks/responsibilities/:id",
+      "tests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "responsibility_webhook_and_private_runner_through_the_binary"
+        }
+      ]
     }
   ],
   "ws": [
@@ -6452,6 +6532,10 @@
         {
           "file": "tests/binary_node_credentials.rs",
           "name": "credential_issuance_and_revocation_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "desktop_worker_sharing_refresh_preserves_terminal_denial"
         }
       ]
     },
@@ -6516,6 +6600,10 @@
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "paired_node_hello_reserves_names_and_fences_replacement_teardown"
+        },
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "desktop_worker_sharing_refresh_preserves_terminal_denial"
         }
       ]
     },
@@ -7398,6 +7486,16 @@
           "name": "voice_assistant_scopes_workspace_context_and_navigation_to_the_calling_browser"
         }
       ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "message.system-notice",
+      "tests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "yielded_terminal_exits_resume_the_owning_chat_with_its_saved_selection"
+        }
+      ]
     }
   ],
   "services": [
@@ -7739,20 +7837,29 @@
       ]
     },
     {
-      "name": "personaSelfCheck",
-      "tests": [
-        {
-          "file": "tests/binary_profiles_and_services.rs",
-          "name": "persona_self_check_persists_one_supervised_thread_through_the_binary"
-        }
-      ]
-    },
-    {
       "name": "teamsCalendarAuthorization",
       "tests": [
         {
           "file": "tests/binary_profiles_and_services.rs",
           "name": "teams_calendar_denial_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "personaSelfCheck",
+      "tests": [
+        {
+          "file": "tests/binary_profiles_and_services.rs",
+          "name": "persona_self_check_waits_for_its_direct_chat_and_completes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "agentResponsibilityRunner",
+      "tests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "responsibility_webhook_and_private_runner_through_the_binary"
         }
       ]
     }

@@ -27,6 +27,7 @@ const queueSnapshot = [
 ]
 const posts: string[] = []
 Object.assign(window, { __resumePosts: posts })
+const echo = search.get('echo')
 const earlyStart = search.has('early-start')
 const initialDirectMessage = Promise.withResolvers<string>()
 let eventController: ReadableStreamDefaultController<Uint8Array> | undefined
@@ -101,6 +102,10 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     })
     return Promise.resolve(new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }))
   }
+  if (rejoin && url.endsWith('/api/chat')) {
+    const queued = { type: 'queued', message: { id: 'queued-reply', content: JSON.parse(String(init?.body)).content } }
+    return Promise.resolve(new Response(`data: ${JSON.stringify(queued)}\n\n`, { status: 202 }))
+  }
   if (restartSend && url.endsWith('/cancel')) return Promise.resolve(Response.json({ cancelled: true }))
   if ((earlyStart || restartSend) && url.includes('/api/chat')) {
     posts.push(String(init?.body))
@@ -113,7 +118,13 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     counters.direct += 1
     // A replay from a previous turn can arrive while the POST is pending.
     eventController?.enqueue(encoder.encode('id: 1\ndata: {"type":"request","content":"old prompt","replay":true}\n\n'))
-    eventController?.enqueue(encoder.encode('id: 2\ndata: {"type":"request","content":"race prompt"}\n\n'))
+    const posted = JSON.parse(String(init?.body))
+    const request = {
+      type: 'request',
+      content: echo === 'upload' ? posted.content + ' [attached: photo.jpg]' : posted.content,
+      clientMessageId: echo === 'upload' ? posted.clientMessageId : echo === 'other' ? 'user-other-client' : undefined,
+    }
+    eventController?.enqueue(encoder.encode(`id: 2\ndata: ${JSON.stringify(request)}\n\n`))
     // The start reaches the subscription while the POST has no response yet.
     return new Promise(resolve => setTimeout(() => {
       resolve(new Response('', { headers: { 'Content-Type': 'text/event-stream' } }))
@@ -146,7 +157,7 @@ function SteeringQueueRepro() {
   }
   return <ConfirmDialogProvider><TooltipProvider>
     <main className="mx-auto max-w-xl">
-      <div data-testid="steering-preview" className="space-y-4 bg-background p-4">
+      <div data-testid="steering-preview" aria-busy={chat.isLoading} className="space-y-4 bg-background p-4">
         {chat.messages.map(message => <Message
           key={message.id}
           role={message.role}
@@ -157,9 +168,14 @@ function SteeringQueueRepro() {
         <MessageQueue items={chat.messageQueue} onRemove={chat.dequeueMessage} iconOnly />
       </div>
       {rejoin && (
-        <button onClick={() => setSessionId(sessionId ? null : 'steering-queue-repro')}>
-          {sessionId ? 'Leave chat' : 'Reopen chat'}
-        </button>
+        <>
+          <button onClick={() => setSessionId(sessionId ? null : 'steering-queue-repro')}>
+            {sessionId ? 'Leave chat' : 'Reopen chat'}
+          </button>
+          <button onClick={() => { void chat.sendMessage('Vergleiche danach die Ladeplätze.') }}>
+            Queue follow-up
+          </button>
+        </>
       )}
       <button onClick={() => chat.setMessageQueueState(queueSnapshot)}>Receive queue snapshot</button>
       <button onClick={deliver}>Deliver steer</button>
@@ -191,7 +207,9 @@ function UseChatResumeRepro() {
   }, [])
   return <main className="mx-auto max-w-xl p-6">
     <h1 className="mb-4 text-xl font-semibold">useChat Resume Repro</h1>
-    {(earlyStart || restartSend) && <button onClick={() => { void chat.sendMessage('race prompt').then(setSendResult) }}>Send race prompt</button>}
+    {(earlyStart || restartSend) && <button onClick={() => { void chat.sendMessage('race prompt', echo === 'upload' ? {
+      attachments: [{ name: 'photo.jpg', mimeType: 'image/jpeg', data: 'AQ==' }],
+    } : {}).then(setSendResult) }}>Send race prompt</button>}
     {restartSend && <button onClick={chat.cancelRequest}>Stop sending</button>}
     <dl className="space-y-2 text-sm">
       <dd data-testid="stream-fetch-count">{counters.streams}</dd>
@@ -200,7 +218,7 @@ function UseChatResumeRepro() {
       <dd data-testid="loading">{String(chat.isLoading)}</dd>
       <dd data-testid="history-loading">{String(chat.isLoadingHistory)}</dd>
       <dd data-testid="message-count">{chat.messages.length}</dd>
-      <dd data-testid="race-user-count">{chat.messages.filter(message => message.role === 'user' && message.content === 'race prompt').length}</dd>
+      <dd data-testid="race-user-count">{chat.messages.filter(message => message.role === 'user' && message.content.startsWith('race prompt')).length}</dd>
       <dd data-testid="race-send-result">{sendResult}</dd>
       <dd data-testid="race-send-state">{chat.messages.find(message => message.role === 'user' && message.content === 'race prompt')?.sendState ?? ''}</dd>
       <dd data-testid="assistant-content">{chat.messages.find(message => message.role === 'assistant')?.content ?? ''}</dd>

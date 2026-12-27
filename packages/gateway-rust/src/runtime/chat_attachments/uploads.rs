@@ -64,6 +64,10 @@ impl Uploads {
         Some(Self(files.into()))
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -172,7 +176,7 @@ impl Uploads {
     }
 }
 
-fn image_url(bytes: &[u8], mime: &str, budget: &mut usize) -> Option<String> {
+pub(crate) fn image_url(bytes: &[u8], mime: &str, budget: &mut usize) -> Option<String> {
     use image::{ImageReader, codecs::jpeg::JpegEncoder};
     use std::io::Cursor;
     if bytes.len() <= *budget {

@@ -26,10 +26,10 @@ const INVALID: &str =
 
 pub(crate) fn definition() -> Value {
     json!({"name":"user.notify","tier":"core","category":"gateway","source":"builtin","risk":"low","defaultConsentLevel":"none",
-    "description":"Send a brief update from your saved agent thread to the owner. This posts in the agent's private chat and can appear on the user's lock screen. Explain what changed and any action needed. Reply normally in direct chat. Use user.ask for a question.",
+    "description":format!("{} This interrupts the user on their devices and posts in your direct chat. Explain what happened and why it matters without requiring them to open the thread. Reply normally in direct chat. Use user.ask when you need an answer.", crate::services::team_chat::thread_notification_rule()),
     "parameters":{"type":"object","required":["message"],"additionalProperties":false,"properties":{
         "title":{"type":"string","maxLength":100,"description":"Fallback title when the agent has no display name."},
-        "message":{"type":"string","minLength":1,"maxLength":800,"description":"A short update suitable for a lock screen."},
+        "message":{"type":"string","minLength":1,"maxLength":800,"description":"Use 1–3 short sentences safe for a lock screen. Name the task, say what changed or what is blocked, whether a workaround exists and what the user needs to do. Leave technical details in the thread."},
         "completion":{"type":"boolean","description":"Send one final update for this run, even on retry."}
     }}})
 }

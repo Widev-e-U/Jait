@@ -3194,17 +3194,19 @@ impl AcpSteeringDelivery<'_> {
         Ok(())
     }
 
-    fn acknowledge(&self, receipt: &Value) -> Result<(), String> {
+    async fn acknowledge(&self, receipt: &Value) -> Result<(), String> {
         if receipt.is_null() {
             return Ok(());
         }
         self.check_live()?;
-        self.events
-            .try_send(AcpOwnedEvent {
+        tokio::select! {
+            _ = self.stop.cancelled() => Err("ACP owner stopped".into()),
+            _ = self.cancellation.wait_cancelled() => Err("ACP turn cancelled".into()),
+            result = self.events.send(AcpOwnedEvent {
                 turn_id: self.turn_id.to_owned(),
                 event: AcpOwnerEvent::Steering(receipt.clone()),
-            })
-            .map_err(|_| "ACP owner event capacity exceeded or receiver closed".to_string())
+            }) => result.map_err(|_| "ACP owner event receiver closed".to_string()),
+        }
     }
 
     async fn run(
@@ -3252,7 +3254,7 @@ impl AcpSteeringDelivery<'_> {
                         if result["stopReason"] != "cancelled"
                             && read_acp_session_failure(&result["_meta"]).is_none() =>
                     {
-                        self.acknowledge(&message.receipt)?;
+                        self.acknowledge(&message.receipt).await?;
                     }
                     Some(Ok(Err(error))) if is_busy_steering_rejection(&error) => {
                         effective_mode = AcpSteeringMode::FollowUp;
@@ -3265,7 +3267,7 @@ impl AcpSteeringDelivery<'_> {
                         // Concurrent `session/prompt` stays open until the turn finishes.
                         // Acknowledge immediately so the UI promotes the steer and allows
                         // additional steers, while still awaiting settlement before turn end.
-                        self.acknowledge(&message.receipt)?;
+                        self.acknowledge(&message.receipt).await?;
                         active_concurrent.push((message, handle));
                     }
                 }
@@ -3274,7 +3276,7 @@ impl AcpSteeringDelivery<'_> {
             if !mode.deliver(self.writer, self.session, &message).await {
                 break (prompt_finished.await.unwrap_or(false), Some(message));
             }
-            self.acknowledge(&message.receipt)?;
+            self.acknowledge(&message.receipt).await?;
         };
         for (message, handle) in active_concurrent {
             match handle.await {
@@ -3340,7 +3342,7 @@ impl AcpSteeringDelivery<'_> {
                     continue;
                 }
                 if needs_ack {
-                    self.acknowledge(&message.receipt)?;
+                    self.acknowledge(&message.receipt).await?;
                 }
                 text.push(format!("[STEERING] {}", message.text));
                 images.extend(message.images);
@@ -6678,5 +6680,78 @@ while IFS= read -r line; do :; done"#;
             .expect("stderr activity should route cleanly");
         assert_eq!(routed.len(), 1);
         assert_eq!(routed[0].to_value()["sessionId"], "gateway-session-1");
+    }
+
+    #[tokio::test]
+    async fn repro_chat_reliability_acp_steering_acknowledge_waits_for_full_event_channel() {
+        let script = r#"
+            IFS= read -r main
+            i=0
+            while [ $i -lt 64 ]; do
+                printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"x"}}}}'
+                i=$((i + 1))
+            done
+            IFS= read -r steer
+            sleep 0.15
+            printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}'
+            while IFS= read -r line; do :; done
+        "#;
+        let config = AcpProviderConfig {
+            id: "test".into(),
+            command: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+            provider_type: "test".into(),
+            execution_node_id: None,
+        };
+        let (transport, updates, _) = AcpTransport::spawn(&config, ".", &BTreeMap::new()).unwrap();
+        let (steering_tx, steering_rx) = mpsc::channel(2);
+        let (owner, mut events) = AcpSessionOwner::start_with_options(
+            transport,
+            updates,
+            "gateway".into(),
+            "agent".into(),
+            "turn".into(),
+            json!([]),
+            AcpTurnOptions {
+                cancellation: ProcessCancellation::default(),
+                steering: Some((AcpSteeringMode::ConcurrentPrompt, steering_rx)),
+                keep_alive: false,
+            },
+        )
+        .unwrap();
+        // Wait until the 64-slot event channel is full before sending the steer.
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        steering_tx
+            .send(AcpSteeringMessage {
+                ticket: Arc::default(),
+                text: "pivot".into(),
+                images: Vec::new(),
+                receipt: json!({"type":"steering","sessionId":"gateway","message":"pivot","queuedMessageId":"steer-full-1"}),
+            })
+            .await
+            .unwrap();
+        drop(steering_tx);
+        // Hold off draining briefly so acknowledge encounters the full 64-slot channel.
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let mut saw_steering = false;
+        while let Some(event) = events.recv().await {
+            if matches!(event.event, AcpOwnerEvent::Steering(_)) {
+                saw_steering = true;
+            }
+        }
+        let settled = tokio::time::timeout(Duration::from_secs(3), owner.settle())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            settled.result.is_ok(),
+            "full 64-slot event channel must not abort ACP turn during steering acknowledge: {:?}",
+            settled.result
+        );
+        assert!(
+            saw_steering,
+            "steering receipt must be delivered once consumer drains"
+        );
     }
 }

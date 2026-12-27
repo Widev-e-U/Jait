@@ -5,7 +5,11 @@ use std::{
     num::NonZeroU16,
     sync::{Arc, Mutex},
 };
-use tokio::sync::{Semaphore, TryAcquireError, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError, watch};
+
+fn lane_closed() -> io::Error {
+    io::Error::new(io::ErrorKind::BrokenPipe, "blocking lane is closed")
+}
 
 struct LaneState {
     closed: bool,
@@ -50,26 +54,46 @@ impl BlockingLane {
         &self,
         operation: impl FnOnce() -> T + Send + 'static,
     ) -> io::Result<T> {
+        self.run_with_permit(None, operation).await
+    }
+
+    /// Wait for capacity. The caller supplies the deadline for the queued work.
+    pub(crate) async fn run_queued<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce() -> T + Send + 'static,
+    ) -> io::Result<T> {
+        let permit = self
+            .permits
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| lane_closed())?;
+        self.run_with_permit(Some(permit), operation).await
+    }
+
+    async fn run_with_permit<T: Send + 'static>(
+        &self,
+        permit: Option<OwnedSemaphorePermit>,
+        operation: impl FnOnce() -> T + Send + 'static,
+    ) -> io::Result<T> {
         let (permit, active) = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if state.closed {
-                return Err(io::Error::new(
-                    io::ErrorKind::BrokenPipe,
-                    "blocking lane is closed",
-                ));
+                return Err(lane_closed());
             }
-            let permit = self
-                .permits
-                .clone()
-                .try_acquire_owned()
-                .map_err(|error| match error {
-                    TryAcquireError::NoPermits => {
-                        io::Error::new(io::ErrorKind::WouldBlock, "blocking lane is full")
-                    }
-                    TryAcquireError::Closed => {
-                        io::Error::new(io::ErrorKind::BrokenPipe, "blocking lane is closed")
-                    }
-                })?;
+            let permit = match permit {
+                Some(permit) => permit,
+                None => self
+                    .permits
+                    .clone()
+                    .try_acquire_owned()
+                    .map_err(|error| match error {
+                        TryAcquireError::NoPermits => {
+                            io::Error::new(io::ErrorKind::WouldBlock, "blocking lane is full")
+                        }
+                        TryAcquireError::Closed => lane_closed(),
+                    })?,
+            };
             state.active += 1;
             self.active.send_replace(state.active);
             let active = ActiveWork {
@@ -140,20 +164,17 @@ mod tests {
             lane.run(|| ()).await.unwrap_err().kind(),
             io::ErrorKind::WouldBlock
         );
+        let queued = lane.run_queued(|| 42);
+        tokio::pin!(queued);
+        assert!(futures_util::poll!(queued.as_mut()).is_pending());
         release.send(()).unwrap();
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                match lane.run(|| 42).await {
-                    Ok(value) => break assert_eq!(value, 42),
-                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                        tokio::task::yield_now().await;
-                    }
-                    Err(error) => panic!("{error}"),
-                }
-            }
-        })
-        .await
-        .unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), queued)
+                .await
+                .unwrap()
+                .unwrap(),
+            42
+        );
     }
 
     #[tokio::test]

@@ -46,7 +46,7 @@ fn create(
     now: i64,
 ) -> Reply {
     let Some(fields) = rule.as_object_mut() else {
-        return error(400, "Invalid rule");
+        return error(400, "Invalid responsibility");
     };
     if fields.keys().any(|k| {
         !matches!(
@@ -64,7 +64,19 @@ fn create(
                 | "accountId"
         )
     }) {
-        return error(400, "Invalid rule");
+        return error(400, "Invalid responsibility");
+    }
+    for field in ["purpose", "roomId", "resource", "accountId"] {
+        if let Some(Value::String(value)) = fields.get_mut(field) {
+            *value = crate::text::js_trim(value).to_owned();
+        }
+    }
+    if let Some(Value::Array(peers)) = fields.get_mut("peers") {
+        for peer in peers {
+            if let Value::String(value) = peer {
+                *value = crate::text::js_trim(value).to_owned();
+            }
+        }
     }
     fields.entry("peers").or_insert(json!([]));
     fields.entry("dailyRuns").or_insert(json!(8));
@@ -78,18 +90,18 @@ fn create(
         "messenger" => ("messenger.messages", ""),
         "calendar" => ("calendar_events", "calendar_accounts"),
         "email" => ("email_list", "email_accounts"),
-        _ => return error(403, "Source unavailable"),
+        _ => return error(400, "Invalid responsibility"),
     };
     let Some(peers) = rule["peers"].as_array() else {
-        return error(400, "Invalid peers");
+        return error(400, "Invalid responsibility");
     };
     let room = rule["roomId"].as_str();
     let resource = rule["resource"].as_str();
     let account = rule["accountId"].as_str();
-    if matches!(source, "calendar" | "email" | "messenger") != account.is_some_and(key)
-        || (account.is_none() && rule.get("accountId").is_some())
+    if matches!(source, "calendar" | "email" | "messenger") != rule.get("accountId").is_some()
+        || (rule.get("accountId").is_some() && !account.is_some_and(key))
     {
-        return error(400, "Invalid account");
+        return error(400, "Invalid responsibility");
     }
     if !rule["purpose"]
         .as_str()
@@ -104,7 +116,7 @@ fn create(
         })
         || rule
             .get("expiresAt")
-            .is_some_and(|t| !t.as_i64().is_some_and(|v| v > now && v <= 8640000000000000))
+            .is_some_and(|t| !t.as_i64().is_some_and(|v| v > 0 && v <= 8640000000000000))
         || !rule["dailyRuns"]
             .as_u64()
             .is_some_and(|n| (1..=48).contains(&n))
@@ -116,18 +128,19 @@ fn create(
                 .iter()
                 .all(|k| rule[*k].as_u64().is_some_and(|n| n <= 23)))
     {
-        return error(400, "Invalid rule");
+        return error(400, "Invalid responsibility");
     }
     let mut audience = vec![agent];
     for peer in peers {
         let Some(id) = peer.as_str().filter(|s| key(s) && !audience.contains(s)) else {
-            return error(400, "Invalid peers");
+            return error(400, "Invalid responsibility");
         };
         audience.push(id);
     }
-    if db
-        .prepare(&SQL["denied"])?
-        .exists(params![user, tool, peers.len() as i64])?
+    if rule["expiresAt"].as_i64().is_some_and(|t| t <= now)
+        || db
+            .prepare(&SQL["denied"])?
+            .exists(params![user, tool, peers.len() as i64])?
         || (!table.is_empty()
             && !db
                 .prepare(&format!(
@@ -140,7 +153,7 @@ fn create(
                 ))?
                 .exists(params![user, account.or(resource)])?)
     {
-        return error(403, "Source unavailable");
+        return error(403, "Check source access, Jait model and team membership");
     }
     for target in &audience {
         if !db.prepare(&SQL["grant"])?.exists(params![
@@ -152,7 +165,7 @@ fn create(
             tool,
             peers.len() as i64
         ])? {
-            return error(403, "Agent unavailable");
+            return error(403, "Check source access, Jait model and team membership");
         }
     }
     if preview {
@@ -208,6 +221,16 @@ fn handle(db: &Connection, user: &str, agent: &str, body: Option<Value>, now: i6
         ));
     };
     let action = body["action"].as_str().unwrap_or_default();
+    // Every required field is checked below. Reject surplus fields before any write.
+    let field_count = match action {
+        "preview" | "create" => 2,
+        "pause" | "note" => 4,
+        "remove" | "retry" => 3,
+        _ => return error(400, "Invalid responsibility"),
+    };
+    if body.as_object().map(|fields| fields.len()) != Some(field_count) {
+        return error(400, "Invalid responsibility");
+    }
     if matches!(action, "preview" | "create") {
         return create(
             db,
@@ -222,7 +245,7 @@ fn handle(db: &Connection, user: &str, agent: &str, body: Option<Value>, now: i6
         body["id"].as_str().filter(|s| key(s)),
         body["revision"].as_i64().filter(|v| *v >= 0),
     ) else {
-        return error(400, "Invalid revision");
+        return error(400, "Invalid responsibility");
     };
     let changed = match action {
         "pause" if body["paused"].is_boolean() => db.query_row(
@@ -303,12 +326,13 @@ pub(super) async fn hook(
     if !enabled() {
         return error_response(404, "Unavailable");
     }
-    let Some(token) = request.headers().get("x-hook-token") else {
-        return error_response(401, "Unauthorized");
-    };
-    let hash = hex::encode(Sha256::digest(token.as_bytes()));
-    let Ok(bytes) = axum::body::to_bytes(request.into_body(), 8192).await else {
-        return error_response(400, "Invalid event");
+    let (parts, body) = request.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, 8192).await else {
+        return json_response(
+            413,
+            json!({"statusCode":413,"code":"FST_ERR_CTP_BODY_TOO_LARGE",
+                   "error":"Payload Too Large","message":"Request body is too large"}),
+        );
     };
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -320,9 +344,23 @@ pub(super) async fn hook(
     let Ok(e) = serde_json::from_slice::<Event>(&bytes) else {
         return error_response(400, "Invalid event");
     };
+    // The webhook schema uses opaque, length-bounded identifiers. Validate
+    // them before checking credentials, independently of subscription rules.
+    let now = default_clock()();
+    let event_key = |s: &str| (1..=512).contains(&s.encode_utf16().count());
+    if e.timestamp <= 0 || now.abs_diff(e.timestamp) > 300_000
+        || !event_key(&e.item) || !event_key(&e.revision)
+    {
+        return error_response(400, "Invalid event");
+    }
+    let mut tokens = parts.headers.get_all("x-hook-token").iter();
+    let (Some(token), None) = (tokens.next(), tokens.next()) else {
+        return error_response(401, "Unauthorized");
+    };
+    let hash = hex::encode(Sha256::digest(token.as_bytes()));
     match run(&state, move |db| {
         let now = default_clock()();
-        if now.abs_diff(e.timestamp) > 300000 || !key(&e.item) || !key(&e.revision) {
+        if now.abs_diff(e.timestamp) > 300_000 {
             return error(400, "Invalid event");
         }
         let tx = db.unchecked_transaction()?;

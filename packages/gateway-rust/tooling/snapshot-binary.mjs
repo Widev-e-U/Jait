@@ -10,11 +10,13 @@ const [cargo, manifest, directory] = process.argv.slice(2);
 const crate = dirname(manifest);
 const root = dirname(dirname(crate));
 function sources() {
-  const src = join(crate, 'src');
   const paths = [manifest, join(crate, 'Cargo.lock'), join(crate, '../gateway/package.json')];
   if (existsSync(join(crate, 'build.rs'))) paths.push(join(crate, 'build.rs'));
-  for (const entry of readdirSync(src, { recursive: true, withFileTypes: true })) {
-    if (entry.isFile() || entry.isSymbolicLink()) paths.push(join(entry.parentPath, entry.name));
+  for (const directory of [join(crate, 'src'), join(crate, 'crates')]) {
+    if (!existsSync(directory)) continue;
+    for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
+      if (entry.isFile() || entry.isSymbolicLink()) paths.push(join(entry.parentPath, entry.name));
+    }
   }
   for (const path of [join(root, '.cargo/config'), join(root, '.cargo/config.toml'), join(root, 'rust-toolchain.toml')]) {
     if (existsSync(path)) paths.push(path);

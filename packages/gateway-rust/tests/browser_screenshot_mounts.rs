@@ -95,6 +95,23 @@ async fn screenshot_is_auth_gated_project_scoped_and_image_only() {
     assert_eq!(ok.status(), 200);
     assert_eq!(ok.headers()["content-type"], "image/png");
     assert_eq!(ok.bytes().await.unwrap().as_ref(), b"\x89PNG-bytes");
+
+    // browser.record saves a GIF in artifacts, while screenshots live in shots.
+    let mut gif = Vec::new();
+    {
+        let mut encoder = image::codecs::gif::GifEncoder::new(&mut gif);
+        for shade in [0, 255] {
+            let frame = image::RgbaImage::from_pixel(2, 2, image::Rgba([shade, shade, shade, 255]));
+            encoder.encode_frame(image::Frame::new(frame)).unwrap();
+        }
+    }
+    let recording = ".jait/artifacts/browser-example.gif";
+    std::fs::create_dir_all(project.join(".jait/artifacts")).unwrap();
+    std::fs::write(project.join(recording), &gif).unwrap();
+    let clip = get(recording, &sid, true).await.unwrap();
+    assert_eq!(clip.status(), 200);
+    assert_eq!(clip.headers()["content-type"], "image/gif");
+    assert_eq!(clip.bytes().await.unwrap().as_ref(), gif.as_slice());
     assert_eq!(
         get("../outside.png", &sid, true).await.unwrap().status(),
         403

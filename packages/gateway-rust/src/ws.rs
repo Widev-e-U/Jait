@@ -986,6 +986,10 @@ pub struct WsHubConfig {
     /// Replays the current preview to a newly bound browser subscription.
     pub preview_routes: Option<std::sync::Weak<crate::routes::preview::PreviewRoutes>>,
     pub queued_chat: Option<std::sync::Weak<crate::routes::chat::ChatRoutes>>,
+    /// Synchronizes active ACP sessions and ACP MCP grants when `ui.state` updates
+    /// `chat.providerRuntimeMode` (`"full-access"` or `"supervised"`).
+    pub runtime_mode_sync:
+        Option<Arc<dyn Fn(&str, crate::providers::contracts::RuntimeMode) + Send + Sync>>,
     /// Decides pending consent requests for `consent.approve` / `consent.reject`.
     /// When unset the messages are ignored, like the reference without a callback.
     pub consent: Option<Arc<dyn WsConsentControl>>,
@@ -1280,6 +1284,7 @@ impl Default for WsHubConfig {
             session_authority: None,
             preview_routes: None,
             queued_chat: None,
+            runtime_mode_sync: None,
             consent: None,
             terminals: None,
             terminal_replay: None,
@@ -4320,21 +4325,30 @@ async fn update_ui_state(hub: &WsHub, client_id: &str, payload: Value) {
         return;
     };
     let value = payload["value"].clone();
+    let runtime_mode_sync = hub.config.runtime_mode_sync.clone();
     match authority
         .write_ui_state(
             owner.clone(),
             session_id.clone(),
             key.to_owned(),
             value.clone(),
+            move |session, key, value| {
+                if key == "chat.providerRuntimeMode"
+                    && let Some(sync) = runtime_mode_sync
+                    && let Ok(mode) = serde_json::from_value(value.clone())
+                {
+                    sync(session, mode);
+                }
+            },
         )
         .await
     {
-        Ok(true) => {
+        Ok(Some(stored)) => {
             hub.broadcast_to_session_excluding(
                 &session_id,
                 "ui.state-sync",
-                json!({"key": key, "value": value}),
-                Some(client_id),
+                json!({"key": key, "value": stored}),
+                (stored == value).then_some(client_id),
             );
             if matches!(key, "queued_messages" | "queued_thread_messages")
                 && let Some(chat) = hub
@@ -4350,7 +4364,7 @@ async fn update_ui_state(hub: &WsHub, client_id: &str, payload: Value) {
                 }
             }
         }
-        Ok(false) => {}
+        Ok(None) => {}
         Err(_) => eprintln!("[ws] failed to persist UI state"),
     }
 }

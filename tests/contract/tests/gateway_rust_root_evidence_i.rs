@@ -3,7 +3,7 @@
 //!
 //! * `packages/gateway-rust/crates/execution/src/execution/matrix_stack.rs`
 //!   (was `pub(crate) mod matrix_stack;`)
-//! * `packages/gateway-rust/src/embed_shell_integration.rs`
+//! * `packages/gateway-rust/crates/build-tools/src/embed_shell_integration.rs`
 //!   (was not declared in `lib.rs` at all)
 //!
 //! These assertions exercise the components through their public surface, the
@@ -14,8 +14,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use jait_gateway::embed_shell_integration::{self, Outcome};
 use jait_gateway::execution::matrix_stack::{self, Command, Config, Effect, HostOwner};
+use jait_gateway_build_tools::embed_shell_integration::{self, Outcome};
 
 const DATA_DIR: &str = "/data/jait-matrix";
 const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";

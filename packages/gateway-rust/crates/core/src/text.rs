@@ -33,7 +33,8 @@ pub fn js_unsigned_integer(value: &serde_json::Value) -> Option<u64> {
         return Some(n);
     }
     let n = value.as_f64()?;
-    if n.is_finite() && n.fract() == 0.0 && n >= 0.0 && n <= u64::MAX as f64 {
+    // Casting u64::MAX to f64 rounds up to 2^64. Exclude it before the saturating cast.
+    if n.fract() == 0.0 && (0.0..u64::MAX as f64).contains(&n) {
         Some(n as u64)
     } else {
         None
@@ -173,4 +174,24 @@ fn parse_js_radix_literal(text: &str) -> Option<f64> {
 pub fn utf16_truncate(s: &str, max: usize) -> String {
     let units: Vec<u16> = s.encode_utf16().take(max).collect();
     String::from_utf16_lossy(&units)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::js_unsigned_integer;
+    use serde_json::json;
+
+    #[test]
+    fn unsigned_integer_rejects_float_overflow() {
+        let bound = 2_f64.powi(64);
+        assert_eq!(js_unsigned_integer(&json!(u64::MAX)), Some(u64::MAX));
+        assert_eq!(
+            js_unsigned_integer(&json!(bound - 2048.0)),
+            Some(u64::MAX - 2047)
+        );
+        assert_eq!(js_unsigned_integer(&json!(bound)), None);
+        assert_eq!(js_unsigned_integer(&json!(bound * 2.0)), None);
+        assert_eq!(js_unsigned_integer(&json!(-0.0)), Some(0));
+        assert_eq!(js_unsigned_integer(&json!(1.5)), None);
+    }
 }

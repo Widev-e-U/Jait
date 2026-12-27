@@ -1,7 +1,7 @@
 # Native ACP registry
 
 Reference: `packages/gateway/src/providers/acp-registry.ts`.
-Native: `packages/gateway-rust/src/providers/acp_registry.rs`.
+Native: `packages/gateway-rust/crates/providers/src/providers/acp_registry.rs`.
 
 The registry implements npx/uvx configuration, validated per-platform binary launch
 specifications, provider aliases, stable ICU name ordering, fallback preference,

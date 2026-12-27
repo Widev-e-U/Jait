@@ -28,6 +28,7 @@ import {
 import { ChatPanelDivider } from './chat-panel-divider'
 
 export interface ParallelChatPrompt {
+  onSubmitted?: () => void
   content: string
   displayContent?: string
   referencedFiles?: ReferencedFile[]
@@ -60,6 +61,7 @@ function buildParallelPrompt(
 
 
 export interface ParallelChatPanelProps {
+  isolated?: boolean
   onSessionViewed?: (sessionId: string, lastActiveAt: string) => void
   session: ProjectSession
   token: string | null
@@ -121,6 +123,7 @@ export function areParallelChatPanelPropsEqual(prev: ParallelChatPanelProps, nex
     sameSession &&
     prev.token === next.token &&
     prev.initialPrompt === next.initialPrompt &&
+    prev.isolated === next.isolated &&
     prev.provider === next.provider &&
     prev.runtimeMode === next.runtimeMode &&
     prev.responseStyle === next.responseStyle &&
@@ -144,6 +147,7 @@ export function areParallelChatPanelPropsEqual(prev: ParallelChatPanelProps, nex
 
 function ParallelChatPanelImpl({
   session,
+  isolated,
   onSessionViewed,
   token,
   initialPrompt,
@@ -272,7 +276,9 @@ function ParallelChatPanelImpl({
   useEffect(() => {
     if (!initialPrompt || isLoadingHistory || initialPromptSentRef.current) return
     initialPromptSentRef.current = true
-    void sendPrompt(initialPrompt)
+    void sendPrompt(initialPrompt).then(result => {
+      if (result === 'sent' || result === 'queued') initialPrompt.onSubmitted?.()
+    })
   }, [initialPrompt, isLoadingHistory, sendPrompt])
 
   // Queue auto-drain. A panel's queue lives only in this client: unlike the
@@ -532,11 +538,11 @@ function ParallelChatPanelImpl({
           defaultStreamingAction={defaultStreamingAction}
           onStop={cancelRequest}
           isLoading={isLoading}
-          placeholder="Ask about the running task…"
+          placeholder={isolated ? "Ask Jait…" : "Ask about the running task…"}
           mode={panelMode}
-          onModeChange={handleModeChange}
+          onModeChange={isolated ? undefined : handleModeChange}
           provider={panelProvider}
-          onProviderChange={handleProviderChange}
+          onProviderChange={isolated ? undefined : handleProviderChange}
           providerRuntimeMode={panelRuntimeMode}
           onProviderRuntimeModeChange={handleRuntimeModeChange}
           cliModel={panelModel}

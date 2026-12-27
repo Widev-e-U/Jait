@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { DeveloperComposerControlRow } from '@/components/app-shell/developer-composer-control-row'
 import { PromptInput } from '@/components/chat/prompt-input'
+import { useRunWorkspace } from '@/components/chat/run-workspace'
 import { ProviderUsageBadge } from '@/components/chat/provider-usage-badge'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AuthProvider } from '@/hooks/useAuth'
@@ -19,6 +20,7 @@ const testDictation = params.has('dictation')
 const noop = () => {}
 
 function Harness() {
+  const run = useRunWorkspace(params.has('actions') ? 'fixture' : null, 'footer-fixture-token')
   const [value, setValue] = useState('')
   const [recording, setRecording] = useState(false)
   const [voiceEnabled, setVoiceEnabled] = useState(mobile && !params.has('no-voice'))
@@ -27,6 +29,7 @@ function Harness() {
   const [effort, setEffort] = useState<SessionReasoningEffort | null>(null)
   return <TooltipProvider><div data-testid="panel" style={{ width: mobile ? '100%' : 900 }} className={mobile ? 'p-2' : undefined}>
     <div data-testid="composer"><PromptInput value={value} onChange={setValue} onSubmit={() => {}} placeholder="Message Jait"
+      actionMenu={run.menu}
       responseStyle={mobile ? 'normal' : undefined} onResponseStyleChange={noop}
       providerRuntimeMode={mobile ? 'full-access' : undefined} onProviderRuntimeModeChange={noop}
       onVoiceInput={voiceEnabled ? () => { if (testDictation) setRecording(true) } : undefined}

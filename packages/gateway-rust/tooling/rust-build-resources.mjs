@@ -47,3 +47,20 @@ export function incrementalOverride(env = process.env, limit = cgroupLimitGiB())
   if (env.CARGO_INCREMENTAL !== undefined) return {};
   return limit < SMALL_CGROUP_GIB ? { CARGO_INCREMENTAL: '0' } : {};
 }
+
+// Only the local dev executable was measured in a 12 GiB scope. Extra target,
+// profile or job flags must fall back to the general memory policy.
+const diagnosticFlags = new Set(['--timings', '--offline', '--quiet', '-q', '--verbose', '-v']);
+export function nativeBuildDefaults(mode, args, env, limit, automaticJobs) {
+  const requested = env.CARGO_BUILD_JOBS ?? env.JAIT_BUILD_JOBS;
+  if (limit >= 12 && limit < SMALL_CGROUP_GIB && !env.CI &&
+      mode === 'build' && args[0] === '--bin' && args[1] === 'jait-gateway' &&
+      args.slice(2).every(arg => diagnosticFlags.has(arg)) &&
+      env.CARGO_INCREMENTAL === undefined && (!requested || ['1', '2'].includes(requested))) {
+    return {
+      CARGO_BUILD_JOBS: requested || String(Math.min(2, automaticJobs)),
+      CARGO_INCREMENTAL: '1',
+    };
+  }
+  return { CARGO_BUILD_JOBS: requested || String(automaticJobs), ...incrementalOverride(env, limit) };
+}

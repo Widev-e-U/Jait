@@ -157,17 +157,31 @@ fn gaps(run: &mut Value) -> &mut Vec<Value> {
 fn evidence_key(measured: &Value, finding: &Value) -> String {
     let mut facts = measured.clone();
     if let Some(record) = facts.as_object_mut() {
-        for key in ["id", "observedAt", "runId", "evidenceId"] { record.remove(key); }
+        for key in ["id", "observedAt", "runId", "evidenceId"] {
+            record.remove(key);
+        }
     }
-    sha(&json!([facts,finding["severity"],finding["status"],finding["confidence"],finding["remediation"]]).to_string())
+    sha(&json!([
+        facts,
+        finding["severity"],
+        finding["status"],
+        finding["confidence"],
+        finding["remediation"]
+    ])
+    .to_string())
 }
 
 #[cfg(test)]
 #[test]
 fn supervision_decisions_ignore_collection_time() {
-    let key=|id,state| evidence_key(&json!({"id":id,"observedAt":id,"facts":{"state":state}}),&Value::Null);
-    assert_eq!(key(1,"same"),key(2,"same"));
-    assert_ne!(key(1,"old"),key(2,"new"));
+    let key = |id, state| {
+        evidence_key(
+            &json!({"id":id,"observedAt":id,"facts":{"state":state}}),
+            &Value::Null,
+        )
+    };
+    assert_eq!(key(1, "same"), key(2, "same"));
+    assert_ne!(key(1, "old"), key(2, "new"));
 }
 
 fn sha(text: &str) -> String {
@@ -812,5 +826,67 @@ impl WorkbenchRegistry {
                 .await?;
         *self.service.write().await = service;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn supervision_review_survives_repeat_measurements_until_reconfirmed() {
+    use super::service::AssessmentOptions;
+    let assessment = AssessmentService::memory(AssessmentOptions::new("fixture".into()).unwrap());
+    let scope = assessment
+        .create_scope(
+            &json!({
+                "authorized":true,"targets":["127.0.0.1"],"exclusions":[],"ports":[443],
+                "expiresAt":iso(chrono::Utc::now().timestamp_millis()+600_000).unwrap()
+            }),
+            "owner",
+            None,
+        )
+        .await
+        .unwrap();
+    let workbench = SecurityWorkbench::memory(
+        assessment,
+        WorkbenchOptions::new(
+            Arc::new(|_, _| panic!("fixture must not run a check")),
+            Arc::new(|_| panic!("fixture must not query an engine")),
+        ),
+    );
+    for (index, fact, needs_review) in [
+        (0, "one", false),
+        (1, "one", false),
+        (2, "two", true),
+        (3, "two", true),
+        (4, "two", false),
+    ] {
+        let mut run = json!({"id":index.to_string(), "operatorId":"owner", "scopeId":scope["id"],
+            "input":{}, "findingIds":[], "findings":[]});
+        let output = AdapterOutput {
+            engine: "fixture".into(),
+            engine_version: "1".into(),
+            raw: None,
+            content_type: None,
+            conclusive: true,
+            coverage_gaps: vec![],
+            evidence: vec![
+                json!({"id":format!("e-{index}"),"target":"127.0.0.1","port":443,"observedAt":index,"facts":{"value":fact}}),
+            ],
+            rules: vec![json!({"ruleId":"fixture","evidenceIndex":0,"severity":"low"})],
+        };
+        workbench
+            .apply_output(&mut run, output, &WorkbenchAbort::default())
+            .await
+            .unwrap();
+        let finding = &run["findings"][0];
+        if index > 0 {
+            assert_eq!(finding["disposition"], "accepted-risk");
+            assert_eq!(finding["reviewRequired"], needs_review);
+        }
+        if index == 0 || index == 3 {
+            workbench
+                .decide(finding["id"].as_str().unwrap(), "owner", "accepted-risk")
+                .await
+                .unwrap();
+        }
     }
 }

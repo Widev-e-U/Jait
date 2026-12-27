@@ -41,6 +41,13 @@ describe('resolveChatImageUrl', () => {
     )
   })
 
+  it('loads project GIFs inline through the owning chat without external consent', () => {
+    const source = resolveChatImageUrl('.jait/artifacts/interaction.gif', apiUrl, 'chat-1')
+    expect(getChatImageSource(source, apiUrl)).toEqual({
+      src: `${apiUrl}/api/browser/screenshot?path=.jait%2Fartifacts%2Finteraction.gif&sessionId=chat-1`,
+    })
+  })
+
   it('adds the active chat to legacy screenshot links and serves files beside the project root', () => {
     expect(resolveChatImageUrl('/api/browser/screenshot?path=shot.png', apiUrl, 'chat-1')).toBe(
       `${apiUrl}/api/browser/screenshot?path=shot.png&sessionId=chat-1`,

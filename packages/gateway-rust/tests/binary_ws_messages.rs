@@ -3321,3 +3321,42 @@ async fn screen_share_lifecycle_and_signaling_reach_only_share_members_through_t
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["recording"]["status"], "recording");
 }
+
+#[tokio::test]
+async fn desktop_worker_sharing_refresh_preserves_terminal_denial() {
+    let gateway = Gateway::start();
+    let client = http_client();
+    let owner = register(&client, &gateway.base, "owner", None).await;
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.execute_batch(
+        "INSERT INTO nodes(node_id,name,first_seen_at,last_seen_at,created_at,updated_at,user_id)
+         SELECT 'pc','Office','first','old','old','old',id FROM users;",
+    )
+    .unwrap();
+    drop(db);
+    let path = "/api/nodes/pc/credential";
+    let credential = post_json(&client, &gateway.base, path, &owner, json!({})).await;
+    let mut monitor = WsClient::connect(&gateway.base, &owner).await;
+    let mut desktop = WsClient::connect(&gateway.base, credential["credential"].as_str().unwrap()).await;
+    for socket in [&mut monitor, &mut desktop] {
+        assert_eq!(socket.until("session.created", WAIT).await.unwrap()["payload"]["authenticated"], true);
+    }
+    // The Windows tray notifies the webview locally. Its next hello is the wire event.
+    for sharing in [false, true, false] {
+        let mut tools = vec!["resource.worker"];
+        if sharing {
+            tools.push("resource.worker.sharing");
+        }
+        desktop.send(json!({"type":"node.hello","payload":{
+            "id":"pc","name":"Office","platform":"windows","role":"desktop",
+            "capabilities":{"surfaces":["filesystem","terminal"],"tools":tools}
+        }})).await;
+        let update = monitor.until("node.updated", WAIT).await.unwrap();
+        assert_eq!(update["payload"]["id"], "pc");
+        assert_eq!(update["payload"]["capabilities"]["tools"], json!(tools));
+        let snapshot = monitor.until("nodes.permissions", WAIT).await.unwrap();
+        let pc = snapshot["payload"]["nodes"].as_array().unwrap().iter()
+            .find(|node| node["id"] == "pc").unwrap();
+        assert_eq!(pc["permissions"]["terminal"], false);
+    }
+}

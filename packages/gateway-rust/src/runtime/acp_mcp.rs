@@ -193,6 +193,25 @@ impl Grants {
             .filter(|grant| grant.active)
             .cloned()
     }
+
+    /// Synchronize the live runtime mode for active ordinary project grants on `session`.
+    /// Restricted turns (question branches, ask-only, persona chats, team handoffs) and
+    /// inactive/parked leases are left untouched.
+    pub(crate) fn set_session_runtime_mode(
+        &self,
+        session: &str,
+        mode: crate::providers::contracts::RuntimeMode,
+    ) {
+        let mut active = self.0.active.lock().unwrap_or_else(|e| e.into_inner());
+        for grant in active.values_mut() {
+            if grant.session == session
+                && grant.active
+                && grant.project_tools()
+            {
+                grant.scope.selection.runtime_mode = Some(mode);
+            }
+        }
+    }
 }
 
 impl Lease {
@@ -222,13 +241,19 @@ impl Lease {
         }
     }
 
-    pub(crate) fn instructions(&self, provider: &str) -> Option<String> {
+    pub(crate) fn instructions(
+        &self,
+        provider: &str,
+        tools: super::chat_instructions::WorkflowTools,
+    ) -> Option<String> {
         let grant = self.grants.lookup(&self.token)?;
-        crate::providers::tool_surface::instructions(
+        let full = grant.project_tools();
+        let surface = crate::providers::tool_surface::instructions(
             provider,
-            grant.terminal,
-            grant.project_tools(),
-        )
+            grant.terminal && tools.terminal,
+            full && tools.terminal,
+        )?;
+        Some(super::chat_instructions::external(full, &surface, tools))
     }
     pub(crate) fn servers(&self) -> Vec<Value> {
         let base = format!("http://{}/mcp", self.endpoint);
@@ -278,6 +303,28 @@ mod tests {
             let grant = grants.lookup(&token).unwrap();
             assert_eq!(grant.attachments, allowed);
             assert_eq!(grant.project_tools(), allowed);
+            for provider in ["codex", "opencode", "future-provider"] {
+                let tools = super::super::chat_instructions::WorkflowTools {
+                    terminal: true,
+                    screenshot: true,
+                    record: true,
+                    task: true,
+                };
+                let prompt = lease.instructions(provider, tools).unwrap();
+                let disabled = lease.instructions(provider, Default::default()).unwrap();
+                for hint in [
+                    "browser.record",
+                    "browser.screenshot",
+                    "browser.task",
+                    "jait.terminal",
+                ] {
+                    assert!(!disabled.contains(hint), "{provider}: {hint}");
+                }
+                for hint in ["browser.record", "jait.terminal", "chat.attachment.list"] {
+                    assert_eq!(prompt.contains(hint), allowed, "{provider}: {hint}");
+                }
+                assert!(prompt.contains("<openUI>"));
+            }
             assert_eq!(
                 session_tool(
                     crate::tools::code_mode::NAME,
@@ -424,5 +471,110 @@ mod tests {
         drop(lease);
         assert!(second.revoked.is_cancelled());
         assert!(grants.lookup(&token).is_none());
+    }
+
+    #[test]
+    fn set_session_runtime_mode_updates_only_active_ordinary_project_grants() {
+        use crate::providers::contracts::RuntimeMode;
+        use crate::services::team_handoff_authority::ThreadHandoff;
+
+        let grants = Grants::default();
+        grants.set_endpoint("127.0.0.1:1234".parse().unwrap());
+        let base_scope = || QuestionResume {
+            project_id: Some("local".into()),
+            project_root: "/project".into(),
+            selection: crate::routes::chat::TurnSelection {
+                runtime_mode: Some(RuntimeMode::Supervised),
+                ..Default::default()
+            },
+        };
+
+        let ordinary = grants
+            .issue("owner".into(), "sess-1".into(), base_scope(), false)
+            .unwrap();
+        let other_session = grants
+            .issue("owner".into(), "sess-2".into(), base_scope(), false)
+            .unwrap();
+        let paused = grants
+            .issue("owner".into(), "sess-1".into(), base_scope(), false)
+            .unwrap();
+        paused.pause_turn();
+        let question = grants
+            .issue("owner".into(), "sess-1".into(), base_scope(), true)
+            .unwrap();
+        let mut ask_scope = base_scope();
+        ask_scope.selection.ask_mode = true;
+        let ask = grants
+            .issue("owner".into(), "sess-1".into(), ask_scope, false)
+            .unwrap();
+        let mut handoff_scope = base_scope();
+        handoff_scope.selection.handoff =
+            Some(ThreadHandoff::relay(false, None, "origin-1", None));
+        let handoff = grants
+            .issue("owner".into(), "sess-1".into(), handoff_scope, false)
+            .unwrap();
+
+        grants.set_session_runtime_mode("sess-1", RuntimeMode::FullAccess);
+
+        assert_eq!(
+            grants
+                .lookup(&ordinary.token)
+                .unwrap()
+                .scope
+                .selection
+                .runtime_mode,
+            Some(RuntimeMode::FullAccess)
+        );
+        assert_eq!(
+            grants
+                .lookup(&other_session.token)
+                .unwrap()
+                .scope
+                .selection
+                .runtime_mode,
+            Some(RuntimeMode::Supervised)
+        );
+        assert!(grants.lookup(&paused.token).is_none());
+        assert_eq!(
+            grants
+                .lookup(&question.token)
+                .unwrap()
+                .scope
+                .selection
+                .runtime_mode,
+            Some(RuntimeMode::Supervised)
+        );
+        assert_eq!(
+            grants
+                .lookup(&ask.token)
+                .unwrap()
+                .scope
+                .selection
+                .runtime_mode,
+            Some(RuntimeMode::Supervised)
+        );
+        assert_eq!(
+            grants
+                .lookup(&handoff.token)
+                .unwrap()
+                .scope
+                .selection
+                .runtime_mode,
+            Some(RuntimeMode::Supervised)
+        );
+
+        // Downgrading back to supervised takes effect immediately on the active ordinary grant.
+        grants.set_session_runtime_mode("sess-1", RuntimeMode::Supervised);
+        assert_eq!(
+            grants
+                .lookup(&ordinary.token)
+                .unwrap()
+                .scope
+                .selection
+                .runtime_mode,
+            Some(RuntimeMode::Supervised)
+        );
+
+        drop((ordinary, other_session, paused, question, ask, handoff));
     }
 }

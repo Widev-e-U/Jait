@@ -8,4 +8,4 @@ if [ "${JAIT_GATEWAY_PACKAGE_ROOT+x}" != x ]; then
   JAIT_GATEWAY_PACKAGE_ROOT=$(CDPATH= cd -- "$rust_root/../gateway" && pwd)
   export JAIT_GATEWAY_PACKAGE_ROOT
 fi
-exec "${CARGO:-cargo}" run --quiet --locked --manifest-path "$rust_root/Cargo.toml" --bin jait-copy-shell-integration -- "$@"
+exec "${CARGO:-cargo}" run --quiet --locked --manifest-path "$rust_root/Cargo.toml" -p jait-gateway-build-tools --bin jait-copy-shell-integration -- "$@"

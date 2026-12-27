@@ -814,28 +814,47 @@ async fn persona_self_check_waits_for_its_direct_chat_and_completes_through_the_
         ("other-agent", "Other", "Review the unrelated source."),
         ("james", "James", "Check calendar deadlines."),
     ] {
-        let profile_json = json!({
-            "id": id,
-            "name": name,
-            "persona": persona,
-            "providerId": "jait",
-            "model": "owner-model",
-            "paused": false,
-            "usesAllSkills": true,
-            "skillIds": [],
-        })
-        .to_string();
-        db.execute(
-            "INSERT INTO persona_agents (id, user_id, data, updated_at) VALUES (?1, ?2, ?3, ?4)",
-            rusqlite::params![id, user_id, profile_json, "2026-01-01T00:00:00Z"],
-        )
-        .unwrap();
+        let profile = json!({
+            "name": name, "persona": persona, "avatar": "Nova",
+            "providerId": "jait", "model": "owner-model",
+            "requiresApproval": false, "paused": false, "repositoryIds": [],
+            "usesAllSkills": true, "skillIds": [], "allowedTools": [],
+            "schedule": { "kind": "adaptive", "rules": "" },
+            "notificationChannels": [], "notificationEvents": []
+        });
+        client
+            .put(format!("{}/api/persona-agents/{id}", gateway.base))
+            .bearer_auth(&alice)
+            .json(&profile)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
     }
     drop(db);
 
     tokio::time::timeout(Duration::from_secs(8), decision_started.notified())
         .await
         .expect("the first James decision should be in flight");
+    // A scheduled decision owns the same reservation as the manual route.
+    for (token, status) in [(&bob, 404), (&alice, 200)] {
+        let response = client
+            .post(format!("{}/api/persona-agents/james/self-check", gateway.base))
+            .bearer_auth(token)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        if status == 200 {
+            assert_eq!(
+                response.json::<Value>().await.unwrap(),
+                json!({"status":"in_progress"})
+            );
+        }
+    }
+    assert_eq!(s1_calls.load(Ordering::SeqCst), 1);
     let start_direct = |agent: &'static str, text: &'static str| {
         let client = client.clone();
         let base = gateway.base.clone();

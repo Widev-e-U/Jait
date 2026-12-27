@@ -5,7 +5,7 @@ import { EmojiPickerPanel } from '../messenger/messenger-emoji-picker'
 import { mergeAttachmentsIntoSegments } from '@/lib/message-segment-builders'
 import { createPastedTextAttachment, isLongPaste } from '@/lib/pasted-text-attachment'
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, useImperativeHandle, forwardRef, type ReactNode } from 'react'
-import { ArrowUp, CornerDownLeft, ListPlus, Mic, MicOff, Square, Loader2, Paperclip, Copy, Check, GitFork, GitBranch, ChevronUp, Keyboard, Smile } from 'lucide-react'
+import { ArrowUp, CornerDownLeft, ListPlus, Mic, MicOff, Square, Loader2, Paperclip, Copy, Check, MessagesSquare, GitFork, GitBranch, ChevronUp, Keyboard, Smile } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { createLoadingIndicator, LoadingIndicator } from '@/components/ui/loading-state'
 import { TooltipProvider, TooltipHint } from '@/components/ui/tooltip'
@@ -126,6 +126,8 @@ interface PromptInputProps {
   onQueue?: (chipFiles?: ReferencedFile[], attachments?: ChatAttachment[], segments?: UserMessageSegment[]) => void
   /** Steer the running agent with the currently typed content (applied immediately while streaming). */
   onSteer?: (chipFiles?: ReferencedFile[], attachments?: ChatAttachment[], segments?: UserMessageSegment[]) => void
+  /** Open a tool-free conversation and clear this draft only when accepted. */
+  onSideQuestion?: (text: string, accepted: () => void, editor: HTMLElement) => void
   /** Fork the running session and ask the typed content as a parallel question branch. */
   onAskInParallel?: (chipFiles?: ReferencedFile[], attachments?: ChatAttachment[], segments?: UserMessageSegment[]) => void
   /** Submit the typed content into a fresh thread (used when the streaming default action is "thread"). */
@@ -150,6 +152,8 @@ interface PromptInputProps {
   surfaceClassName?: string
   footerLeadingContent?: ReactNode
   footerTrailingContent?: ReactNode
+  /** A single icon menu immediately before Send or Stop. */
+  actionMenu?: ReactNode
   onVoiceInput?: () => void
   voiceInputDisabled?: boolean
   /** True while mic is actively recording */
@@ -988,7 +992,7 @@ export function VoiceLevelMeter({
 /* ------------------------------------------------------------------ */
 
 /** Everything the composer can do with its content while a session streams. */
-type ComposerSendAction = 'steer' | 'queue' | 'thread' | 'ask-in-parallel'
+type ComposerSendAction = 'steer' | 'queue' | 'thread' | 'ask-in-parallel' | 'side-question'
 
 interface ComposerSendOption {
   id: ComposerSendAction
@@ -1021,6 +1025,12 @@ const COMPOSER_SEND_META: Record<ComposerSendAction, Omit<ComposerSendOption, 'i
     name: 'New thread',
     description: 'Move this message into its own thread',
     icon: <GitBranch className="h-4 w-4" />,
+  },
+  'side-question': {
+    tooltip: 'Ask a side question',
+    name: 'Ask a side question',
+    description: 'Ask Jait about this snapshot without tools',
+    icon: <MessagesSquare className="size-icon-md" />,
   },
   'ask-in-parallel': {
     tooltip: 'Ask in parallel',
@@ -1122,6 +1132,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   onQueue,
   onSteer,
   onAskInParallel,
+  onSideQuestion,
   onThreadSubmit,
   isLoading,
   submitLoading,
@@ -1137,6 +1148,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   surfaceClassName = 'ui-inset-surface',
   footerLeadingContent,
   footerTrailingContent,
+  actionMenu,
   onVoiceInput,
   voiceInputDisabled,
   voiceRecording,
@@ -1245,13 +1257,12 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   // Filtered skill list for the `/` slash menu (local, no async needed)
   const slashResults = useMemo(() => {
     const q = slashQuery.toLowerCase()
-    const list = q
+    return q
       ? availableSkills.filter((s) =>
           s.id.toLowerCase().includes(q) ||
           s.name.toLowerCase().includes(q) ||
           s.description.toLowerCase().includes(q))
       : availableSkills
-    return list.slice(0, 20)
   }, [availableSkills, slashQuery])
 
   // People-mode '@' results (team chat): supplied members instead of files.
@@ -1337,17 +1348,18 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       steer: Boolean(onSteer),
       queue: Boolean(onQueue),
       thread: Boolean(onThreadSubmit),
+      'side-question': Boolean(onSideQuestion),
       'ask-in-parallel': Boolean(onAskInParallel),
     }
     const altAction = alternateStreamingAction(streamingSendPrimary.id === 'queue' ? 'queue' : 'steer')
-    return (['queue', 'steer', 'thread', 'ask-in-parallel'] as ComposerSendAction[])
+    return (['queue', 'steer', 'thread', 'side-question', 'ask-in-parallel'] as ComposerSendAction[])
       .filter((id) => id !== streamingSendPrimary.id && available[id])
       .map((id) => ({
         id,
         ...COMPOSER_SEND_META[id],
         shortcut: id === altAction ? (['Alt', 'Enter'] as const) : undefined,
       }))
-  }, [streamingSendPrimary.id, onSteer, onQueue, onThreadSubmit, onAskInParallel])
+  }, [streamingSendPrimary.id, onSteer, onQueue, onThreadSubmit, onAskInParallel, onSideQuestion])
 
   useEffect(() => {
     const el = rootRef.current
@@ -2135,6 +2147,25 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     return () => el.removeEventListener('input', handleNativeInput)
   }, [syncComposerSegments, variant, resolveChatId, handleRemoveChip]) // other dependencies are read from refs
 
+  const handleSideCommand = useCallback((explicit = false) => {
+    const el = editableRef.current
+    if (!onSideQuestion || !el) return false
+    const draft = getTextFromEditable(el).trim()
+    const shortcut = /^\/btw(?:\s|$)/i.test(draft)
+    if (!shortcut && !explicit) return false
+    if (attachments.length || getComposerSegments(el).some(s => s.type !== 'text')) {
+      setAttachmentError('Side questions accept plain text. Remove attachments and references first.')
+      return true
+    }
+    setAttachmentError(null)
+    onSideQuestion(shortcut ? draft.slice(4).trim() : draft, () => {
+      if (previousDraftStateKeyRef.current !== draftStateKey || editableRef.current !== el) return
+      if (attachmentsRef.current.length || getComposerSegments(el).some(s => s.type !== 'text')) return
+      if (getTextFromEditable(el).trim() === draft) resetComposer()
+    }, el)
+    return true
+  }, [attachments, draftStateKey, onSideQuestion, resetComposer])
+
   /**
    * Run one composer send action with the payload the caller already collected.
    * Returns false when no handler is wired for that action.
@@ -2143,6 +2174,8 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     action: ComposerSendAction,
     payload: { chips: ReferencedFile[]; segments: UserMessageSegment[] },
   ) => {
+    if (action === 'side-question') return handleSideCommand(true)
+    if (handleSideCommand()) return true
     const handler =
       action === 'steer' ? onSteer
         : action === 'queue' ? onQueue
@@ -2154,7 +2187,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     handler(payload.chips, submittedAttachments, payload.segments)
     resetComposer()
     return true
-  }, [onQueue, onSteer, onThreadSubmit, onAskInParallel, resetComposer, clearSubmittedAttachments, readingAttachments])
+  }, [handleSideCommand, onQueue, onSteer, onThreadSubmit, onAskInParallel, resetComposer, clearSubmittedAttachments, readingAttachments])
 
   /** Send whatever is in the composer right now through one streaming action. */
   const handleSendAction = useCallback((action: ComposerSendAction) => {
@@ -2165,6 +2198,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   }, [runSendAction, segments])
 
   const submitDraft = useCallback(() => {
+    if (handleSideCommand()) return
     const el = editableRef.current
     const chips = el ? getChipFiles(el) : []
     const nextSegments = el ? getComposerSegments(el) : normalizeUserMessageSegments(segments)
@@ -2172,7 +2206,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     if (clearOnSubmit) clearSubmittedAttachments()
     onSubmit(chips, submittedAttachments, nextSegments)
     if (clearOnSubmit) resetComposer()
-  }, [clearOnSubmit, clearSubmittedAttachments, onSubmit, resetComposer, segments])
+  }, [handleSideCommand, clearOnSubmit, clearSubmittedAttachments, onSubmit, resetComposer, segments])
 
   const submitBlocked = submitLoading || submitDisabled
   const canSendDictation = !submitBlocked && !composerDisabled && readingAttachments === 0
@@ -2380,6 +2414,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       const nextSegments = el ? getComposerSegments(el) : normalizeUserMessageSegments(segments)
       const hasStructuredRefs = nextSegments.some((segment) => segment.type !== 'text' && segment.type !== 'image')
       if (!(text || chips.length > 0 || hasStructuredRefs || attachments.length > 0)) return
+      if (handleSideCommand()) return
       const action = resolvePromptSubmitAction({
         isLoading,
         sendTarget,
@@ -2405,7 +2440,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       }
       runSendAction(action, { chips, segments: nextSegments })
     }
-  }, [composerDisabled, submitBlocked, sendOnEnter, mentionOpen, searchResults, mentionIndex, insertMention, memberMentionsEnabled, memberMentionResults, activeMentionCount, insertMemberMention, slashOpen, slashResults, slashIndex, insertSkill, value, isLoading, sendTarget, defaultStreamingAction, onQueue, onSteer, onThreadSubmit, onAskInParallel, onSubmit, clearOnSubmit, attachments, segments, resetComposer, clearSubmittedAttachments, restoreSnapshot, runSendAction, readingAttachments, syncComposerSegments, applyLineBreak, onVoiceSend, voiceRecording, voiceTranscribing, handleVoiceSend])
+  }, [handleSideCommand, composerDisabled, submitBlocked, sendOnEnter, mentionOpen, searchResults, mentionIndex, insertMention, memberMentionsEnabled, memberMentionResults, activeMentionCount, insertMemberMention, slashOpen, slashResults, slashIndex, insertSkill, value, isLoading, sendTarget, defaultStreamingAction, onQueue, onSteer, onThreadSubmit, onAskInParallel, onSubmit, clearOnSubmit, attachments, segments, resetComposer, clearSubmittedAttachments, restoreSnapshot, runSendAction, readingAttachments, syncComposerSegments, applyLineBreak, onVoiceSend, voiceRecording, voiceTranscribing, handleVoiceSend])
 
   const readFileAsAttachment = useCallback(async (file: File): Promise<ChatAttachment> => {
     const result = await readBlobDataUrl(file)
@@ -2846,7 +2881,8 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const matchSelectorSpacing = !compactLayout && compactToolbar && variant !== 'meeting'
   const canFinishDictation = voiceRecording && onVoiceStop
   const showDictate = onVoiceInput && !voiceRecording && !voiceTranscribing
-  const alignMobileIdleIcons = matchSelectorSpacing && showDictate
+  const hasTrailingControls = Boolean(footerTrailingContent || actionMenu)
+  const alignMobileIdleIcons = matchSelectorSpacing && showDictate && !actionMenu
 
   const dictateButton = showDictate ? (
     <TooltipHint side="bottom" content={compactLayout || variant === 'meeting' ? 'Dictate with your configured speech-to-text provider' : 'Voice input'}>
@@ -2872,12 +2908,12 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const stopAction = stopTranscription ?? stopGenerating
   const stopLabel = stopTranscription ? 'Stop transcription' : 'Stop generating'
   const showVoiceSend = Boolean(onVoiceSend && voiceRecording && (canSendDictation || !stopGenerating))
-  const alignDictationMicAndSend = !compactLayout && Boolean(onVoiceStop) && showVoiceSend && !stopAction && !footerTrailingContent
+  const alignDictationMicAndSend = !compactLayout && Boolean(onVoiceStop) && showVoiceSend && !stopAction && !hasTrailingControls
   const showStreamingSend = sending && !voiceTranscribing && !submitEmpty && hasStreamingSendAction
     && !submitBlocked && !composerDisabled && readingAttachments === 0
-  const alignMicAndSend = Boolean(dictateButton) && !showStreamingSend && !footerTrailingContent
+  const alignMicAndSend = Boolean(dictateButton) && !showStreamingSend && !hasTrailingControls
   const alignAttachmentAndSend = !dictateButton && !(voiceRecording && onVoiceStop)
-    && !showVoiceSend && !showStreamingSend && !footerTrailingContent
+    && !showVoiceSend && !showStreamingSend && !hasTrailingControls
   const attachButton = (variant !== 'meeting' || onFilesSelected) && (
     <TooltipHint side="bottom" content={attachmentLabel}>
       <Button
@@ -2979,13 +3015,17 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       >
         <MicOff className={cn(
           // The slash reaches 3 units farther right than Mic in the 24-unit viewBox.
-          matchSelectorSpacing && '-translate-x-1.5',
+          matchSelectorSpacing && !actionMenu && '-translate-x-1.5',
           !matchSelectorSpacing && alignDictationMicAndSend && '-translate-x-[12.5%]',
         )} aria-hidden="true" />
       </Button>
     </TooltipHint>
   )
   const secondaryStopButton = !stopTranscription && (showVoiceSend || showStreamingSend) && stopButton
+  const sendGap = matchSelectorSpacing
+    ? compactToolbarGap
+    : alignMicAndSend || alignDictationMicAndSend || alignAttachmentAndSend
+      ? 'gap-[15px] sm:[@media(pointer:fine)]:gap-[11px]' : 'gap-1.5'
 
   const controlsBeforeSend = (
     <>
@@ -3003,6 +3043,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         {voiceTranscribing && 'Transcribing...'}
       </div>
       {!compactLayout && footerTrailingContent}
+      {!compactLayout && actionMenu}
       {!matchSelectorSpacing && secondaryStopButton}
       {compactLayout && attachButton}
       {showComposerMic && dictateButton}
@@ -3380,15 +3421,17 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
           )}
           <div className={cn(
             'flex min-w-0 items-center',
-            matchSelectorSpacing
-              ? compactToolbarGap
-              : alignMicAndSend || alignDictationMicAndSend || alignAttachmentAndSend
-                ? 'gap-[15px] sm:[@media(pointer:fine)]:gap-[11px]' : 'gap-1.5',
+            // Send and Stop have a visible surface. Match the inset of the adjacent icon.
+            actionMenu ? 'gap-[15px] sm:[@media(pointer:fine)]:gap-[13px]' : sendGap,
             compactToolbar && 'max-w-full shrink-0',
             variant === 'meeting' && '[@media(pointer:fine)]:[&_button]:size-9',
             hasFooterLeftContent && !compactToolbar ? 'pl-1' : 'ml-auto',
           )}>
-            <div className={cn('flex min-w-0 items-center', matchSelectorSpacing ? compactToolbarGap : !alignMicAndSend && 'gap-1.5')}>
+            <div className={cn(
+              'flex min-w-0 items-center',
+              matchSelectorSpacing || actionMenu ? compactToolbarGap : !alignMicAndSend && 'gap-1.5',
+              actionMenu && '[&_button]:max-w-10',
+            )}>
               {matchSelectorSpacing && secondaryStopButton}
               {attachButton}
               {dictateButton}

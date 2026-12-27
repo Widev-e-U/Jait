@@ -3412,6 +3412,19 @@ async fn native_chat_continues_across_tool_round_checkpoints() {
     assert_eq!(requests.len(), 6);
     for (round, request) in requests.iter().enumerate() {
         let messages = request["messages"].as_array().unwrap();
+        let endpoint = jait_gateway::prompts::ModelEndpoint {
+            model: request["model"].as_str().unwrap().into(),
+            ..Default::default()
+        };
+        let reminder = jait_gateway::prompts::PromptRegistry::builtin()
+            .reminder("agent", &endpoint)
+            .unwrap();
+        let reminders = messages
+            .iter()
+            .filter(|message| message["role"] == "system" && message["content"] == reminder)
+            .count();
+        assert_eq!(reminders, usize::from(round >= 4), "round {round}");
+        assert!(!stream.contains(&reminder));
         let checkpoints: Vec<_> = messages
             .iter()
             .enumerate()

@@ -10,14 +10,14 @@
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
-use jait_gateway::packaging::bundle_messenger_runtime::{
+use jait_gateway_build_tools::packaging::bundle_messenger_runtime::{
     BUILD_PROGRAM_ENV, DEFAULT_BUILD_PROGRAM, ENTRY_RELATIVE, MessengerRuntimeBundlePlan,
     OUTFILE_RELATIVE, SIGNAL_EXIT_CODE, exit_code, resolve_build_program,
 };
-use jait_gateway::packaging::package_desktop::{
+use jait_gateway_build_tools::packaging::package_desktop::{
     PackageError, PackagePlatform, RuntimeIdentity, parse_runtime_version, validate_runtime,
 };
-use jait_gateway::packaging::security_smoke::{
+use jait_gateway_build_tools::packaging::security_smoke::{
     FRAME_OPTIONS_HEADER, INSECURE_DOCKERFILE, NONROOT_RULE_ID, NOSNIFF_HEADER, NOSNIFF_RULE_ID,
     PASSED, PRINCIPAL, SCOPE_METHODS, SCOPE_PATHS, SERVER_NAME, SSH_BANNER, STATUS_COMPLETED,
     SmokeReport, TARGET, TELEMETRY_FIXTURE, VERDICT_VERIFIED_ABSENT, certificate_argv,

@@ -1,5 +1,17 @@
 # Native prompt family and registry migration
 
+## Live chat delivery
+
+The saved-settings factory assembles instructions in `runtime/chat_instructions.rs`. Native turns use the embedded model registry with Rust tool names and Rune syntax. A full ACP project grant adds the compact external workflow to the provider-specific calling convention. Restricted turns receive guidance for their scope. The session fingerprint includes stable user and folder guidance plus the availability of terminal, screenshot, recording and browser task tools. Changing those settings refreshes the provider instructions on the next turn. Goal and selected skill context can change on each turn. The owner’s private global file stays out of other accounts and frozen conversation branches. Utility calls retain their own prompts.
+
+Rust browser controls operate on a shared, non-secret preview within its approved origin. When no tool card has already shown an authorized project image, the web client can display it from a project-relative Markdown path. The live instructions use this path in place of the TypeScript-only local display workflow. The [chat image resolver](../../../apps/web/src/lib/chat-image-url.ts) attaches the session ID and the [screenshot route](../../../packages/gateway-rust/src/routes/browser_screenshot.rs) checks the authenticated project boundary.
+
+After changing a TypeScript prompt, run `bun packages/gateway-rust/tooling/extract-prompt-assets.mjs` and review the diff in `crates/core/src/prompts/assets.json`. The migration workflow runs the extractor with `--check`. The prompt contract compares registry output with TypeScript. The binary thread tests inspect requests sent to native and external providers, including follow-ups, changed instructions, delegated work and crash recovery.
+
+The focused check on 2026-12-27 passed all 12 prompt contract tests, 6 terminal execution tests and 29 tool evidence tests. The browser recording test decodes two different frames. The screenshot route test checks authenticated GIF delivery byte for byte. The web card tests check that native and MCP recording results stay visible. The [Chromium checks](../../e2e/browser-screenshot.spec.ts) exercise authenticated Markdown images and GIF play and stop controls using fixture responses. These tests do not require a live user chat or change the migration coverage ledger.
+
+## Registry migration history
+
 The 2026-12-10 integration recheck found stale embedded prose in thirteen asset
 fields. The existing extractor refreshed those fields from the actual source
 exports; resolver order and assembly logic are unchanged. Seven differential

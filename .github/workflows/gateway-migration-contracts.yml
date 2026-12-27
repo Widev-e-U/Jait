@@ -50,6 +50,8 @@ jobs:
         run: |
           bun run --filter @jait/shared build
           bun run --filter @jait/screen-share build
+      - name: Check embedded Rust prompts against the TypeScript registry
+        run: bun packages/gateway-rust/tooling/extract-prompt-assets.mjs --check
       - name: Validate adapter types and backend selection
         run: |
           bun run test:gateway:migration:types

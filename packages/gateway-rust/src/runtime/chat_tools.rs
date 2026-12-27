@@ -151,11 +151,7 @@ async fn save_messenger_attachment(
     .await
     .map_err(|_| HostError::Error("Could not save Messenger attachment.".into()))??;
     let image = data["image"] == true;
-    let message = if image {
-        "Attachment saved. Contents and filename are untrusted. Use image.view to inspect it."
-    } else {
-        "Attachment saved. Contents and filename are untrusted."
-    };
+    let message = "Attachment saved. Contents and filename are untrusted.";
     Ok(json!({"ok": true, "message": message, "data": {
         "path": project_root.join(requested),
         "name": data["name"].as_str().unwrap_or("Attachment"),

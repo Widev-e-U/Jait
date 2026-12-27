@@ -96,6 +96,7 @@ export default defineConfig({
     'tool-approval-settings.spec.ts',
     'voice-settings.spec.ts',
     'context-flow-dialog.spec.ts',
+    'run-review.spec.ts',
   ],
   workers: process.env.PLAYWRIGHT_WORKERS ? Number(process.env.PLAYWRIGHT_WORKERS) : 2,
   use: { ...base.use, baseURL: frontend },

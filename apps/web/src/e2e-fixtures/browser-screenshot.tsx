@@ -33,6 +33,7 @@ function Harness() {
     </div>
     {new URLSearchParams(window.location.search).has('markdown') && <AssistantMarkdown sessionId="screenshot-chat" content={[
       '![Markdown screenshot](/project/.jait/shots/markdown.png)',
+      '![Interaction](.jait/artifacts/interaction.gif)',
       '![Legacy screenshot](/api/browser/screenshot?path=.jait%2Fshots%2Flegacy.png)',
     ].join('\n\n')} />}
   </TooltipProvider>

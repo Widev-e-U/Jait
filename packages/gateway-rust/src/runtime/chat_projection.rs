@@ -1362,7 +1362,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 Some("provider_retry") if frame["sessionId"] == session => {
                     append_provider_retry(&mut segments, &frame)?;
                 }
-                Some("steering") if frame["sessionId"] == session => {
+                Some("steering") if frame["hidden"] != true && frame["sessionId"] == session => {
                     segments.push(steering_segment(&frame)?);
                 }
 
@@ -1943,7 +1943,15 @@ fn is_discarded_provider_delta(frame: &Value, discarded_attempts: &HashSet<Strin
 fn is_non_message_frame(frame: &Value, session: &str) -> bool {
     match frame["type"].as_str() {
         // The first pass applies rollbacks by identifying discarded attempts.
-        Some("content_rollback" | "context_usage" | "todo_list" | "file_changed" | "request" | "done") => true,
+        Some(
+            "content_rollback" | "context_usage" | "todo_list" | "file_changed" | "request"
+            | "done",
+        ) => true,
+        Some("steering") => frame["hidden"] == true,
+        Some(
+            "mode_notice" | "context_flow" | "session_info" | "provider_fallback" | "plan_complete",
+        ) => true,
+        Some("message") => frame["sessionId"] == session,
         // Older ACP turns persisted stderr without a chat session ID.
         Some("activity") if frame["kind"] == "stderr" && frame["sessionId"] == "" => true,
         Some(
@@ -2076,7 +2084,7 @@ fn stream_tail_with_seq(
             Some("provider_retry") if value["sessionId"] == session => {
                 append_provider_retry(&mut segments, &value)?;
             }
-            Some("steering") if value["sessionId"] == session => {
+            Some("steering") if value["hidden"] != true && value["sessionId"] == session => {
                 segments.push(steering_segment(&value)?);
             }
 
@@ -4736,10 +4744,18 @@ mod tests {
         ] {
             store.append_stream_event(frame).await.unwrap();
         }
-        let snapshot = project_messages_for_reader(auth.clone(), "u".into(), "s".into(), Some(10), None, false, None)
-            .await
-            .expect("projection must not 500 on stderr/metadata stream frames")
-            .expect("session snapshot must exist");
+        let snapshot = project_messages_for_reader(
+            auth.clone(),
+            "u".into(),
+            "s".into(),
+            Some(10),
+            None,
+            false,
+            None,
+        )
+        .await
+        .expect("projection must not 500 on stderr/metadata stream frames")
+        .expect("session snapshot must exist");
         assert_eq!(snapshot["messages"][1]["content"], "partial");
         // Also verify history projection after assistant message is persisted.
         store
@@ -4754,10 +4770,18 @@ mod tests {
             .append_stream_terminal(json!({"type":"done"}))
             .await
             .unwrap();
-        let done = project_messages_for_reader(auth.clone(), "u".into(), "s".into(), Some(10), None, false, None)
-            .await
-            .expect("history projection must also tolerate stderr/metadata stream frames")
-            .expect("session snapshot must exist");
+        let done = project_messages_for_reader(
+            auth.clone(),
+            "u".into(),
+            "s".into(),
+            Some(10),
+            None,
+            false,
+            None,
+        )
+        .await
+        .expect("history projection must also tolerate stderr/metadata stream frames")
+        .expect("session snapshot must exist");
         assert_eq!(done["messages"][1]["content"], "partial");
         auth.shutdown().await.unwrap();
     }
@@ -4777,5 +4801,85 @@ mod tests {
         let segment = steering_segment(&frame).expect("valid steering frame");
         assert_eq!(segment["queuedMessageId"], "steer-99");
         assert_eq!(segment["displaySegments"].as_array().map(Vec::len), Some(2));
+    }
+
+    #[tokio::test]
+    async fn repro_chat_reliability_projection_handles_hidden_steering_and_extra_frames() {
+        let (auth, store) = setup();
+        store
+            .append(TurnEvent::User {
+                content: "hello".into(),
+            })
+            .await
+            .unwrap();
+        store
+            .append_stream_event(json!({"type":"token","content":"partial"}))
+            .await
+            .unwrap();
+        for frame in [
+            json!({"type":"steering","hidden":true,"message":"The model rejected the context size. Retrying with a smaller request."}),
+            json!({"type":"mode_notice","mode":"ask"}),
+            json!({"type":"context_flow","round":1}),
+            json!({"type":"session_info","provider":"jait"}),
+            json!({"type":"provider_fallback","from":"a","to":"b"}),
+            json!({"type":"plan_complete","planId":"p1"}),
+            json!({"type":"message","sessionId":"s","role":"assistant","content":"hi"}),
+        ] {
+            store.append_stream_event(frame).await.unwrap();
+        }
+        let snapshot = project_messages_for_reader(
+            auth.clone(),
+            "u".into(),
+            "s".into(),
+            Some(10),
+            None,
+            false,
+            None,
+        )
+        .await
+        .expect("mid-stream projection must not 500 on hidden steering or side-channel frames")
+        .expect("session snapshot must exist");
+        assert_eq!(snapshot["messages"][1]["content"], "partial");
+        let mid_segments = snapshot["messages"][1]["segments"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            !mid_segments.iter().any(|seg| seg["type"] == "steering"),
+            "hidden steering notice must not render as a visible steering segment: {mid_segments:?}"
+        );
+        store
+            .append(TurnEvent::Assistant {
+                content: "partial".into(),
+                thinking: String::new(),
+                tool_calls: vec![],
+            })
+            .await
+            .unwrap();
+        store
+            .append_stream_terminal(json!({"type":"done"}))
+            .await
+            .unwrap();
+        let done = project_messages_for_reader(
+            auth.clone(),
+            "u".into(),
+            "s".into(),
+            Some(10),
+            None,
+            false,
+            None,
+        )
+        .await
+        .expect("history projection must tolerate hidden steering and extra side-channel frames")
+        .expect("session snapshot must exist");
+        let done_segments = done["messages"][1]["segments"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            !done_segments.iter().any(|seg| seg["type"] == "steering"),
+            "hidden steering notice must not persist as a visible steering segment: {done_segments:?}"
+        );
+        auth.shutdown().await.unwrap();
     }
 }
