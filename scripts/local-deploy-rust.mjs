@@ -5,7 +5,7 @@
  * Uses only Node, Cargo, and systemd — never invokes Bun.
  * Mirrors scripts/local-deploy.mjs (frozen source snapshot, tamper-evident
  * verification proof, isolated canaries, systemd handoff with health check and
- * automatic rollback) while compiling, staging, verifying, and activating the
+ * TypeScript recovery) while compiling, staging, verifying, and activating the
  * native Rust `jait-gateway` binary alongside the switch supervisor and web UI.
  */
 import { spawn, execFileSync } from 'node:child_process';
@@ -26,7 +26,11 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validatePackage, waitForVersion } from '../packages/gateway/bin/safe-update.mjs';
 import {
-  GATEWAY_SWITCH_STATE_FILE,
+  latestPublishedRustId,
+  RUST_PUBLICATIONS,
+  rustBuildTime,
+  rustPublication,
+  readStagedRustRelease,
   RUST_RELEASE_BINARY,
   STAGED_RUST_RELEASE_FILE,
   readPersistedGatewayTarget,
@@ -40,6 +44,7 @@ import {
   runLogged,
   userSystemdConfigDir,
 } from './local-deploy.mjs';
+import { readGatewayIdentity, verifyGatewayIdentity } from './local-deploy-identity.mjs';
 import { rustBuildCommand, rustcQueueEnv } from '../packages/gateway-rust/tooling/rust-build-queue.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -200,7 +205,7 @@ export function overrideUnitForRust(argv, entry, rustBinary, initialTarget = 'ru
     'ExecStart=',
     `ExecStart=${execLine}`,
     `Environment=${systemdQuote(`JAIT_GATEWAY_SWITCH_RUST_BIN=${rustBinary}`)}`,
-    ...(releasesRoot ? [`Environment=${systemdQuote(`JAIT_GATEWAY_SWITCH_RUST_RELEASES=${releasesRoot}`)}`] : []),
+    ...(releasesRoot ? ['# latest-only Rust', `Environment=${systemdQuote(`JAIT_GATEWAY_SWITCH_RUST_RELEASES=${releasesRoot}`)}`] : []),
     `Environment=${systemdQuote(`JAIT_GATEWAY_SWITCH_INITIAL=${initialTarget}`)}`,
     '',
   ].join('\n');
@@ -285,15 +290,6 @@ export function findChildExecutables(parentPid) {
     } catch {}
   }
   return executables;
-}
-
-function readProcessEnvValue(pid, key) {
-  try {
-    const environment = readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0');
-    return environment.find((v) => v.startsWith(`${key}=`))?.slice(key.length + 1);
-  } catch {
-    return undefined;
-  }
 }
 
 async function serviceInfo(unit) {
@@ -728,70 +724,13 @@ async function canaryTs(runtime, runDir, version) {
   }
 }
 
-export async function waitForRustService(unit, port, version, expectedRustBinary, timeoutMs = 180_000) {
-  const expectedReal = realpathSync(expectedRustBinary);
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/health`, {
-        signal: AbortSignal.timeout(3_000),
-      });
-      const health = await response.json();
-      if (response.ok && health.healthy !== false && health.version === version) {
-        const pid = Number(
-          execFileSync('systemctl', ['--user', 'show', unit, '--property=MainPID', '--value'], {
-            encoding: 'utf8',
-            timeout: 5_000,
-          }).trim(),
-        );
-        if (Number.isInteger(pid) && pid > 0) {
-          const children = findChildExecutables(pid);
-          if (children.includes(expectedReal)) return;
-        }
-      }
-    } catch {
-      // still starting or switching to Rust
-    }
-    await delay(1_000);
-  }
-  throw new Error(`Rust gateway ${version} (${expectedReal}) did not become healthy on port ${port}`);
-}
-
-export async function waitForSupervisedTsService(unit, port, version, expectedRustBinary, timeoutMs = 180_000) {
-  const expectedReal = realpathSync(expectedRustBinary);
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/health`, {
-        signal: AbortSignal.timeout(3_000),
-      });
-      const health = await response.json();
-      if (response.ok && health.healthy !== false && health.version === version) {
-        const pid = Number(
-          execFileSync('systemctl', ['--user', 'show', unit, '--property=MainPID', '--value'], {
-            encoding: 'utf8',
-            timeout: 5_000,
-          }).trim(),
-        );
-        if (Number.isInteger(pid) && pid > 0) {
-          const configuredBin = readProcessEnvValue(pid, 'JAIT_GATEWAY_SWITCH_RUST_BIN');
-          if (configuredBin && realpathSync(configuredBin) === expectedReal) return;
-        }
-      }
-    } catch {
-      // still restarting
-    }
-    await delay(1_000);
-  }
-  throw new Error(`Gateway supervisor ${version} with Rust binary (${expectedReal}) did not become healthy on port ${port}`);
-}
-
 export async function activateRustLocal(
   plan,
   {
     command,
-    health,
-    previousHealth,
+    health = waitForVersion,
+    previousHealth = waitForVersion,
+    inspect = readGatewayIdentity,
     read = fs.readFile,
     write = fs.writeFile,
     remove = fs.rm,
@@ -802,16 +741,13 @@ export async function activateRustLocal(
 ) {
   const target = plan.activationTarget ?? 'rust';
   command ??= async (program, args) => execFileSync(program, args, { timeout: 30_000, stdio: 'pipe' });
-  health ??=
-    target === 'rust'
-      ? (port, version) => waitForRustService(plan.unit, port, version, plan.rustBinary)
-      : (port, version) => waitForSupervisedTsService(plan.unit, port, version, plan.rustBinary);
-  previousHealth ??= waitForVersion;
-
   let previous;
   try { previous = await read(plan.override, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   const previousActive = plan.stateDir ? readState(plan.stateDir) : null;
   await backup?.({ override: previous ?? null, activeGateway: previousActive });
+  // Only fully checked candidates reach activation. Publish before restarting so
+  // the switcher never needs a second, less restrictive way to start Rust.
+  if (plan.buildId) await publishStagedRustRelease(join(plan.artifactRoot, 'releases'), plan);
 
   try {
     if (plan.stateDir) writeState(plan.stateDir, target);
@@ -819,15 +755,21 @@ export async function activateRustLocal(
     await command('systemctl', ['--user', 'daemon-reload']);
     await command('systemctl', ['--user', 'restart', plan.unit]);
     await health(plan.port, plan.version);
+    const rustBinary = realpathSync(plan.rustBinary);
+    return verifyGatewayIdentity({
+      launcher: join(plan.runtime, 'packages/gateway/bin/jait.mjs'),
+      rustBinary,
+      releases: plan.unitText.includes('JAIT_GATEWAY_SWITCH_RUST_RELEASES=') ? join(plan.artifactRoot, 'releases') : undefined,
+      activeRust: target === 'rust' ? rustBinary : undefined,
+    }, inspect(plan.unit));
   } catch (error) {
-    if (plan.stateDir) {
-      if (previousActive === 'rust' || previousActive === 'ts') {
-        writeState(plan.stateDir, previousActive);
-      } else {
-        await remove(join(plan.stateDir, GATEWAY_SWITCH_STATE_FILE), { force: true });
-      }
-    }
-    if (previous === undefined) await remove(plan.override, { force: true });
+    if (plan.stateDir) writeState(plan.stateDir, 'ts');
+    // A legacy launcher can still execute its old pin even with the new manifest.
+    // Keep its launch arguments but disable the switcher until a redeploy.
+    if (plan.latestRustOnly && !previous?.split('\n').includes('# latest-only Rust')) {
+      const recovery = (previous ?? '') + '\n[Service]\nUnsetEnvironment=JAIT_GATEWAY_SWITCH_RUST_BIN JAIT_GATEWAY_SWITCH_RUST_RELEASES\n';
+      await write(plan.override, recovery, { mode: 0o600 });
+    } else if (previous === undefined) await remove(plan.override, { force: true });
     else await write(plan.override, previous, { mode: 0o600 });
     await command('systemctl', ['--user', 'daemon-reload']);
     await command('systemctl', ['--user', 'restart', plan.unit]);
@@ -841,6 +783,7 @@ function validateRustPlanTarget(plan) {
   if (plan.unit !== 'jait-gateway.service' || plan.override !== join(userSystemdConfigDir(), 'jait-gateway.service.d/90-jait-local.conf')) {
     throw new Error('Unexpected local deployment service target');
   }
+  if (plan.latestRustOnly !== true) throw new Error('This plan predates Rust downgrade prevention. Build a new release.');
   const activationTarget = plan.activationTarget ?? 'rust';
   if (activationTarget !== 'rust' && activationTarget !== 'ts') {
     throw new Error('Invalid Rust deployment activation target');
@@ -857,32 +800,86 @@ function validateRustPlanTarget(plan) {
     releasesRoot,
   );
   if (
-    plan.unitText !== expectedOverride(join(plan.artifactRoot, 'releases')) &&
-    plan.unitText !== expectedOverride()
+    plan.unitText !== expectedOverride(join(plan.artifactRoot, 'releases')) ||
+    plan.runtime !== join(plan.artifactRoot, 'releases', plan.buildId) ||
+    plan.rustBinary !== join(plan.runtime, RUST_BIN_REL)
   ) {
     throw new Error('Unexpected local service override');
   }
 }
 
-export async function publishStagedRustRelease(releasesRoot, { buildId, version }) {
+// The deployment lock serializes publishers. During the first upgrade, include
+// successful pre-policy activations and the legacy staged selection in the floor.
+export async function latestRustBuildTime(releasesRoot) {
+  let latest = 0;
+  try {
+    const id = latestPublishedRustId(releasesRoot);
+    if (id) latest = rustBuildTime(id);
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (latest) return latest;
+  const observe = id => { latest = Math.max(latest, rustBuildTime(id)); };
+  try {
+    observe(JSON.parse(await fs.readFile(join(releasesRoot, STAGED_RUST_RELEASE_FILE), 'utf8')).buildId);
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const runs = join(dirname(releasesRoot), 'runs');
+  if (existsSync(runs)) {
+    for (const run of await fs.readdir(runs, { withFileTypes: true })) {
+      if (!run.isDirectory()) continue;
+      try {
+        const result = JSON.parse(await fs.readFile(join(runs, run.name, 'activation.json'), 'utf8'));
+        if (result.passed === true && result.runtimeTarget === 'rust') observe(result.buildId);
+      } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+  }
+  return latest;
+}
+
+export async function publishStagedRustRelease(releasesRoot, { buildId, version, rustBinarySha256 }) {
+  if (rustBuildTime(buildId) <= await latestRustBuildTime(releasesRoot)) {
+    throw new Error('Rust downgrade refused. Build a newer release.');
+  }
+  if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/.test(version)) {
+    throw new Error('Invalid Rust package version');
+  }
+  const publications = join(releasesRoot, RUST_PUBLICATIONS);
+  const current = existsSync(publications) && latestPublishedRustId(releasesRoot);
+  if (current) {
+    const parts = value => value.split(/[-+]/, 1)[0].split('.').map(Number);
+    const prior = parts(rustPublication(releasesRoot, current).version);
+    const next = parts(version);
+    const part = next.findIndex((value, i) => value !== prior[i]);
+    if (part !== -1 && next[part] < prior[part]) throw new Error('Rust package version downgrade refused');
+  }
+  const binary = join(realpathSync(releasesRoot), buildId, RUST_BIN_REL);
+  if (realpathSync(binary) !== binary || !((await fs.stat(binary)).mode & 0o111)) throw new Error('Invalid Rust executable');
+  const sha256 = await sha256File(binary);
+  if (sha256 !== rustBinarySha256) throw new Error('Rust binary changed after verification');
   const manifest = join(releasesRoot, STAGED_RUST_RELEASE_FILE);
   const temporary = `${manifest}.${randomUUID()}.tmp`;
+  await fs.mkdir(publications, { recursive: true, mode: 0o700 });
   try {
-    await fs.writeFile(temporary, JSON.stringify({ buildId, version }), { mode: 0o600, flag: 'wx' });
+    await fs.writeFile(temporary, JSON.stringify({ buildId, version, sha256 }), { mode: 0o600, flag: 'wx' });
+    // Record the minimum allowed build first. An interrupted update can make
+    // Rust temporarily unavailable, but can never re-enable an older build.
+    await fs.writeFile(join(publications, buildId), JSON.stringify({ version, sha256 }), { mode: 0o600, flag: 'wx' });
     await fs.rename(temporary, manifest);
+    if (readStagedRustRelease(releasesRoot)?.binary !== binary) throw new Error('Invalid Rust publication');
   } finally {
     await fs.rm(temporary, { force: true });
   }
 }
 
 export async function main(argv = process.argv.slice(2)) {
+  if (argv.includes('--rollback') || argv.includes('--restore')) {
+    throw new Error('Rust downgrades are disabled. Switch to TypeScript or deploy a newer Rust build.');
+  }
   if (argv.includes('--e2e') && argv.includes('--skip-e2e')) {
     throw new Error('Choose either --e2e or --skip-e2e');
   }
   const skipTests = !argv.includes('--tests');
   const keepActive = argv.includes('--keep-active') || argv.includes('--no-switch');
   const stageRust = argv.includes('--stage-rust');
-  if (stageRust && (keepActive || argv.some((arg) => ['--prepare', '--activate', '--rollback', '--restore', '--rebuild-web'].includes(arg)))) {
+  if (stageRust && (keepActive || argv.some((arg) => ['--prepare', '--activate', '--rebuild-web'].includes(arg)))) {
     throw new Error('--stage-rust publishes only the Rust backend. Use it alone or with --plan or --tests.');
   }
   const rebuildWebFlag = argv.includes('--rebuild-web');
@@ -903,16 +900,15 @@ export async function main(argv = process.argv.slice(2)) {
     !(
       argv.length === 0 ||
       (argv.length === 1 && ['--plan', '--prepare'].includes(argv[0])) ||
-      (argv.length === 2 && ['--activate', '--rollback', '--restore'].includes(argv[0]))
+      (argv.length === 2 && argv[0] === '--activate')
     )
   ) {
     throw new Error(
-      'Usage: ./scripts/deploy-rust.sh [--plan | --prepare] [--keep-active | --stage-rust] [--rebuild-web] [--tests] [--rollback <plan.json>]',
+      'Usage: ./scripts/deploy-rust.sh [--plan | --prepare] [--keep-active | --stage-rust] [--rebuild-web] [--tests]',
     );
   }
 
-  if (['--activate', '--rollback', '--restore'].includes(argv[0])) {
-    const mode = argv[0];
+  if (argv[0] === '--activate') {
     const planPath = resolve(argv[1]);
     const runDir = dirname(planPath);
     const plan = JSON.parse(await fs.readFile(planPath, 'utf8'));
@@ -937,82 +933,38 @@ export async function main(argv = process.argv.slice(2)) {
     if (!plan.port) throw new Error('Unexpected local deployment service target');
 
     const lock = join(plan.artifactRoot, 'lock');
-    if (mode === '--rollback') {
-      const activation = JSON.parse(await fs.readFile(join(runDir, 'activation.json'), 'utf8'));
-      if (activation.passed !== true) throw new Error('Only a completed local deployment can be rolled back');
-      await fs.mkdir(lock);
-      try {
-        await runLogged(
-          'systemd-run',
-          [
-            '--user',
-            '--collect',
-            `--unit=jait-local-rollback-${randomUUID()}`,
-            '--property=Type=exec',
-            process.execPath,
-            join(plan.runtime, 'scripts/local-deploy-rust.mjs'),
-            '--restore',
-            planPath,
-          ],
-          { cwd: runDir, log: join(runDir, 'rollback-handoff.log'), timeoutMs: 30_000 },
-        );
-      } catch (error) {
-        await fs.rm(lock, { recursive: true, force: true });
-        throw error;
-      }
-      return;
+    // Only the deployment that owns this lock can hand off an activation.
+    // A replay must not overwrite the original result or remove another lock.
+    if (await fs.readFile(join(lock, 'activation'), 'utf8') !== planPath) {
+      throw new Error('Rust activation does not own the current deployment lock');
     }
-
     let resultError;
+    let verifiedGateway;
     try {
       await fs.mkdir(dirname(plan.override), { recursive: true });
-      if (mode === '--restore') {
-        let current;
-        try { current = await fs.readFile(plan.override, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-        if (current !== plan.unitText) {
-          throw new Error('Local override changed; refusing to replace a newer deployment');
-        }
-        const backup = JSON.parse(await fs.readFile(join(runDir, 'rollback.json'), 'utf8'));
-        if (!(backup?.override === null || typeof backup?.override === 'string')) {
-          throw new Error('Malformed local deployment backup');
-        }
-        if (plan.stateDir) {
-          if (backup.activeGateway === 'rust' || backup.activeGateway === 'ts') {
-            writePersistedGatewayTarget(plan.stateDir, backup.activeGateway);
-          } else {
-            await fs.rm(join(plan.stateDir, GATEWAY_SWITCH_STATE_FILE), { force: true });
-          }
-        }
-        if (backup.override === null) await fs.rm(plan.override, { force: true });
-        else await fs.writeFile(plan.override, backup.override, { mode: 0o600 });
-        execFileSync('systemctl', ['--user', 'daemon-reload'], { timeout: 30_000, stdio: 'pipe' });
-        execFileSync('systemctl', ['--user', 'restart', plan.unit], { timeout: 30_000, stdio: 'pipe' });
-        await waitForVersion(plan.port, plan.previousVersion);
-      } else {
-        const current = await serviceInfo(plan.unit);
-        if (
-          JSON.stringify(current.argv) !== JSON.stringify(plan.previousArgv) ||
-          current.previousVersion !== plan.previousVersion
-        ) {
-          throw new Error('Service configuration changed during verification');
-        }
-        if ((await sha256File(plan.rustBinary)) !== plan.rustBinarySha256) {
-          throw new Error('Staged Rust binary changed after verification');
-        }
-        if ((await runtimeTreeDigestExcludingBinary(plan.runtime, plan.rustBinary)) !== plan.runtimeHash) {
-          throw new Error('Staged runtime changed after verification');
-        }
-        await activateRustLocal(plan, {
-          backup: async (previous) =>
-            fs.writeFile(join(runDir, 'rollback.json'), JSON.stringify(previous, null, 2), { mode: 0o600 }),
-        });
+      const current = await serviceInfo(plan.unit);
+      if (
+        JSON.stringify(current.argv) !== JSON.stringify(plan.previousArgv) ||
+        current.previousVersion !== plan.previousVersion
+      ) {
+        throw new Error('Service configuration changed during verification');
       }
+      if ((await sha256File(plan.rustBinary)) !== plan.rustBinarySha256) {
+        throw new Error('Staged Rust binary changed after verification');
+      }
+      if ((await runtimeTreeDigestExcludingBinary(plan.runtime, plan.rustBinary)) !== plan.runtimeHash) {
+        throw new Error('Staged runtime changed after verification');
+      }
+      verifiedGateway = await activateRustLocal(plan, {
+        backup: async (previous) =>
+          fs.writeFile(join(runDir, 'rollback.json'), JSON.stringify(previous, null, 2), { mode: 0o600 }),
+      });
     } catch (error) {
       resultError = error;
     }
     try {
       await fs.writeFile(
-        join(runDir, mode === '--restore' ? 'rollback-result.json' : 'activation.json'),
+        join(runDir, 'activation.json'),
         JSON.stringify(
           {
             passed: !resultError,
@@ -1020,6 +972,7 @@ export async function main(argv = process.argv.slice(2)) {
             activationTarget: plan.activationTarget ?? 'rust',
             buildId: plan.buildId,
             rustBinary: plan.rustBinary,
+            verifiedGateway,
             error: resultError?.message ?? null,
           },
           null,
@@ -1058,7 +1011,7 @@ export async function main(argv = process.argv.slice(2)) {
           checks: rustVerificationSteps(skipTests).map(([id, command, args]) => ({ id, command, args })),
           activation: stageRust
             ? 'publish verified Rust build for the next switch, without a service restart'
-            : 'validated staged runtime, isolated Rust + TS fallback canaries, systemd handoff with health verification and rollback',
+            : 'validated staged runtime, isolated Rust + TS fallback canaries, systemd handoff with identity verification and TypeScript recovery',
           artifacts: BASE,
         },
         null,
@@ -1106,7 +1059,7 @@ export async function main(argv = process.argv.slice(2)) {
     const unit = 'jait-gateway.service';
     const service = await serviceInfo(unit);
     const releasesRoot = join(BASE, 'releases');
-    if (stageRust && service.rustReleasesRoot !== releasesRoot) {
+    if (stageRust && (service.rustReleasesRoot !== releasesRoot || !readStagedRustRelease(releasesRoot))) {
       throw new Error('The active switcher does not support staging releases from this checkout. Install it once with a regular local deployment.');
     }
     const liveIsRust = detectLiveRustGateway({ unit, stateDir: service.stateDir });
@@ -1196,7 +1149,7 @@ export async function main(argv = process.argv.slice(2)) {
       await fs.mkdir(dirname(binary), { recursive: true });
       await fs.rename(rustBinary, binary);
       await fs.rm(runtime, { recursive: true, force: true });
-      await publishStagedRustRelease(releasesRoot, { buildId, version: pkg.version });
+      await publishStagedRustRelease(releasesRoot, { buildId, version: pkg.version, rustBinarySha256 });
       console.log(`[local-deploy-rust] Rust build ${buildId} ready for the next switch; evidence: ${runDir}`);
       return;
     }
@@ -1205,6 +1158,7 @@ export async function main(argv = process.argv.slice(2)) {
     const runtimeHash = await runtimeTreeDigestExcludingBinary(runtime, rustBinary);
     const plan = {
       runtimeTarget: 'rust',
+      latestRustOnly: true,
       activationTarget,
       usesBun: false,
       skipTests,
@@ -1237,6 +1191,7 @@ export async function main(argv = process.argv.slice(2)) {
     if (argv.includes('--prepare')) return;
 
     await fs.mkdir(dirname(override), { recursive: true });
+    await fs.writeFile(join(BASE, 'lock', 'activation'), planPath, { flag: 'wx', mode: 0o600 });
     execFileSync(
       'systemd-run',
       [

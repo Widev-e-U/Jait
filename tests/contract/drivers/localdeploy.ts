@@ -10,7 +10,8 @@ export async function dispatch(call:any){
  if(call.op==='localdeploy.activate'){
   const events:any[]=[];let failed=false,error:string|null=null;
   const event=(name:string,value?:any)=>{events.push(value===undefined?[name]:[name,value]);if(name===call.fail&&!failed){failed=true;throw Error('injected failure');}};
-  try{await activateLocal({override:'/test/local.conf',unitText:'new override',unit:'jait-gateway.service',port:8000,version:'new',previousVersion:'old'},{
+  try{await activateLocal({runtime:'/new',override:'/test/local.conf',unitText:'new override',unit:'jait-gateway.service',port:8000,version:'new',previousVersion:'old'},{
+   inspect:()=>({launcher:'/new/packages/gateway/bin/jait.mjs'}),
    read:async()=>{event('read');if(call.absent)throw Object.assign(Error('absent'),{code:'ENOENT'});return 'old override';},
    backup:async(previous:any)=>event('backup',previous??null),write:async(_path:any,text:string)=>event('write',text),
    remove:async()=>event('remove'),command:async(_program:any,args:string[])=>event(args.includes('restart')?'restart':'reload'),

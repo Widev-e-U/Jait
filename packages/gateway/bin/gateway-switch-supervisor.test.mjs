@@ -101,6 +101,7 @@ test("createGatewaySwitchServer supports on-the-fly API switching, CORS for nati
         lastError: this.lastError,
         lastSwitchAt: this.lastSwitchAt,
         recoveryPath: GATEWAY_SWITCH_PATH,
+        releases: this.releases,
       };
     },
     startSwitch(target) {
@@ -221,6 +222,13 @@ test("createGatewaySwitchServer supports on-the-fly API switching, CORS for nati
   });
   assert.equal(statusOk.status, 200);
   assert.equal(JSON.parse(statusOk.body).active, "ts");
+
+  controller.releases = { rustAvailable: false, rust: null };
+  const unavailable = await send(frontPort, { method: "GET", path: GATEWAY_SWITCH_PATH, headers: { host: "jait.basenetwork.net" } });
+  assert.match(unavailable.body, /Latest build unavailable/);
+  assert.match(unavailable.body, /value="rust"[^>]*disabled/);
+  assert.doesNotMatch(unavailable.body, /value="ts"[^>]*disabled/);
+  delete controller.releases;
 
   // 3. On-the-fly JSON switch enforces X-Jait-Switch and Origin for cookie auth, works for Web and Capacitor/Tauri Bearer.
   const noHeader = await send(

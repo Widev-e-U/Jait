@@ -104,12 +104,13 @@ test('detectLiveRustGateway honors runtime env and persisted switch state', asyn
   assert.equal(detectLiveRustGateway({ env: {}, stateDir }), false);
 });
 
-test('activateRustLocal persists target and restores both override and switch state on failure', async (t) => {
+test('a failed first upgrade leaves TypeScript active and disables the old Rust switcher', async (t) => {
   const stateDir = await fixture(t);
-  writePersistedGatewayTarget(stateDir, 'ts');
+  writePersistedGatewayTarget(stateDir, 'rust');
   const events = [];
   const plan = {
     override: '/test/90-jait-local.conf',
+    latestRustOnly: true,
     unitText: 'rust-unit',
     unit: 'jait-gateway.service',
     activationTarget: 'rust',
@@ -136,7 +137,7 @@ test('activateRustLocal persists target and restores both override and switch st
   assert.equal(readPersistedGatewayTarget(stateDir), 'ts');
   assert.deepEqual(
     events.filter((e) => e[0] === 'write'),
-    [['write', 'rust-unit'], ['write', 'previous-unit']],
+    [['write', 'rust-unit'], ['write', 'previous-unit\n[Service]\nUnsetEnvironment=JAIT_GATEWAY_SWITCH_RUST_BIN JAIT_GATEWAY_SWITCH_RUST_RELEASES\n']],
   );
   assert.deepEqual(
     events.filter((e) => e[0] === 'previousHealth'),
@@ -312,7 +313,7 @@ test('publishing Rust leaves TypeScript running and the next switch launches the
     await controller.switchTo('ts');
     const health = async () => (await fetch(`http://127.0.0.1:${backendPort}/health`)).json();
     const before = await health();
-    await publishStagedRustRelease(releases, { buildId, version: '0.2.19' });
+    await publishStagedRustRelease(releases, { buildId, version: '0.2.19', rustBinarySha256: await sha256File(rustBinary) });
     assert.deepEqual(await health(), before);
     assert.deepEqual(controller.status().releases.stagedRust, { buildId, version: '0.2.19' });
     await controller.switchTo('rust');
@@ -320,7 +321,102 @@ test('publishing Rust leaves TypeScript running and the next switch launches the
     assert.deepEqual(controller.status().releases.rust, { buildId, version: '0.2.19' });
     await controller.switchTo('ts');
     assert.equal((await health()).version, '0.2.18');
+    const working = await health();
+    await fs.writeFile(rustBinary, 'different binary');
+    await assert.rejects(controller.switchTo('rust'), /changed after verification/);
+    assert.deepEqual(await health(), working);
+    await fs.unlink(rustBinary);
+    await assert.rejects(controller.switchTo('rust'), /unavailable/);
+    assert.deepEqual(await health(), working);
   } finally {
     await controller.switchTo('off');
   }
+});
+
+test('Rust activation verifies the launcher, configured release and requested backend after health', async t => {
+  const root = await fixture(t);
+  const runtime = join(root, 'releases', 'new');
+  const rustBinary = join(runtime, RUST_RELEASE_BINARY);
+  await fs.mkdir(dirname(rustBinary), { recursive: true });
+  await fs.writeFile(rustBinary, 'fixture');
+  const expected = { launcher: join(runtime, 'packages/gateway/bin/jait.mjs'), rustBinary, releases: dirname(runtime) };
+  for (const activationTarget of ['ts', 'rust']) {
+    const activeRust = activationTarget === 'rust' ? rustBinary : undefined;
+    const plan = { activationTarget, rustBinary, runtime, artifactRoot: root,
+      version: '0.2.18', previousVersion: '0.2.18',
+      unitText: overrideUnitForRust(['/usr/bin/node', '/old/bin/jait.mjs'], expected.launcher, rustBinary, activationTarget, dirname(runtime)) };
+    for (const mismatch of [{ launcher: '/old/bin/jait.mjs' }, { rustBinary: '/old/jait-gateway' },
+      { releases: undefined }, { activeRust: activeRust ? undefined : rustBinary }, null]) {
+      const writes = [];
+      const result = activateRustLocal(plan, {
+        read: async () => 'previous', write: async (_, text) => writes.push(text), command: async () => {},
+        health: async () => {}, previousHealth: async () => {},
+        inspect: () => ({ ...expected, activeRust, ...mismatch }),
+      });
+      if (mismatch) {
+        await assert.rejects(result, /previous service configuration restored: .*mismatch/);
+        assert.deepEqual(writes, [plan.unitText, 'previous']);
+      } else {
+        await result;
+        assert.deepEqual(writes, [plan.unitText]);
+      }
+    }
+  }
+});
+
+test('only the newest published Rust is eligible across restarts, even at the same version', async t => {
+  const root = await fixture(t);
+  const releases = join(root, 'releases');
+  const binary = id => join(releases, id, RUST_RELEASE_BINARY);
+  const old = 'rust-aaaaaaaaaaaaaaaa-1798367000000';
+  const latest = 'rust-bbbbbbbbbbbbbbbb-1798368000000';
+  for (const id of [old, latest, 'rust-cccccccccccccccc-1798369000000']) {
+    await fs.mkdir(dirname(binary(id)), { recursive: true });
+    await fs.writeFile(binary(id), id, { mode: 0o700 });
+  }
+  const publish = async buildId => publishStagedRustRelease(releases, { buildId, version: '0.2.18', rustBinarySha256: await sha256File(binary(buildId)) });
+  const status = () => new GatewaySwitchController({ rustBin: binary(old), rustReleasesRoot: releases }).status();
+  await assert.rejects(publishStagedRustRelease(releases, { buildId: old, version: '0.2.18' }), /changed after verification/);
+  await publish(old);
+  const manifest = join(releases, 'staged-rust.json');
+  const stale = await fs.readFile(manifest);
+  await assert.rejects(publishStagedRustRelease(releases, {
+    buildId: latest, version: '0.2.9', rustBinarySha256: await sha256File(binary(latest)),
+  }), /version downgrade/);
+  await publish(latest);
+  await assert.rejects(publish(old), /older|downgrade/i);
+  assert.equal(status().releases.rust.buildId, latest);
+  const valid = await fs.readFile(manifest);
+  await fs.writeFile(manifest, stale);
+  assert.equal(status().releases.rust, null);
+  await fs.unlink(manifest);
+  assert.equal(status().releases.rust, null);
+  await fs.writeFile(manifest, valid);
+  await fs.unlink(binary(latest));
+  assert.equal(status().releases.rust, null);
+  await fs.symlink(binary(old), binary(latest));
+  assert.equal(status().releases.rust, null);
+  assert.equal(new GatewaySwitchController({ rustBin: binary(old) }).status().releases.rust, null);
+});
+
+test('Rust rollback and restore refuse before reading a plan or touching the service', async () => {
+  const { main } = await import('./local-deploy-rust.mjs');
+  for (const mode of ['--rollback', '--restore']) await assert.rejects(main([mode, 'unused']), /downgrade/i);
+});
+
+test('legacy activation evidence rejects an old plan before changing the service', async t => {
+  const root = await fixture(t);
+  const run = join(root, 'runs', 'previous');
+  await fs.mkdir(run, { recursive: true });
+  await fs.writeFile(join(run, 'activation.json'), JSON.stringify({
+    passed: true, runtimeTarget: 'rust', buildId: 'rust-aaaaaaaaaaaaaaaa-1798369000000',
+  }));
+  const writes = [];
+  await assert.rejects(activateRustLocal({
+    artifactRoot: root, buildId: 'rust-bbbbbbbbbbbbbbbb-1798368000000', latestRustOnly: true,
+  }, {
+    read: async () => 'previous', write: async () => writes.push('write'),
+    command: async () => writes.push('restart'),
+  }), /downgrade/);
+  assert.deepEqual(writes, []);
 });

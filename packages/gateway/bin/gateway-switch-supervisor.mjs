@@ -11,9 +11,9 @@
  * even if Rust hangs, crashes, or serves a broken UI.
  */
 import { execFile, spawn } from "node:child_process";
-import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -299,24 +299,63 @@ function releaseInfo(entry, version) {
   };
 }
 
+// Keep a small, append-only record of published build IDs, separate from the
+// replaceable selection. Never search executable directories for alternatives.
+export const RUST_PUBLICATIONS = ".rust-publications";
+export function rustBuildTime(id) {
+  if (typeof id !== "string" || !id.startsWith("rust-") || !LOCAL_BUILD_ID.test(id)) {
+    throw new Error("Invalid Rust build ID");
+  }
+  return Number(id.split("-").at(-1));
+}
+
+export function latestPublishedRustId(root) {
+  let latest = null;
+  for (const id of readdirSync(join(root, RUST_PUBLICATIONS))) {
+    const time = rustBuildTime(id);
+    if (latest && time === rustBuildTime(latest)) throw new Error("Ambiguous Rust publication");
+    if (!latest || time > rustBuildTime(latest)) latest = id;
+  }
+  return latest;
+}
+
+export function rustPublication(root, buildId) {
+  const { version, sha256 } = JSON.parse(readFileSync(join(root, RUST_PUBLICATIONS, buildId), "utf8"));
+  if (typeof version !== "string" || !RELEASE_VERSION.test(version) ||
+      typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256)) {
+    throw new Error("Invalid Rust publication");
+  }
+  return { version, sha256 };
+}
+
 export function readStagedRustRelease(root) {
   if (!root) return null;
   try {
     const manifest = join(root, STAGED_RUST_RELEASE_FILE);
     if (statSync(manifest).size > 1024) return null;
-    const { buildId, version } = JSON.parse(readFileSync(manifest, "utf8"));
-    if (typeof buildId !== "string" || !buildId.startsWith("rust-") || !LOCAL_BUILD_ID.test(buildId) ||
-        typeof version !== "string" || !RELEASE_VERSION.test(version)) return null;
+    const { buildId, version, sha256 } = JSON.parse(readFileSync(manifest, "utf8"));
+    if (!buildId || buildId !== latestPublishedRustId(root)) return null;
+    const published = rustPublication(root, buildId);
+    if (published.version !== version || published.sha256 !== sha256) return null;
     const binary = join(realpathSync(root), buildId, RUST_RELEASE_BINARY);
     if (realpathSync(binary) !== binary) return null;
     const stat = statSync(binary);
     if (!stat.isFile() || !(stat.mode & 0o111)) return null;
-    return { binary, info: { version, buildId } };
+    return { binary, info: { version, buildId }, sha256 };
   } catch {
     return null;
   }
 }
 
+export async function verifiedRustRelease(root) {
+  const release = readStagedRustRelease(root);
+  if (!release) throw new Error("Latest Rust build unavailable. Deploy Rust again.");
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(release.binary)) hash.update(chunk);
+  if (hash.digest("hex") !== release.sha256) throw new Error("Latest Rust binary changed after verification");
+  if (readStagedRustRelease(root)?.binary !== release.binary) throw new Error("Rust selection changed during verification");
+  return release;
+}
 
 export function readPersistedGatewayTarget(stateDir) {
   if (!stateDir) return null;
@@ -434,11 +473,9 @@ export class GatewaySwitchController {
   constructor({
     stateDir,
     databasePath,
-    rustBin,
     tsCommand = process.execPath,
     tsArgs,
     tsVersion,
-    rustVersion,
     rustReleasesRoot,
     backendPort,
     baseEnv = process.env,
@@ -454,11 +491,9 @@ export class GatewaySwitchController {
   }) {
     this.stateDir = stateDir;
     this.databasePath = databasePath;
-    this.rustBin = rustBin;
     this.tsCommand = tsCommand;
     this.tsArgs = tsArgs;
     this.tsRelease = releaseInfo(tsArgs?.[0], tsVersion);
-    this.rustRelease = releaseInfo(rustBin, rustVersion);
     this.rustReleasesRoot = rustReleasesRoot;
     this.backendPort = backendPort;
     this.baseEnv = { ...baseEnv };
@@ -501,13 +536,9 @@ export class GatewaySwitchController {
     return this.#lastError;
   }
 
-  #stagedRust() {
-    const staged = readStagedRustRelease(this.rustReleasesRoot);
-    const pinnedTime = Number(this.rustRelease.buildId?.split("-").at(-1) ?? 0);
-    return staged && Number(staged.info.buildId.split("-").at(-1)) > pinnedTime ? staged : null;
-  }
-
   status() {
+    const latest = readStagedRustRelease(this.rustReleasesRoot)?.info ?? null;
+    const running = this.#kind === "rust" ? this.#lastRustRelease : null;
     return {
       enabled: true,
       active: this.#kind ?? null,
@@ -520,8 +551,9 @@ export class GatewaySwitchController {
       recoveryPath: GATEWAY_SWITCH_PATH,
       releases: {
         ts: this.tsRelease,
-        rust: this.#lastRustRelease ?? this.rustRelease,
-        stagedRust: this.#stagedRust()?.info ?? null,
+        rust: running ?? latest,
+        stagedRust: running?.buildId === latest?.buildId ? null : latest,
+        rustAvailable: Boolean(latest),
       },
     };
   }
@@ -653,9 +685,12 @@ export class GatewaySwitchController {
     }
   }
 
-  async #startChild(kind, rust = { binary: this.rustBin, info: this.rustRelease }) {
+  async #startChild(kind, rust) {
     this.#setPhase("starting", kind === "rust" ? "Starting Rust gateway…" : "Starting TypeScript gateway…");
     const env = kind === "rust" ? await this.#rustEnv() : this.#tsEnv();
+    if (kind === "rust" && (await verifiedRustRelease(this.rustReleasesRoot)).binary !== rust.binary) {
+      throw new Error("Rust selection changed during startup");
+    }
     const child =
       kind === "rust"
         ? spawn(rust.binary, [], { cwd: this.stateDir, env, stdio: this.stdio })
@@ -744,14 +779,21 @@ export class GatewaySwitchController {
     this.#target = target === "off" ? null : target;
     this.#lastError = null;
     try {
+      // Reject an unavailable build without interrupting the working gateway.
+      if (target === "rust" && this.#kind === "ts") {
+        try { await verifiedRustRelease(this.rustReleasesRoot); }
+        catch (error) {
+          this.#lastError = error.message;
+          throw error;
+        }
+      }
       await this.#stopChild();
       if (target === "off") {
         this.#setPhase("idle", "Stopped");
         return;
       }
       try {
-        const rust = target === "rust" ? this.#stagedRust() ??
-          { binary: this.rustBin, info: this.rustRelease } : undefined;
+        const rust = target === "rust" ? await verifiedRustRelease(this.rustReleasesRoot) : undefined;
         if (rust) await this.#prepareRust(rust.binary);
         await this.#startChild(target, rust);
         this.#setPhase("idle", "");
@@ -919,8 +961,8 @@ function renderRecoveryHtml({ status, user, csrf, notice, isError, nonce }) {
        <p class="signed-in">Signed in as <strong>${escapeHtml(user.username)}</strong> — one-click switching enabled.</p>`
     : `<label>Recovery key<input name="key" type="password" required autocomplete="off" maxlength="64" placeholder="64-character recovery key"></label>`;
   const tsPrimary = status.active !== "ts";
-  const { ts, rust, stagedRust } = status.releases ?? {};
-  const update = stagedRust && stagedRust.buildId !== rust?.buildId;
+  const { ts, rust, stagedRust, rustAvailable = true } = status.releases ?? {};
+  const update = stagedRust && (status.active !== "rust" || stagedRust.buildId !== rust?.buildId);
   const rustChoice = status.active === "rust" ? rust : stagedRust ?? rust;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${refreshTag}
 <title>Jait gateway switch &amp; recovery</title>
@@ -950,14 +992,14 @@ function renderRecoveryHtml({ status, user, csrf, notice, isError, nonce }) {
   <p>Switch this gateway on the fly between TypeScript and Rust. Active streams will reconnect after switching. Both gateways share the same database.</p>
   <dl class="releases" id="gateway-releases" aria-live="polite">
     <div><dt>TypeScript${status.active === "ts" ? " · Running" : ""}</dt><dd>${escapeHtml(formatRelease(ts))}</dd></div>
-    <div><dt>Rust${status.active === "rust" ? " · Running" : update ? " · Update ready" : ""}</dt><dd>${escapeHtml(formatRelease(rustChoice))}</dd>
+    <div><dt>Rust${status.active === "rust" ? " · Running" : update ? " · Update ready" : ""}</dt><dd>${rustAvailable || rustChoice ? escapeHtml(formatRelease(rustChoice)) : "Latest build unavailable. Deploy Rust again."}</dd>
     ${status.active === "rust" && update ? `<dd>Update ready · ${escapeHtml(formatRelease(stagedRust))}<br>Switch to TypeScript, then back to Rust to use it.</dd>` : ""}</div>
   </dl>
   <form method="post" action="${GATEWAY_SWITCH_PATH}">
     ${authFields}
     <div class="actions">
       <button name="target" value="ts" class="${tsPrimary ? "primary" : ""}" ${status.switching ? "disabled" : ""}>Use TypeScript${status.active === "ts" ? " (active)" : ""}</button>
-      <button name="target" value="rust" class="${!tsPrimary ? "primary" : ""}" ${status.switching ? "disabled" : ""}>Use Rust${status.active === "rust" ? " (active)" : ""}</button>
+      <button name="target" value="rust" class="${!tsPrimary ? "primary" : ""}" ${status.switching || !rustAvailable ? "disabled" : ""}>Use Rust${status.active === "rust" ? " (active)" : ""}</button>
     </div>
   </form>
   <p><a href="/">← Open Jait</a></p>
@@ -969,7 +1011,10 @@ ${nonce ? `<script nonce="${nonce}">
     try {
       const response = await fetch(${JSON.stringify(GATEWAY_SWITCH_PATH)}, { signal: AbortSignal.timeout(5000) });
       if (!response.ok) return;
-      const next = new DOMParser().parseFromString(await response.text(), "text/html").getElementById("gateway-releases");
+      const page = new DOMParser().parseFromString(await response.text(), "text/html");
+      const button = 'button[value="rust"]';
+      if (page.querySelector(button)) document.querySelector(button).disabled = page.querySelector(button).disabled;
+      const next = page.getElementById("gateway-releases");
       const current = document.getElementById("gateway-releases");
       if (next && !current.isEqualNode(next)) current.replaceWith(next);
     } catch { /* Refresh will retry on the next interval. */ }
@@ -1408,9 +1453,8 @@ export async function runGatewaySwitchSupervisor({
   envPath,
   host = "0.0.0.0",
   port = 8000,
-  rustBin,
 }) {
-  const resolvedRustBin = realpathSync(rustBin);
+  const rustReleasesRoot = process.env.JAIT_GATEWAY_SWITCH_RUST_RELEASES?.trim();
   const stateDir = process.env.JAIT_STATE_DIR?.trim() || join(homedir(), ".jait");
   mkdirSync(stateDir, { recursive: true });
   const databasePath = process.env.JAIT_DB_PATH?.trim() || join(stateDir, "data", "jait.db");
@@ -1438,9 +1482,7 @@ export async function runGatewaySwitchSupervisor({
   const controller = new GatewaySwitchController({
     stateDir,
     databasePath,
-    rustBin: resolvedRustBin,
-    rustReleasesRoot: process.env.JAIT_GATEWAY_SWITCH_RUST_RELEASES?.trim(),
-    rustVersion: readGatewayPackageVersion(resolvedRustBin),
+    rustReleasesRoot,
     tsVersion: readGatewayPackageVersion(jaitBin),
     tsArgs,
     backendPort,
@@ -1465,7 +1507,7 @@ export async function runGatewaySwitchSupervisor({
     `[gateway-switch] Front listening on http://${host}:${port} (backend loopback 127.0.0.1:${backendPort})`,
   );
   console.log(`[gateway-switch] Recovery page: ${GATEWAY_SWITCH_PATH} (fallback key: ${keyPath})`);
-  console.log(`[gateway-switch] Rust binary: ${resolvedRustBin}`);
+  console.log(`[gateway-switch] Rust releases: ${rustReleasesRoot ?? "unavailable"}`);
 
   let stopping = false;
   async function shutdown(signal) {

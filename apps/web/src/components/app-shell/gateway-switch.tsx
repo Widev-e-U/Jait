@@ -23,6 +23,7 @@ export interface LiveGatewaySwitchStatus {
   lastError: string | null
   lastSwitchAt: number | null
   recoveryPath: string
+  releases?: { rustAvailable?: boolean }
 }
 
 export function switchStatusUrl(apiBase: string): string | null {
@@ -357,7 +358,7 @@ export function GatewaySwitch({
           <DropdownMenuSeparator />
           {active !== 'rust' && (
             <DropdownMenuItem
-              disabled={isSwitching}
+              disabled={isSwitching || liveStatus.releases?.rustAvailable === false}
               onSelect={(event) => {
                 event.preventDefault()
                 void triggerSwitch('rust')
@@ -368,7 +369,7 @@ export function GatewaySwitch({
               ) : (
                 <ArrowLeftRight aria-hidden="true" className="mr-2 size-4" />
               )}
-              <span>Switch to Rust gateway</span>
+              <span>{liveStatus.releases?.rustAvailable === false ? 'Latest Rust build unavailable' : 'Switch to Rust gateway'}</span>
             </DropdownMenuItem>
           )}
           {active !== 'ts' && (

@@ -37,7 +37,7 @@ sources change or `--rebuild-web` is passed), compiles the native `jait-gateway`
 binary with Cargo, runs Bun-free Node/Cargo verification gates, runs isolated Rust
 and TypeScript-fallback canaries, updates `90-jait-local.conf` to point the switch
 supervisor at the newly built Rust binary, verifies `/health` and the live service,
-and automatically rolls back on failure.
+and recovers on TypeScript if activation fails.
 
 Once this switcher is installed with a regular local deployment, `--stage-rust`
 verifies the Rust backend with the installed web assets and publishes it without
@@ -47,6 +47,21 @@ when available. It refreshes release information while open. A verified Rust
 build marked **Update ready** starts the next time you switch to Rust. If Rust
 is already running, switch to TypeScript and back when convenient. A regular
 local deployment installs updates to the switcher or shared web client.
+
+Only the latest verified Rust build can start. Install this policy with a full
+Rust deployment. A prepare-only build is never eligible. The switcher checks
+the selection against the publication records in `.rust-publications` and
+verifies the binary checksum before starting it. The service binary path
+enables switching but cannot select a fallback. A TypeScript launcher update
+preserves the Rust settings. If the selection is lost or damaged, stay on
+TypeScript and run a full Rust deployment again.
+
+Local builds can share a package version. After the health check, the detached
+controller checks the running launcher, configured Rust paths and active
+backend against the expected build. Successful activations record these paths
+under `verifiedGateway` in `activation.json`. A failed Rust activation restores
+the previous launcher on TypeScript. During the first upgrade, recovery disables
+the legacy switcher until a new full Rust deployment succeeds.
 
 Every deployment requires the production build, release/artifact guards, workspace
 typechecking and lint. Unit, workflow/deployment, browser-tool and Rust migration/contract
@@ -134,7 +149,8 @@ starting a controller is not itself a successful deployment. Failed validation
 writes `failure.json`. Runtime trees stay under
 `.jait/artifacts/local-deploy/releases/<build-id>/`; the [runtime history policy](#runtime-history) protects active installations and immediate rollback targets.
 
-To restore the installation preceding a completed local deployment:
+Rust rollback and restore are disabled. The following command is only for
+standalone TypeScript installations without a managed Rust gateway.
 
 ```bash
 bun run deploy:local --rollback /absolute/project/.jait/artifacts/local-deploy/runs/<run>/plan.json
@@ -150,12 +166,12 @@ Concurrent deployments are rejected by `.jait/artifacts/local-deploy/lock/`.
 lock, inspect that PID and the run's result before removing the lock. Failure
 never creates a reusable passing certificate.
 
-The launcher is JavaScript (`scripts/local-deploy.mjs`) for the whole pipeline:
+The TypeScript deployment launcher is JavaScript (`scripts/local-deploy.mjs`) for the whole pipeline:
 source snapshotting, dependency installation, production build, the ordered gate
 list with subprocess deadlines/cancellation, source/build fingerprint, exact
 verification proof, package validation, the isolated canary, service argument
 quoting, service identity recheck, restart, loopback health checks, and rollback.
-Local deploys never build the Rust gateway or a Rust deploy binary. The Rust
+TypeScript-only deploys do not build a Rust binary. The Rust
 implementation of the same policy in
 `packages/gateway-rust/src/execution/local_deploy.rs` is retained for differential
 contract tests, but production local deploys do not use it. Activation is handed

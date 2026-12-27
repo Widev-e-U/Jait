@@ -1264,7 +1264,6 @@ if (rustSwitchBin && process.env.__JAIT_SWITCH_CHILD !== "1") {
     envPath: envLoaded || flags.envPath || undefined,
     host: process.env.HOST || "0.0.0.0",
     port: Number(process.env.PORT || 8000),
-    rustBin: rustSwitchBin,
   }).catch((err) => {
     console.error("Fatal gateway switch supervisor error:", err);
     process.exit(1);

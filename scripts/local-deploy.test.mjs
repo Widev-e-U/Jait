@@ -105,16 +105,17 @@ test('systemd overrides preserve literal arguments and reject control characters
   assert.throws(()=>overrideUnit(['/usr/bin/node','/old/bin/jait.mjs','bad\narg'],'/new/bin/jait.mjs'));
   assert.throws(()=>overrideUnit(['/usr/bin/other','/old/bin/jait.mjs'],'/new/bin/jait.mjs'));
 });
+const standalone = { runtime: '/new', inspect: () => ({ launcher: '/new/packages/gateway/bin/jait.mjs' }) };
 test('health failure restores only the local override before restarting the previous install',async()=>{
-  const events=[];let health=0;const plan={override:'/test/90-jait-local.conf',unitText:'new',unit:'jait.service',port:8000,version:'new',previousVersion:'old'};
-  await assert.rejects(activateLocal(plan,{read:async()=>'previous',write:async(path,text)=>events.push(['write',text]),remove:async()=>events.push(['remove']),command:async(program,args)=>events.push([program,...args]),health:async(port,version)=>{events.push(['health',version]);if(health++===0)throw Error('unhealthy');}}),/previous service configuration restored/);
+  const events=[];let health=0;const plan={runtime: standalone.runtime, override:'/test/90-jait-local.conf',unitText:'new',unit:'jait.service',port:8000,version:'new',previousVersion:'old'};
+  await assert.rejects(activateLocal(plan,{inspect:standalone.inspect,read:async()=>'previous',write:async(path,text)=>events.push(['write',text]),remove:async()=>events.push(['remove']),command:async(program,args)=>events.push([program,...args]),health:async(port,version)=>{events.push(['health',version]);if(health++===0)throw Error('unhealthy');}}),/previous service configuration restored/);
   assert.deepEqual(events.filter(e=>e[0]==='write'),[['write','new'],['write','previous']]);assert.deepEqual(events.filter(e=>e[0]==='health'),[['health','new'],['health','old']]);
 });
 test('initial deployment removes its new override on failure; success never invokes rollback',async()=>{
-  const plan={override:'/test/local.conf',unitText:'new',unit:'jait.service',port:8000,version:'new',previousVersion:'old'};
+  const plan={runtime: standalone.runtime, override:'/test/local.conf',unitText:'new',unit:'jait.service',port:8000,version:'new',previousVersion:'old'};
   const events=[];let attempts=0;
-  await assert.rejects(activateLocal(plan,{read:async()=>{throw Object.assign(Error(),{code:'ENOENT'});},write:async()=>{},remove:async p=>events.push(p),command:async()=>{},health:async()=>{if(attempts++===0)throw Error('failed');}}));assert.deepEqual(events,[plan.override]);
-  let starts=0;await activateLocal(plan,{read:async()=>'old',write:async()=>{},remove:async()=>assert.fail('rollback on success'),command:async(_program,args)=>{if(args.includes('restart'))starts++;},health:async()=>{}});assert.equal(starts,1);
+  await assert.rejects(activateLocal(plan,{inspect:standalone.inspect,read:async()=>{throw Object.assign(Error(),{code:'ENOENT'});},write:async()=>{},remove:async p=>events.push(p),command:async()=>{},health:async()=>{if(attempts++===0)throw Error('failed');}}));assert.deepEqual(events,[plan.override]);
+  let starts=0;await activateLocal(plan,{inspect:standalone.inspect,read:async()=>'old',write:async()=>{},remove:async()=>assert.fail('rollback on success'),command:async(_program,args)=>{if(args.includes('restart'))starts++;},health:async()=>{}});assert.equal(starts,1);
 });
 
 test('process exit failures, signals and deadlines cannot become success',async t=>{
@@ -467,4 +468,116 @@ test('release check scope retains gateway and Rust changes for Rust contracts', 
   assert.equal(affectsReleaseCheck('unit-tests', 'apps/web/src/a.ts'), true);
   assert.equal(affectsReleaseCheck('rust-migration', 'packages/gateway/src/a.ts'), true);
   assert.equal(affectsReleaseCheck('rust-migration', 'packages/gateway-rust/src/a.rs'), true);
+});
+
+test('updating the launcher preserves the pinned Rust binary and staged release root', async () => {
+  const paths = 'Environment="JAIT_GATEWAY_SWITCH_RUST_BIN=/release/bin/jait-gateway"\n' +
+    'Environment="JAIT_GATEWAY_SWITCH_RUST_RELEASES=/releases"\n';
+  const old = 'ExecStart=old\n' + paths + 'Environment="JAIT_GATEWAY_SWITCH_INITIAL=rust"\nEnvironment="OTHER=value"\n';
+  const plan = { runtime: standalone.runtime, unitText: '[Service]\nExecStart=new\n', override: '/test/override' };
+  let current = old;
+  for (let i = 0; i < 2; i++) {
+    await activateLocal(plan, { inspect: standalone.inspect, read: async () => current, write: async (_, text) => { current = text; },
+      command: async () => {}, health: async () => {} });
+    assert.equal(current, plan.unitText + paths);
+  }
+});
+
+// Both releases answer /health with the same version. Only the service can
+// tell us which executable actually started after the detached restart.
+test('launcher activation checks the running build even when versions match', async t => {
+  const root = await fixture(t);
+  const binary = build => join(root, build, 'packages/gateway-rust/bin/jait-gateway');
+  const pin = binary('rust-aaaaaaaaaaaaaaaa-1798367000000');
+  const stagedId = 'rust-bbbbbbbbbbbbbbbb-1798368000000';
+  const staged = binary(stagedId);
+  const fallback = join(root, 'fallback/jait-gateway');
+  for (const path of [pin, staged, fallback]) {
+    await fs.mkdir(dirname(path), { recursive: true });
+    await fs.writeFile(path, 'fixture', { mode: 0o700 });
+  }
+  const plan = { runtime: '/new', unitText: '[Service]\nExecStart=new\n', version: '0.2.18', previousVersion: '0.2.18' };
+  const old = 'ExecStart=old\n' + `Environment="JAIT_GATEWAY_SWITCH_RUST_BIN=${pin}"\n` +
+    `Environment="JAIT_GATEWAY_SWITCH_RUST_RELEASES=${root}"\n`;
+  const { publishStagedRustRelease, sha256File } = await import('./local-deploy-rust.mjs');
+  await publishStagedRustRelease(root, { buildId: 'rust-aaaaaaaaaaaaaaaa-1798367000000', version: plan.version, rustBinarySha256: await sha256File(pin) });
+  const rust = { launcher: '/old/bin/jait.mjs', rustBinary: pin, releases: root, activeRust: pin };
+  const ts = { ...rust, activeRust: undefined };
+  async function check(before, changes, fails) {
+    const after = { ...before, launcher: '/new/packages/gateway/bin/jait.mjs', ...changes };
+    const previous = before.rustBinary ? old : 'ExecStart=old\n';
+    const writes = [];
+    let starts = 0;
+    const result = activateLocal(plan, {
+      inspect: () => starts === 1 ? after : before,
+      read: async () => previous, write: async (_, text) => writes.push(text),
+      command: async (_, args) => { if (args.includes('restart')) starts++; },
+      health: async (_, version) => assert.equal(version, '0.2.18'),
+    });
+    if (fails) {
+      await assert.rejects(result, /previous service configuration restored: .*mismatch/i);
+      assert.equal(writes.at(-1), previous);
+      assert.equal(starts, 2);
+    } else {
+      assert.deepEqual(await result, after);
+      assert.equal(starts, 1);
+    }
+  }
+  await check(rust, { activeRust: fallback }, true);
+  await check(rust, { activeRust: undefined }, true);
+  await check(ts, { rustBinary: fallback }, true);
+  await check(ts, { releases: undefined }, true);
+  await check(ts, { launcher: rust.launcher }, true);
+  await check(ts, {}, false);
+  await check(rust, {}, false);
+  await check({ launcher: rust.launcher }, {}, false);
+  await publishStagedRustRelease(root, { buildId: stagedId, version: plan.version, rustBinarySha256: await sha256File(staged) });
+  await check(rust, { activeRust: staged }, false);
+  await check(rust, {}, true);
+  await check({ ...rust, activeRust: staged }, { activeRust: pin }, true);
+});
+
+
+test('launcher refuses to drop a running staged build when its manifest is missing', async () => {
+  const newer = '/releases/rust-bbbbbbbbbbbbbbbb-1798368000000/packages/gateway-rust/bin/jait-gateway';
+  await assert.rejects(activateLocal({ runtime: '/new' }, {
+    inspect: () => ({ rustBinary: '/old/jait-gateway', activeRust: newer }),
+    read: async () => 'previous', write: async () => assert.fail('unexpected write'),
+    command: async () => assert.fail('unexpected restart'),
+  }), /differs from the restart target/);
+});
+
+test('Linux inspection distinguishes a supervised launcher from a different executable', {
+  skip: process.platform !== 'linux', timeout: 15_000,
+}, async t => {
+  const { once } = await import('node:events');
+  const { inspectGatewayProcess } = await import('./local-deploy-identity.mjs');
+  const releases = await fixture(t);
+  const launcher = join(releases, 'bin/jait.mjs');
+  await fs.mkdir(dirname(launcher));
+  await fs.writeFile(launcher, `
+    import { spawn } from 'node:child_process';
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 8000)', ...process.argv.slice(2)]);
+    child.once('spawn', () => process.send('ready'));
+    process.on('disconnect', () => child.kill());
+  `);
+  const rustBinary = await fs.realpath(process.execPath);
+  for (const isTS of [false, true]) {
+    const supervisor = spawn(process.execPath, [launcher, ...(isTS ? [launcher] : [])], {
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      env: { JAIT_GATEWAY_SWITCH_RUST_BIN: rustBinary, JAIT_GATEWAY_SWITCH_RUST_RELEASES: releases },
+    });
+    try {
+      await once(supervisor, 'message', { signal: AbortSignal.timeout(5000) });
+      assert.deepEqual(inspectGatewayProcess(supervisor.pid), {
+        launcher, rustBinary, releases, activeRust: isTS ? undefined : rustBinary,
+      });
+    } finally {
+      if (supervisor.connected) {
+        const exited = once(supervisor, 'exit');
+        supervisor.disconnect();
+        await exited;
+      }
+    }
+  }
 });

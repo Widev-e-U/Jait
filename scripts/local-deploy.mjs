@@ -9,6 +9,7 @@ import { homedir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validatePackage, waitForVersion } from '../packages/gateway/bin/safe-update.mjs';
+import { launcherTarget, readGatewayIdentity, verifyGatewayIdentity } from './local-deploy-identity.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const BASE = join(ROOT, '.jait/artifacts/local-deploy');
@@ -193,19 +194,29 @@ export function runLogged(command, args, { cwd = ROOT, log, env = process.env, t
   });
 }
 
+// A Rust activation owns these two paths in the same drop-in. Replacing the
+// launcher must not expose an older fallback binary from the base unit.
+function launcherWithRustPaths(unitText, previous) {
+  const paths = (previous ?? '').split('\n').filter(line =>
+    line === '# latest-only Rust' || /^Environment="JAIT_GATEWAY_SWITCH_RUST_(BIN|RELEASES)=\/[^"\r\n]+"$/.test(line));
+  return paths.length ? unitText + paths.join('\n') + '\n' : unitText;
+}
+
 // Production activation adapter; also exercised directly by cross-language regression tests.
-export async function activateLocal(plan, { command, health, read = fs.readFile, write = fs.writeFile, remove = fs.rm, backup } = {}) {
+export async function activateLocal(plan, { command, health, inspect = readGatewayIdentity, read = fs.readFile, write = fs.writeFile, remove = fs.rm, backup } = {}) {
   // Ports are injected in tests; production activation uses only this user's service.
   command ??= async (program, args) => execFileSync(program, args, { timeout: 30_000, stdio: 'pipe' });
   health ??= waitForVersion;
   let previous;
   try { previous = await read(plan.override, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const expected = await launcherTarget(plan.runtime, inspect(plan.unit));
   await backup?.(previous);
   try {
-    await write(plan.override, plan.unitText, { mode: 0o600 });
+    await write(plan.override, launcherWithRustPaths(plan.unitText, previous), { mode: 0o600 });
     await command('systemctl', ['--user', 'daemon-reload']);
     await command('systemctl', ['--user', 'restart', plan.unit]);
     await health(plan.port, plan.version);
+    return verifyGatewayIdentity(expected, inspect(plan.unit));
   } catch (error) {
     if (previous === undefined) await remove(plan.override, { force: true });
     else await write(plan.override, previous, { mode: 0o600 });
@@ -319,6 +330,11 @@ export async function main(argv = process.argv.slice(2)) {
     contained(plan.artifactRoot, plan.runtime);
     validatePlanTarget(plan);
     if (!plan.port) throw new Error('Unexpected local deployment service target');
+    if (plan.runtimeTarget === 'rust') throw new Error('Rust plans require the Rust controller');
+    const supervised = readGatewayIdentity(plan.unit).rustBinary;
+    if (supervised && (mode !== '--activate' || plan.latestRustOnly !== true)) {
+      throw new Error('This launcher could downgrade Rust. Deploy a new build instead.');
+    }
     const lock = join(plan.artifactRoot, 'lock');
     if (mode === '--rollback') {
       const activation = JSON.parse(await fs.readFile(join(runDir, 'activation.json'), 'utf8'));
@@ -335,14 +351,15 @@ export async function main(argv = process.argv.slice(2)) {
       return;
     }
     let resultError;
+    let verifiedGateway;
     try {
       await fs.mkdir(dirname(plan.override), { recursive: true });
       if (mode === '--restore') {
         let current;
         try { current = await fs.readFile(plan.override, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-        if (current !== plan.unitText) throw new Error('Local override changed; refusing to replace a newer deployment');
         const backup = JSON.parse(await fs.readFile(join(runDir, 'rollback.json'), 'utf8'));
         if (!(backup?.override === null || typeof backup?.override === 'string')) throw new Error('Malformed local deployment backup');
+        if (current !== launcherWithRustPaths(plan.unitText, backup.override)) throw new Error('Local override changed; refusing to replace a newer deployment');
         if (backup.override === null) await fs.rm(plan.override, { force: true });
         else await fs.writeFile(plan.override, backup.override, { mode: 0o600 });
         execFileSync('systemctl', ['--user', 'daemon-reload'], { timeout: 30_000, stdio: 'pipe' });
@@ -354,7 +371,7 @@ export async function main(argv = process.argv.slice(2)) {
           throw new Error('Service configuration changed during verification');
         }
         if (await treeDigest(plan.runtime) !== plan.runtimeHash) throw new Error('Staged runtime changed after verification');
-        await activateLocal(plan, {
+        verifiedGateway = await activateLocal(plan, {
           backup: async previous => fs.writeFile(join(runDir, 'rollback.json'),
             JSON.stringify({ override: previous ?? null }), { mode: 0o600 }),
         });
@@ -364,7 +381,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
     try {
       await fs.writeFile(join(runDir, mode === '--restore' ? 'rollback-result.json' : 'activation.json'),
-        JSON.stringify({ passed: !resultError, buildId: plan.buildId, error: resultError?.message ?? null }, null, 2), { mode: 0o600 });
+        JSON.stringify({ passed: !resultError, buildId: plan.buildId, verifiedGateway, error: resultError?.message ?? null }, null, 2), { mode: 0o600 });
     } finally {
       await fs.rm(lock, { recursive: true, force: true });
     }
@@ -442,7 +459,7 @@ export async function main(argv = process.argv.slice(2)) {
       await validatePackage(gateway);
       await canary(runtime, runDir, pkg.version);
       const override = join(userSystemdConfigDir(), `${unit}.d`, '90-jait-local.conf');
-      const plan = { skipE2e, skipTests, artifactRoot: BASE, previousArgv: service.argv, unit, port: service.port, previousVersion: service.previousVersion, version: pkg.version,
+      const plan = { latestRustOnly: true, skipE2e, skipTests, artifactRoot: BASE, previousArgv: service.argv, unit, port: service.port, previousVersion: service.previousVersion, version: pkg.version,
         buildId, runtime, runtimeHash: await treeDigest(runtime), override,
         unitText: overrideUnit(service.argv, join(runtime, 'packages/gateway/bin/jait.mjs')), provenance, proof };
       const planPath = join(runDir, 'plan.json'); await fs.writeFile(planPath, JSON.stringify(plan, null, 2), { mode: 0o600 });
