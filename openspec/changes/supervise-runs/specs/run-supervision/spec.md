@@ -98,6 +98,10 @@ The gateway SHALL persist distinct, sanitized failure messages and the composer 
 - **THEN** on mobile the original gap of about 23 CSS pixels between the paperclip and microphone is preserved, and the microphone, actions menu and primary button have matching visible gaps
 - **AND** the touch targets remain separate with or without voice input
 
+#### Scenario: Standard mobile icon size
+- **WHEN** the mobile composer shows Chat actions beside Send or Stop, with the menu open or closed
+- **THEN** the paperclip, microphone when present and three dots each use the standard 16 by 16 CSS pixel icon size
+
 #### Scenario: The actions menu opens
 - **WHEN** a user opens the actions menu with a tap, click or keyboard
 - **THEN** the three dots remain centered horizontally and vertically inside the highlighted button

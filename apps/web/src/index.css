@@ -688,6 +688,13 @@
   }
 }
 
+/* Keep the compact action icons centered 35px apart with a 1px gap.
+   Preserve the full touch height and leave Send and Stop unchanged. */
+.composer-mobile-actions button:has(.lucide-paperclip, .lucide-mic, .lucide-ellipsis) {
+  min-width: 34px;
+  max-width: 34px;
+}
+
 /* Match the composer's 44px icon buttons. Leave room to shrink to 40px
    when both the native recording and update controls are present. */
 @media (max-width: 639px) {

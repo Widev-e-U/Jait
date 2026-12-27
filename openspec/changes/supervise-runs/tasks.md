@@ -28,3 +28,4 @@
 - [x] 4.3 Balance visible composer action gaps and verify touch targets, menu access and alignment with and without voice input.
 - [x] 4.4 Restore the original mobile paperclip-to-microphone gap and check that the actions menu matches it before Send and Stop.
 - [x] 4.5 Center the dots within the actions button and verify the open and closed states with and without voice input.
+- [x] 4.6 Restore the standard 16 px mobile icons and verify size, spacing and centering with the menu open and closed.

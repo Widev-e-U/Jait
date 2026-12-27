@@ -3023,8 +3023,8 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     </TooltipHint>
   )
   const secondaryStopButton = !stopTranscription && (showVoiceSend || showStreamingSend) && stopButton
-  // Center the mobile icons in adjacent 40px buttons. The dots' inset plus
-  // the gap to Send or Stop matches the visible gap between icons.
+  // On mobile, 34px buttons with a 1px gap put the icon centers 35px apart.
+  // The last center sits 17px + 12px from the edge of Send or Stop.
   const actionMenuGap = matchSelectorSpacing ? 'gap-3' : 'gap-[15px] sm:[@media(pointer:fine)]:gap-[13px]'
   const sendGap = matchSelectorSpacing
     ? compactToolbarGap
@@ -3432,10 +3432,9 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
           )}>
             <div className={cn(
               'flex min-w-0 items-center',
-              mobileActions
-                ? '[&_:is(.lucide-paperclip,.lucide-mic,.lucide-ellipsis)]:size-[22px]'
-                : matchSelectorSpacing || actionMenu ? compactToolbarGap : !alignMicAndSend && 'gap-1.5',
+              matchSelectorSpacing || actionMenu ? compactToolbarGap : !alignMicAndSend && 'gap-1.5',
               actionMenu && '[&_button]:max-w-10',
+              mobileActions && 'composer-mobile-actions',
             )}>
               {matchSelectorSpacing && secondaryStopButton}
               {attachButton}

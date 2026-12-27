@@ -188,6 +188,13 @@ test.describe('mobile chat spacing', () => {
         if (!voice) await page.getByRole('button', { name: 'Hide microphone' }).click()
         const icons = composer.locator('svg:is(.lucide-paperclip, .lucide-mic, .lucide-ellipsis)')
         await expect(icons).toHaveCount(voice ? 3 : 2)
+        const expectStandardIcons = async () => {
+          const sizes = await icons.evaluateAll(elements => elements.map(icon => {
+            const { width, height } = icon.getBoundingClientRect()
+            return [width, height]
+          }))
+          expect(sizes).toEqual(Array(voice ? 3 : 2).fill([16, 16]))
+        }
         await menu.tap()
         await expect(page.getByRole('menuitem', { name: 'Review run' })).toBeVisible()
         if (process.env.JAIT_COMPOSER_SCREENSHOT && primary === 'Send message' && width === 390) {
@@ -198,9 +205,11 @@ test.describe('mobile chat spacing', () => {
             clip: { x: 0, y: top, width, height: panel.y + panel.height - top },
           })
         }
+        await expectStandardIcons()
         await expectCenteredIcon(menu)
         await page.keyboard.press('Escape')
         await expect(menu).toBeFocused()
+        await expectStandardIcons()
         await expectCenteredIcon(menu)
 
         const edges = await icons.evaluateAll(svgs => svgs.map(element => {
@@ -217,7 +226,8 @@ test.describe('mobile chat spacing', () => {
         }))
         const button = (await composer.getByRole('button', { name: primary }).boundingBox())!
         const gaps = edges.map(({ right, target }, i) => {
-          expect(Math.min(target.width, target.height)).toBeGreaterThanOrEqual(40)
+          expect(target.height).toBeGreaterThanOrEqual(44)
+          expect(target.width).toBeGreaterThanOrEqual(34)
           expect(target.y).toBeCloseTo(button.y, 0)
           expect(target.right).toBeLessThanOrEqual(edges[i + 1]?.target.left ?? button.x)
           return (edges[i + 1]?.left ?? button.x) - right
