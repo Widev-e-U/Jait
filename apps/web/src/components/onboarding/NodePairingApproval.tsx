@@ -36,7 +36,7 @@ function gatewayRequest(path: string, init?: RequestInit) {
     credentials: 'same-origin',
     mode: 'same-origin',
     redirect: 'error',
-    referrerPolicy: 'no-referrer',
+    referrerPolicy: 'strict-origin',
   })
 }
 

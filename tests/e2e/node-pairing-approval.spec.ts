@@ -18,11 +18,13 @@ const request = {
 test('approval shows device access and sends the selected grants directly', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const decisions: unknown[] = []
+  let decisionHeaders: Record<string, string> = {}
   await page.route(requestUrl, async route => {
     if (route.request().method() === 'GET') {
       await route.fulfill({ json: request })
       return
     }
+    decisionHeaders = await route.request().allHeaders()
     decisions.push(route.request().postDataJSON())
     await route.fulfill({ json: { status: 'approved' } })
   })
@@ -55,6 +57,9 @@ test('approval shows device access and sends the selected grants directly', asyn
   await page.getByRole('button', { name: 'Approve node' }).click()
   await expect(page.getByRole('heading', { name: 'Node approved' })).toBeVisible()
   await expect(page.getByRole('status')).toContainText('Return to the terminal on Studio laptop')
+  const origin = new URL(page.url()).origin
+  expect(decisionHeaders.origin).toBe(origin)
+  expect(decisionHeaders.referer).toBe(origin + '/')
   expect(decisions).toEqual([{ approve: true, permissions: ['filesystem'] }])
 })
 
