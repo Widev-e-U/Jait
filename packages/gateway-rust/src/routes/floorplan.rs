@@ -17,7 +17,8 @@
 use std::{
     collections::HashMap,
     convert::Infallible,
-    sync::Arc,
+    path::PathBuf,
+    sync::{Arc, Mutex as StdMutex, Weak},
     time::{Duration, SystemTime},
 };
 
@@ -33,7 +34,9 @@ use tokio::sync::{Mutex, mpsc};
 
 use super::auth::{self, AuthState};
 use crate::execution::process_runner::ProcessCancellation;
-use crate::services::floorplan::{FloorplanScriptRun, FloorplanService, iso8601};
+use crate::services::floorplan::{
+    FloorplanScriptRun, FloorplanService, iso8601, resolve_project_root,
+};
 use crate::services::jait_llm::{
     JaitLlmConfig, ResolveJaitLlmOptions, call_jait_llm_completion, resolve_jait_llm_config,
 };
@@ -50,10 +53,13 @@ const KEEPALIVE: Duration = Duration::from_secs(25);
 /// Bodies here are small JSON objects: a question, a flow, an id.
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 
+type FlowWriteLocks = Arc<StdMutex<HashMap<PathBuf, Weak<Mutex<()>>>>>;
+
 #[derive(Clone)]
 pub struct FloorplanRoutes {
     pub auth: AuthState,
     pub service: Arc<FloorplanService>,
+    flow_write_locks: FlowWriteLocks,
     /// The running ask stream, so `/api/cancel` can stop it.
     asking: Arc<Mutex<Option<ProcessCancellation>>>,
     /// Where `floorplan.update` goes, when the composition root wires a hub.
@@ -63,11 +69,26 @@ pub struct FloorplanRoutes {
 impl FloorplanRoutes {
     pub fn new(auth: AuthState, service: Arc<FloorplanService>) -> Self {
         Self {
+            flow_write_locks: FlowWriteLocks::default(),
             asking: Arc::new(Mutex::new(None)),
             ws_hub: None,
             auth,
             service,
         }
+    }
+
+    fn flow_write_lock(&self, root: &std::path::Path) -> Arc<Mutex<()>> {
+        let mut locks = self
+            .flow_write_locks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(lock) = locks.get(root).and_then(Weak::upgrade) {
+            return lock;
+        }
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        let lock = Arc::new(Mutex::new(()));
+        locks.insert(root.to_path_buf(), Arc::downgrade(&lock));
+        lock
     }
 
     /// Attach the websocket hub so pipeline runs can tell the chat to refresh.
@@ -322,10 +343,11 @@ async fn store_flow(
         .or_else(|| body.get("id"))
         .and_then(Value::as_str)
         .map(str::to_string);
-    let root = std::path::Path::new(&root);
+    let root = resolve_project_root(std::path::Path::new(&root));
+    let lock = state.flow_write_lock(&root).lock_owned().await;
     let mut flows: Vec<Value> = state
         .service
-        .read_flows(root)
+        .read_flows(&root)
         .get("flows")
         .and_then(Value::as_array)
         .cloned()
@@ -347,13 +369,22 @@ async fn store_flow(
         }
     }
     let next = json!({ "flows": flows });
-    if let Err(error) = state.service.write_flows(root, &next).await {
-        return json_response(
+    // Keep the lock until the filesystem write completes if the request disconnects.
+    let write = tokio::spawn(async move {
+        let _lock = lock;
+        state.service.write_flows(&root, &next).await.map(|()| next)
+    });
+    match write
+        .await
+        .map_err(std::io::Error::other)
+        .and_then(|result| result)
+    {
+        Ok(next) => json_response(StatusCode::OK, next),
+        Err(error) => json_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error": error.to_string()}),
-        );
+        ),
     }
-    json_response(StatusCode::OK, json!({ "flows": next["flows"] }))
 }
 
 async fn health(State(state): State<FloorplanRoutes>, headers: HeaderMap) -> Response {

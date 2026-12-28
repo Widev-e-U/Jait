@@ -368,7 +368,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/floorplan/api/cancel` | native-tested | native-tested | `tests/binary_floorplan.rs::floorplan_serves_status_stores_and_viewer_hooks` | routes/floorplan.ts |
 | POST | `/api/floorplan/api/cloud/:action` | native-tested | native-tested | `tests/binary_floorplan.rs::floorplan_serves_status_stores_and_viewer_hooks` | routes/floorplan.ts |
 | POST | `/api/floorplan/api/export` | native-tested | native-tested | `tests/binary_floorplan.rs::floorplan_serves_status_stores_and_viewer_hooks` | routes/floorplan.ts |
-| POST | `/api/floorplan/api/flows` | native-tested | native-tested | `tests/binary_floorplan.rs::floorplan_serves_status_stores_and_viewer_hooks` | routes/floorplan.ts |
+| POST | `/api/floorplan/api/flows` | native-tested | native-tested | `tests/binary_floorplan.rs::floorplan_serves_status_stores_and_viewer_hooks`, `tests/binary_floorplan.rs::floorplan_concurrent_flow_saves_preserve_all_distinct_ids` | routes/floorplan.ts |
 | POST | `/api/floorplan/api/health/dismissed` | native-tested | native-tested | `tests/binary_floorplan.rs::floorplan_serves_status_stores_and_viewer_hooks` | routes/floorplan.ts |
 | POST | `/api/floorplan/api/plan/undo` | native-tested | native-tested | `tests/binary_floorplan.rs::floorplan_serves_status_stores_and_viewer_hooks` | routes/floorplan.ts |
 | POST | `/api/floorplan/build` | native-tested | native-tested | `tests/binary_floorplan.rs::floorplan_serves_status_stores_and_viewer_hooks` | routes/floorplan.ts |

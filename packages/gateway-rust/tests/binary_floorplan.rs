@@ -451,6 +451,107 @@ async fn next_session_event(
 }
 
 #[tokio::test]
+async fn floorplan_concurrent_flow_saves_preserve_all_distinct_ids() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(45))
+        .build()
+        .unwrap();
+    let token = login(&client, &gateway).await;
+    let project = gateway.directory.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let flow_file = project.join("floorplan/custom-flows.json");
+    let endpoint = format!(
+        "{}/api/floorplan/api/flows?{}",
+        gateway.base,
+        encode(&project)
+    );
+    let alternate = format!(
+        "{}/api/floorplan/api/flows?{}",
+        gateway.base,
+        encode(&project.join("unused").join(".."))
+    );
+
+    let denied = client
+        .post(&endpoint)
+        .json(&json!({"flow": {"id": "unauthorized", "steps": []}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), reqwest::StatusCode::UNAUTHORIZED);
+    assert!(!flow_file.exists());
+
+    let ids: Vec<_> = (0..16).map(|index| format!("flow-{index:02}")).collect();
+    let saves = ids.iter().enumerate().map(|(index, id)| {
+        let request = client
+            .post(if index % 2 == 0 {
+                &endpoint
+            } else {
+                &alternate
+            })
+            .bearer_auth(&token)
+            .json(&json!({"flow": {"id": id, "steps": []}}));
+        async move {
+            let response = request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
+            assert!(
+                response["flows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|flow| flow["id"] == id.as_str())
+            );
+        }
+    });
+    futures_util::future::join_all(saves).await;
+
+    let stored: Value = client
+        .get(&endpoint)
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let flows = stored["flows"].as_array().unwrap();
+    let mut stored_ids: Vec<_> = flows
+        .iter()
+        .map(|flow| flow["id"].as_str().unwrap())
+        .collect();
+    stored_ids.sort_unstable();
+    assert_eq!(stored_ids, ids);
+    let persisted: Value = serde_json::from_slice(&std::fs::read(&flow_file).unwrap()).unwrap();
+    assert_eq!(persisted, stored);
+
+    let replaced: Value = client
+        .post(&endpoint)
+        .bearer_auth(&token)
+        .json(&json!({"flow": {"id": ids[0], "title": "Updated", "steps": []}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let remaining = replaced["flows"].as_array().unwrap();
+    assert_eq!(remaining.len(), ids.len());
+    assert_eq!(remaining.last().unwrap()["id"], ids[0]);
+    assert_eq!(remaining.last().unwrap()["title"], "Updated");
+}
+
+#[tokio::test]
 async fn floorplan_scan_build_and_refresh_publish_session_updates() {
     let gateway = Gateway::start_configured(|directory, command| {
         let skill = directory.join("skill");
@@ -560,6 +661,140 @@ printf '%s\n' build >> invocations
     assert_eq!(
         std::fs::read_to_string(project.join("invocations")).unwrap(),
         "scan\nbuild\nscan\nbuild\n",
+    );
+}
+
+#[tokio::test]
+async fn floorplan_refresh_build_excludes_same_project_scan() {
+    let gateway = Gateway::start_configured(|directory, command| {
+        let skill = directory.join("skill");
+        let scripts = skill.join("scripts");
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(
+            scripts.join("scan.mjs"),
+            r#"set -eu
+[ "$1" = "$PWD" ]
+cache=floorplan/.cache/scan.json
+generation=1
+if [ -f "$cache" ]; then
+    generation=2
+fi
+printf '{"generation":%s}' "$generation" > "$cache"
+printf 'scan:%s\n' "$generation" >> invocations
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            scripts.join("build.mjs"),
+            r#"set -eu
+[ "$1" = "$PWD" ]
+cache=floorplan/.cache/scan.json
+printf 'build:start:%s\n' "$(cat "$cache")" >> invocations
+touch build-started
+attempt=0
+while [ ! -f release-build ]; do
+    [ "$attempt" -lt 200 ]
+    attempt=$((attempt + 1))
+    sleep 0.05
+done
+printf 'build:finish:%s\n' "$(cat "$cache")" >> invocations
+cp "$cache" floorplan/graph.json
+"#,
+        )
+        .unwrap();
+        command
+            .env("JAIT_FLOORPLAN_SKILL_DIR", skill)
+            .env("JAIT_NODE_BIN", "/bin/sh");
+    });
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let token = login(&client, &gateway).await;
+    let project = gateway.directory.join("project-a");
+    let other_project = gateway.directory.join("project-b");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::create_dir(&other_project).unwrap();
+
+    let endpoint = |phase: &str| format!("{}/api/floorplan/{phase}", gateway.base);
+    let request = |phase, root: &Path| {
+        client
+            .post(endpoint(phase))
+            .bearer_auth(&token)
+            .json(&json!({"projectRoot": root}))
+    };
+    let refresh = tokio::spawn(request("refresh", &project).send());
+    tokio::time::timeout(Duration::from_secs(4), async {
+        while !project.join("build-started").is_file() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("refresh build never reached its checkpoint");
+
+    let denied = client
+        .post(endpoint("scan"))
+        .json(&json!({"projectRoot": project}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    let alias = project.join(".");
+    let mut same_project_scan = tokio::spawn(request("scan", &alias).send());
+    let other_scan: Value = tokio::time::timeout(
+        Duration::from_secs(3),
+        request("scan", &other_project).send(),
+    )
+    .await
+    .expect("a scan for another project waited for the build")
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(other_scan["ok"], true);
+    assert_eq!(
+        std::fs::read_to_string(other_project.join("invocations")).unwrap(),
+        "scan:1\n",
+    );
+
+    let early_scan = tokio::time::timeout(Duration::from_secs(2), &mut same_project_scan).await;
+    std::fs::write(project.join("release-build"), "").unwrap();
+    assert!(
+        early_scan.is_err(),
+        "the same-project scan finished while the build was held"
+    );
+
+    for (phase, response) in [("refresh", refresh), ("scan", same_project_scan)] {
+        let result: Value = response
+            .await
+            .unwrap()
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(result["ok"], true, "{phase}: {result}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(project.join("invocations")).unwrap(),
+        concat!(
+            "scan:1\n",
+            "build:start:{\"generation\":1}\n",
+            "build:finish:{\"generation\":1}\n",
+            "scan:2\n",
+        ),
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join("floorplan/graph.json")).unwrap(),
+        r#"{"generation":1}"#,
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join("floorplan/.cache/scan.json")).unwrap(),
+        r#"{"generation":2}"#,
     );
 }
 

@@ -2692,9 +2692,44 @@ mod tests {
             })
             .await
             .unwrap();
-            turn.append_stream_event(json!({"type":kind,"ok":ok,"callId":"id"}))
-                .await
-                .unwrap();
+            let id = format!("call-{elapsed}-{ok}-{kind}");
+            let frame = match kind {
+                "tool_result" => {
+                    turn.append(TurnEvent::Assistant {
+                        content: String::new(),
+                        thinking: String::new(),
+                        tool_calls: vec![OpenAiToolCall {
+                            id: id.clone(),
+                            kind: "function".into(),
+                            function: OpenAiFunction {
+                                name: "terminal".into(),
+                                arguments: "{}".into(),
+                            },
+                        }],
+                    })
+                    .await
+                    .unwrap();
+                    turn.append_stream_event(
+                        json!({"type":"tool_start","call_id":id,"tool":"terminal","args":{}}),
+                    )
+                    .await
+                    .unwrap();
+                    turn.append(TurnEvent::Tool {
+                        tool_call_id: id.clone(),
+                        name: "terminal".into(),
+                        result: ToolResult::message(ok, "finished"),
+                    })
+                    .await
+                    .unwrap();
+                    json!({"type":kind,"call_id":id,"tool":"terminal","ok":ok,"message":"finished"})
+                }
+                "tool.result" => {
+                    turn.append_stream_event(json!({"type":"tool.start","sessionId":"session","callId":id,"tool":"terminal","args":{}})).await.unwrap();
+                    json!({"type":kind,"sessionId":"session","callId":id,"tool":"terminal","ok":ok,"message":"finished"})
+                }
+                _ => json!({"type":kind,"content":"partial","ok":ok}),
+            };
+            turn.append_stream_event(frame).await.unwrap();
             auth.with_database(move |db| {
                 db.execute("UPDATE session_events SET created_at=1000 WHERE log_id=(SELECT request_log_id FROM rust_chat_turns WHERE state='started')", [])?;
                 db.execute("UPDATE session_events SET created_at=? WHERE log_id=(SELECT MAX(log_id) FROM session_events)", [1000+elapsed])?;

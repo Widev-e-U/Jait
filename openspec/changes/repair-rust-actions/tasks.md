@@ -4,3 +4,7 @@
 
 ## 2. Translated chat tests
 - [x] 2.1 Update translation rules and verify all six variants and the ledger case.
+
+## 3. Linux checks
+- [ ] 3.1 Verify migration 100 recovery.
+- [ ] 3.2 Reproduce native reference failures.

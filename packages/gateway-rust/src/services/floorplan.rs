@@ -13,7 +13,7 @@ use std::{
     io::{BufReader, Seek},
     path::{Component, Path, PathBuf},
     process::Stdio,
-    sync::Arc,
+    sync::{Arc, Weak},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -88,6 +88,7 @@ pub struct FloorplanService {
     build_timeout: Duration,
     max_output_chars: usize,
     running: Mutex<HashMap<String, Arc<OnceCell<FloorplanScriptRun>>>>,
+    project_script_locks: Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>,
     ws_hub: Option<WsHubSlot>,
 }
 
@@ -102,6 +103,7 @@ impl FloorplanService {
             build_timeout: Duration::from_secs(10 * 60),
             max_output_chars: DEFAULT_MAX_OUTPUT_CHARS,
             running: Mutex::new(HashMap::new()),
+            project_script_locks: Mutex::new(HashMap::new()),
             ws_hub: None,
         }
     }
@@ -294,8 +296,7 @@ impl FloorplanService {
         }
     }
 
-    /// A scan or build runs at most once at a time per project: two concurrent
-    /// runs would race on `floorplan/.cache/scan.json` and `graph.json`.
+    /// Share the result of overlapping requests for the same project and script.
     async fn run_script(
         &self,
         script: &str,
@@ -316,7 +317,23 @@ impl FloorplanService {
         let mut argv = vec![root.to_string_lossy().to_string()];
         argv.extend(args.iter().cloned());
         let run = cell
-            .get_or_init(|| async { self.run_node(&script_path, &argv, &root, timeout).await })
+            .get_or_init(|| async {
+                let lock = {
+                    let mut locks = self.project_script_locks.lock().await;
+                    if let Some(lock) = locks.get(&root).and_then(Weak::upgrade) {
+                        lock
+                    } else {
+                        locks.retain(|_, lock| lock.strong_count() > 0);
+                        let lock = Arc::new(Mutex::new(()));
+                        locks.insert(root.clone(), Arc::downgrade(&lock));
+                        lock
+                    }
+                };
+                // A build reads the cache that a scan rewrites. Hold the lock
+                // inside the initializer so duplicate requests still share the run.
+                let _guard = lock.lock().await;
+                self.run_node(&script_path, &argv, &root, timeout).await
+            })
             .await
             .clone();
         let mut running = self.running.lock().await;

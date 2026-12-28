@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "latest": 99,
+  "latest": 100,
   "migrations": [
     {
       "id": 1,
@@ -397,16 +397,20 @@
     {
       "id": 99,
       "name": "chat_usage_history"
+    },
+    {
+      "id": 100,
+      "name": "agent_responsibilities"
     }
   ],
   "sourceSha256": {
-    "packages/gateway/src/db/migrations.ts": "2df9dd7a2c92843419d0f7afe66b925f95882a60187139da811721fd248c84e6",
+    "packages/gateway/src/db/migrations.ts": "ea654ec2d8de7912ae79b25a6d2cbb7a579194b8ab352e5eb79432ae2b0bac09",
     "packages/gateway/src/db/connection.ts": "f5f227422e0d9e23f05afcced86f15581b6fc8611b021d007540b3f0b5563ea5",
     "packages/gateway/src/db/sqlite-shim.ts": "910cc9a8d0448693e9a5e147f3af3e0fb61f65db1e0f175709147320cad44ba3"
   },
   "prefixCoverage": {
     "first": 0,
-    "last": 99,
+    "last": 100,
     "classification": "synthetic current-definition prefixes, not archived released databases",
     "skippedPrefixes": []
   },
@@ -440,7 +444,14 @@
     "meeting_recordings",
     "project_members",
     "project_skill_proposals",
-    "repo_todo_work"
+    "repo_todo_work",
+    "agent_subscriptions",
+    "agent_source_cursors",
+    "agent_events",
+    "agent_work",
+    "agent_memory_owners",
+    "agent_event_receipts",
+    "agent_usage"
   ],
   "requiredIndexes": [
     "idx_messages_session",
@@ -456,7 +467,16 @@
     "idx_messages_provider_usage",
     "idx_checkpoint_retained",
     "idx_checkpoint_source",
-    "idx_chat_usage_session"
+    "idx_chat_usage_session",
+    "agent_listener",
+    "agent_responsible",
+    "agent_event_age",
+    "agent_work_due",
+    "agent_work_parent",
+    "agent_work_pending",
+    "agent_work_thread",
+    "agent_work_active",
+    "agent_receipts_by_rule"
   ],
   "rollbackPolicy": {
     "supported": "quiesce all writers; restore a pre-upgrade SQLite snapshot to a fresh database path and run the matching old application version",
@@ -482,7 +502,12 @@
     "_migrations": "migration-ledger",
     "account_invitations": "structural-only",
     "agent_control": "representative-payload-retention",
+    "agent_event_receipts": "structural-only",
+    "agent_events": "structural-only",
     "agent_github_apps": "structural-only",
+    "agent_memory_owners": "structural-only",
+    "agent_source_cursors": "structural-only",
+    "agent_subscriptions": "structural-only",
     "agent_thread_activities": "structural-only",
     "agent_thread_activities_fts": "structural-only",
     "agent_thread_activities_fts_config": "structural-only",
@@ -491,6 +516,8 @@
     "agent_thread_activities_fts_docsize": "structural-only",
     "agent_thread_activities_fts_idx": "structural-only",
     "agent_threads": "representative-payload-retention",
+    "agent_usage": "structural-only",
+    "agent_work": "structural-only",
     "architecture_diagrams": "structural-only",
     "assistant_profiles": "structural-only",
     "audit_log": "representative-payload-retention",

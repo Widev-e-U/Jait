@@ -404,14 +404,25 @@
     {
       "reference": "packages/gateway/skills/floorplan/assets/serve.mjs",
       "reference_sha256": "e8717685c341cf94be91dd4feeaddbccc8ee601ac62a4caa7e7be745df1c6696",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a shared Floorplan asset. The offline Node builder produced the map and bundled its viewer assets and local server files.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "The authenticated Rust gateway handles saved-flow reads, additions, replacements, and deletions. Distinct saves to the same resolved project persist together.",
+      "remaining": "Keep the bundled Node server for standalone use. The Rust gateway comparison covers saved-flow behavior. Remaining standalone routes and server behavior require separate review.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline Node and TypeScript reference, Jait terminal 97b3b562-9272-4fba-832b-c2df84894a06",
+        "Isolated Rust binary, Jait terminal 6072dcbd-8960-4f29-af0d-e878e78475c3",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/assets/ui/05-theme.js",

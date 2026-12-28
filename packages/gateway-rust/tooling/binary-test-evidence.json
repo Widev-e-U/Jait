@@ -1300,6 +1300,10 @@
         {
           "file": "tests/binary_floorplan.rs",
           "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_concurrent_flow_saves_preserve_all_distinct_ids"
         }
       ]
     },

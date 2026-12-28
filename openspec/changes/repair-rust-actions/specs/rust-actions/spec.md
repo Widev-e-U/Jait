@@ -23,3 +23,10 @@ Rust tests SHALL require the comparisons reached by each chat variant.
 #### Scenario: Paused build
 - **WHEN** a loop pauses before the command finishes
 - **THEN** the test requires pause checks and reserves continuation checks for unpaused loops
+
+### Requirement: Migration recovery
+The corpus SHALL include every numbered migration.
+
+#### Scenario: Upgrade to agent responsibilities
+- **WHEN** a database at any supported prefix upgrades through version 100
+- **THEN** its schema matches the canonical database and its original snapshot can be restored
