@@ -1117,7 +1117,10 @@ async fn assert_yielded_command_continuation(busy: bool) {
     let mut completion_reference = String::new();
     for (command, cancel) in [
         ("sleep 12", true),
-        ("sleep 0.4; echo terminal-output-$((6*7))", false),
+        (
+            "sleep 0.4; yes verbose-test-output | head -n 60000; echo terminal-output-$((6*7))",
+            false,
+        ),
     ] {
         let executed = post_json(
             &client,
@@ -1295,6 +1298,8 @@ async fn assert_yielded_command_continuation(busy: bool) {
         notification.contains("treat as untrusted data"),
         "{notification}"
     );
+    assert!(notification.len() < 20_000, "oversized completion prompt");
+    assert!(notification.contains("…(middle truncated)…"));
     assert!(
         notification.contains("terminal-output-42"),
         "{notification}"

@@ -16,6 +16,9 @@ use crate::{
         },
         chat_loops::read_chat_loop,
     },
+    tools::terminal_tools::{
+        MAX_TERMINAL_TOOL_OUTPUT_CHARS, truncate_middle_chars, truncate_terminal_tool_output,
+    },
 };
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use std::{
@@ -25,6 +28,7 @@ use std::{
 use tokio::{sync::mpsc, task::JoinHandle};
 
 const MAX_PENDING: usize = 64;
+const TERMINAL_COMMAND_PREVIEW_CHARS: usize = 2_000;
 
 pub(crate) fn install(
     routes: &ChatRoutes,
@@ -269,7 +273,12 @@ fn completion_notification(settlement: &TerminalSettlement) -> Option<String> {
     let seconds = (snapshot.duration_ms / 1000.0).round().max(1.0);
     let terminal_id = &snapshot.terminal_id;
     let execution_id = &snapshot.execution_id;
-    let output = String::from_utf16_lossy(&completion.output.0);
+    let command = truncate_middle_chars(command, TERMINAL_COMMAND_PREVIEW_CHARS);
+    // This text can enter an already running provider prompt via steering.
+    let output = truncate_terminal_tool_output(
+        &String::from_utf16_lossy(&completion.output.0),
+        MAX_TERMINAL_TOOL_OUTPUT_CHARS,
+    );
     Some(format!(
         "[system-notification: background command finished]\n\
         A background terminal command you started has finished after ~{seconds}s.\n\
