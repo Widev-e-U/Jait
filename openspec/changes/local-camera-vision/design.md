@@ -1,0 +1,1 @@
+Use a shared isolated Python worker with gateway-owned cancellation. Keep model assets outside projects. Require per-operation interactive approval. Limit support to Linux capture metadata and trusted preinstalled runtimes.
