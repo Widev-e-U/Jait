@@ -67,6 +67,25 @@ final class AgentOverlayWindow {
             return false;
         }
 
+        return attach(appContext, requestId, card, promptView::cancel);
+    }
+
+    static void showApproval(Context context, String requestId, JSONObject item) {
+        if (currentView != null || item.optString("body").trim().isEmpty()) return;
+        AgentPromptView prompt = new AgentPromptView(context, (result, cancelled) -> dismiss(context));
+        View card = prompt.buildApproval(item, action -> {
+            if (!requestId.equals(currentRequestId)) return;
+            AttentionApi.resolve(context, AttentionApi.KIND_CONSENT, requestId, action, action, null);
+            context.getSystemService(NotificationManager.class)
+                .cancel(AgentPromptActivity.notificationId(requestId));
+            WearBridge.relayDismiss(context, requestId);
+            dismiss(context);
+        });
+        // Leaving the card without a decision keeps the notification actionable.
+        if (card != null) attach(context, requestId, card, prompt::cancel);
+    }
+
+    private static boolean attach(Context appContext, String requestId, View card, Runnable onCancel) {
         // Absorb taps anywhere on the card so they don't fall through to the scrim's
         // tap-outside-to-cancel handler below - only non-interactive children otherwise.
         card.setClickable(true);
@@ -78,10 +97,10 @@ final class AgentOverlayWindow {
             new FrameLayout.LayoutParams(cardWidth, FrameLayout.LayoutParams.WRAP_CONTENT);
         cardParams.gravity = Gravity.CENTER;
         scrim.addView(card, cardParams);
-        scrim.setOnClickListener(view -> promptView.cancel());
+        scrim.setOnClickListener(view -> onCancel.run());
         scrim.setOnKeyListener((view, keyCode, event) -> {
             if (keyCode == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
-                promptView.cancel();
+                onCancel.run();
                 return true;
             }
             return false;

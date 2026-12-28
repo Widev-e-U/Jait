@@ -69,6 +69,10 @@ public class AgentOverlayPlugin extends Plugin {
 
     @PluginMethod
     public void present(PluginCall call) {
+        getActivity().runOnUiThread(() -> presentOnMain(call));
+    }
+
+    private void presentOnMain(PluginCall call) {
         JSObject request = call.getObject("request");
         String requestId = request == null ? null : request.getString("id");
         if (request == null || requestId == null || requestId.isEmpty()) {
@@ -330,6 +334,10 @@ public class AgentOverlayPlugin extends Plugin {
 
     @PluginMethod
     public void dismiss(PluginCall call) {
+        getActivity().runOnUiThread(() -> dismissOnMain(call));
+    }
+
+    private void dismissOnMain(PluginCall call) {
         String requestId = call.getString("requestId");
         if (requestId == null || requestId.isEmpty()) {
             call.reject("requestId is required");

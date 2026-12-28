@@ -5,6 +5,8 @@ import android.app.PendingIntent;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.RemoteInput;
 import com.google.firebase.messaging.FirebaseMessagingService;
@@ -18,6 +20,15 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 public class JaitMessagingService extends FirebaseMessagingService {
+    // Firebase invokes delivery on a worker. Queue raises and clears together so
+    // windows are created and removed in order on the Android UI thread.
+    private final Handler ui = new Handler(Looper.getMainLooper());
+
+    private void onUiThread(Runnable action) {
+        if (Looper.myLooper() == ui.getLooper()) action.run();
+        else ui.post(action);
+    }
+
     @Override
     public void onNewToken(String token) {
         super.onNewToken(token);
@@ -94,14 +105,16 @@ public class JaitMessagingService extends FirebaseMessagingService {
             return;
         }
         if ("attention.cleared".equals(type)) {
-            clearAttention(message.getData().get("requestId"));
+            String requestId = message.getData().get("requestId");
+            onUiThread(() -> clearAttention(requestId));
             return;
         }
         if (!"attention.raised".equals(type)) return;
         String rawItem = message.getData().get("item");
         if (rawItem == null) return;
         try {
-            showAttention(new JSONObject(rawItem));
+            JSONObject item = new JSONObject(rawItem);
+            onUiThread(() -> showAttention(item));
         } catch (JSONException ignored) {
         }
     }
@@ -127,11 +140,6 @@ public class JaitMessagingService extends FirebaseMessagingService {
         sendBroadcast(dismissIntent);
     }
 
-    /**
-     * One entry point for every kind of "a chat needs you". Questions carry their full request in
-     * `detail` and keep the rich prompt UI; consent prompts are answered from the notification's
-     * own Approve/Reject buttons.
-     */
     private void showAttention(JSONObject item) {
         String requestId = item.optString("requestId", "");
         if (requestId.isEmpty() || ChatNotifications.wasCleared(this, item.optString("key"))) return;
@@ -146,6 +154,10 @@ public class JaitMessagingService extends FirebaseMessagingService {
             return;
         }
         showAttentionNotification(item, requestId, null, false, false);
+        if (AttentionApi.KIND_CONSENT.equals(item.optString("kind"))
+            && AgentOverlayWindow.canShow(this) && AgentDeviceState.isActive(this)) {
+            AgentOverlayWindow.showApproval(getApplicationContext(), requestId, item);
+        }
     }
 
     private void scheduleAlarm(RemoteMessage message) {

@@ -37,6 +37,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -76,46 +77,8 @@ public class AgentPromptView {
         freeTextInputs.clear();
         questionIds.clear();
 
-        LinearLayout root = new LinearLayout(context) {
-            @Override
-            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                // Keep the card height independent of its content and shrink in a smaller window.
-                int height = View.resolveSize(dp(CARD_HEIGHT_DP), heightMeasureSpec);
-                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
-            }
-        };
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackground(ContextCompat.getDrawable(context, R.drawable.agent_prompt_card_background));
-        root.setClipToOutline(true);
-        root.setFocusableInTouchMode(true);
-        root.setPadding(dp(1), dp(1), dp(1), dp(1));
-
-        LinearLayout header = new LinearLayout(context);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(14), dp(10), dp(14), dp(10));
-        root.addView(header, layoutMatch(0, 0, 0, 0));
-
-        ImageView icon = new ImageView(context);
-        icon.setImageResource(R.drawable.ic_agent_question);
-        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        header.addView(icon, new LinearLayout.LayoutParams(dp(18), dp(18)));
-
-        TextView title = text(AgentQuestionPresentation.titleFor(request.optString("title")), 14, FOREGROUND, true);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) title.setAccessibilityHeading(true);
-        LinearLayout.LayoutParams titleParams = layout(0, LinearLayout.LayoutParams.WRAP_CONTENT, 8, 0, 0, 0);
-        titleParams.weight = 1;
-        header.addView(title, titleParams);
-
-        if ("urgent".equals(request.optString("attention"))) {
-            TextView urgent = text("Urgent", 11, 0xfff7ce82, true);
-            urgent.setPadding(dp(6), dp(2), dp(6), dp(2));
-            urgent.setBackground(rounded(0xff392b1b, 5, Color.TRANSPARENT));
-            header.addView(urgent, layout(LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 8, 0, 0, 0));
-        }
-        addDivider(root);
-
+        LinearLayout root = cardHeader(AgentQuestionPresentation.titleFor(request.optString("title")),
+            "urgent".equals(request.optString("attention")), CARD_HEIGHT_DP);
         JSONArray questions = request.optJSONArray("questions");
         if (questions == null || questions.length() == 0) {
             throw new JSONException("questions are required");
@@ -155,6 +118,83 @@ public class AgentPromptView {
             LinearLayout.LayoutParams.WRAP_CONTENT, 4, 0, 0, 0));
 
         return root;
+    }
+
+    private LinearLayout cardHeader(String heading, boolean isUrgent, int heightDp) {
+        LinearLayout root = new LinearLayout(context) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                // Keep the card height independent of its content and shrink in a smaller window.
+                int height = View.resolveSize(dp(heightDp), heightMeasureSpec);
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
+            }
+        };
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(ContextCompat.getDrawable(context, R.drawable.agent_prompt_card_background));
+        root.setClipToOutline(true);
+        root.setFocusableInTouchMode(true);
+        root.setPadding(dp(1), dp(1), dp(1), dp(1));
+
+        LinearLayout header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(14), dp(10), dp(14), dp(10));
+        root.addView(header, layoutMatch(0, 0, 0, 0));
+
+        ImageView icon = new ImageView(context);
+        icon.setImageResource(R.drawable.ic_agent_question);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        header.addView(icon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+
+        TextView title = text(heading, 14, FOREGROUND, true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) title.setAccessibilityHeading(true);
+        LinearLayout.LayoutParams titleParams = layout(0, LinearLayout.LayoutParams.WRAP_CONTENT, 8, 0, 0, 0);
+        titleParams.weight = 1;
+        header.addView(title, titleParams);
+
+        if (isUrgent) {
+            TextView urgent = text("Urgent", 11, 0xfff7ce82, true);
+            urgent.setPadding(dp(6), dp(2), dp(6), dp(2));
+            urgent.setBackground(rounded(0xff392b1b, 5, Color.TRANSPARENT));
+            header.addView(urgent, layout(LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 8, 0, 0, 0));
+        }
+        addDivider(root);
+
+        return root;
+    }
+
+    View buildApproval(JSONObject item, Consumer<String> decide) {
+        JSONArray actions = item.optJSONArray("actions");
+        if (actions == null) return null;
+        LinearLayout root = cardHeader("Approval needed", item.optBoolean("urgent"), 240);
+        ScrollView scroll = new ScrollView(context);
+        TextView summary = text(item.optString("body"), 15, FOREGROUND, false);
+        summary.setPadding(dp(16), dp(14), dp(16), dp(14));
+        scroll.addView(summary);
+        root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        addDivider(root);
+        LinearLayout buttons = new LinearLayout(context);
+        buttons.setGravity(Gravity.END);
+        buttons.setPadding(dp(10), dp(4), dp(10), dp(4));
+        root.addView(buttons, layoutMatch(0, 0, 0, 0));
+        Button later = button("Later", Color.TRANSPARENT, MUTED);
+        later.setOnClickListener(view -> cancel());
+        buttons.addView(later);
+        for (String kind : new String[]{AttentionApi.ACTION_REJECT, AttentionApi.ACTION_APPROVE}) {
+            for (int i = 0; i < actions.length(); i++) {
+                JSONObject action = actions.optJSONObject(i);
+                if (action == null || !kind.equals(action.optString("kind"))) continue;
+                boolean approve = AttentionApi.ACTION_APPROVE.equals(kind);
+                Button choice = button(approve ? "Approve" : "Reject",
+                    approve ? PRIMARY : Color.TRANSPARENT, Color.WHITE);
+                choice.setFilterTouchesWhenObscured(true);
+                choice.setOnClickListener(view -> decide.accept(kind));
+                buttons.addView(choice);
+                break;
+            }
+        }
+        return buttons.getChildCount() == 1 ? null : root;
     }
 
     public void cancel() {
