@@ -187,6 +187,7 @@ export async function runPrimaryProjectSearch(options: {
 export async function runPrimarySearchTool(
   args: Record<string, unknown>,
   projectRoot?: string,
+  pathGuard?: PathGuard,
 ): Promise<ToolResult> {
   const pattern = String(args["pattern"] ?? args["query"] ?? "");
   const mode: ProjectSearchMode = args["mode"] === "files" ? "files" : "content";
@@ -205,6 +206,7 @@ export async function runPrimarySearchTool(
         mode,
         limit,
         includeIgnoredFiles,
+        pathGuard,
       });
       if (result.mode !== "files") throw new Error("Unexpected project search mode");
       const files = result.files.map((file) => file.path);
@@ -228,6 +230,7 @@ export async function runPrimarySearchTool(
       include,
       isRegexp,
       includeIgnoredFiles,
+      pathGuard,
     });
     const initialMode = args["isRegexp"] === true;
     let retriedAs: "regex" | "literal" | null = null;

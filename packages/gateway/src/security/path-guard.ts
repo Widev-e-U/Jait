@@ -168,7 +168,7 @@ export class PathGuard {
       }
       current = next;
     }
-    if (await realpath(current) !== current) {
+    if (relative(current, await realpath(current)) !== "") {
       throw new PathTraversalError("Path changed while checking the trusted project folder.", target, this.root);
     }
     return path;

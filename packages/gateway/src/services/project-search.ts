@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, extname, join, relative, resolve } from "node:path";
+import type { PathGuard } from "../security/path-guard.js";
 
 export const PROJECT_SEARCH_MAX_RESULTS = 200;
 export const PROJECT_SEARCH_DEFAULT_RESULTS = 20;
@@ -118,6 +119,7 @@ export interface ProjectSearchOptions {
   include?: string;
   isRegexp?: boolean;
   includeIgnoredFiles?: boolean;
+  pathGuard?: PathGuard;
 }
 
 export interface ProjectSearchRuntime {
@@ -620,10 +622,12 @@ function parseIgnoreFile(content: string): IgnoreRule[] {
  * matched against the same relative form regardless of how deep they were
  * declared.
  */
-async function loadIgnoreScope(directory: string, base: string): Promise<IgnoreScope | null> {
+async function loadIgnoreScope(directory: string, base: string, pathGuard?: PathGuard): Promise<IgnoreScope | null> {
   let content: string;
   try {
-    content = await readFile(join(directory, ".gitignore"), "utf8");
+    const path = join(directory, ".gitignore");
+    if (pathGuard) await pathGuard.validateCanonicalPath(path);
+    content = await readFile(path, "utf8");
   } catch {
     return null;
   }
@@ -667,6 +671,7 @@ async function walkFiles(
   deadline: number,
   now: () => number,
   respectIgnoreFiles = false,
+  pathGuard?: PathGuard,
 ): Promise<FileEnumerationResult> {
   const files: string[] = [];
   const queue: Array<{ path: string; relative: string; scopes: IgnoreScope[] }> = [
@@ -688,6 +693,7 @@ async function walkFiles(
     directories += 1;
     let entries;
     try {
+      if (pathGuard) await pathGuard.validateCanonicalPath(current.path);
       entries = await readdir(current.path, { withFileTypes: true });
     } catch (error) {
       if (current.path === root) throw error;
@@ -697,7 +703,7 @@ async function walkFiles(
 
     let scopes = current.scopes;
     if (respectIgnoreFiles) {
-      const scope = await loadIgnoreScope(current.path, current.relative);
+      const scope = await loadIgnoreScope(current.path, current.relative, pathGuard);
       if (scope) scopes = [...scopes, scope];
     }
 
@@ -705,6 +711,7 @@ async function walkFiles(
     for (const entry of entries) {
       if (now() >= deadline) throw new Error("Project search timed out.");
       const fullPath = join(current.path, entry.name);
+      if (pathGuard && !pathGuard.isAllowed(fullPath)) continue;
       const relativePath = current.relative ? `${current.relative}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
         if (ALWAYS_SKIPPED_DIRS.has(entry.name)) continue;
@@ -750,11 +757,12 @@ async function enumerateFallbackFiles(
   includeIgnoredFiles: boolean,
   deadline: number,
   runtime: ProjectSearchRuntime,
+  pathGuard?: PathGuard,
 ): Promise<FileEnumerationResult> {
   const now = runtime.now ?? Date.now;
   if (now() >= deadline) throw new Error("Project search timed out.");
-  if (includeIgnoredFiles) {
-    return walkFiles(root, PROJECT_SEARCH_FALLBACK_MAX_FILES, deadline, now);
+  if (includeIgnoredFiles || pathGuard) {
+    return walkFiles(root, PROJECT_SEARCH_FALLBACK_MAX_FILES, deadline, now, !includeIgnoredFiles, pathGuard);
   }
 
   const run = await runNulRecords(
@@ -790,6 +798,7 @@ async function fallbackContentSearch(
   limit: number,
   deadline: number,
   runtime: ProjectSearchRuntime,
+  pathGuard?: PathGuard,
 ): Promise<FallbackContentResult> {
   // Deliberately does NOT evaluate the pattern with the platform regex engine.
   // The pattern is model-supplied and JS regexes cannot be interrupted once
@@ -811,6 +820,7 @@ async function fallbackContentSearch(
     includeIgnoredFiles,
     deadline,
     runtime,
+    pathGuard,
   );
   const needle = query.toLowerCase();
   const matches: Array<Omit<ProjectSearchMatch, "file" | "score">> = [];
@@ -823,6 +833,7 @@ async function fallbackContentSearch(
     if (!SEARCHABLE_EXTENSIONS.has(extname(relativePath).toLowerCase())) continue;
     const absolutePath = resolve(root, relativePath);
     try {
+      if (pathGuard) await pathGuard.validateCanonicalPath(absolutePath);
       const info = await stat(absolutePath);
       if (!info.isFile()) continue;
       if (info.size > PROJECT_SEARCH_MAX_FILE_BYTES) {
@@ -888,6 +899,26 @@ async function assertSearchableRoot(root: string): Promise<void> {
   }
 }
 
+async function filterScopedResults<T>(
+  root: string,
+  entries: T[],
+  file: (entry: T) => string,
+  pathGuard?: PathGuard,
+): Promise<T[]> {
+  if (!pathGuard) return entries;
+  const paths = [...new Set(entries.map(file))];
+  const checked = await Promise.all(paths.map(async (path) => {
+    try {
+      await pathGuard.validateCanonicalPath(join(root, path));
+      return path;
+    } catch {
+      return undefined;
+    }
+  }));
+  const allowed = new Set(checked);
+  return entries.filter((entry) => allowed.has(file(entry)));
+}
+
 export async function searchProject(
   options: ProjectSearchOptions,
   runtime: ProjectSearchRuntime = {},
@@ -899,17 +930,20 @@ export async function searchProject(
   if (mode !== "files" && mode !== "content") {
     throw new ProjectSearchInputError('mode must be "files" or "content"');
   }
+  const pathGuard = options.pathGuard;
+  if (pathGuard) await pathGuard.validateCanonicalPath(root);
   await assertSearchableRoot(root);
   const limit = normalizeProjectSearchLimit(options.limit);
   const maxCandidates = projectSearchCandidateLimit(limit);
   const now = runtime.now ?? Date.now;
   const deadline = now() + PROJECT_SEARCH_TIMEOUT_MS;
   const rgCommand = runtime.rgCommand ?? "rg";
+  const scopedFlags = pathGuard ? ["--no-config", "--no-follow"] : [];
 
   if (mode === "files") {
     const needle = cleanedFileQuery(query);
     if (!needle) return { query: options.query, mode, files: [], limited: false };
-    const rgArgs = ["--files"];
+    const rgArgs = [...scopedFlags, "--files"];
     if (options.include) rgArgs.push("--glob", options.include);
     if (options.includeIgnoredFiles) {
       rgArgs.push("--no-ignore", "--hidden", "--glob", "!.git/**");
@@ -931,6 +965,7 @@ export async function searchProject(
           options.includeIgnoredFiles ?? false,
           deadline,
           runtime,
+          pathGuard,
         )
       : {
           files: run.lines
@@ -944,14 +979,15 @@ export async function searchProject(
     if (options.isRegexp) {
       // Never evaluate arbitrary model regex on the gateway event loop.
       const filtered = await runCommandLines(rgCommand,
-        ["--no-heading", "--color", "never", "--ignore-case", "--", query, "-"],
+        [...scopedFlags, "--no-heading", "--color", "never", "--ignore-case", "--", query, "-"],
         root, maxCandidates, undefined, matchingCandidates.join("\n") + "\n");
       if (filtered.missing) throw new ProjectSearchUnavailableError("regexp_requires_rg", "Filename regex requires ripgrep. Use a literal filename/path query or content search.");
       assertCommandSucceeded(rgCommand, filtered);
       matchingCandidates = filtered.lines.filter(file => file && insideRoot(file));
       enumeration.limited ||= filtered.limited;
     }
-    const candidates = matchingCandidates.slice(0, maxCandidates);
+    const scopedCandidates = await filterScopedResults(root, matchingCandidates, (path) => path, pathGuard);
+    const candidates = scopedCandidates.slice(0, maxCandidates);
     const ranked = rankProjectFilePaths(candidates, query, limit, options.isRegexp);
     return {
       query: options.query,
@@ -970,6 +1006,7 @@ export async function searchProject(
   }
 
   const rgArgs = [
+    ...scopedFlags,
     "--no-heading",
     "--line-number",
     "--ignore-case",
@@ -998,6 +1035,7 @@ export async function searchProject(
         maxCandidates,
         deadline,
         runtime,
+        pathGuard,
       )
     : null;
   const parsed = fallback
@@ -1016,7 +1054,8 @@ export async function searchProject(
         })
         .filter((match): match is Omit<ProjectSearchMatch, "file" | "score"> => match !== null);
 
-  const ranked = rankProjectContentMatches(parsed, query, limit);
+  const allowed = await filterScopedResults(root, parsed, (match) => match.relativePath, pathGuard);
+  const ranked = rankProjectContentMatches(allowed, query, limit);
   return {
     query: options.query,
     mode,

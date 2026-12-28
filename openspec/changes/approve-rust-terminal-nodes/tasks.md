@@ -18,3 +18,4 @@
 - [x] Remove confirmation codes from the terminal request and the browser approval form.
 - [x] Verify signed-in approval, OIDC return and terminal-only credential redemption.
 - [x] Verify older gateway compatibility when the browser pairing probe is rejected before routing.
+- [x] Verify the gateway build and trusted-folder scope for terminal node project search.

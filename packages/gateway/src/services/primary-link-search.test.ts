@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as projectSearch from "./project-search.js";
+import { PathGuard } from "../security/path-guard.js";
 import {
   runPrimaryProjectSearch,
   runPrimarySearchTool,
@@ -105,6 +106,23 @@ describe("PrimaryLink ranked project search", () => {
     expect(result.data).toEqual({
       pattern: "ranked-search",
       files: [join(root, "src/ranked-search.ts")],
+    });
+  });
+
+  it("keeps scoped fallback search from following links", async () => {
+    const root = await realpath(await createProject());
+    const outside = await createProject();
+    await writeProjectFile(root, "safe.txt", "lookup content");
+    await writeProjectFile(outside, "secret.txt", "lookup private");
+    await symlink(outside, join(root, "outside"), "junction");
+
+    const result = await projectSearch.searchProject(
+      { root, query: "lookup", pathGuard: new PathGuard({ projectRoot: root }) },
+      { rgCommand: join(root, "missing-ripgrep") },
+    );
+    expect(result).toMatchObject({
+      mode: "content",
+      matches: [{ relativePath: "safe.txt", content: "lookup content" }],
     });
   });
 

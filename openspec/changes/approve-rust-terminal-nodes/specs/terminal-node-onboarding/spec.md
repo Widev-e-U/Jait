@@ -43,3 +43,8 @@ After browser approval, the terminal SHALL connect the node and open terminal ch
 
 - **WHEN** the terminal user declines trust for the current folder
 - **THEN** the terminal does not register that folder or open a project chat for it
+
+#### Scenario: Search in a trusted folder
+
+- **WHEN** terminal chat searches from a trusted folder on its connected node
+- **THEN** search results are scoped to validated paths within that folder
