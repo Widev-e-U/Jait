@@ -4,6 +4,50 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.2.19](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.19) — 2026-12-28
+
+- Connect terminal node search to its trusted-folder guard — 0b3f8dbbc
+- Preserve terminal node sign-in on older gateways — ba4c2f350
+- Bound terminal completion prompts in Rust chat — 42503d089
+- Use signed-in browser approval links for terminal nodes — 34a1d9c18
+- Update gateway chat recovery, terminal node pairing, project watching and migration reports — c74d0d90f
+- Animate stacked tool icons when chat calls group — 1980c955a
+- Resolve deployment paths before handing off linked checkout builds — 908675259
+- Allow only the latest verified local Rust gateway and check the running build — 7488759cb
+- test(gateway): check manual file permissions and refresh migration reports — 3977ac9c0
+- fix(web): match queued messages and steering actions to the composer — 3daebc254
+- fix(web): restore standard composer icons and keep the actions menu centered — 36819106e
+- Refresh gateway migration reports from the current improvement log — e1e4bf5d3
+- Update Rust gateway tool discovery, registration, fixtures and migration documentation — beb6eebde
+- Recover stalled chat loops and refresh saved session state — c14b779b8
+- Update chat usage charts, project refreshes and session titles — dd9072e55
+- Center the composer actions icon in its button and test its open state — 4e5e13f89
+- Document gateway build measurements and check offline discovery responses — f1ac97034
+- Integrate gateway instructions, run supervision, provider builds and composer spacing — f16efc39f
+- Render all ten Jait personas in 3D across chat, teams, notifications and Wear OS — c9c4d6dc0
+- fix: integrate chat reliability and gateway updates — 29d2f4e06
+- fix(gateway-rust): add coordination review_exhausted for recovery settle — df745b746
+- fix(gateway-rust): expose team_execution module to thread recovery — 663dd17a4
+- fix(gateway-rust): expose coordination review for thread recovery settle — c26c2b790
+- fix(gateway-rust): add imports and helpers for grafted recovery impl — 4b4550a3e
+- fix(gateway-rust): graft recovery and free-usage helpers from checkpoint — 7a257412d
+- fix(gateway-rust): restore Clone derives on grafted types — f0aee8015
+- fix(gateway-rust): repair graft defects from alignment pass — 457335495
+- fix(gateway-rust): align remaining checkpoint API mismatches — 8c7015260
+- fix(gateway-rust): align ws consent guards with virtual consent rename — 152cf178b
+- fix(gateway-rust): graft checkpoint APIs used by kept files — 0dc9457c9
+- fix(gateway-rust): rebuild checkpoint merge coherently — 0aa9ba423
+- fix(gateway-rust): remove duplicated stop-thread block from checkpoint merge — 9ed159d57
+- fix(gateway-rust): repair gateway_providers listing after checkpoint merge — c2839065d
+- Wire owner-scoped persona profile tools into the Rust runtime — d43c1644d
+- wip(gateway-rust): checkpoint rust migration worktree through batch 238 — fedd65b9a
+- Review gateway route, client, and service inventory drift — 35223c7b6
+- Snapshot local Rust gateway inputs for isolated daily-driver verification — 0f8703fc1
+- fix(gateway-rust): reconcile meeting recordings inventory — e81a5cf6e
+- fix(ci): apply rustfmt to sources flagged by test:contract:fmt — 6879373b0
+- feat: crate split, gateway handoff/deploy scripts, provider login flicker fix, chat UI updates — d2fcbdc1a
+- Prevent GitHub App credential exposure in agent tools — 78ca3707e
+
 ## [v0.2.18](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.18) — 2026-12-23
 
 - feat(cli): add fullscreen Pi-style TUI, /providers flow, and persistent sign-in — d6c4260f9
