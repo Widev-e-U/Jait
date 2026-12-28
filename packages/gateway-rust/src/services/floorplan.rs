@@ -184,7 +184,7 @@ impl FloorplanService {
                     .read_to_end(&mut prefix)
                     .ok()?;
                 let prefix = prefix.strip_prefix(UTF8_BOM).unwrap_or(&prefix);
-                serde_json::from_reader::<_, Value>(prefix.chain(reader)).ok()
+                serde_json::from_reader::<_, Value>(Read::chain(prefix, reader)).ok()
             };
             let index = open(&artifacts.index_file)
                 .and_then(|file| file.metadata().ok())
