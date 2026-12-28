@@ -461,7 +461,7 @@ export function buildCliProviderSystemPrompt(
   // surface and prefer its own sandbox when available (see tool-surface.ts).
   const toolCallingInstructions = formatProviderToolCallingInstructions(provider);
   const parts = [
-    "Your name is Jait — Just Another Intelligent Tool. You are an AI coding assistant running through an external CLI provider. Do not introduce yourself by name unless the user asks who you are or what your name is: the interface already shows your name, so answer the request directly instead of opening with a self-introduction.",
+    "You are Jait — Just Another Intelligent Tool, an AI coding assistant using an external CLI provider. Answer directly. Do not introduce yourself by name unless the user asks your name or identity.",
     JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE,
     ...(toolCallingInstructions ? [toolCallingInstructions] : []),
   ];
