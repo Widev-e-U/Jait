@@ -235,7 +235,8 @@ mod tests {
             }
         });
         let device_signature = sign(bob_device.clone());
-        bob_device["signatures"] = json!({"@bob:example.org": {"ed25519:BOBDEV": device_signature}});
+        bob_device["signatures"] =
+            json!({"@bob:example.org": {"ed25519:BOBDEV": device_signature}});
         let mut bob_otk = json!({"key": bob_otk_pub});
         let otk_signature = sign(bob_otk.clone());
         bob_otk["signatures"] = json!({"@bob:example.org": {"ed25519:BOBDEV": otk_signature}});
@@ -280,7 +281,10 @@ mod tests {
                         bob_otk["key"] = json!(x25519_pub(&[8; 32]));
                     }
                     async move {
-                        assert_eq!(body["one_time_keys"]["@bob:example.org"]["BOBDEV"], "signed_curve25519");
+                        assert_eq!(
+                            body["one_time_keys"]["@bob:example.org"]["BOBDEV"],
+                            "signed_curve25519"
+                        );
                         Json(json!({"one_time_keys": {
                             "@bob:example.org": {"BOBDEV": {"signed_curve25519:0": bob_otk}}
                         }, "failures": {}}))

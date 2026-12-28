@@ -776,8 +776,14 @@ async fn password_work(
 }
 async fn handle(State(state): State<AuthState>, request: Request) -> Response {
     if !request_origin::is_allowed_request_origin(
-        request.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok()),
-        request.headers().get(header::HOST).and_then(|v| v.to_str().ok()),
+        request
+            .headers()
+            .get(header::ORIGIN)
+            .and_then(|v| v.to_str().ok()),
+        request
+            .headers()
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok()),
         &state.cors_origin,
     ) && http_auth::extract_bearer_token(
         request
@@ -959,9 +965,7 @@ async fn handle(State(state): State<AuthState>, request: Request) -> Response {
     let body = match parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(body) => body,
         Err(result) => {
-            if !is_public
-                && let Some(user) = &user
-            {
+            if !is_public && let Some(user) = &user {
                 let id = user.id.clone();
                 match state
                     .with_read_database(move |db| Ok(UserService::new(db).exists(&id)?))

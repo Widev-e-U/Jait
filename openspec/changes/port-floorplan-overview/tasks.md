@@ -1,0 +1,3 @@
+- [x] 1. Assemble an ordered overview from a bounded, scoped graph and preserve the existing fallback.
+- [x] 2. Compare the native path to offline Node fixtures and verify fallback, output limits and project scope.
+- [x] 3. Regenerate and check the matrix and run the two migration audits separately.

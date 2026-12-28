@@ -8,6 +8,7 @@ describe('first-message startup', () => {
     const end = source.indexOf('/** Submit to an automation thread', start)
     const handleSubmit = source.slice(start, end)
 
+    expect(handleSubmit).toContain('onSendStart: startSessionSend')
     expect(handleSubmit).toContain('createSession: sid ? undefined : async (beforeActivate) =>')
     expect(handleSubmit).toMatch(/createSession\(undefined, undefined, \{ beforeActivate[ ,]/)
 
@@ -15,6 +16,10 @@ describe('first-message startup', () => {
     const sendStart = chatSource.indexOf('const sendMessage = useCallback(async')
     const sendEnd = chatSource.indexOf('// --- Message queue', sendStart)
     const sendMessage = chatSource.slice(sendStart, sendEnd)
+    const startIndicator = sendMessage.indexOf('options.onSendStart?.(requestSessionId)')
+    expect(startIndicator).toBeGreaterThan(sendMessage.indexOf('await options.createSession'))
+    expect(startIndicator).toBeLessThan(sendMessage.indexOf('await fetch('))
+    expect(sendMessage).toMatch(/finally\s*\{\s*finishSend\?\.\(accepted\)/)
     expect(sendMessage.indexOf('setState(prev => {')).toBeLessThan(
       sendMessage.indexOf('await options.createSession'),
     )

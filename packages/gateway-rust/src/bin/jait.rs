@@ -1,6 +1,4 @@
-use jait_gateway::cli_host::{
-    CliOutcome, HostEnv, NativeRuntime, run_cli,
-};
+use jait_gateway::cli_host::{CliOutcome, HostEnv, NativeRuntime, run_cli};
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
@@ -8,11 +6,13 @@ fn delegate_to_gateway_binary(args: &[String]) -> ExitCode {
     let executable = std::env::current_exe()
         .ok()
         .and_then(|path| path.parent().map(PathBuf::from))
-        .map(|directory| directory.join(if cfg!(windows) {
-            "jait-gateway.exe"
-        } else {
-            "jait-gateway"
-        }));
+        .map(|directory| {
+            directory.join(if cfg!(windows) {
+                "jait-gateway.exe"
+            } else {
+                "jait-gateway"
+            })
+        });
     let Some(executable) = executable else {
         eprintln!("Unable to locate the native gateway executable.");
         return ExitCode::from(1);

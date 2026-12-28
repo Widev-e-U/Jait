@@ -2569,6 +2569,17 @@ async fn project_activity_reaches_only_current_members_through_the_binary() {
         .unwrap()["userId"]
         .as_str()
         .unwrap();
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    // A project may already have the owner stored as a member alongside regular members.
+    assert_eq!(
+        db.execute(
+            "INSERT INTO project_members (project_id, user_id, created_at)
+             SELECT id, user_id, created_at FROM projects WHERE id=?1",
+            [project_id],
+        )
+        .unwrap(),
+        1
+    );
     let mut owner_socket = WsClient::connect(base, &owner).await;
     let mut member_socket = WsClient::connect(base, &member).await;
     let mut outsider_socket = WsClient::connect(base, &outsider).await;
@@ -2579,7 +2590,6 @@ async fn project_activity_reaches_only_current_members_through_the_binary() {
     let create = format!("/api/projects/{project_id}/sessions");
     post_json(&client, base, &create, &owner, json!({"name":"scoped"})).await;
     let event = owner_socket.until("project.activity", WAIT).await.unwrap();
-    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
     let timestamp: String = db
         .query_row(
             "SELECT last_active_at FROM projects WHERE id=?1",
@@ -2599,6 +2609,18 @@ async fn project_activity_reaches_only_current_members_through_the_binary() {
     assert_eq!(
         member_socket.until("project.activity", WAIT).await,
         Some(event)
+    );
+    let (owner_duplicate, member_duplicate) = tokio::join!(
+        owner_socket.until("project.activity", QUIET),
+        member_socket.until("project.activity", QUIET),
+    );
+    assert!(
+        owner_duplicate.is_none(),
+        "owner received duplicate activity"
+    );
+    assert!(
+        member_duplicate.is_none(),
+        "member received duplicate activity"
     );
     assert!(
         outsider_socket
@@ -3425,9 +3447,13 @@ async fn desktop_worker_sharing_refresh_preserves_terminal_denial() {
     let path = "/api/nodes/pc/credential";
     let credential = post_json(&client, &gateway.base, path, &owner, json!({})).await;
     let mut monitor = WsClient::connect(&gateway.base, &owner).await;
-    let mut desktop = WsClient::connect(&gateway.base, credential["credential"].as_str().unwrap()).await;
+    let mut desktop =
+        WsClient::connect(&gateway.base, credential["credential"].as_str().unwrap()).await;
     for socket in [&mut monitor, &mut desktop] {
-        assert_eq!(socket.until("session.created", WAIT).await.unwrap()["payload"]["authenticated"], true);
+        assert_eq!(
+            socket.until("session.created", WAIT).await.unwrap()["payload"]["authenticated"],
+            true
+        );
     }
     async fn next_gateway_event(socket: &mut WsClient, expected: &str) -> Value {
         socket
@@ -3445,20 +3471,31 @@ async fn desktop_worker_sharing_refresh_preserves_terminal_denial() {
         if sharing {
             tools.push("resource.worker.sharing");
         }
-        desktop.send(json!({"type":"node.hello","payload":{
-            "id":"pc","name":"Office","platform":"windows","role":"desktop",
-            "capabilities":{"surfaces":["filesystem","terminal"],"tools":tools}
-        }})).await;
+        desktop
+            .send(json!({"type":"node.hello","payload":{
+                "id":"pc","name":"Office","platform":"windows","role":"desktop",
+                "capabilities":{"surfaces":["filesystem","terminal"],"tools":tools}
+            }}))
+            .await;
         let update = next_gateway_event(&mut monitor, "node.updated").await;
         assert_eq!(update["payload"]["id"], "pc");
         assert_eq!(update["payload"]["capabilities"]["tools"], json!(tools));
         let snapshot = next_gateway_event(&mut monitor, "nodes.permissions").await;
-        let pc = snapshot["payload"]["nodes"].as_array().unwrap().iter()
-            .find(|node| node["id"] == "pc").unwrap();
+        let pc = snapshot["payload"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["id"] == "pc")
+            .unwrap();
         assert_eq!(pc["permissions"]["terminal"], false);
     }
     // Include trailing owner messages and all queued desktop replies.
     for socket in [&mut monitor, &mut desktop] {
-        assert!(socket.until("resource.worker-changed", QUIET).await.is_none());
+        assert!(
+            socket
+                .until("resource.worker-changed", QUIET)
+                .await
+                .is_none()
+        );
     }
 }

@@ -504,7 +504,9 @@ impl PlanWorker {
                 max_tool_calls: 32,
                 max_history_bytes: 1024 * 1024,
                 max_tool_result_bytes: 64 * 1024,
-                timeout: Some(Duration::from_secs(attempt.task.timeout_seconds.clamp(1, 3600))),
+                timeout: Some(Duration::from_secs(
+                    attempt.task.timeout_seconds.clamp(1, 3600),
+                )),
             },
             provider: &provider,
             tools: &scoped,

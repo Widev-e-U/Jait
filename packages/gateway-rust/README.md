@@ -14,6 +14,67 @@ port. A non-loopback `JAIT_RUST_HOST` must be a literal IP address and requires
 the separate opt-in `JAIT_RUST_ALLOW_NON_LOOPBACK=1`. The chat provider,
 managed browser and desktop integrations have additional requirements below.
 
+## Restoring approved UTCP manuals
+
+At startup the gateway reads `utcp-manuals.json` in its state directory.
+A repeated JSON key anywhere in the file makes the entire configuration
+ambiguous, even when one spelling uses Unicode escapes. If startup reports
+`utcp.invalid-config`, check the file for duplicate fields and confirm the
+intended owner and approval before correcting it. The gateway leaves the
+file untouched.
+
+Startup considers up to sixteen approved public HTTPS manuals and up to
+sixteen more for discovery before approval. An approved manual can use
+the saved owner's supported vault header mapping without prompting.
+The gateway checks resolved addresses before connecting and limits tools
+to supported GETs on the manual's origin. Only the owner can discover and
+request approved tools. Each call needs individual consent and rechecks the
+whole manual before sending the operation. Loopback connections require
+explicit selection.
+
+## Reviewing a local UTCP manual during migration
+
+For an isolated review, set `JAIT_RUST_UTCP_LOCAL_REVIEW` to a JSON object with
+the following fields.
+
+```json
+{"ownerId":"existing-user-id","id":"example","url":"http://127.0.0.1:19876/manual"}
+```
+
+This authorizes one startup GET to that exact URL. Use only a local service
+you intend to contact. The port must be at least 1024. Credentials, query
+strings, redirects and proxies are excluded. The saved row must belong to
+that existing user, have a unique ID, be enabled, and use a plain GET template
+without vault mappings. If the row has a saved approval, include its exact
+`approvedToolDigest` (64 lowercase hexadecimal characters) in the selector.
+Otherwise omit that field. A mismatch prevents the request. Leave the
+variable unset to disable the request.
+
+In `utcp.list_manuals`, `approved: true` means the file contains a saved
+digest of 64 lowercase hexadecimal characters. Malformed digests show
+`approved: false`. Check `status` and `reviewRequired` separately. The saved
+digest alone cannot authorize an operation.
+
+When definitions need review, the owner's `utcp.list_manuals` result shows
+`connected`, `reviewRequired: true` and zero tools while the saved row
+matches. The gateway keeps this result in memory. It does not write approval,
+read secrets, register tools or execute them. A failed request or an unchanged approved
+digest leaves the manual disconnected in this review-only mode. A completed
+match writes `{"event":"utcp.review-matched"}` to stderr. This confirms
+that the selected definitions matched at startup. No tools become available.
+
+## Activating one approved local UTCP tool
+
+Set `JAIT_RUST_UTCP_LOCAL_TOOLS` with the same selector fields as local
+review and include the exact saved `approvedToolDigest`. Set only one of
+the activation, review and vault-check variables. This mode accepts a JSON
+UTCP manual or a credential-free OpenAPI 3.0.0 document with one
+parameterless GET on a different path at the selected loopback socket. After startup, the owner's local chat tool
+search and HTTP tool catalog show the tool. Each call needs individual
+consent and fetches the manual again before sending the reviewed request.
+A changed saved row or descriptor withdraws the tool until the next
+validated startup. The saved approval stays intact.
+
 ## External MCP connections during migration
 
 The composed gateway reads `mcp-servers.json` beside `JAIT_RUST_DB` and writes

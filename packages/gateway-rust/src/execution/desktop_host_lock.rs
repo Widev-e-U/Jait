@@ -65,10 +65,7 @@ pub fn try_acquire(directory: &std::fs::File) -> io::Result<DesktopHostLock> {
 impl Drop for DesktopHostLock {
     fn drop(&mut self) {
         use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::{
-            Storage::FileSystem::UnlockFileEx,
-            System::IO::OVERLAPPED,
-        };
+        use windows_sys::Win32::{Storage::FileSystem::UnlockFileEx, System::IO::OVERLAPPED};
         let mut overlapped = OVERLAPPED::default();
         // SAFETY: the handle is live and owns byte 0 until drop.
         unsafe { UnlockFileEx(self._file.as_raw_handle(), 0, 1, 0, &mut overlapped) };
@@ -111,15 +108,13 @@ pub fn try_acquire(directory: &std::fs::File) -> io::Result<DesktopHostLock> {
                 ChildCreation::New(Some(&descriptor)),
             ) {
                 Ok(file) => file,
-                Err(create_err) if create_err.kind() == io::ErrorKind::AlreadyExists => {
-                    open_child(
-                        directory,
-                        OsStr::new(LOCK_NAME),
-                        access,
-                        ChildKind::File,
-                        ChildCreation::Existing,
-                    )?
-                }
+                Err(create_err) if create_err.kind() == io::ErrorKind::AlreadyExists => open_child(
+                    directory,
+                    OsStr::new(LOCK_NAME),
+                    access,
+                    ChildKind::File,
+                    ChildCreation::Existing,
+                )?,
                 Err(create_err) => return Err(create_err),
             }
         }

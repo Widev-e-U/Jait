@@ -57,6 +57,16 @@ describe("shared prompt sections", () => {
     }
   });
 
+  it("hands terminal waits back to Jait in both external provider prompts", () => {
+    for (const prompt of [JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS, JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE]) {
+      expect(prompt).toContain("Do independent READY work first.");
+      expect(prompt).toContain("If every remaining step depends on a running command, end the turn immediately.");
+      expect(prompt).toContain("Jait resumes you automatically when the command finishes");
+      expect(prompt).toContain("Never sleep or poll to wait for terminal completion.");
+      expect(prompt).not.toContain("instead of polling or ending the turn to wait");
+    }
+  });
+
   it("requires external providers to use visible Jait terminals", () => {
     expect(JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS).toContain("For every shell command, always use `jait.terminal`");
     expect(JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS).toContain("Never use the provider's native shell");

@@ -112,10 +112,7 @@ pub(crate) fn check(body: &str, html: bool) -> Result<(), String> {
         let tokenizer = Tokenizer::new(VisibleLines::default(), Default::default());
         let _ = tokenizer.feed(&input);
         tokenizer.end();
-        (
-            tokenizer.sink.lines.get(),
-            tokenizer.sink.separated.get(),
-        )
+        (tokenizer.sink.lines.get(), tokenizer.sink.separated.get())
     } else {
         let normalized = body.replace("\r\n", "\n").replace('\r', "\n");
         let mut lines: Vec<&str> = normalized.split('\n').collect();
@@ -131,7 +128,10 @@ pub(crate) fn check(body: &str, html: bool) -> Result<(), String> {
             _ => false,
         };
         (
-            lines.iter().filter(|line| !js_trim(line).is_empty()).count() as u8,
+            lines
+                .iter()
+                .filter(|line| !js_trim(line).is_empty())
+                .count() as u8,
             separated,
         )
     };
@@ -208,7 +208,13 @@ mod tests {
             assert!(check(body, false).is_err(), "{body:?}");
         }
         assert!(check("Hello,\n\nThanks!\nOn Tue, Sam wrote:\n> quoted", false).is_ok());
-        assert!(check("<p>One line</p><blockquote><p>quoted</p><p>more</p></blockquote>", true).is_err());
+        assert!(
+            check(
+                "<p>One line</p><blockquote><p>quoted</p><p>more</p></blockquote>",
+                true
+            )
+            .is_err()
+        );
     }
 
     #[test]

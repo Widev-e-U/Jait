@@ -143,6 +143,14 @@ impl<'a> ChatTracesService<'a> {
     }
 
     pub fn traces(&self, options: &ChatTracesOptions) -> rusqlite::Result<Value> {
+        self.scoped_traces(options, false)
+    }
+
+    pub(crate) fn scoped_traces(
+        &self,
+        options: &ChatTracesOptions,
+        session_only: bool,
+    ) -> rusqlite::Result<Value> {
         let session = rows(self.db, "SELECT id,user_id AS userId,project_id AS projectId,name,project_path AS projectPath,status,created_at AS createdAt,last_active_at AS lastActiveAt FROM sessions WHERE id=?1 AND (?2 IS NULL OR user_id=?2) LIMIT 1", params![options.chat_id,options.user_id])?.into_iter().next();
         let mut messages = vec![];
         let mut threads = vec![];
@@ -174,12 +182,20 @@ impl<'a> ChatTracesService<'a> {
                 }
             }
         }
-        if session.is_some() && options.include_threads != Some(false) {
+        let mut found = session.is_some();
+        if (found && options.include_threads != Some(false)) || (!found && !session_only) {
+            let lookup = if found { "session_id" } else { "id" };
             threads = rows(
                 self.db,
-                "SELECT id,title,provider_id AS providerId,model,runtime_mode AS runtimeMode,kind,status,error,working_directory AS workingDirectory,branch,pr_url AS prUrl,pr_state AS prState,execution_node_name AS executionNodeName,created_at AS createdAt,updated_at AS updatedAt,completed_at AS completedAt FROM agent_threads WHERE session_id=?1 AND (?2 IS NULL OR user_id=?2) ORDER BY created_at ASC",
+                &format!(
+                    "SELECT id,title,provider_id AS providerId,model,runtime_mode AS runtimeMode,kind,status,error,working_directory AS workingDirectory,branch,pr_url AS prUrl,pr_state AS prState,execution_node_name AS executionNodeName,created_at AS createdAt,updated_at AS updatedAt,completed_at AS completedAt FROM agent_threads WHERE {lookup}=?1 AND (?2 IS NULL OR user_id=?2) ORDER BY created_at ASC"
+                ),
                 params![options.chat_id, options.user_id],
             )?;
+            found |= !threads.is_empty();
+            if options.include_threads == Some(false) {
+                threads.clear();
+            }
             for thread in &mut threads {
                 let mut activities = rows(
                     self.db,
@@ -200,8 +216,13 @@ impl<'a> ChatTracesService<'a> {
             .iter()
             .map(|t| t["activities"].as_array().expect("activities").len())
             .sum();
-        Ok(
-            json!({"chatId":options.chat_id,"found":session.is_some(),"session":session,"counts":{"messages":messages.len(),"threads":threads.len(),"threadActivities":activities},"messages":messages,"threads":threads}),
-        )
+        let mut result = json!({"chatId":options.chat_id,"found":found,"session":session,"counts":{"messages":messages.len(),"threads":threads.len(),"threadActivities":activities},"messages":messages,"threads":threads});
+        if !session_only && !found && self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM team_rooms WHERE id=?1 AND (?2 IS NULL OR user_id=?2))",
+            params![options.chat_id, options.user_id], |row| row.get::<_,bool>(0)
+        ).unwrap_or(false) {
+            result["notFoundHint"] = json!(format!(r#"'{}' is a team room, not a chat session. Use team.chat with action="get" and roomId="{}" (with optional limit/beforeId) to read team room messages."#, options.chat_id, options.chat_id));
+        }
+        Ok(result)
     }
 }

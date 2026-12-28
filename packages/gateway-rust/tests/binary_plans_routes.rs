@@ -12,7 +12,6 @@ mod worker_review;
 #[cfg(target_os = "linux")]
 #[path = "plans/worker_workspace.rs"]
 mod worker_workspace;
-use base64::Engine as _;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
@@ -1522,7 +1521,7 @@ async fn meeting_voice_collection_collects_and_preserves_named_profiles() {
         );
     let fixture = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
 
-    let mut gateway = Gateway::start();
+    let gateway = Gateway::start();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .build()

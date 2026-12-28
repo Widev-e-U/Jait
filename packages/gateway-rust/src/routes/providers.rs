@@ -1891,18 +1891,26 @@ impl ProviderRoutes {
             providers.push(provider_entry(&info, None));
         }
         if !providers.is_empty() {
-            providers.push(provider_entry(&json!({
-                "id":"auto",
-                "name":"Auto",
-                "description":"Automatically select a model for this message.",
-                "installed":true,
-                "available":true,
-            }), None));
+            providers.push(provider_entry(
+                &json!({
+                    "id":"auto",
+                    "name":"Auto",
+                    "description":"Automatically select a model for this message.",
+                    "installed":true,
+                    "available":true,
+                }),
+                None,
+            ));
         }
         ok_json(json!({"providers":providers}))
     }
 
-    pub(super) async fn terminal_models(&self, user: &str, id: &str, uri: &axum::http::Uri) -> Response {
+    pub(super) async fn terminal_models(
+        &self,
+        user: &str,
+        id: &str,
+        uri: &axum::http::Uri,
+    ) -> Response {
         match id {
             "auto" => ok_json(json!({"models":[]})),
             "jait" => match self.runtime() {

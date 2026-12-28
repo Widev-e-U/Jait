@@ -185,8 +185,12 @@ export function useProjectFileActions({
 
   const handleOpenMessagePath = useCallback(async (rawPath: string, line?: number) => {
     try {
-      // Chat messages mostly name files relative to the project (`src/a.ts`).
-      const filePath = resolveProjectPath(rawPath, activeProject?.projectRoot ?? activeProjectRecord?.rootPath)
+      const projectRoot = activeProject?.projectRoot ?? activeProjectRecord?.rootPath
+      if (projectRoot && !isAbsoluteProjectPath(rawPath) && !isPathWithinProject(rawPath, projectRoot)) {
+        toast('This file link points outside the current project.')
+        return
+      }
+      const filePath = resolveProjectPath(rawPath, projectRoot)
       let targetProjectRoot = resolveKnownProjectRootForFile(filePath)
       let openedOutsideDirectory = false
 

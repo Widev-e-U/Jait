@@ -96,6 +96,43 @@ async fn explicit_conversion_preserves_display_rows_and_replays_but_never_runs_t
 }
 
 #[tokio::test]
+async fn imported_and_new_briefings_at_the_same_position_replay_once() {
+    use crate::runtime::chat_projection::register_briefing;
+
+    let mut db = fixture();
+    db.execute_batch(
+        "INSERT INTO messages(id,session_id,role,content,created_at)
+         VALUES('old','s','assistant','old briefing','2025-01-01T00:00:04Z')",
+    )
+    .unwrap();
+    run(&mut db, true).unwrap();
+    db.execute_batch(
+        "CREATE TABLE rust_chat_handoff(session_id TEXT PRIMARY KEY, owner_id TEXT, through_log INTEGER);
+         INSERT INTO rust_chat_handoff VALUES('s','u',1);
+         INSERT INTO session_events VALUES('s',1,'rust.chat.stream','{}',0);
+         INSERT INTO messages(id,session_id,role,content,created_at)
+         VALUES('new','s','assistant','new briefing','2025-01-01T00:00:05Z')",
+    )
+    .unwrap();
+    register_briefing(&db, "s", "old").unwrap();
+    register_briefing(&db, "s", "new").unwrap();
+    let auth = AuthState::new(db, "fixture-secret".into()).unwrap();
+    let store = SqliteTurnStore::new(auth.clone(), "u".into(), "s".into()).unwrap();
+    let history = store.load().await.unwrap();
+    let briefings: Vec<_> = history
+        .iter()
+        .filter_map(|event| match event {
+            TurnEvent::Assistant { content, .. } if content.ends_with("briefing") => {
+                Some(content.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(briefings, ["old briefing", "new briefing"]);
+    auth.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn handoff_boundary_dedupes_settled_tool_result_already_replayed_from_imports() {
     let mut db = fixture();
     assert_eq!(run(&mut db, true).unwrap()["sessions"], 1);
@@ -127,10 +164,7 @@ async fn handoff_boundary_dedupes_settled_tool_result_already_replayed_from_impo
         })
         .count();
     assert_eq!(tool_results, 1);
-    let messages = loaded
-        .iter()
-        .map(TurnEvent::to_message)
-        .collect::<Vec<_>>();
+    let messages = loaded.iter().map(TurnEvent::to_message).collect::<Vec<_>>();
     validate_turn_history(&messages, 1024 * 1024).unwrap();
     auth.shutdown().await.unwrap();
 }

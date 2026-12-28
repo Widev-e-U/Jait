@@ -97,8 +97,7 @@ impl DockerProfileLauncher {
             )
             .await
             .map_err(|_| unavailable())?;
-        if count_prefixed_names(&active, PREFIX) as f64 >= self.max_active
-        {
+        if count_prefixed_names(&active, PREFIX) as f64 >= self.max_active {
             return Err("Browser sandbox limit reached".into());
         }
 
@@ -276,7 +275,11 @@ impl ProfileBrowserLauncher for DockerProfileLauncher {
                     // exact container is gone. Include stopped containers in the query.
                     let filter = format!("id={id}");
                     let listed = launcher
-                        .run(&["ps", "--all", "--no-trunc", "--quiet", "--filter", &filter], 15_000, None)
+                        .run(
+                            &["ps", "--all", "--no-trunc", "--quiet", "--filter", &filter],
+                            15_000,
+                            None,
+                        )
                         .await
                         .map_err(|_| unavailable())?;
                     if listed.is_empty() {

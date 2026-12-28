@@ -2381,7 +2381,10 @@ mod tests {
             })),
             Inbound::Ignored
         );
-        assert_eq!(ResponseKind::NodeUpdate.message_type(), "node.update-response");
+        assert_eq!(
+            ResponseKind::NodeUpdate.message_type(),
+            "node.update-response"
+        );
     }
 
     struct ScriptedSearch {

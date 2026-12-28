@@ -169,7 +169,10 @@ enum WaitPlan {
 #[cfg(unix)]
 fn wait_plan(input: &Value) -> Result<WaitPlan, &'static str> {
     let selector = input["selector"].as_str().filter(|s| !s.is_empty());
-    match (crate::text::js_unsigned_integer(&input["durationMs"]), selector) {
+    match (
+        crate::text::js_unsigned_integer(&input["durationMs"]),
+        selector,
+    ) {
         (Some(ms), None) => Ok(WaitPlan::Delay(ms)),
         (None, Some(_)) => Ok(WaitPlan::WaitForSelector(
             crate::text::js_unsigned_integer(&input["timeoutMs"]).unwrap_or(10000),
@@ -200,7 +203,9 @@ fn open_inspection_message(input: &Value, fallback: &str) -> String {
 #[cfg(unix)]
 #[allow(dead_code)]
 fn screenshot_saved_message(path: &str) -> String {
-    format!("Screenshot saved to {path} and displayed in chat. Do not call image.view or display this screenshot again.")
+    format!(
+        "Screenshot saved to {path} and displayed in chat. Do not call image.view or display this screenshot again."
+    )
 }
 
 /// TS `makeActionTool` success message (`browser-tools.ts:627`):
@@ -305,7 +310,9 @@ fn managed_browser_input<'a>(
     } else {
         return Ok(input);
     };
-    let route = input[route_key].as_str().ok_or("Browser target must be a string.")?;
+    let route = input[route_key]
+        .as_str()
+        .ok_or("Browser target must be a string.")?;
     let parsed = parse_browser_target(&json!({"target":route}), true).map_err(|error| error.0)?;
     if parsed.kind != BrowserTargetKind::Local {
         return Err("This browser target is unavailable on the shared-preview executor.".into());
@@ -382,8 +389,7 @@ impl BrowserTools {
     }
 
     pub(crate) fn registered_definitions(&self) -> impl Iterator<Item = (&'static Value, bool)> {
-        static DEFINITIONS: std::sync::LazyLock<Vec<Value>> =
-            std::sync::LazyLock::new(definitions);
+        static DEFINITIONS: std::sync::LazyLock<Vec<Value>> = std::sync::LazyLock::new(definitions);
         let definitions = DEFINITIONS.iter().map(|definition| (definition, false));
         #[cfg(unix)]
         let definitions = {
@@ -391,13 +397,13 @@ impl BrowserTools {
                 std::sync::LazyLock::new(|| open_definition("browser.inspect"));
             static PREVIEW: std::sync::LazyLock<Vec<(Value, bool)>> =
                 std::sync::LazyLock::new(|| super::preview_chat::definitions().collect());
-            definitions
-                .chain(std::iter::once((&*INSPECT, true)))
-                .chain(self.preview.get().into_iter().flat_map(|_| {
+            definitions.chain(std::iter::once((&*INSPECT, true))).chain(
+                self.preview.get().into_iter().flat_map(|_| {
                     PREVIEW
                         .iter()
                         .map(|(definition, compatibility)| (definition, *compatibility))
-                }))
+                }),
+            )
         };
         definitions
     }
@@ -509,7 +515,9 @@ impl BrowserTools {
                 ("browser.screenshot", "path") => value.as_str().is_some_and(|s| {
                     s.encode_utf16().count() <= 4096
                         && (crate::text::js_trim(s).is_empty()
-                            || crate::text::js_trim(s).to_ascii_lowercase().ends_with(".png"))
+                            || crate::text::js_trim(s)
+                                .to_ascii_lowercase()
+                                .ends_with(".png"))
                 }),
                 ("browser.type", "text") | ("browser.select", "value") => value
                     .as_str()
@@ -523,9 +531,8 @@ impl BrowserTools {
                 ("browser.wait", "durationMs") => {
                     crate::text::js_unsigned_integer(value).is_some_and(|n| (1..=5000).contains(&n))
                 }
-                ("browser.wait", "timeoutMs") => {
-                    crate::text::js_unsigned_integer(value).is_some_and(|n| (1..=60000).contains(&n))
-                }
+                ("browser.wait", "timeoutMs") => crate::text::js_unsigned_integer(value)
+                    .is_some_and(|n| (1..=60000).contains(&n)),
                 // TS types `browser.wait` selector as a plain string and
                 // decides emptiness by JS truthiness at dispatch, so an
                 // empty selector is admitted here and read as absent.
@@ -533,11 +540,9 @@ impl BrowserTools {
                     .as_str()
                     .is_some_and(|s| s.encode_utf16().count() <= 4096),
                 ("browser.type" | "browser.select", "selector")
-                | ("browser.navigate" | "browser.open", "url") => value
-                    .as_str()
-                    .is_some_and(|s| {
-                        !crate::text::js_trim(s).is_empty() && s.encode_utf16().count() <= 4096
-                    }),
+                | ("browser.navigate" | "browser.open", "url") => value.as_str().is_some_and(|s| {
+                    !crate::text::js_trim(s).is_empty() && s.encode_utf16().count() <= 4096
+                }),
                 ("browser.snapshot", "maxElements") => {
                     crate::text::js_unsigned_integer(value).is_some_and(|n| (1..=30).contains(&n))
                 }
@@ -593,18 +598,16 @@ impl BrowserTools {
                         PageAction::Network(&ctx.cancellation),
                     )
                 }
-                "browser.snapshot" => (
-                    String::from("Browser snapshot captured"),
-                    PageAction::Read,
-                ),
+                "browser.snapshot" => (String::from("Browser snapshot captured"), PageAction::Read),
                 #[cfg(target_os = "linux")]
                 "browser.screenshot" => (
                     String::from("Screenshot saved and displayed in chat"),
                     PageAction::Screenshot(ctx),
                 ),
-                "browser.open" if input.get("url").is_none() => {
-                    (String::from("Browser inspection captured"), PageAction::Read)
-                }
+                "browser.open" if input.get("url").is_none() => (
+                    String::from("Browser inspection captured"),
+                    PageAction::Read,
+                ),
                 "browser.check" if input["selector"].is_string() => {
                     (String::from("Browser check"), PageAction::Read)
                 }
@@ -911,7 +914,8 @@ impl BrowserTools {
         ctx: &ToolExecutionContext,
     ) -> Option<crate::security::consent_executor::ReviewedClick> {
         use crate::security::consent_executor::{ReviewedClick, ToolResult};
-        let routed = managed_browser_input("browser.click", std::borrow::Cow::Borrowed(input)).ok()?;
+        let routed =
+            managed_browser_input("browser.click", std::borrow::Cow::Borrowed(input)).ok()?;
         let input = routed.as_ref();
         let runtime = self.runtime.get().and_then(Weak::upgrade)?;
         let resolved;
@@ -936,7 +940,9 @@ impl BrowserTools {
             )
             .await
             .ok()?;
-            let selected = super::browser_fast_click::select(&prepared, &result).ok()?.clone();
+            let selected = super::browser_fast_click::select(&prepared, &result)
+                .ok()?
+                .clone();
             let mut object = input.as_object()?.clone();
             object.remove("target");
             object.insert("selector".into(), json!(selected.selector));
@@ -1090,8 +1096,10 @@ mod tests {
 
     #[test]
     fn managed_route_preserves_tool_targets_and_refuses_other_hosts() {
-        let route = |name, args| managed_browser_input(name, std::borrow::Cow::Owned(args))
-            .map(std::borrow::Cow::into_owned);
+        let route = |name, args| {
+            managed_browser_input(name, std::borrow::Cow::Owned(args))
+                .map(std::borrow::Cow::into_owned)
+        };
         for (name, target) in [
             ("browser.profiles", "teams"),
             ("browser.profiles", "agents"),
@@ -1103,19 +1111,32 @@ mod tests {
                 assert_eq!(route(name, args).unwrap(), json!({"target":target}));
             }
         }
-        assert_eq!(route("browser.task", json!({"nodeId":"gateway","task":"read"})).unwrap(), json!({"task":"read"}));
-        for name in ["browser.open", "browser.click", "browser.task", "browser.handoff", "preview.open"] {
+        assert_eq!(
+            route("browser.task", json!({"nodeId":"gateway","task":"read"})).unwrap(),
+            json!({"task":"read"})
+        );
+        for name in [
+            "browser.open",
+            "browser.click",
+            "browser.task",
+            "browser.handoff",
+            "preview.open",
+        ] {
             let args = json!({"nodeId":"paired-desktop"});
             let expected = crate::tools::remote_executor::resolve_call_node_target(name, &args);
-            let error = expected["error"].as_str().expect("tool must remain gateway-local");
+            let error = expected["error"]
+                .as_str()
+                .expect("tool must remain gateway-local");
             assert_eq!(route(name, args).unwrap_err(), error);
         }
         for args in [
             json!({"target":"standalone"}),
             json!({"nodeId":"gateway", "mode":"remote"}),
             json!({"nodeId":"local", "deviceId":"pc"}),
-            json!({"target":"managed", "mode":"remote"}), json!({"mode":null}),
-            json!({"nodeId":false}), json!({"persistent":true}),
+            json!({"target":"managed", "mode":"remote"}),
+            json!({"mode":null}),
+            json!({"nodeId":false}),
+            json!({"persistent":true}),
         ] {
             assert!(route("browser.open", args.clone()).is_err(), "{args}");
         }
@@ -1205,7 +1226,10 @@ mod tests {
             wait_plan(&json!({"selector": ""})),
             Err("A selector or duration is required.")
         );
-        assert_eq!(wait_plan(&json!({})), Err("A selector or duration is required."));
+        assert_eq!(
+            wait_plan(&json!({})),
+            Err("A selector or duration is required.")
+        );
     }
 
     #[test]
@@ -1240,9 +1264,15 @@ mod tests {
 
     #[test]
     fn preview_action_messages_match_ts_wording() {
-        assert_eq!(executed_message("browser.scroll"), "browser.scroll executed");
+        assert_eq!(
+            executed_message("browser.scroll"),
+            "browser.scroll executed"
+        );
         assert_eq!(executed_message("browser.type"), "browser.type executed");
-        assert_eq!(executed_message("browser.select"), "browser.select executed");
+        assert_eq!(
+            executed_message("browser.select"),
+            "browser.select executed"
+        );
         assert_eq!(executed_message("browser.wait"), "browser.wait executed");
         // The post-navigation URL wins over the requested target
         // (redirects), matching TS `Navigated to ${snapshot.url}`.
@@ -1283,8 +1313,7 @@ mod tests {
         };
         let session_required =
             json!({"ok":false,"message":"A valid chat session is required to open a browser."});
-        let preview_required =
-            json!({"ok":false,"message":"A shared, non-secret preview is required for this session."});
+        let preview_required = json!({"ok":false,"message":"A shared, non-secret preview is required for this session."});
         // A BOM-only session id trims to empty under JS semantics.
         assert_eq!(
             tools.execute("browser.open", json!({}), &ctx).await,

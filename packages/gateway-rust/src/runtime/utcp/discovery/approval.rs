@@ -67,7 +67,10 @@ impl Discovery<'_> {
             body,
             !plain_template(&self.config["callTemplate"], false),
             id,
-        )?;
+            None,
+            None,
+        )
+        .ok()?;
         let hash = digest(&definitions)?;
         if self.config["approvedToolDigest"].as_str() == Some(&hash) {
             return None;

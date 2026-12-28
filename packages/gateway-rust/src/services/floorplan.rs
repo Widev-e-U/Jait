@@ -10,7 +10,7 @@
 
 use std::{
     collections::HashMap,
-    io::BufReader,
+    io::{BufReader, Seek},
     path::{Component, Path, PathBuf},
     process::Stdio,
     sync::Arc,
@@ -18,15 +18,18 @@ use std::{
 };
 
 use crate::security::scoped_file::ScopedFileRoot;
-use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
     sync::{Mutex, OnceCell},
 };
+
+mod export_scripts;
+mod overview;
+#[cfg(test)]
+mod overview_tests;
 
 /// Map directory name inside a project, matching upstream's convention.
 pub const FLOORPLAN_DIR: &str = "floorplan";
@@ -452,16 +455,32 @@ impl FloorplanService {
         )
     }
 
-    /// Use the bundled query command with a graph opened beneath the selected project.
+    /// Query a graph opened beneath the selected project.
     pub async fn query(&self, project_root: &Path, command: &str, args: &[String]) -> String {
         let root = resolve_project_root(project_root);
-        let opened = tokio::task::spawn_blocking(move || {
-            ScopedFileRoot::open(&root)?.open_regular(&Path::new(FLOORPLAN_DIR).join("graph.json"))
+        let native_overview = command == "overview" && overview::supports_options(args);
+        let max_output_chars = self.max_output_chars;
+        let opened = tokio::task::spawn_blocking(move || -> std::io::Result<_> {
+            let mut graph = ScopedFileRoot::open(&root)?
+                .open_regular(&Path::new(FLOORPLAN_DIR).join("graph.json"))?;
+            let overview = if native_overview {
+                let output = overview::read(&mut graph, max_output_chars);
+                if output.is_none() {
+                    graph.rewind()?;
+                }
+                output
+            } else {
+                None
+            };
+            Ok((graph, overview))
         })
         .await;
-        let Ok(Ok(graph)) = opened else {
+        let Ok(Ok((graph, overview))) = opened else {
             return String::new();
         };
+        if let Some(overview) = overview {
+            return overview;
+        }
         let mut process = Command::new(&self.node_bin);
         process
             .args([
@@ -693,32 +712,7 @@ pub fn script_json(value: &Value) -> String {
 /// nothing.
 pub fn with_export_policy(html: &str) -> String {
     let stripped = strip_policy_tags(html);
-    let mut hashes: Vec<String> = Vec::new();
-    let mut cursor = 0usize;
-    while let Some(open) = find_ci(&stripped, "<script", cursor) {
-        let Some(attrs_end) = stripped[open..].find('>').map(|offset| open + offset) else {
-            break;
-        };
-        let attrs = &stripped[open + "<script".len()..attrs_end];
-        let Some(close) = find_ci(&stripped, "</script>", attrs_end) else {
-            break;
-        };
-        let body = stripped[attrs_end + 1..close]
-            .replace("\r\n", "\n")
-            .replace('\r', "\n");
-        cursor = close + "</script>".len();
-        if has_src_attribute(attrs) {
-            continue;
-        }
-        let digest = Sha256::digest(body.as_bytes());
-        let hash = format!(
-            "'sha256-{}'",
-            base64::engine::general_purpose::STANDARD.encode(digest)
-        );
-        if !hashes.contains(&hash) {
-            hashes.push(hash);
-        }
-    }
+    let hashes = export_scripts::inline_script_hashes(&stripped);
     let script_src = if hashes.is_empty() {
         "'none'".to_string()
     } else {
@@ -779,20 +773,6 @@ fn strip_policy_tags(html: &str) -> String {
     }
     out.push_str(&html[cursor..]);
     out
-}
-
-fn has_src_attribute(attrs: &str) -> bool {
-    let lower = attrs.to_ascii_lowercase();
-    let mut cursor = 0usize;
-    while let Some(start) = lower[cursor..].find("src").map(|offset| cursor + offset) {
-        let before = lower[..start].chars().next_back();
-        let after = lower[start + 3..].trim_start();
-        if before.map(char::is_whitespace).unwrap_or(start == 0) && after.starts_with('=') {
-            return true;
-        }
-        cursor = start + 3;
-    }
-    false
 }
 
 fn find_ci(haystack: &str, needle: &str, from: usize) -> Option<usize> {
@@ -1321,11 +1301,69 @@ mod tests {
 
     #[test]
     fn script_src_attributes_are_recognised() {
-        assert!(has_src_attribute(" src=\"x.js\""));
-        assert!(has_src_attribute("src=x.js"));
-        // Node's /\ssrc\s*=/ needs whitespace before `src`, so `data-src` is not an src.
-        assert!(!has_src_attribute(" type=\"module\" data-src = \"x\""));
-        assert!(!has_src_attribute(""));
-        assert!(!has_src_attribute(" type=\"module\""));
+        let hashes = export_scripts::inline_script_hashes;
+        assert!(hashes(r#"<script src="x.js">outside</script>"#).is_empty());
+        assert!(hashes("<script src=x.js>outside</script>").is_empty());
+        assert!(hashes("<script src>outside</script>").is_empty());
+        let inline = hashes("<script>inside</script>");
+        assert_eq!(inline.len(), 1);
+        assert_eq!(
+            hashes(r#"<script type="module" data-src = "x">inside</script>"#),
+            inline
+        );
+        assert_eq!(hashes(r#"<script type="module">inside</script>"#), inline);
+    }
+
+    #[test]
+    fn export_policy_hashes_only_html_script_elements() {
+        let inline = "<script>const first = 'one';</script><script>const second = 'two';</script>";
+        let html = format!(
+            "<p>İstanbul</p><!-- <script>comment</script> -->\
+             <style>.example::before {{ content: '<script>style</script>' }}</style>\
+             <title><script>title</script></title>\
+             <textarea><script>textarea</script></textarea>\
+             <script-note>element text</script-note>\
+             {inline}<script>const first = 'one';</script>"
+        );
+        let expected = with_export_policy(inline);
+        let actual = with_export_policy(&html);
+        assert_eq!(actual.lines().next(), expected.lines().next());
+        assert!(actual.ends_with(&html));
+    }
+
+    #[tokio::test]
+    async fn export_policy_hashes_inline_text_after_quoted_attribute() {
+        let project = temp_project("export-quoted-attribute");
+        let service = service();
+        let paths = service.paths(&project);
+        std::fs::create_dir_all(&paths.map_dir).unwrap();
+        let script = r#"<script type="text/javascript" data-note="left > right">const marker = "inside";</script>"#;
+        let html = map_page("{}").replace("</body>", &format!("{script}</body>"));
+        std::fs::write(&paths.index_file, html).unwrap();
+
+        let page = service.export_page(&project, &[], &[]).await.unwrap();
+        let policy = page
+            .html
+            .lines()
+            .find(|line| line.contains("data-floorplan-policy=\"export\""))
+            .unwrap();
+        assert!(policy.contains("'sha256-bVKgtyX1kqnSCy7VjNINxDr8b1zaNc0OOsaiVqBwHp0='"));
+        assert_eq!(policy.matches("'sha256-").count(), 2);
+        assert!(policy.contains("connect-src 'none'"));
+        assert!(page.html.contains(script));
+        std::fs::remove_dir_all(&project).unwrap();
+    }
+
+    #[test]
+    fn export_policy_hashes_complete_escaped_script_text() {
+        let html = "<script><!-- <script>first marker</script> second marker --></SCRIPT >\
+                    <script>third marker</script>";
+        assert_eq!(
+            export_scripts::inline_script_hashes(html),
+            [
+                "'sha256-zicnjCNfxwaxAvVmLVshVRkdaTuDp4w2jxbXa588sWU='",
+                "'sha256-B9TzkS/jyuhEy54fByRERuSoXXZoNnqqbyR3w6vfKQ0='",
+            ]
+        );
     }
 }

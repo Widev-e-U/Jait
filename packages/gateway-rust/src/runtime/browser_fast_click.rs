@@ -70,7 +70,10 @@ fn to_candidate(element: &Value, document_url: &str, origin: &Value) -> Option<C
         return None;
     }
     let label = raw_label.to_string();
-    let tag_name = element.get("tagName").and_then(Value::as_str)?.to_lowercase();
+    let tag_name = element
+        .get("tagName")
+        .and_then(Value::as_str)?
+        .to_lowercase();
     if tag_name.is_empty() || element.get("disabled").and_then(Value::as_bool) == Some(true) {
         return None;
     }
@@ -97,7 +100,12 @@ fn to_candidate(element: &Value, document_url: &str, origin: &Value) -> Option<C
     };
     let selector = pick("testId")
         .or_else(|| pick("id"))
-        .or_else(|| CLICKABLE_ROLES.contains(&role.as_str()).then(|| pick("role")).flatten())
+        .or_else(|| {
+            CLICKABLE_ROLES
+                .contains(&role.as_str())
+                .then(|| pick("role"))
+                .flatten()
+        })
         .or_else(|| pick("css"))?;
     // TS bounds `selector.length` (UTF-16 units), not character count.
     if selector.is_empty() || selector.encode_utf16().count() > 1000 {
@@ -151,7 +159,9 @@ pub(super) fn prepare(snapshot: &Value, target: &str) -> Result<Prepared, &'stat
         candidates.push(candidate);
     }
     if candidates.is_empty() {
-        return Err("No visible control has a complete label matching the requested target. Inspect the page and use a selector.");
+        return Err(
+            "No visible control has a complete label matching the requested target. Inspect the page and use a selector.",
+        );
     }
     if candidates.len() > MAX_CANDIDATES {
         return Err("Too many matching controls. Inspect the page and use a selector.");
@@ -244,17 +254,23 @@ pub(super) fn select<'a>(
     result: &Value,
 ) -> Result<&'a Candidate, &'static str> {
     if result.get("ok").and_then(Value::as_bool) != Some(true) {
-        return Err("System One could not confidently identify the requested control. Inspect the page and use a selector.");
+        return Err(
+            "System One could not confidently identify the requested control. Inspect the page and use a selector.",
+        );
     }
     let Some(answer) = result
         .get("data")
         .and_then(|data| data.get("answers"))
         .and_then(|answers| answers.get("target"))
     else {
-        return Err("System One could not confidently identify the requested control. Inspect the page and use a selector.");
+        return Err(
+            "System One could not confidently identify the requested control. Inspect the page and use a selector.",
+        );
     };
     if answer.get("choice").and_then(Value::as_str) == Some("none") {
-        return Err("System One could not confidently identify the requested control. Inspect the page and use a selector.");
+        return Err(
+            "System One could not confidently identify the requested control. Inspect the page and use a selector.",
+        );
     }
     if let Some(raw_confidence) = answer.get("confidence") {
         let valid = raw_confidence
@@ -262,7 +278,9 @@ pub(super) fn select<'a>(
             .filter(|confidence| confidence.is_finite())
             .is_some_and(|confidence| confidence >= CONFIDENCE_FLOOR);
         if !valid {
-            return Err("System One could not confidently identify the requested control. Inspect the page and use a selector.");
+            return Err(
+                "System One could not confidently identify the requested control. Inspect the page and use a selector.",
+            );
         }
     }
     let choice = answer.get("choice").and_then(Value::as_str).unwrap_or("");
@@ -372,11 +390,20 @@ mod tests {
 
     #[test]
     fn rejects_low_confidence_none_invalid_index_and_unknown_choice() {
-        let prepared = prepare(&snapshot(vec![element("Save", "button", "#save")]), "Save").unwrap();
+        let prepared =
+            prepare(&snapshot(vec![element("Save", "button", "#save")]), "Save").unwrap();
         assert!(select(&prepared, &answer("none", Some(1.0))).is_err());
         assert!(select(&prepared, &answer("c0", Some(0.79))).is_err());
-        assert_eq!(select(&prepared, &answer("c0", Some(0.8))).unwrap().selector, "#save");
-        assert_eq!(select(&prepared, &answer("c0", None)).unwrap().selector, "#save");
+        assert_eq!(
+            select(&prepared, &answer("c0", Some(0.8)))
+                .unwrap()
+                .selector,
+            "#save"
+        );
+        assert_eq!(
+            select(&prepared, &answer("c0", None)).unwrap().selector,
+            "#save"
+        );
         for malformed in [json!("0.9"), Value::Null, json!(true)] {
             let mut result = answer("c0", None);
             result["data"]["answers"]["target"]["confidence"] = malformed;
@@ -394,7 +421,8 @@ mod tests {
 
     #[tokio::test]
     async fn revoked_sharing_discards_an_in_flight_decision() {
-        let prepared = prepare(&snapshot(vec![element("Save", "button", "#save")]), "Save").unwrap();
+        let prepared =
+            prepare(&snapshot(vec![element("Save", "button", "#save")]), "Save").unwrap();
         let grant = ProcessCancellation::default();
         let (started, ready) = tokio::sync::oneshot::channel();
         let (reply, result) = tokio::sync::oneshot::channel();
@@ -453,12 +481,16 @@ mod tests {
 
     #[test]
     fn request_bounds_target_by_utf16_units_like_ts() {
-        let prepared = prepare(&snapshot(vec![element("Save", "button", "#save")]), "Save").unwrap();
+        let prepared =
+            prepare(&snapshot(vec![element("Save", "button", "#save")]), "Save").unwrap();
         let target = "\u{1F600}".repeat(300);
         let value = request(&prepared, &target);
         let state = value["state"].as_str().unwrap();
         // "Requested control: " prefix + 250 whole emoji (500 units).
         assert_eq!(state.chars().filter(|c| *c == '\u{1F600}').count(), 250);
-        assert_eq!(state.encode_utf16().count(), "Requested control: ".len() + 500);
+        assert_eq!(
+            state.encode_utf16().count(),
+            "Requested control: ".len() + 500
+        );
     }
 }

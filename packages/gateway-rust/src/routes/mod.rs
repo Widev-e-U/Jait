@@ -90,8 +90,8 @@ pub mod mcp_server;
 pub mod messenger;
 pub mod mobile;
 pub mod providers;
-pub mod terminals;
 pub(crate) mod terminal_chat;
+pub mod terminals;
 pub mod voice;
 
 pub mod team_chat;

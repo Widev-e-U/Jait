@@ -15,6 +15,13 @@ The gateway SHALL maintain accurate stream statistics when storing terminal resu
 - **WHEN** an authorized reader opens the chat repeatedly
 - **THEN** the gateway recovers valid statistics without repeatedly parsing the full stream and returns the same visible messages
 
+### Requirement: Registered profile briefings replay once
+The gateway SHALL load model history when the briefing table exists, without accepting foreign messages or replaying an imported briefing twice.
+
+#### Scenario: An imported and a new briefing share a log position
+- **WHEN** a chat hands off with a registered briefing and receives another before the next turn
+- **THEN** the gateway replays both once in order and continues to reject unregistered messages
+
 ### Requirement: Compatible sessions share bounded filesystem work
 The gateway SHALL share project watches only within equivalent access scopes and preserve per-session notification and cleanup.
 

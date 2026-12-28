@@ -227,6 +227,7 @@ pub struct ConsentAwareExecutor {
     permits: Arc<Semaphore>,
     disabled_tools: HashSet<String>,
     allowed_tools: Option<HashSet<String>>,
+    individual_tools: &'static [&'static str],
     /// Origin session of a team handoff: consent prompts and approve-all lookups
     /// are keyed to it instead of the executing thread session, as in the reference.
     consent_session_id: Option<String>,
@@ -261,6 +262,7 @@ impl ConsentAwareExecutor {
             permits,
             disabled_tools: HashSet::new(),
             allowed_tools: None,
+            individual_tools: &[],
             consent_session_id: None,
             supervised_team_handoff: false,
         }
@@ -292,6 +294,11 @@ impl ConsentAwareExecutor {
     }
     /// Routes consent to the handoff's origin session. Set once at construction
     /// by the turn preparation path from the stored grant; never from tool input.
+    pub(crate) fn with_individual_tools(mut self, names: &'static [&'static str]) -> Self {
+        self.individual_tools = names;
+        self
+    }
+
     pub(crate) fn with_consent_session(mut self, consent_session_id: Option<String>) -> Self {
         self.consent_session_id = consent_session_id;
         self
@@ -635,6 +642,24 @@ impl ConsentAwareExecutor {
                 "The MCP tool is unavailable or requires review.",
             ));
         }
+        let external_utcp = name
+            .strip_prefix("utcp.")
+            .is_some_and(|suffix| suffix.contains('.'));
+        if external_utcp
+            && (!self.external_tools.contains(name)
+                || !matches!(
+                    context.origin,
+                    ExecutionOrigin::User | ExecutionOrigin::Agent
+                )
+                || self.supervised_team_handoff
+                || self.consent_session_id.is_some()
+                || context.session_id.starts_with("channel:"))
+        {
+            return Ok(ToolResult::message(
+                false,
+                "The UTCP tool is not available in this session.",
+            ));
+        }
         let permit = self
             .permits
             .clone()
@@ -795,6 +820,10 @@ impl ConsentAwareExecutor {
             irreversible
                 .get_or_insert("The request will be sent to a configured external MCP server.");
         }
+        if external_utcp {
+            irreversible
+                .get_or_insert("The request will be sent to a configured local UTCP server.");
+        }
         let outgoing_key = actor.as_ref().and_then(|actor| {
             if irreversible.is_some()
                 || open_url
@@ -822,7 +851,9 @@ impl ConsentAwareExecutor {
         if workflow_change {
             irreversible.get_or_insert("Approve this workflow action only.");
         }
+        let scoped_device_action = self.individual_tools.contains(&name);
         let individual = device_request
+            || scoped_device_action
             || outgoing
             || web_request
             || graph_write
@@ -834,6 +865,7 @@ impl ConsentAwareExecutor {
             || write_secret
             || manage_mcp
             || external_mcp
+            || external_utcp
             || context.origin == ExecutionOrigin::AcpTerminal
             || profile_change
             || click
@@ -897,7 +929,10 @@ impl ConsentAwareExecutor {
                 .run_tool(name, input, context, Arc::new(permit), delegate)
                 .await;
         }
-        if individual {
+        if scoped_device_action {
+            irreversible
+                .get_or_insert("The action on the paired device requires individual approval");
+        } else if individual {
             irreversible.get_or_insert("ACP requires explicit approval for each command");
         }
         // Consent belongs to the handoff's origin session, not the executing thread.

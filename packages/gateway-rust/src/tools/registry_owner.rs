@@ -166,6 +166,32 @@ impl RegistryOwner {
             {
                 continue;
             }
+            // Direct calls by name need the same owner check as discovery.
+            if let Some(tool) = self.registry.get(&request.name)
+                && tool.definition["source"] == "utcp"
+            {
+                use crate::security::consent_executor::ExecutionOrigin;
+                let denial = if !tool.matches_utcp_owner(Some(&request.context.user_id)) {
+                    Some("This UTCP manual belongs to a different Jait user")
+                } else if matches!(
+                    request.context.origin,
+                    ExecutionOrigin::Mcp | ExecutionOrigin::McpAccount
+                ) {
+                    // Neither origin carries settings authority for a UTCP manual.
+                    Some("UTCP vault access requires an authenticated Jait settings context")
+                } else {
+                    None
+                };
+                if let Some(message) = denial {
+                    let _ = request.reply.send(Ok(RegistryResult {
+                        ok: Value::Bool(false),
+                        message: message.into(),
+                        data: None,
+                        change_fields: None,
+                    }));
+                    continue;
+                }
+            }
             let mut input = ToolInput::new(&request.input);
             let context = RegistryAuthority::from_execution(&request.context);
             let future =
@@ -241,6 +267,83 @@ mod tests {
             on_output: None,
             on_nested_event: None,
         }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn utcp_intake_checks_authenticated_owner_before_dispatch() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let calls = Rc::new(RefCell::new(Vec::new()));
+                let mut registry: ToolRegistry<RegistryAuthority> =
+                    ToolRegistry::new(Rc::new(|| "id".into()));
+                for (name, source, metadata) in [
+                    ("utcp.test.ping", "utcp", json!({"kind":"utcp","ownerId":"user"})),
+                    ("utcp.test.missing", "utcp", Value::Null),
+                    ("utcp.test.invalid", "utcp", json!({"kind":"mcp","ownerId":"user"})),
+                    ("local", "builtin", Value::Null),
+                ] {
+                    let seen = calls.clone();
+                    registry.register(
+                        json!({"name":name,"source":source,"sourceMetadata":metadata,
+                            "parameters":{"type":"object","properties":{"userId":{"type":"string"}}}}),
+                        Rc::new(move |_, _, _| {
+                            seen.borrow_mut().push(name);
+                            Box::pin(async {
+                                Ok(RegistryResult {
+                                    ok: json!(true),
+                                    message: "done".into(),
+                                    data: None,
+                                    change_fields: None,
+                                })
+                            })
+                        }),
+                    );
+                }
+                let (owner, handle) =
+                    RegistryOwner::new(registry, None, NonZeroUsize::new(1).unwrap());
+                let task = tokio::task::spawn_local(owner.run());
+                let capacity = Arc::new(tokio::sync::Semaphore::new(1));
+                for (name, user, allowed) in [
+                    ("utcp.test.ping", "other", false),
+                    ("utcp.test.ping", "", false),
+                    ("utcp.test.missing", "user", false),
+                    ("utcp.test.invalid", "user", false),
+                    ("utcp.test.ping", "user", true),
+                    ("local", "other", true),
+                ] {
+                    let mut caller = context();
+                    caller.user_id = user.into();
+                    let permit = Arc::new(capacity.clone().try_acquire_owned().unwrap());
+                    let result = handle
+                        .execute(name, &json!({"userId":"user"}), &caller, permit)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(result.ok, json!(allowed), "{name} for {user}");
+                }
+                let settings_error = "UTCP vault access requires an authenticated Jait settings context";
+                for (origin, user, expected) in [
+                    (ExecutionOrigin::Mcp, "other", "This UTCP manual belongs to a different Jait user"),
+                    (ExecutionOrigin::Mcp, "user", settings_error),
+                    (ExecutionOrigin::McpAccount, "user", settings_error),
+                ] {
+                    let mut caller = context();
+                    caller.user_id = user.into();
+                    caller.origin = origin;
+                    let permit = Arc::new(capacity.clone().try_acquire_owned().unwrap());
+                    let result = handle
+                        .execute("utcp.test.ping", &json!({"userId":"user","settingsAccess":true}), &caller, permit)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(result.ok, json!(false));
+                    assert_eq!(result.message, expected.into());
+                }
+                handle.shutdown();
+                task.await.unwrap();
+                assert_eq!(*calls.borrow(), ["utcp.test.ping", "local"]);
+            })
+            .await;
     }
 
     #[tokio::test(flavor = "current_thread")]

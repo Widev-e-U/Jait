@@ -1,0 +1,1 @@
+Use one validator for the saved SHA-256 form. This field describes a saved digest only. Activation still requires a matching review and separate consent. Keep invalid rows visible to their owner for repair. Do not register a write tool until trusted owner, interactive consent and locked storage validation can all be enforced.

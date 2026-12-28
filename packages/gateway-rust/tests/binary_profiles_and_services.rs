@@ -540,7 +540,9 @@ async fn browser_profiles_use_pinned_docker_and_reclaim_owned_sessions_through_t
     let inventory: Value = client
         .post(format!("{}/api/tools/execute", gateway.base))
         .bearer_auth(&alice)
-        .json(&json!({"tool":"browser.profiles","sessionId":session["id"],"input":{"action":"list"}}))
+        .json(
+            &json!({"tool":"browser.profiles","sessionId":session["id"],"input":{"action":"list"}}),
+        )
         .send()
         .await
         .unwrap()
@@ -840,7 +842,10 @@ async fn persona_self_check_waits_for_its_direct_chat_and_completes_through_the_
     // A scheduled decision owns the same reservation as the manual route.
     for (token, status) in [(&bob, 404), (&alice, 200)] {
         let response = client
-            .post(format!("{}/api/persona-agents/james/self-check", gateway.base))
+            .post(format!(
+                "{}/api/persona-agents/james/self-check",
+                gateway.base
+            ))
             .bearer_auth(token)
             .json(&json!({}))
             .send()

@@ -209,9 +209,10 @@ pub(crate) fn validate_remote_update_version(
     if !valid_release_version(requested) {
         return Err("Invalid version");
     }
-    let (Some(current_parts), Some(requested_parts)) =
-        (release_version_parts(current), release_version_parts(requested))
-    else {
+    let (Some(current_parts), Some(requested_parts)) = (
+        release_version_parts(current),
+        release_version_parts(requested),
+    ) else {
         return Err("Requested version is not the latest newer release");
     };
     if latest.trim() != requested || requested_parts <= current_parts {
@@ -539,9 +540,7 @@ impl UpdateBackend for NativeUpdateBackend {
             // stage through `systemctl restart`'s environment cannot work:
             // systemd does not propagate it into the service.
             let live = match std::env::var("JAIT_GATEWAY_LIVE_DIR") {
-                Ok(value) if !value.trim().is_empty() => {
-                    std::path::PathBuf::from(value.trim())
-                }
+                Ok(value) if !value.trim().is_empty() => std::path::PathBuf::from(value.trim()),
                 _ => crate::update::safe_update::default_live_directory(
                     &std::env::current_exe().map_err(update_error)?,
                 ),
@@ -566,9 +565,9 @@ impl UpdateBackend for NativeUpdateBackend {
             );
             if std::fs::create_dir(&plan.lock).is_err() {
                 let _ = crate::update::safe_update::discard_staged_update(&plan);
-                return Err(update_error(crate::update::safe_update::pending_update_message(
-                    &plan.lock,
-                )));
+                return Err(update_error(
+                    crate::update::safe_update::pending_update_message(&plan.lock),
+                ));
             }
             let now_millis = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -640,8 +639,7 @@ impl UpdateBackend for NativeUpdateBackend {
                 }
                 Ok(Ok(output)) => {
                     discard(&plan);
-                    let detail =
-                        String::from_utf8_lossy(&output.stderr).trim().to_owned();
+                    let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
                     Err(UpdateError {
                         detail: if detail.is_empty() {
                             format!("systemd-run exited with status {}", output.status)
@@ -1047,7 +1045,16 @@ mod native_update_backend_focused_tests {
         for valid in ["1.2.3", "0.0.0", "10.20.30", "01.2.3"] {
             assert!(valid_release_version(valid), "{valid}");
         }
-        for invalid in ["", "1", "1.2", "1.2.3.4", "v1.2.3", "1.2.3-beta", "1.2.3 ", "1.2.x"] {
+        for invalid in [
+            "",
+            "1",
+            "1.2",
+            "1.2.3.4",
+            "v1.2.3",
+            "1.2.3-beta",
+            "1.2.3 ",
+            "1.2.x",
+        ] {
             assert!(!valid_release_version(invalid), "{invalid}");
             assert_eq!(
                 validate_remote_update_version("1.2.3", invalid, "1.2.4"),
@@ -1286,7 +1293,10 @@ mod native_update_backend_focused_tests {
             ("from=1.0.0&limit=0", &[]),
             ("from=0.9.9", &["1.0.0", "0.9.10"]),
             ("from=1.0.0&limit=1", &["1.0.0"]),
-            ("from=1.0.0&limit=18446744073709551616", &["1.0.0", "0.9.10", "0.9.9"]),
+            (
+                "from=1.0.0&limit=18446744073709551616",
+                &["1.0.0", "0.9.10", "0.9.9"],
+            ),
             ("from=1.0.0&limit=1&to=0.9.10", &["0.9.10"]),
             ("from=1.0.0&limit=1&to=0.9.0", &[]),
         ];

@@ -26,3 +26,7 @@ describe("mergeJaitCodexConfig", () => {
     });
   });
 });
+
+it("preserves malformed or non-object configuration for the caller", () => {
+  for (const raw of ["{", "null", "[]"]) expect(mergeJaitCodexConfig(raw)).toBe(raw);
+});

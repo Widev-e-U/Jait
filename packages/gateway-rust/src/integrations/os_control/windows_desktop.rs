@@ -158,9 +158,7 @@ impl OsControlDriver for WindowsOsControlAdapter {
 
     fn screenshot(&self) -> BoxFuture<'_, Result<OsScreenshot, Self::Error>> {
         Box::pin(async move {
-            let shot = self
-                .blocking(|driver| driver.screenshot())
-                .await?;
+            let shot = self.blocking(|driver| driver.screenshot()).await?;
             Ok(OsScreenshot {
                 png: PngBuffer(shot.png),
                 width: f64::from(shot.width),
@@ -300,7 +298,9 @@ mod tests {
 
     #[test]
     fn maps_input_options_and_ignores_non_finite_timings() {
-        let typed = type_options(Some(OsTypeOptions { delay_ms: Some(15.4) }));
+        let typed = type_options(Some(OsTypeOptions {
+            delay_ms: Some(15.4),
+        }));
         assert_eq!(typed.delay_ms, Some(15));
         assert_eq!(
             type_options(Some(OsTypeOptions {
@@ -310,7 +310,9 @@ mod tests {
             None
         );
 
-        let key = key_options(Some(OsKeyOptions { hold_ms: Some(40.0) }));
+        let key = key_options(Some(OsKeyOptions {
+            hold_ms: Some(40.0),
+        }));
         assert_eq!(key.hold_ms, Some(40));
 
         let scroll = scroll_options(Some(OsScrollOptions {
@@ -323,17 +325,18 @@ mod tests {
         assert_eq!(scroll.y, Some(34.0));
         assert_eq!(scroll.direction, OsScrollDirection::Left);
         assert_eq!(scroll.amount, Some(3.0));
-        assert_eq!(
-            scroll_options(None).direction,
-            OsScrollDirection::Down
-        );
+        assert_eq!(scroll_options(None).direction, OsScrollDirection::Down);
     }
 
     #[test]
     fn maps_exec_options_including_env() {
         let mapped = exec_options(Some(OsExecOptions {
             cwd: Some("C:\\Users\\docker".to_string()),
-            env: Some([("NAME".to_string(), "value".to_string())].into_iter().collect()),
+            env: Some(
+                [("NAME".to_string(), "value".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
             timeout_ms: Some(2500.0),
         }));
         assert_eq!(mapped.cwd.as_deref(), Some("C:\\Users\\docker"));
@@ -358,9 +361,11 @@ mod tests {
             }
         }
         let factory = WindowsDriverFactory;
-        assert!(factory
-            .linux_desktop(Arc::new(NoSandboxes), "container")
-            .is_err());
+        assert!(
+            factory
+                .linux_desktop(Arc::new(NoSandboxes), "container")
+                .is_err()
+        );
         let driver = factory
             .windows("windows-vm", "docker", Some("secret"))
             .expect("windows factory");

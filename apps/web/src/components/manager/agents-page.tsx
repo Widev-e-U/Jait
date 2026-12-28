@@ -18,6 +18,7 @@ import { TooltipHint } from '@/components/ui/tooltip'
 import { useChat, type ChatAttachment } from '@/hooks/useChat'
 import { useJaitDestination } from '@/hooks/useJaitDestination'
 import { activitiesToMessages } from '@/lib/activity-to-messages'
+import { agentTemplates } from '@/lib/agent-templates'
 import { activeAgentThreads } from '@/lib/agent-active-threads'
 import { availableManagers, organizationEntries } from '@/lib/agent-organization'
 import { agentsApi, type AgentThread, type ThreadActivity } from '@/lib/agents-api'
@@ -48,6 +49,33 @@ interface AgentsPageProps {
   onRefreshThreads: () => void
   onOpenSettings: (tab: 'skills' | 'tools') => void
   onRefreshSkills: () => void
+}
+
+function AgentTemplatePicker({ apply, hasText }: {
+  apply: (template: typeof agentTemplates[number]) => void
+  hasText: boolean
+}) {
+  const [name, setName] = useState('')
+  const template = agentTemplates.find(item => item.name === name)
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Select value={name} onValueChange={setName}>
+          <SelectTrigger aria-label="Agent template" className="h-9 min-w-0 flex-1">
+            <SelectValue placeholder="Choose a template (optional)" />
+          </SelectTrigger>
+          <SelectContent>
+            {agentTemplates.map(item => <SelectItem key={item.name} value={item.name}>{item.name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Button type="button" variant="outline" size="sm" disabled={!template} onClick={() => {
+          if (template) apply(template)
+          setName('')
+        }}>{hasText ? 'Replace profile text' : 'Use template'}</Button>
+      </div>
+      {template && <p className="text-sm text-muted-foreground">{template.role}. Fills in name, role and responsibilities. Configure scheduled work separately.</p>}
+    </div>
+  )
 }
 
 export function AgentsPage({ token, repositories, availableSkills, threads, onOpenThread, onRefreshThreads, onOpenSettings, onRefreshSkills }: AgentsPageProps) {
@@ -470,6 +498,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
                 <p>Agents can read, work on projects and run scheduled tasks on their own. Jait asks before actions such as sending email or publishing changes. Scripts and provider tools can still reach the network directly.</p>
               </div>
             </aside>
+            <AgentTemplatePicker key={creating.id} apply={change} hasText={Boolean(creating.name || creating.role || creating.persona)} />
             <label className="block text-sm font-medium">Name<Input value={creating.name} onChange={(event) => change({ name: event.target.value })} placeholder="Research assistant" className="mt-1 w-full" /></label>
             <label className="block text-sm font-medium">Role<Input value={creating.role ?? ''} onChange={(event) => change({ role: event.target.value })} placeholder="Research lead" className="mt-1 w-full" /></label>
             <label className="block text-sm font-medium">Reports to<Select value={String(creating.reportsToId ?? '') || '__jait_empty_selection__'} onValueChange={(selectedValue) => {

@@ -703,6 +703,15 @@ async fn floorplan_lookup_uses_the_authorized_session_root() {
     assert_eq!(overview["project"], "Session map");
     assert_eq!(overview["systems"][0]["id"], "n:gateway");
 
+    let with_options = execute(
+        "floorplan.query",
+        json!({"command": "overview", "args": ["--limit", "4", "--kind", "module"]}),
+    )
+    .await;
+    assert_eq!(with_options["ok"], true, "{with_options}");
+    assert_eq!(with_options["projectRoot"], json!(project));
+    assert_eq!(with_options["message"], result["message"]);
+
     let status = execute("floorplan.status", json!({})).await;
     assert_eq!(status["ok"], true, "{status}");
     assert_eq!(status["projectRoot"], json!(project));
@@ -728,6 +737,9 @@ async fn floorplan_lookup_uses_the_authorized_session_root() {
         Some(json!([{"pageId": "chat", "title": "Chat", "href": "/"}]))
     );
     assert_eq!(status_payload, http_status);
+
+    let blank = execute("floorplan.status", json!({"projectRoot":"   "})).await;
+    assert_eq!(blank, status);
 
     let denied = execute(
         "floorplan.query",
@@ -1313,7 +1325,9 @@ fn bundled_floorplan_scan_maps_bun_route_tables_without_client_requests() {
     let server = "src/server.ts";
     let client = "src/client.ts";
     let scan = scan_bundled_fixtures(&[
-        (server, r#"
+        (
+            server,
+            r#"
             Bun.serve({
                 routes: {
                     "/items": {
@@ -1324,14 +1338,18 @@ fn bundled_floorplan_scan_maps_bun_route_tables_without_client_requests() {
                     "/fallback": false,
                 },
             });
-        "#),
-        (client, r#"
+        "#,
+        ),
+        (
+            client,
+            r#"
             export const request = {
                 method: "POST",
                 path: "/client-request",
                 fetch: () => fetch("/client-request"),
             };
-        "#),
+        "#,
+        ),
     ]);
     let routes = scan["routes"].as_array().unwrap();
     for (method, path) in [("GET", "/items"), ("POST", "/items"), ("ANY", "/health")] {
@@ -1425,7 +1443,10 @@ fn bundled_floorplan_scan_links_nuxt_auto_imports() {
         ),
         (component, "<template><button /></template>"),
         (composable, "export function useItems() { return []; }"),
-        (server, "export default defineEventHandler(() => useItems())"),
+        (
+            server,
+            "export default defineEventHandler(() => useItems())",
+        ),
     ]);
     let edges = scan["edges"].as_array().unwrap();
     for (target, name) in [(component, "BaseButton"), (composable, "useItems")] {
@@ -1517,7 +1538,7 @@ async fn real_skill_scan_and_build_embed_every_ui_asset_in_the_viewer_page() {
         let mut i = 0;
         while i < src.len() {
             let rest = &src[i..];
-            if rest.as_bytes().len() >= "</script".len()
+            if rest.len() >= "</script".len()
                 && rest.as_bytes()[.."</script".len()].eq_ignore_ascii_case(b"</script")
             {
                 result.push_str("<\\/script");
@@ -1708,9 +1729,7 @@ async fn real_skill_scan_and_build_embed_every_ui_asset_in_the_viewer_page() {
             let descriptions = project.join(sheet["descriptions"].as_str().unwrap());
             let skeleton: Value =
                 serde_json::from_slice(&std::fs::read(&descriptions).unwrap()).unwrap();
-            if skeleton["files"].get(report_path).is_none() {
-                return None;
-            }
+            skeleton["files"].get(report_path)?;
             let worksheet = project.join(sheet["worksheet"].as_str().unwrap());
             Some((worksheet, descriptions, skeleton))
         })

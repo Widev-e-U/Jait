@@ -91,7 +91,8 @@ async fn scenario(seed: &str, empty: bool, tools: Option<Value>, steps: Value) -
     database.execute_batch(seed).unwrap();
     let mut state = AuthState::new(database, "http-fixture-secret".into()).unwrap();
     state.cors_origin = "https://allowed.example".into();
-    state.tools = tools.map(|v| serde_json::from_value::<Vec<ToolSettingsInfo>>(v).unwrap());
+    state.tools = tools
+        .map(|v| std::sync::Arc::new(serde_json::from_value::<Vec<ToolSettingsInfo>>(v).unwrap()));
     let gateway = Gateway::bind_authenticated(
         GatewayConfig {
             address: "127.0.0.1:0".parse().unwrap(),

@@ -981,7 +981,9 @@ pub(crate) fn verified_claimed_curve_key<'a>(
         .get(user_id)?
         .get(device_id)?
         .as_object()?;
-    let mut signed_keys = keys.iter().filter(|(id, _)| id.starts_with("signed_curve25519:"));
+    let mut signed_keys = keys
+        .iter()
+        .filter(|(id, _)| id.starts_with("signed_curve25519:"));
     let (_, signed) = signed_keys.next()?;
     if signed_keys.next().is_some() {
         return None;
@@ -2026,12 +2028,11 @@ impl NativeMatrixCryptoStore {
         if let Some(claimed_curve) = content
             .pointer("/sender_claimed_keys/curve25519")
             .and_then(Value::as_str)
+            && claimed_curve != sender_key_b64
         {
-            if claimed_curve != sender_key_b64 {
-                return Err(
-                    "Room key claimed Curve25519 key does not match the Olm sender key".to_string(),
-                );
-            }
+            return Err(
+                "Room key claimed Curve25519 key does not match the Olm sender key".to_string(),
+            );
         }
         self.import_restored_sessions(&json!([content]).to_string())?;
         Ok(())
@@ -2414,7 +2415,10 @@ mod storage_tests {
         };
         let alice = storage.storage_for_user("@alice:example.test");
         assert_eq!(alice.get_sync_token().as_deref(), Some("alice-sync"));
-        assert_eq!(alice.get_filter(), Some(json!({"filterId": "alice-filter"})));
+        assert_eq!(
+            alice.get_filter(),
+            Some(json!({"filterId": "alice-filter"}))
+        );
         assert_eq!(alice.read_value("label"), Some(json!("alice-label")));
         assert_eq!(alice.read_value("_int_syncToken"), None);
 

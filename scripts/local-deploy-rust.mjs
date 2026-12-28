@@ -326,7 +326,7 @@ async function serviceInfo(unit) {
     ? resolve(gatewayDir, '../..')
     : null;
   return {
-    argv, port, previousVersion: pkg.version, stateDir, gatewayDir, previousRuntime,
+    pid, argv, port, previousVersion: pkg.version, stateDir, gatewayDir, previousRuntime,
     rustReleasesRoot: envVar('JAIT_GATEWAY_SWITCH_RUST_RELEASES'),
   };
 }
@@ -1062,6 +1062,9 @@ export async function main(argv = process.argv.slice(2)) {
     const releasesRoot = join(BASE, 'releases');
     if (stageRust && (service.rustReleasesRoot !== releasesRoot || !readStagedRustRelease(releasesRoot))) {
       throw new Error('The active switcher does not support staging releases from this checkout. Install it once with a regular local deployment.');
+    }
+    if (findChildExecutables(service.pid).some((exe) => basename(exe) === 'jait-gateway')) {
+      throw new Error('Switch the managed gateway to TypeScript before deploying. The Rust health check needs exclusive access to the server slot.');
     }
     const liveIsRust = detectLiveRustGateway({ unit, stateDir: service.stateDir });
     const activationTarget = stageRust ? null : keepActive ? (liveIsRust ? 'rust' : 'ts') : 'rust';

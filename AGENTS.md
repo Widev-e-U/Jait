@@ -40,4 +40,6 @@ Jait is a local-first, general-purpose agent harness. It connects the user's cho
 
 ## Release & Deployment
 
+On Linux, reuse the managed Rust gateway. Never start a second server on another port or database. Keep the active service running unless the user authorizes a switch or restart.
+
 Use `node scripts/release.mjs` for every [public version bump](docs/releasing.md). Use `bun run deploy:local` for [verified local deployment](docs/local-deployment.md).

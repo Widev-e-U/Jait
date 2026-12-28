@@ -1629,16 +1629,14 @@ pub fn doctor_config_from_host(
 ) -> DoctorConfig {
     let mut effective = env.clone();
     let loaded = crate::cli_host::load_env(&mut effective, env_flag);
-    let explicit = env_flag
-        .filter(|flag| !flag.is_empty())
-        .map(|flag| {
-            let path = if Path::new(flag).is_absolute() {
-                PathBuf::from(flag)
-            } else {
-                env.cwd.join(flag)
-            };
-            PathBuf::from(path_join(&[&path.to_string_lossy()]))
-        });
+    let explicit = env_flag.filter(|flag| !flag.is_empty()).map(|flag| {
+        let path = if Path::new(flag).is_absolute() {
+            PathBuf::from(flag)
+        } else {
+            env.cwd.join(flag)
+        };
+        PathBuf::from(path_join(&[&path.to_string_lossy()]))
+    });
     let module_origin = native_module_origin();
     DoctorConfig {
         cwd: env.cwd.clone(),
@@ -1665,15 +1663,14 @@ fn metadata_grant_for(path: &Path) -> Option<MetadataGrant> {
         return None;
     }
     let normalized = PathBuf::from(path_join(&[&path.to_string_lossy()]));
-    if normalized.is_dir() {
-        if let Ok(root) = ProjectRoot::open(&normalized) {
-            if root.path().join("") == normalized {
-                return Some(MetadataGrant {
-                    root,
-                    relative: String::new(),
-                });
-            }
-        }
+    if normalized.is_dir()
+        && let Ok(root) = ProjectRoot::open(&normalized)
+        && root.path().join("") == normalized
+    {
+        return Some(MetadataGrant {
+            root,
+            relative: String::new(),
+        });
     }
     for ancestor in normalized.ancestors().skip(1) {
         if !ancestor.is_dir() {
@@ -1761,10 +1758,10 @@ fn resolve_executable(env: &crate::cli_host::HostEnv, name: &str) -> Option<Path
 fn process_environment(env: &crate::cli_host::HostEnv) -> BTreeMap<String, String> {
     let mut result = BTreeMap::new();
     for key in ["PATH", "PATHEXT", "SystemRoot", "SYSTEMROOT", "WINDIR"] {
-        if let Some(value) = env.var(key) {
-            if valid_text(value, 16384) {
-                result.insert(key.to_owned(), value.to_owned());
-            }
+        if let Some(value) = env.var(key)
+            && valid_text(value, 16384)
+        {
+            result.insert(key.to_owned(), value.to_owned());
         }
     }
     result
@@ -1797,7 +1794,9 @@ pub fn doctor_scope_from_host(
         })
     };
     if let Some(grant) = grant(if cfg!(windows) { "node.exe" } else { "node" }) {
-        scope.processes.insert(DoctorProbe::NodeVersion, grant.clone());
+        scope
+            .processes
+            .insert(DoctorProbe::NodeVersion, grant.clone());
         scope.processes.insert(DoctorProbe::Playwright, grant);
     }
     for (probe, name) in [

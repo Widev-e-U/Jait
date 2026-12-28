@@ -1,0 +1,1 @@
+Share one instruction across full and lite prompts. Scope it to tracked commands so explicit timed tasks still work. Use the existing completion notification for success and failure. Test the rendered prompts and check generated asset parity. Model compliance remains probabilistic.

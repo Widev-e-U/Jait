@@ -71,13 +71,18 @@ export function clientShapeMatchesRoute(shape, route) {
 const REQUEST_FUNCTIONS = new Set(["fetch", "apiFetch", "request", "getJson"]);
 const API_PATH = /\/api(?:\/|$)/;
 
+export const approvalClient = "packages/gateway/bin/node-browser-approval.mjs";
+
 export function clientRequestSites(path, text) {
   const kind = /\.tsx$/.test(path) ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, kind);
   const sites = [];
   const visit = (node) => {
     if (ts.isCallExpression(node) && isRequestCallee(node.expression) && node.arguments.length > 0) {
-      const argument = node.arguments[0];
+      // The terminal wrapper takes (base, route, signal, options).
+      const wrapped = path === approvalClient && ts.isIdentifier(node.expression) && node.expression.text === "request";
+      const argument = node.arguments[wrapped ? 1 : 0];
+      if (!argument) throw new Error(`missing terminal approval route in ${path}`);
       sites.push({
         key: `${path}|${enclosingName(node)}`,
         literal: isLiteralRequestPath(argument),
@@ -118,6 +123,12 @@ export function reviewClientRequests(sites, table = CLIENT_REQUEST_SITES) {
     const entry = reviewed.get(key);
     if (!entry) throw new Error(`unreviewed non-literal request path in ${key} (${count} call(s))`);
     if (entry.count !== count) throw new Error(`client request site ${key}: reviewed ${entry.count}, found ${count}`);
+    if (entry.expressions) {
+      const actual = sites.filter(site => !site.literal && site.key === key).map(site => site.expression);
+      if (JSON.stringify(actual) !== JSON.stringify(entry.expressions)) {
+        throw new Error(`client request site ${key}: the reviewed endpoint expressions changed`);
+      }
+    }
     if (entry.expression && !sites.some((site) => site.key === key && site.expression === entry.expression)) {
       throw new Error(`client request site ${key}: the reviewed endpoint expression changed`);
     }
@@ -131,6 +142,10 @@ export function reviewClientRequests(sites, table = CLIENT_REQUEST_SITES) {
 // Reviewed non-literal request calls: file|enclosing function, the number of such calls there, and where the path comes from.
 // Health probes (/health) are gateway routes outside /api. A Matrix homeserver URL is not a gateway route at all.
 export const CLIENT_REQUEST_SITES = [
+  { key: approvalClient + "|request", count: 1, expression: "new URL(route, base)", reason: "Fetch forwards the reviewed terminal approval routes relative to the gateway base." },
+  { key: approvalClient + "|savedBrowserApprovalIsActive", count: 1, expression: '"api/terminal-chat/auth/settings"', endpoint: "/api/terminal-chat/auth/settings", reason: "GET checks the saved terminal chat token." },
+  { key: approvalClient + "|requestBrowserApproval", count: 2, expressions: ["route", "`${route}/${requestId}/poll`"], endpoint: "/api/nodes/pairing", pollEndpoint: "/api/nodes/pairing/{}/poll", reason: "POST creates the request, then POST polls its ID with the separate polling token." },
+  { key: "apps/web/src/components/onboarding/NodePairingApproval.tsx|gatewayRequest", count: 1, expression: "path", endpoint: "/api/nodes/pairing/{}", reason: "Same-origin fetch forwards GET details and POST decisions for an encoded request ID, GET /api/auth/methods and POST /api/auth/oidc/start." },
   { key: "apps/web/src/components/app-shell/gateway-switch.tsx|GatewaySwitch", count: 2, expression: "url", reason: "GET status and POST switch target the local gateway supervisor under /_jait/gateway outside the backend API" },
   { key: "apps/web/src/components/settings/ToolApprovalsSettings.tsx|ToolApprovalsSettings", count: 1, reason: "GET uses approvalsUrl for /api/consent/tool-approvals" },
   { key: "apps/web/src/components/settings/ToolApprovalsSettings.tsx|ToolApprovalsSettings.changeApprovals", count: 1, reason: "POST and DELETE use /api/consent/tool-approvals, with an encoded tool name appended for individual deletion" },
@@ -227,7 +242,7 @@ export const CLIENT_REQUEST_SITES = [
   { key: "packages/cli/src/lib/chat-gateway.ts|ChatGateway.createSession", count: 1, endpoint: "/api/sessions", expression: "\"api/sessions\"", reason: "POST starts a terminal chat with project context" },
   { key: "packages/cli/src/lib/chat-gateway.ts|ChatGateway.checkSessionAccess", count: 1, endpoint: "/api/sessions/{}", expression: "`api/sessions/${sessionId}`", reason: "GET reads a session before the CLI attaches" },
   { key: "packages/cli/src/lib/chat-gateway.ts|ChatGateway.updateSessionSelection", count: 1, endpoint: "/api/sessions/{}", expression: "`api/sessions/${sessionId}`", reason: "PATCH saves the active provider and model" },
-  { key: "packages/cli/src/lib/chat-gateway.ts|ChatGateway.listSessions", count: 1, endpoint: "/api/sessions", expression: "`api/sessions?status=active&limit=${clamped}`", reason: "GET lists active sessions" },
+  { key: "packages/cli/src/lib/chat-gateway.ts|ChatGateway.listSessions", count: 1, endpoint: "/api/sessions", scopedEndpoint: "/api/terminal-chat/sessions", expression: "`api/sessions?${query}`", reason: "GET lists active sessions with limit 1–50 and projectPath for scoped node chats with a project" },
   { key: "packages/cli/src/lib/chat-gateway.ts|ChatGateway.getUserSettings", count: 1, endpoint: "/api/auth/settings", expression: "\"api/auth/settings\"", reason: "GET reads user chat defaults" },
   { key: "packages/cli/src/lib/chat-gateway.ts|ChatGateway.listProviders", count: 1, endpoint: "/api/providers", expression: "path", reason: "GET selects the provider catalog with an optional fresh query" },
   { key: "packages/cli/src/lib/chat-gateway.ts|ChatGateway.listModels", count: 1, endpoint: "/api/providers/{}/models", expression: "`api/providers/${encodeURIComponent(providerId)}/models${query}`", reason: "GET lists models for the selected provider" },

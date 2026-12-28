@@ -6,8 +6,7 @@ use crate::{
     contracts::bounded_json::Utf16Text,
     security::{
         agent_sandbox_owner::{
-            SystemHost, command_sandbox_gateway, command_sandbox_owner,
-            command_sandbox_owner_alive,
+            SystemHost, command_sandbox_gateway, command_sandbox_owner, command_sandbox_owner_alive,
         },
         sandbox_background_process::RunnerResult,
         sandbox_manager::{ContainerRuntime, Host},
@@ -101,9 +100,7 @@ where
 
 /// Verify the selected container runtime daemon is reachable before launching a
 /// command sandbox (`SandboxManager.assertCommandSandboxAvailable`).
-pub async fn assert_command_sandbox_available(
-    runtime: ContainerRuntime,
-) -> Result<(), HostError> {
+pub async fn assert_command_sandbox_available(runtime: ContainerRuntime) -> Result<(), HostError> {
     assert_command_sandbox_available_with(runtime, run_bounded).await
 }
 
@@ -193,9 +190,7 @@ fn host_user_args() -> Vec<String> {
                     "--env".into(),
                     format!("HOME={home}"),
                     "--tmpfs".into(),
-                    format!(
-                        "{home}:rw,nosuid,nodev,uid={uid},gid={gid},mode={HOME_UID_MODE:o}"
-                    ),
+                    format!("{home}:rw,nosuid,nodev,uid={uid},gid={gid},mode={HOME_UID_MODE:o}"),
                 ];
             }
         }
@@ -327,16 +322,16 @@ async fn run_bounded(argv: Vec<String>, timeout_ms: u64) -> Result<RunnerResult,
     let (out_buffer, out_handle) = spawn_read_tail(child.stdout.take());
     let (err_buffer, err_handle) = spawn_read_tail(child.stderr.take());
     let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms.max(1000));
-    let timed_out_result = |out_buffer: &Arc<Mutex<Vec<u8>>>,
-                            err_buffer: &Arc<Mutex<Vec<u8>>>| RunnerResult {
-        output: Utf16Text(
-            combine_tails(take_tail(out_buffer), &take_tail(err_buffer))
-                .encode_utf16()
-                .collect(),
-        ),
-        exit_code: None,
-        timed_out: true,
-    };
+    let timed_out_result =
+        |out_buffer: &Arc<Mutex<Vec<u8>>>, err_buffer: &Arc<Mutex<Vec<u8>>>| RunnerResult {
+            output: Utf16Text(
+                combine_tails(take_tail(out_buffer), &take_tail(err_buffer))
+                    .encode_utf16()
+                    .collect(),
+            ),
+            exit_code: None,
+            timed_out: true,
+        };
     let status = match tokio::time::timeout_at(deadline, child.wait()).await {
         Ok(Ok(status)) => status,
         Ok(Err(error)) => {
@@ -348,19 +343,14 @@ async fn run_bounded(argv: Vec<String>, timeout_ms: u64) -> Result<RunnerResult,
             kill_process_group(pid);
             let _ = child.kill().await;
             let _ = child.wait().await;
-            let _ = tokio::time::timeout(
-                Duration::from_secs(1),
-                async { tokio::join!(out_handle, err_handle) },
-            )
+            let _ = tokio::time::timeout(Duration::from_secs(1), async {
+                tokio::join!(out_handle, err_handle)
+            })
             .await;
             return Ok(timed_out_result(&out_buffer, &err_buffer));
         }
     };
-    match tokio::time::timeout_at(deadline, async {
-        tokio::join!(out_handle, err_handle)
-    })
-    .await
-    {
+    match tokio::time::timeout_at(deadline, async { tokio::join!(out_handle, err_handle) }).await {
         Ok(_) => Ok(RunnerResult {
             output: Utf16Text(
                 combine_tails(take_tail(&out_buffer), &take_tail(&err_buffer))
@@ -415,7 +405,11 @@ impl SystemSandboxHost {
 }
 
 impl Host for SystemSandboxHost {
-    fn run(&self, argv: Vec<String>, timeout_ms: u64) -> BoxFuture<'static, Result<RunnerResult, HostError>> {
+    fn run(
+        &self,
+        argv: Vec<String>,
+        timeout_ms: u64,
+    ) -> BoxFuture<'static, Result<RunnerResult, HostError>> {
         Box::pin(run_bounded(argv, timeout_ms))
     }
 
@@ -584,12 +578,9 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn bounded_runner_times_out_and_stops_child() {
-        let result = run_bounded(
-            vec!["sh".into(), "-c".into(), "sleep 5".into()],
-            100,
-        )
-        .await
-        .unwrap();
+        let result = run_bounded(vec!["sh".into(), "-c".into(), "sleep 5".into()], 100)
+            .await
+            .unwrap();
         assert!(result.timed_out);
         assert_eq!(result.exit_code, None);
     }
@@ -618,15 +609,21 @@ mod tests {
 
     #[tokio::test]
     async fn command_sandbox_health_check_reports_timeout_and_daemon_failure() {
-        let ok = assert_command_sandbox_available_with(ContainerRuntime::Docker, |argv, ms| async move {
-            assert_eq!(argv, vec!["docker", "info", "--format", "{{.ServerVersion}}"]);
-            assert_eq!(ms, COMMAND_SANDBOX_HEALTH_TIMEOUT_MS);
-            Ok(RunnerResult {
-                output: Utf16Text("27.0.0".encode_utf16().collect()),
-                exit_code: Some(0.0),
-                timed_out: false,
-            })
-        })
+        let ok = assert_command_sandbox_available_with(
+            ContainerRuntime::Docker,
+            |argv, ms| async move {
+                assert_eq!(
+                    argv,
+                    vec!["docker", "info", "--format", "{{.ServerVersion}}"]
+                );
+                assert_eq!(ms, COMMAND_SANDBOX_HEALTH_TIMEOUT_MS);
+                Ok(RunnerResult {
+                    output: Utf16Text("27.0.0".encode_utf16().collect()),
+                    exit_code: Some(0.0),
+                    timed_out: false,
+                })
+            },
+        )
         .await;
         assert!(ok.is_ok());
 

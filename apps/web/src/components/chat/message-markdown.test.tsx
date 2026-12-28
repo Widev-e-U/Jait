@@ -133,6 +133,15 @@ describe('AssistantMarkdown', () => {
     expect(html).toContain('L3')
   })
 
+  it('renders relative file links with their line reference', () => {
+    const html = renderToStaticMarkup(<AssistantMarkdown
+      content="[Feedback](Rueckmeldungen.md:12) [Unsafe](javascript:123)"
+      onOpenPath={() => {}} />)
+    expect(html).toContain('href="./Rueckmeldungen.md:12"')
+    expect(html).toContain('L12')
+    expect(html).not.toContain('href="javascript:')
+  })
+
   it('offers downloads only for explicit download links', () => {
     const html = renderToStaticMarkup(<AssistantMarkdown
       content="[Download report.pdf](/api/project/download?path=%2Fproject%2Freport.pdf) [Source](/project/readme.md:3)"

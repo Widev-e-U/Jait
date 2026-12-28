@@ -21,13 +21,16 @@ console.log("UTCP stored fixture verified with one missing mapping");
 const { createUtcpListManualsTool } = await import("../../gateway/src/tools/utcp-server-tools.ts");
 const { UtcpManager } = await import("../../gateway/src/tools/utcp-bridge.ts");
 const listing = await Bun.file(new URL("../tests/fixtures/utcp-list.json", import.meta.url)).json();
+const scoped = listing.manuals.find(row => row.id === "team_api");
+assert.deepEqual(missingUtcpVaultMappings(scoped.callTemplate,
+  new JaitVaultVariableLoader({ userId: scoped.ownerId, manualName: scoped.id, variables: scoped.vaultVariables })), []);
 await saveUtcpManualConfigs(listing.manuals, output);
 const manager = new UtcpManager({}, { clientFactory: async () => assert.fail("unexpected connection") });
 for (const row of await loadUtcpManualConfigs(output)) manager.addManual(row);
 const list = createUtcpListManualsTool({ manager });
 const result = await list.execute({ userId: "another", ownerId: "another" }, { userId: "owner" });
 assert.deepEqual(JSON.parse(JSON.stringify(result)), {
-  ok: true, message: "Found 2 UTCP manual(s)", data: { manuals: listing.expected },
+  ok: true, message: "Found 4 UTCP manual(s)", data: { manuals: listing.expected },
 });
 assert.equal((await list.execute({}, {})).ok, false);
 assert.deepEqual((await list.execute({}, { userId: "absent" })).data.manuals, []);

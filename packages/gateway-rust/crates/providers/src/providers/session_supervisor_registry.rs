@@ -106,14 +106,14 @@ impl SessionSupervisorRegistry {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         if state.draining { return Err(io::Error::new(io::ErrorKind::BrokenPipe, "session registry is draining")); }
         if state.entries.len() >= self.capacity { return Err(io::Error::new(io::ErrorKind::WouldBlock, "session registry is full")); }
-        if state.next_id == u64::MAX { return Err(io::Error::new(io::ErrorKind::Other, "session IDs exhausted")); }
+        if state.next_id == u64::MAX { return Err(io::Error::other("session IDs exhausted")); }
         let charge = memory_bytes.unwrap_or(0);
         let aggregate = state.aggregate_memory_bytes.checked_add(charge)
             .ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "session memory budget exceeded"))?;
         if self.memory_budget.is_some_and(|budget| aggregate > budget) {
             return Err(io::Error::new(io::ErrorKind::WouldBlock, "session memory budget exceeded"));
         }
-        tokio::runtime::Handle::try_current().map_err(|_| io::Error::new(io::ErrorKind::Other, "session registry requires a Tokio runtime"))?;
+        tokio::runtime::Handle::try_current().map_err(|_| io::Error::other("session registry requires a Tokio runtime"))?;
         let (supervisor, pipes) = SessionSupervisor::spawn(command, escalation_delay)?;
         let id = state.next_id;
         state.next_id += 1;

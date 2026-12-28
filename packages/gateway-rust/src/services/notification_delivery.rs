@@ -137,7 +137,12 @@ mod tests {
             .map(|index| json!({"id": format!("receipt-{index}"), "createdAt": now - 6 * day_ms}))
             .collect();
         stored.push(json!({"id": "expired", "createdAt": now - 8 * day_ms}));
-        save(&SessionStateService::new(&db), "notifications:owner", stored).unwrap();
+        save(
+            &SessionStateService::new(&db),
+            "notifications:owner",
+            stored,
+        )
+        .unwrap();
 
         let notice = json!({"id": "receipt-0", "title": "Reminder"});
         assert!(!publish(&db, "owner", "receipt-0", &notice).unwrap());

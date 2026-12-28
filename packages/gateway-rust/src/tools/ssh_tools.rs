@@ -172,7 +172,8 @@ pub fn strip_ansi(value: &str) -> String {
             Some(']') => {
                 let mut cursor = index + 2;
                 let mut end = None;
-                while cursor < chars.len() && chars[cursor] != '\u{7}' && chars[cursor] != '\u{1b}' {
+                while cursor < chars.len() && chars[cursor] != '\u{7}' && chars[cursor] != '\u{1b}'
+                {
                     cursor += 1;
                 }
                 if cursor < chars.len() && chars[cursor] == '\u{7}' {
@@ -223,7 +224,10 @@ fn tail_utf16_units(value: &str, limit: usize) -> String {
 /// `output.length > 200_000` (UTF-16 units) → `"…(truncated)\n"` + tail.
 fn truncate_tail(output: String) -> String {
     if output.encode_utf16().count() > MAX_OUTPUT_CHARS {
-        format!("…(truncated)\n{}", tail_utf16_units(&output, MAX_OUTPUT_CHARS))
+        format!(
+            "…(truncated)\n{}",
+            tail_utf16_units(&output, MAX_OUTPUT_CHARS)
+        )
     } else {
         output
     }
@@ -820,10 +824,16 @@ mod tests {
         let value = "\u{1F600}".repeat(100_001);
         let cleaned = clean_output(&value, "unused-command", None);
         assert!(cleaned.starts_with("…(truncated)\n"), "{}", &cleaned[..24]);
-        assert_eq!(cleaned.chars().filter(|c| *c == '\u{1F600}').count(), 100_000);
+        assert_eq!(
+            cleaned.chars().filter(|c| *c == '\u{1F600}').count(),
+            100_000
+        );
         // Session variant shares the same bound.
         let cleaned = clean_session_command_output(&value, "unused-command", "__marker__");
-        assert_eq!(cleaned.chars().filter(|c| *c == '\u{1F600}').count(), 100_000);
+        assert_eq!(
+            cleaned.chars().filter(|c| *c == '\u{1F600}').count(),
+            100_000
+        );
     }
 
     #[test]
@@ -836,6 +846,8 @@ mod tests {
         let full = build_ssh_args("host", "user", 22, Some("secret"), true, Some("id"));
         assert_eq!(full.last().unwrap(), "id");
         assert!(full.contains(&"BatchMode=no".to_string()));
-        assert!(full.contains(&"PreferredAuthentications=password,keyboard-interactive".to_string()));
+        assert!(
+            full.contains(&"PreferredAuthentications=password,keyboard-interactive".to_string())
+        );
     }
 }

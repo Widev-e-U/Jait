@@ -460,7 +460,10 @@ impl BrowserObstructionSummary {
             map.insert(
                 "selectors".into(),
                 Value::Array(
-                    selectors.iter().map(BrowserSelectorSuggestion::to_json).collect(),
+                    selectors
+                        .iter()
+                        .map(BrowserSelectorSuggestion::to_json)
+                        .collect(),
                 ),
             );
         }
@@ -499,12 +502,7 @@ impl BrowserObstructionSummary {
             .as_deref()
             .or(self.tag_name.as_deref())
             .unwrap_or("element");
-        truthy_parts([
-            Some(role),
-            self.text.as_deref(),
-            self.selector.as_deref(),
-        ])
-        .join(" — ")
+        truthy_parts([Some(role), self.text.as_deref(), self.selector.as_deref()]).join(" — ")
     }
 }
 
@@ -532,11 +530,21 @@ impl BrowserObstructionDiagnostics {
         );
         map.insert(
             "topLayer".into(),
-            Value::Array(self.top_layer.iter().map(BrowserObstructionSummary::to_json).collect()),
+            Value::Array(
+                self.top_layer
+                    .iter()
+                    .map(BrowserObstructionSummary::to_json)
+                    .collect(),
+            ),
         );
         map.insert(
             "notes".into(),
-            Value::Array(self.notes.iter().map(|note| Value::String(note.clone())).collect()),
+            Value::Array(
+                self.notes
+                    .iter()
+                    .map(|note| Value::String(note.clone()))
+                    .collect(),
+            ),
         );
         Value::Object(map)
     }
@@ -1767,10 +1775,9 @@ where
     Fut: Future<Output = Option<(bool, bool)>>,
 {
     let mut pages = pages;
-    let fallback_page = match fallback_index.filter(|&i| i < pages.len()) {
-        Some(i) => Some(pages.remove(i)),
-        None => None,
-    };
+    let fallback_page = fallback_index
+        .filter(|&i| i < pages.len())
+        .map(|i| pages.remove(i));
     let fallback_open = fallback_page.as_ref().is_some_and(|page| !page.is_closed());
     let rest_open: Vec<T> = pages.into_iter().filter(|page| !page.is_closed()).collect();
     let open_count = rest_open.len() + usize::from(fallback_open);
@@ -1793,8 +1800,12 @@ where
     for page in &rest_open {
         states.push(probe(page).await);
     }
-    let focused_at = states.iter().position(|state| matches!(state, Some((true, true))));
-    let visible_at = states.iter().position(|state| matches!(state, Some((true, _))));
+    let focused_at = states
+        .iter()
+        .position(|state| matches!(state, Some((true, true))));
+    let visible_at = states
+        .iter()
+        .position(|state| matches!(state, Some((true, _))));
     let chosen = focused_at.or(visible_at);
     match chosen {
         Some(at) => {
@@ -2376,8 +2387,7 @@ mod tests {
             dialog_title: Some(String::new()),
             ..Default::default()
         };
-        let enriched =
-            enrich_browser_action_error("click", "#go", "boom", Some(&diagnostics));
+        let enriched = enrich_browser_action_error("click", "#go", "boom", Some(&diagnostics));
         assert_eq!(
             enriched,
             "browser.click failed for '#go': boom Target is inside dialog."
@@ -2386,8 +2396,7 @@ mod tests {
             dialog_title: Some("Confirm".into()),
             ..diagnostics
         };
-        let enriched =
-            enrich_browser_action_error("click", "#go", "boom", Some(&diagnostics));
+        let enriched = enrich_browser_action_error("click", "#go", "boom", Some(&diagnostics));
         assert_eq!(
             enriched,
             "browser.click failed for '#go': boom Target is inside dialog 'Confirm'."
@@ -2536,7 +2545,9 @@ mod tests {
             "https://start.duckduckgo.com/other"
         )));
         // TS `.trim()` strips a BOM but not NEL.
-        assert!(is_reusable_bootstrap_page_url(Some("\u{feff}about:blank\u{feff}")));
+        assert!(is_reusable_bootstrap_page_url(Some(
+            "\u{feff}about:blank\u{feff}"
+        )));
         assert!(!is_reusable_bootstrap_page_url(Some("\u{85}about:blank")));
         assert!(!is_reusable_bootstrap_page_url(Some("https://example.com")));
         assert!(!is_reusable_bootstrap_page_url(None));
@@ -2719,7 +2730,10 @@ mod tests {
         assert_eq!(json["activeElement"]["readOnly"], json!(false));
         assert_eq!(json["dialogs"][0]["ariaModal"], json!(true));
         assert_eq!(json["obstruction"]["dialogCount"], json!(1));
-        assert_eq!(json["obstruction"]["topLayer"][0]["reason"], json!("open dialog"));
+        assert_eq!(
+            json["obstruction"]["topLayer"][0]["reason"],
+            json!("open dialog")
+        );
         assert_eq!(json["obstruction"]["topLayer"][0]["zIndex"], json!(99.0));
         assert_eq!(json["documentUrl"], json!("https://example.com/internal"));
         assert_eq!(BrowserPageSnapshot::from_json(&json), snapshot);

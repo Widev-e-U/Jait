@@ -398,11 +398,7 @@ async fn native_title_operation(operation: TitleApiOperation) -> Result<Value, H
     }
 }
 
-async fn fetch_title_api(
-    url: &str,
-    headers: &Value,
-    body: &Value,
-) -> Result<Value, HostError> {
+async fn fetch_title_api(url: &str, headers: &Value, body: &Value) -> Result<Value, HostError> {
     let url = completion_url(url).map_err(HostError::Error)?;
     let client = completion_client().map_err(HostError::Error)?;
     let mut request = client.post(url).json(body);
@@ -439,9 +435,7 @@ async fn fetch_title_api(
     let parsed = match serde_json::from_slice(&bytes) {
         Ok(value) => value,
         Err(_) if status.is_success() => {
-            return Err(HostError::Error(
-                "Invalid title endpoint response".into(),
-            ));
+            return Err(HostError::Error("Invalid title endpoint response".into()));
         }
         // The caller checks status before reading the JSON body, matching the
         // TypeScript fetch path where response.json() is only called on success.
@@ -455,9 +449,7 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    async fn read_http_request(
-        socket: &mut tokio::net::TcpStream,
-    ) -> (String, Value) {
+    async fn read_http_request(socket: &mut tokio::net::TcpStream) -> (String, Value) {
         let mut request = Vec::new();
         let mut bytes = [0; 2048];
         let header_end = loop {
@@ -484,12 +476,7 @@ mod tests {
         (headers, body)
     }
 
-    async fn serve_once(
-        response: String,
-    ) -> (
-        String,
-        tokio::task::JoinHandle<(String, Value)>,
-    ) {
+    async fn serve_once(response: String) -> (String, tokio::task::JoinHandle<(String, Value)>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {

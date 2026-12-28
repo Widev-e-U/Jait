@@ -11,6 +11,7 @@ export function translationMap({ sources, items, read, escape }) {
         verified: 'Verified parity alone does not establish an advantage.',
         absent: 'No translation recorded in the source ledger.',
         changed: 'The TypeScript source changed after review.',
+        unreviewed: 'Ledger entry awaiting translation review.',
         unmapped: 'No ledger entry yet. Translation status needs review.',
         partial: 'Only part of this source is implemented.',
         implemented: 'Implementation recorded. Verification is pending.',

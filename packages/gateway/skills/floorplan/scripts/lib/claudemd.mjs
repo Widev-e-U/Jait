@@ -71,7 +71,10 @@ export function writeClaudeMd(root, outDir, { add = false } = {}) {
     const eol = t.includes('\r\n') ? '\r\n' : '\n';
     const tracked = !!git(path.dirname(f), ['ls-files', '--', path.basename(f)]);
     if (!rest.trim() && !tracked) fs.unlinkSync(f);
-    else fs.writeFileSync(f, rest.replace(/\n/g, eol) + (rest.trim() ? eol : ''));
+    else {
+      const ending = rest.trim() && !rest.endsWith('\n') ? eol : '';
+      fs.writeFileSync(f, rest.replace(/\n/g, eol) + ending);
+    }
     notes.push(`moved the Floorplan section out of ${path.relative(root, f).replace(/\\/g, '/')}${!rest.trim() && tracked ? ' (now empty; delete it if you like)' : ''}`);
   }
 

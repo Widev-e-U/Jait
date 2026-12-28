@@ -85,11 +85,9 @@ pub(super) fn valid_step(step: &Value) -> bool {
         Some("wait") => {
             only(&["selector", "timeoutMs"])
                 && selector
-                && step
-                    .get("timeoutMs")
-                    .is_none_or(|v| {
-                        crate::text::js_unsigned_integer(v).is_some_and(|ms| (1..=30000).contains(&ms))
-                    })
+                && step.get("timeoutMs").is_none_or(|v| {
+                    crate::text::js_unsigned_integer(v).is_some_and(|ms| (1..=30000).contains(&ms))
+                })
         }
         Some("snapshot") => only(&[]),
         Some("extract") => {
@@ -264,10 +262,12 @@ mod tests {
         // TS `z.number().int().min(1).max(30000)` accepts integral floats;
         // `as_u64` rejected every float lexeme in workflow definitions.
         let mut def = template();
-        def["steps"][1] = json!({"action":"wait","label":"Wait","selector":"#x","timeoutMs":15000.0});
+        def["steps"][1] =
+            json!({"action":"wait","label":"Wait","selector":"#x","timeoutMs":15000.0});
         assert!(parse(def).is_ok());
         let mut def = template();
-        def["steps"][1] = json!({"action":"wait","label":"Wait","selector":"#x","timeoutMs":15000.5});
+        def["steps"][1] =
+            json!({"action":"wait","label":"Wait","selector":"#x","timeoutMs":15000.5});
         assert!(parse(def).is_err());
     }
     #[test]

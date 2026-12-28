@@ -444,3 +444,887 @@ The matrix SHALL retain internal checkpoint candidates without claiming that an 
 #### Scenario: An internal checkpoint matches the scanner
 - **WHEN** chat.shutdown appears in the live gateway scan
 - **THEN** the matrix includes it and distinguishes persistence from a broadcast
+
+### Requirement: Browser pairing routes
+The inventory SHALL retain the pairing base and request paths.
+
+#### Scenario: An encoded request ID selects a device approval
+- **WHEN** the approval page loads or decides a request
+- **THEN** the request-specific path remains visible alongside the base and additional dynamic calls require review
+
+#### Scenario: Another route has a parameter in a different position
+- **WHEN** the client reads and decides pairing requests
+- **THEN** separate GET and POST candidates cannot match a credential endpoint
+
+### Requirement: Terminal session list review
+The review SHALL verify both URL forms used by the terminal client.
+
+#### Scenario: An approved node lists chats in a folder
+- **WHEN** a scoped client requests sessions for a project
+- **THEN** the terminal-chat path carries the encoded project path and bounded active-session query
+- **AND** an ordinary client retains the standard session URL without the project path
+
+#### Scenario: Scoped and ordinary session listings share a client call
+- **WHEN** the inventory reviews the CLI list request
+- **THEN** it retains the ordinary GET and records a separate GET /api/terminal-chat/sessions
+- **AND** scoped coverage requires a binary check that excludes sessions from another folder
+
+### Requirement: Internal shutdown checkpoint
+The gateway SHALL keep recovery checkpoints private when an owner reconnects.
+
+#### Scenario: An imported interrupted turn completes
+- **WHEN** the owner replays the recovered turn and subscribes to the session after restart
+- **THEN** replay reaches completion and the owned subscription is hydrated
+- **AND** neither response exposes chat.shutdown
+
+### Requirement: Paired terminal credential separation
+The gateway SHALL refuse a scoped chat token presented for WebSocket authentication.
+
+#### Scenario: An approved terminal presents the wrong credential
+- **WHEN** the terminal supplies its chat-only token to the gateway socket
+- **THEN** the gateway sends UNAUTHORIZED and closes with code 4001
+- **AND** the separate node credential still authenticates
+
+### Requirement: Manual metadata across restart
+The gateway SHALL preserve manual isolation and disabled tool policy after restart.
+
+#### Scenario: An owner reconnects with saved manuals
+- **WHEN** a gateway starts with an owner manual, a disabled manual and another owner's manual
+- **THEN** authenticated listing returns only the owner's saved metadata and leaves the file unchanged
+- **AND** disabling the listing tool persists on a subsequent restart while the owner session remains usable
+
+### Requirement: Named loopback manuals
+UTCP SHALL classify a named localhost manual as local without granting network access.
+
+#### Scenario: An owner selects a named loopback service
+- **WHEN** a plain manual uses a subdomain of localhost
+- **THEN** startup counts the manual offline and the injected review pins that hostname to the test listener
+- **AND** a remote manual cannot select that target and HTTP lookalike domains remain unsupported
+
+### Requirement: Address validation before discovery
+The UTCP discovery transport SHALL reject the entire resolution if any answer violates the target policy.
+
+#### Scenario: Mixed address families or scopes
+- **WHEN** a public hostname resolves to both public and loopback addresses in either order
+- **THEN** reject the result before connection
+- **AND** reject a named local service with any nonlocal answer, unexpected port or more than 32 addresses
+
+### Requirement: Internal WebSocket evidence
+The inventory SHALL validate exclusion tests separately from broadcast mappings.
+
+#### Scenario: An internal candidate has a binary privacy check
+- **WHEN** a reviewed test excludes the shutdown checkpoint or desktop notification from the observed socket traffic
+- **THEN** retain the candidate, its status and denominator and identify the exclusion test separately
+- **AND** reject missing or ignored tests and conflicting positive mappings
+
+### Requirement: Method-aware inventory regression
+The regression SHALL check both unique client paths and the complete reviewed method and path pairs.
+
+#### Scenario: An approval URL supports two methods
+- **WHEN** a single browser path has GET details and POST decisions
+- **THEN** count both operations and fail on missing, duplicate or unreviewed methods
+
+### Requirement: Saved API-key header metadata
+The disconnected listing SHALL include the authenticated owner's saved default API-key header manual without revealing its secret mapping.
+
+#### Scenario: An owner lists saved header manuals
+- **WHEN** a GET template has identical default header placeholders for discovery and tools and a mapped JAIT_API_KEY
+- **THEN** HTTP and MCP return the variable name and disconnected metadata only
+- **AND** skip conflicting, literal, unmapped or foreign header rows without connecting, accessing secrets or registering tools
+
+### Requirement: Terminal approval client coverage
+The inventory SHALL cover the terminal approval module's relative request paths and keep settings and polling distinct.
+
+#### Scenario: An existing approval is checked or an outstanding request is polled
+- **WHEN** the client checks terminal settings with the chat token or polls the request ID with the polling token
+- **THEN** track GET settings and POST polling separately and require reviewed binary evidence for each
+- **AND** verify that revocation denies both operations and that an unexpected server failure does not silently invalidate saved approval
+
+### Requirement: Explicit local startup review
+An operator MAY select one exact unapproved local GET manual for review while default startup SHALL remain offline.
+
+#### Scenario: Matching owner and manual
+- **WHEN** the explicit local selector matches one eligible row owned by a current user and a bounded response contains valid tools
+- **THEN** report connected with review required and zero tools only for that unchanged owner row
+- **AND** leave the file, secrets, approval and tool registry untouched
+
+#### Scenario: Authority is absent or stale
+- **WHEN** the selector, owner, endpoint or saved state fails validation
+- **THEN** never expose a pending result for that row or contact an unselected address
+
+### Requirement: Changed definitions after saved local approval
+The local review SHALL require an exact saved approval selector to fetch a previously approved row.
+
+#### Scenario: An approved local manual has changed
+- **WHEN** the operator selects the saved owner, manual, URL and approvedToolDigest and the response has a different tool digest
+- **THEN** the owner's listing retains approved true, shows reviewRequired true and reports zero tools
+- **AND** leave the saved configuration untouched and register no tools
+
+#### Scenario: Approval selection is stale
+- **WHEN** the stored digest is absent, malformed or different from the explicitly requested digest, or a saved approval lacks a corresponding selector digest
+- **THEN** make no request for that row
+
+### Requirement: Confirm unchanged approved definitions
+The review-only gateway SHALL report a completed exact approval match to the operator without publishing tools.
+
+#### Scenario: An approved local manual is unchanged
+- **WHEN** a selected local review completes with the saved digest
+- **THEN** emit one utcp.review-matched diagnostic without owner, manual, URL, digest or tool data
+- **AND** keep the row approved and disconnected with zero tools, no pending review and unchanged saved contents
+
+#### Scenario: A review needs approval
+- **WHEN** the definitions changed or the manual lacks approval
+- **THEN** leave the existing pending review behavior intact and emit no match diagnostic
+
+### Requirement: Preserve reviewed UTCP inputs
+The native registry SHALL prevent UTCP schemas from changing approved JSON before dispatch.
+
+#### Scenario: A schema requests coercion
+- **WHEN** validation would convert a reviewed string to a number or boolean
+- **THEN** reject the UTCP call without invoking its handler or changing the caller input
+
+#### Scenario: An input already has the required types
+- **WHEN** an isolated UTCP registry entry receives valid typed arguments
+- **THEN** pass those arguments unchanged to its test handler
+- **AND** preserve existing MCP rejection messages and ordinary built-in coercion
+
+### Requirement: Discard superseded local discovery
+Rust SHALL recheck the selected saved manual after local discovery before reporting a match or pending review.
+
+#### Scenario: The saved manual changes during discovery
+- **WHEN** a loopback response is held until the selected manual changes
+- **THEN** discard the result and emit only a fixed utcp.review-stale completion diagnostic without manual data
+- **AND** restoring the original row after completion reveals no pending review or executable tool
+
+#### Scenario: The selection is still current
+- **WHEN** the complete selected row still matches at completion
+- **THEN** keep the matching and changed-definition review behavior
+
+### Requirement: Count the responsibility runner once
+The inventory regression SHALL distinguish the responsibility runner from each job's authorization timer.
+
+#### Scenario: Review the live background services
+- **WHEN** the inventory scans the current gateway
+- **THEN** require exactly 41 services including a single agentResponsibilityRunner startup timer
+- **AND** check the separate execution timer in the reviewed exclusions
+
+### Requirement: Check UTCP ownership at dispatch
+The local registry owner SHALL reject UTCP calls without matching authenticated user and owner metadata.
+
+#### Scenario: Direct invocation bypasses discovery
+- **WHEN** another user submits the owner's identifier in arguments or the authenticated identity or owner metadata is missing
+- **THEN** the UTCP handler receives no call
+
+#### Scenario: Matching owner reaches a test handler
+- **WHEN** the execution user matches a UTCP definition with valid owner metadata in an isolated registry
+- **THEN** dispatch the in-memory handler once and preserve ordinary built-in dispatch
+- **AND** keep configured manuals unpublished
+
+### Requirement: UTCP settings access on direct dispatch
+The local registry SHALL reject MCP calls to UTCP handlers without authenticated UTCP settings access.
+
+#### Scenario: An owner submits settingsAccess as input
+- **WHEN** an owner sends a direct MCP call with a settings flag in the tool arguments or uses the account-only origin
+- **THEN** return the settings context error without invoking the handler
+- **AND** keep authenticated manual listing available under the existing visibility rules
+
+#### Scenario: A different MCP user calls by name
+- **WHEN** the execution user differs from the manual owner
+- **THEN** return the ownership error before checking settings
+
+### Requirement: Unique approved UTCP names
+Opt-in local startup review SHALL reject a matching approved batch with duplicate normalized tool names.
+
+#### Scenario: Prefixed and bare names collide
+- **WHEN** an approved fixture manual returns ping and fixture.ping
+- **THEN** report a collision without identifiers, approval confirmation, file changes or publication
+- **AND** keep ordinary matching, changed and stale review results distinct
+
+### Requirement: Owner-visible UTCP collision status
+The local review listing SHALL distinguish a rejected approved batch from a disconnected manual.
+
+#### Scenario: An owner lists an unchanged rejected row
+- **WHEN** the approved fixture has colliding names
+- **THEN** the owner sees error status and the normalized tool collision with zero tools, saved approval and no pending review
+- **AND** other owners receive no row and changing the saved configuration hides that error
+
+#### Scenario: Untrusted tool name
+- **WHEN** the collision name contains unsafe text or exceeds the identifier limit
+- **THEN** omit that name from the owner error and diagnostic
+
+### Requirement: Recognize namespaced header metadata
+The authenticated list SHALL recognize the exact effective API key variable without resolving credentials.
+
+#### Scenario: An owner saves a namespaced header
+- **WHEN** team_api uses only team__api_JAIT_API_KEY for its standard API key header
+- **THEN** the owner sees the disconnected manual and variable name without its vault key or a network request
+- **AND** unrelated namespaces and other owners remain excluded
+
+### Requirement: Check one configured owner credential offline
+An explicitly selected startup check SHALL use the owner's mapped API key without prompts, network requests or registration.
+
+#### Scenario: An exact key is missing
+- **WHEN** a selected enabled header manual has a missing exact key and an available short key
+- **THEN** only the matching owner's unchanged manual shows a generic error without the vault key or value
+
+#### Scenario: The exact owner credential exists
+- **WHEN** the owner saves the exact key and restarts the check
+- **THEN** the manual stays disconnected with no error and no tools
+- **AND** completion diagnostics reveal neither outcome nor manual details
+
+### Requirement: Failed local discovery
+Rust SHALL distinguish a failed selected startup review from an unattempted connection for its owner.
+
+#### Scenario: An approved local manual returns a server error
+- **WHEN** the selected endpoint returns HTTP 503
+- **THEN** the unchanged owner listing shows a generic error, zero tools and the saved approval
+- **AND** no response details reach the listing, no tool is published and replacement clears the error
+- **AND** a failure arriving after replacement is discarded
+
+### Requirement: Approved metadata validation
+The selected Rust startup review SHALL check the metadata of each approved descriptor before reporting a match.
+
+#### Scenario: An approved second descriptor contains an object instead of a list of tags
+- **WHEN** a saved approval matches both returned descriptors but the second tool cannot be wrapped
+- **THEN** the owner sees a generic discovery error, no match is reported and neither tool is published
+- **AND** the approval remains saved and a different digest still requires review
+
+### Requirement: Invalid manual tool names
+Rust SHALL explain duplicate or empty raw names in a selected local manual to its owner.
+
+#### Scenario: An invalid tool name arrives with a saved approval
+- **WHEN** a selected HTTP manual returns two identical names or an empty name
+- **THEN** the matching owner sees the fixed TypeScript validation error before digest review
+- **AND** no tool appears, no approval changes and no name appears in diagnostics
+- **AND** replacing the row removes the error
+
+### Requirement: Ordered local reviews
+Startup SHALL keep local reviews opt-in and process eligible selections serially in saved order with independent owner-visible outcomes.
+
+#### Scenario: A failed first manual
+- **WHEN** two matching selectors are supplied in reverse order and the first saved manual fails
+- **THEN** retain its error and review the second without modifying approvals or registering tools
+
+#### Scenario: Ambiguous or changed selection
+- **WHEN** a batch mixes owners, repeats IDs, contains an invalid endpoint or exceeds eight selectors
+- **THEN** reject the batch before requests
+- **AND** skip individual stale, disabled or mismatched saved rows in valid batches
+
+### Requirement: Isolated terminal forwarding review
+The execute wrapper review SHALL exercise SSH forwarding without opening a terminal.
+
+#### Scenario: An SSH target is supplied
+- **WHEN** a caller supplies a synthetic SSH target
+- **THEN** the wrapper exposes the terminal schema and forwards the unchanged target and context to the mock
+- **AND** inner failures still propagate
+
+### Requirement: Unique activity delivery
+The Rust gateway SHALL deliver one project activity message to each connected authorized client for a committed activity update.
+
+#### Scenario: An owner also has a stored member row
+- **WHEN** a gateway starts with an owner also represented in the project's membership table and an update commits
+- **THEN** the owner and current member each receive exactly one activity message
+- **AND** outsiders and revoked members receive no activity and an archived project publishes no activity
+
+### Requirement: Current speech hint vectors
+The isolated reference review SHALL check the shipped dictation default and preserve the existing configuration controls.
+
+#### Scenario: A speech hint is unset or configured
+- **WHEN** the default, custom and whitespace-only configuration is evaluated
+- **THEN** the unset case uses the spelling hint, the custom case uses the trimmed override and the whitespace-only case returns an empty dictation hint
+- **AND** the Realtime hint stays unset unless an explicit nonempty override exists
+
+### Requirement: Floor plan tool coverage
+The matrix SHALL reflect binary-verified portions of the native floor plan tools.
+
+#### Scenario: An existing tool has a source row marked absent
+- **WHEN** the binary resolves a scoped floor plan lookup and rejects another root
+- **THEN** the source row records the native implementation and the limited binary evidence
+- **AND** full verification still requires comparison of each tool operation and result
+
+### Requirement: Preserve notes during floor plan migration
+Removing generated guidance SHALL preserve the existing final line endings in the committed notes.
+
+#### Scenario: An existing notes file ends with a newline
+- **WHEN** the floor plan build moves a generated block out of that file
+- **THEN** the remaining notes retain their final line ending without adding a blank line
+
+### Requirement: Confirm stale mobile push tokens
+The gateway SHALL retire a delivery registration only when the notification provider confirms the exact token is unregistered.
+
+#### Scenario: Payload and endpoint failures
+- **WHEN** a provider returns a payload error or a 404 with no matching structured error
+- **THEN** the gateway reports a failure and retains the registration
+
+#### Scenario: A stale token or a rotated registration
+- **WHEN** a 404 identifies the delivered token as unregistered
+- **THEN** retire only the original device, owner and token combination
+- **AND** keep newer registrations and withhold provider error details
+
+### Requirement: Show private event evidence
+The HTML matrix SHALL show a private event's recorded exclusion test in the square and its inventory row.
+
+#### Scenario: An event already has a governed exclusion
+- **WHEN** a private event has binary tests demonstrating the exclusion
+- **THEN** its square remains visible with the test name and a private event label
+- **AND** neither the broadcast mapping nor the green count increases
+
+### Requirement: Retain voice declaration evidence
+The coverage inventory SHALL keep the existing voice test cases and record new cases individually.
+
+#### Scenario: An existing voice test file gains cases
+- **WHEN** the original declarations are unchanged and their focused checks pass
+- **THEN** preserve their existing review states and add each new declaration with pending status
+
+### Requirement: Review the legacy GitHub alias
+The isolated reference review SHALL exercise the legacy connection check against the live tool factory.
+
+#### Scenario: An owner checks an agent's connection through the alias
+- **WHEN** the legacy name is invoked with an explicit or inferred agent
+- **THEN** it uses the owner-scoped connection test and returns its diagnostic
+- **AND** the fixture verifies that credential retrieval is never called
+
+### Requirement: Use the authorized root for a blank floor plan field
+Direct floor plan status requests SHALL resolve an omitted or blank project field against the authorized session root.
+
+#### Scenario: An approved status request supplies a blank root
+- **WHEN** the session has an authorized project folder
+- **THEN** the gateway returns the same status as when the caller omits the root
+- **AND** an explicit different root remains denied
+
+### Requirement: Check remote executor source directly
+The isolated reference review SHALL check remote timeout and node selection through the live module with fixed fixtures.
+
+#### Scenario: An existing translated declaration is pending review
+- **WHEN** a reused reference depends on a pending translated declaration
+- **THEN** preserve that source case with independent assertions of the same inputs and expected results
+- **AND** keep the separate declaration claim pending
+
+### Requirement: Preserve moved remote terminal declarations
+The coverage inventory SHALL retain the existing review evidence when an unchanged declaration moves within the same source file.
+
+#### Scenario: An added test shifts existing source locations
+- **WHEN** old and current test bodies and suites match exactly
+- **THEN** record the live positions, retain their reviewed cases and record the added case as pending
+
+### Requirement: Redact paired terminal credentials before publication
+Rust SHALL filter GitHub App tokens from a paired terminal stream before any fan-out or retention.
+
+#### Scenario: An App token crosses output chunks
+- **WHEN** a paired terminal sends a token split across frames
+- **THEN** live listeners and replay contain one redaction marker and the surrounding text
+- **AND** ordinary split text and the existing owner checks are preserved
+
+### Requirement: Apply fresh evidence to unchanged inventory rows
+A scoped source report application SHALL preserve the full report validation and update only matching inventory rows.
+
+#### Scenario: A complete report includes a changed inventory row
+- **WHEN** an operator selects unchanged-only application
+- **THEN** validate the entire report and attach its evidence to matching inventory rows
+- **AND** leave the changed source row and all declaration reviews untouched
+
+### Requirement: Refuse steering without a paired provider session
+A paired thread's steering request SHALL require a running thread and its existing provider session.
+
+#### Scenario: An owner steers a running thread without a provider session
+- **WHEN** a paired thread has no valid persisted provider session
+- **THEN** return the thread conflict without issuing a provider operation
+
+### Requirement: Review the newly changed reference behavior
+An updated source record for terminal output or GitHub tools SHALL have checks for its changed operation.
+
+#### Scenario: An output token crosses reads or an owner verifies a connection
+- **WHEN** the current live source is checked
+- **THEN** its fixtures assert streamed redaction or owner-scoped verification as applicable
+- **AND** the existing cases and their mutation controls still pass
+
+### Requirement: Finalize the paired assistant activity before consuming queued steering
+The gateway SHALL finalize the current paired turn's buffered assistant reply when admitting a queued steering follow-up to that turn.
+
+#### Scenario: An acknowledgment completes a streamed turn with another message queued
+- **WHEN** the current paired turn has a partial assistant activity and its completion acknowledgment advances a queued steering message
+- **THEN** the committed assistant activity keeps its ID and becomes final before the follow-up user activity is published
+- **AND** streamed output from the follow-up starts its own checkpoint
+
+### Requirement: Stop for a retained paired recovery handle
+
+The gateway SHALL let the owner cancel pending recovery when the interrupted paired thread retains the same provider session recorded in the recovery row.
+
+#### Scenario: The paired device is offline
+
+- **WHEN** the owner stops the interrupted thread and its paired device is offline
+- **THEN** clear the retained handle and pending recovery locally
+
+#### Scenario: The paired device is connected
+
+- **WHEN** the owner stops the interrupted thread and the bound device is connected
+- **THEN** use the existing ownership and agent permission checks before sending the stop request for the stale session
+- **AND** accept a reply that the stale session is already gone
+- **AND** preserve the newer binding if the stop reply arrives after recovery was rebound
+
+### Requirement: Isolated title generation on a paired device
+
+The gateway SHALL use a temporary supervised provider session with an empty MCP server list when generating a title through an owned account on a paired device.
+
+#### Scenario: The paired provider streams a title
+
+- **WHEN** the selected provider emits assistant tokens for the title
+- **THEN** use the resulting title if the chat name is still current and stop the temporary session
+
+#### Scenario: The owner renames the chat while the temporary session starts
+
+- **WHEN** the owner changes the chat name after the startup request is sent
+- **THEN** retain the owner's name, skip sending the title prompt and stop the temporary session through its original authorized device connection
+
+### Requirement: Complete saved tool approval route count
+
+The live TypeScript route regression SHALL count each reviewed saved tool approval method and path.
+
+#### Scenario: The approval collection supports multiple methods
+
+- **WHEN** the inventory scans the current consent routes
+- **THEN** the exact route total includes the GET, POST and DELETE collection routes and the DELETE route for an individual tool
+- **AND** the regression verifies that all four registrations originate in the consent route module
+
+### Requirement: Activate one approved local UTCP tool
+
+Rust SHALL activate one explicitly selected owner-approved parameterless GET descriptor on a literal loopback socket while default startup remains offline.
+
+#### Scenario: An owner discovers and invokes the selected tool
+- **WHEN** exactly one activation selector matches an enabled saved manual, the owner exists and discovery matches the exact saved digest
+- **THEN** the owner's local registry and HTTP tool catalog expose the definition and the manual lists one connected tool
+- **AND** invocation needs an individual owner's decision and accepts only empty arguments before using the same pinned socket
+- **AND** a different user, MCP caller or automatic approval cannot dispatch the tool
+
+#### Scenario: The approval becomes stale
+- **WHEN** the saved row is edited, disabled or removed, or a fresh manual contains a different tool digest
+- **THEN** the gateway rejects dispatch before sending the tool request and withdraws the entry from discovery
+- **AND** an unchanged row with changed remote definitions shows review required and zero tools
+
+#### Scenario: An ineligible selector or descriptor
+- **WHEN** a second startup selector is configured or a descriptor names a different socket, requests parameters or uses an unsupported protocol
+- **THEN** registration is unavailable and no tool request is sent
+
+### Requirement: Activate a same-origin OpenAPI GET
+
+The local activation selector SHALL support a credential-free OpenAPI 3.0.0 document containing one parameterless GET on a distinct path at the selected loopback socket.
+
+#### Scenario: An approved OpenAPI descriptor is unchanged
+- **WHEN** discovery converts the GET operation to the TypeScript-approved wire descriptor on the selected socket
+- **THEN** the gateway exposes it to the owner and can invoke it after individual consent and digest revalidation
+
+#### Scenario: A server origin or approved definition changes
+- **WHEN** the document declares another socket, or a fresh same-origin definition has a different digest
+- **THEN** issue no operation request
+- **AND** an approved definition with a new digest requires another review and is withdrawn from discovery
+
+### Requirement: Review an authenticated loopback OpenAPI manual
+
+The explicit local review selector SHALL use the selected saved manual's existing owner vault key for one same-origin OpenAPI discovery request. It SHALL require a unique enabled manual, a matching saved approval digest, and the default vault-backed X-API-Key header.
+
+#### Scenario: An approved definition matches after authenticated discovery
+- **WHEN** the saved owner key is available and the same-origin OpenAPI GET converts to the approved wire descriptor
+- **THEN** the gateway reports a review match without registering or calling the operation
+- **AND** the descriptor contains the saved auth placeholder and omits the credential header from tool inputs
+
+#### Scenario: The exact owner credential is unavailable
+- **WHEN** the selected mapping has no stored key for the manual owner
+- **THEN** the owner sees that the credential is unavailable without an HTTP request or a prompt
+- **AND** the gateway does not try another user or a less specific mapping
+
+#### Scenario: The selected manual changes or declares another origin
+- **WHEN** the saved row changes during discovery, the approved definition changes, or the document declares a different socket
+- **THEN** the gateway withholds a review match and sends no operation request
+- **AND** the key is sent only to the original selected socket
+
+### Requirement: Call the approved vault-backed loopback OpenAPI operation
+
+The explicit local activation selector SHALL register the saved owner's approved vault-backed OpenAPI GET for that owner's local chat. Dispatch SHALL require individual consent, a fresh owner key, the current saved manual and a matching discovery digest on the selected socket.
+
+#### Scenario: An owner approves a call after the key rotates
+- **WHEN** the owner approves an invocation after storing a new key at the saved vault entry
+- **THEN** discovery and the approved operation use the current key on the selected socket
+- **AND** the response redacts values that echo the key before returning text or data
+
+#### Scenario: Consent, the key or the reviewed definition changes
+- **WHEN** the caller denies consent or lacks ownership or local session access
+- **THEN** dispatch is denied before vault or network access for the call
+- **WHEN** the key is unavailable after consent
+- **THEN** the gateway reports unavailability before opening an HTTP connection
+- **WHEN** discovery returns a changed definition
+- **THEN** the gateway withdraws the tool before calling the operation
+
+### Requirement: Activate multiple approved local UTCP manuals
+
+The gateway SHALL accept a batch of up to eight unique explicit local activation selectors for one owner. Every selector SHALL include an approval digest and literal loopback endpoint. The gateway SHALL process matching enabled saved manuals in saved order.
+
+#### Scenario: An approved manual fails discovery during startup
+- **WHEN** a selected manual fails discovery before two other matching enabled manuals
+- **THEN** the gateway records the error and continues discovery in saved order
+- **AND** both approved tools become available to the owner under individual consent
+- **AND** disabled and unselected manuals receive no requests
+
+#### Scenario: The batch has inconsistent ownership or missing approval
+- **WHEN** one selector belongs to another owner or lacks an approval digest
+- **THEN** the gateway rejects the activation batch before discovery
+
+#### Scenario: One active tool loses its saved manual
+- **WHEN** a matching saved row is disabled after startup
+- **THEN** the gateway withdraws that tool and continues to expose the owner's other approved tools
+
+### Requirement: Activate every approved GET in one local UTCP manual
+
+The gateway SHALL activate the full approved set of parameterless GET tools for a selected JSON manual only when each operation belongs to the selected loopback socket. It SHALL preserve individual consent and the saved owner's local execution scope.
+
+#### Scenario: An approved manual offers two distinct GET tools
+- **WHEN** the current definitions match the saved approval
+- **THEN** the gateway lists both tools and reports the active tool count to the owner
+- **AND** approved dispatch reopens the manual and calls only the selected operation
+
+#### Scenario: A sibling definition changes before dispatch
+- **WHEN** revalidation finds a changed approval while the owner invokes a different sibling
+- **THEN** the gateway withdraws every tool from the manual and reports that review is required
+- **AND** the current invocation sends no operation request
+
+#### Scenario: One approved operation declares a different socket
+- **WHEN** the saved approval covers a tool on a different socket
+- **THEN** the gateway withholds the full set and sends no request to that operation
+
+### Requirement: Restore approved public UTCP manuals at startup
+
+The gateway SHALL discover enabled, uniquely named, credential-free HTTPS manuals with a saved approval and an existing owner. Startup SHALL process eligible rows in saved order. Only matching and supported GET tools on the discovery origin SHALL become visible to their saved owner.
+
+#### Scenario: An eligible saved manual follows a failed discovery
+- **WHEN** an earlier eligible row fails and the next enabled row still matches its saved approval
+- **THEN** the gateway records the first failure and makes the approved tools of the next row available to the matching owner
+- **AND** disabled and ambiguous rows receive no discovery requests
+
+#### Scenario: The public address set contains a nonpublic answer
+- **WHEN** a configured public hostname resolves to a set containing a private or local address
+- **THEN** the gateway withholds the tools without opening an HTTP connection
+
+#### Scenario: The approved tool belongs to another origin
+- **WHEN** one invocation URL has an origin different from the HTTPS manual
+- **THEN** the gateway withholds the whole manual without calling the operation
+
+#### Scenario: The owner approves one invocation
+- **WHEN** the current configuration and fresh definitions still match the saved approval
+- **THEN** the gateway sends only that operation through the same validated connection policy used for discovery
+- **AND** another owner and an MCP client without settings access cannot dispatch it
+- **AND** a later definition change withdraws the tool before another operation request
+
+### Requirement: Discover public UTCP manuals before tool approval
+
+Startup SHALL discover an eligible saved credential-free HTTPS manual without
+an approval digest, using the existing owner and public destination checks. It
+SHALL reserve separate bounded discovery capacity for such manuals while
+processing eligible rows in saved order.
+
+#### Scenario: An enabled manual has no saved approval digest
+- **WHEN** its saved owner exists and discovery succeeds with supported tools
+- **THEN** the owner sees that the definitions require review with a tool count of zero
+- **AND** other accounts and requests without settings access cannot discover or call those tools
+
+#### Scenario: The discovery capacity for unapproved rows is reached
+- **WHEN** a matching approved row follows the full batch of unapproved rows
+- **THEN** startup still checks the approved row and retains saved order for selected rows
+
+### Requirement: Restore an approved vault-backed HTTPS manual at startup
+
+For an enabled public HTTPS manual with the supported single-GET OpenAPI
+shape, a valid saved approval and a saved API-key header mapping, startup
+SHALL resolve the credential from the saved owner's vault without prompting.
+It SHALL use the existing public destination checks and restrict authenticated
+requests to the validated discovery origin.
+
+#### Scenario: An approved manual is restored using its owner's key
+- **WHEN** discovery succeeds over HTTPS and the definitions match the saved approval
+- **THEN** the gateway registers the GET tool for the saved owner
+- **AND** an individually approved call reloads the current key and definitions before dispatch
+- **AND** a key echoed in the result is redacted
+
+#### Scenario: Only another account has the mapped key
+- **WHEN** the saved owner has no matching credential
+- **THEN** startup reports a credential error without making a discovery request or prompting
+
+#### Scenario: An OpenAPI operation points to another origin
+- **WHEN** the discovery document defines an operation on a different origin
+- **THEN** the gateway withholds the tool and sends no credential to that origin
+
+#### Scenario: The composed gateway supports a subset of startup manuals
+- **WHEN** a scoped binary test verifies a supported manual and startup remains incomplete
+- **THEN** the inventory links the native composition point and leaves the interface open
+- **AND** the partial implementation contributes no mapped test or green square
+
+### Requirement: Discover public vault-backed UTCP manuals before approval
+
+Startup SHALL discover an enabled public HTTPS manual that uses the supported
+vault-backed single-GET template without a saved tool approval. It SHALL use
+the saved owner's API key without prompting and the existing discovery budget
+and public origin checks.
+
+#### Scenario: Discovery succeeds before approval
+- **WHEN** the saved owner has the mapped key and the definitions pass public HTTPS validation
+- **THEN** the owner sees a connected manual that requires review and has zero registered tools
+- **AND** discovery sends only the manual request and does not change the stored configuration
+
+#### Scenario: An unapproved row is disabled or lacks its owner's key
+- **WHEN** the manual is disabled or only another account has the mapped credential
+- **THEN** startup sends no request for that manual, publishes no tool and never prompts
+
+### Requirement: Activate a public OpenAPI GET with one query string
+
+The configured public HTTPS startup service SHALL register a saved, approved
+credential-free OpenAPI GET with one required string query parameter. It SHALL
+publish the reviewed parameter schema and preserve individual call consent and
+same-origin dispatch.
+
+#### Scenario: An owner supplies the reviewed query
+- **WHEN** the owner approves a call and current definitions still match
+- **THEN** the gateway sends the declared value as one encoded query pair on the reviewed HTTPS endpoint
+- **AND** input characters cannot change the path or supply another parameter
+
+#### Scenario: The call has missing or extra inputs
+- **WHEN** the call omits the string, supplies a non-string value or adds another parameter
+- **THEN** the gateway withholds the request
+
+#### Scenario: The definitions change before dispatch
+- **WHEN** the approved parameter schema differs from fresh discovery
+- **THEN** the gateway withholds the tool before sending the operation
+
+### Requirement: Restore approved public OpenAPI manuals with multiple GETs
+
+The configured public HTTPS startup service SHALL register all supported GET
+operations in one approved credential-free OpenAPI manual of up to 1,000 tools.
+
+#### Scenario: An approved manual contains two eligible GETs
+- **WHEN** the saved owner starts the gateway with a matching approval digest
+- **THEN** both tools are visible to the owner and each call requires individual consent
+- **AND** reordering paths preserves approval and a call reaches only its reviewed operation
+
+#### Scenario: An operation is unsupported or an operation ID repeats
+- **WHEN** discovery reads a manual containing an unsupported operation or a duplicate operation ID
+- **THEN** it rejects the entire manual
+
+#### Scenario: A sibling definition changes before dispatch
+- **WHEN** an individually approved call reloads a manual with a changed sibling definition
+- **THEN** the gateway withdraws every tool from that manual before sending an operation
+
+### Requirement: Restore TypeScript reference evidence for control access
+
+The contract coverage ledger SHALL attach a successful, source-bound
+TypeScript reference report for each of the six reviewed control-access
+declarations.
+
+#### Scenario: The exact control-access assertions pass
+- **WHEN** the current TypeScript fixtures pass all six reviewed Rust assertion cases on stable inputs
+- **THEN** the internal reference report records the six original Rust test IDs
+- **AND** coverage checks the existing declaration fingerprints and accepts the corresponding report paths
+
+#### Scenario: A case or current source evidence is missing
+- **WHEN** a report omits a reviewed case, records a failure or does not match the reviewed inputs
+- **THEN** the claim requires a matching reference run before its report path can be updated
+
+### Requirement: Preserve approval when OpenAPI omits an empty parameter list
+
+The bounded OpenAPI converter SHALL treat an omitted GET parameter list as
+empty for a supported credential-free operation. It SHALL preserve the
+canonical descriptor and approval digest used by the TypeScript client.
+
+#### Scenario: An approved GET omits its parameters
+- **WHEN** an eligible credential-free operation omits its parameter list at startup or revalidation
+- **THEN** the gateway uses the same empty input schema and saved approval as for an explicit empty list
+- **AND** invocation remains subject to individual consent and revalidation of the entire manual
+
+#### Scenario: A parameter list is malformed or an approved header is missing
+- **WHEN** an operation supplies an invalid parameter list or omits a required authentication header parameter
+- **THEN** the bounded converter rejects the operation
+
+### Requirement: Activate a public OpenAPI GET with an optional query string
+
+A supported credential-free public HTTPS OpenAPI GET SHALL accept one optional
+string query parameter under the same saved approval and dispatch policy as
+the existing query input.
+
+#### Scenario: An approved GET has an optional query parameter
+- **WHEN** the parameter's required flag is false or omitted
+- **THEN** discovery produces the same canonical descriptor and approval digest
+- **AND** the owner can invoke the tool after individual consent
+- **AND** an omitted input sends no query pair, while a supplied string including an empty string sends exactly one pair
+
+#### Scenario: The caller provides invalid arguments
+- **WHEN** the call supplies an undeclared name, a value that is not a string or a value beyond the URL limit
+- **THEN** the gateway rejects dispatch before connecting to the manual or operation
+
+#### Scenario: The parameter becomes required after approval
+- **WHEN** the approved call reloads the document and the parameter is now required
+- **THEN** the gateway withdraws the tool before dispatch and requires a new approval
+
+### Requirement: Restore a vault-backed HTTPS JSON manual
+
+Startup SHALL support a parameterless JSON UTCP GET on the same public HTTPS
+origin as its saved manual. The gateway SHALL resolve the existing API-key
+header mapping for the saved owner and bind the placeholder to the canonical
+descriptor for review.
+
+#### Scenario: An approved JSON manual is restored
+- **WHEN** discovery succeeds with the saved owner's credential and the reviewed definition matches
+- **THEN** the gateway registers the GET tool for that owner
+- **AND** an individually approved call reopens the manual, reloads the current key and redacts any echoed value
+
+#### Scenario: The JSON manual has no approved digest
+- **WHEN** discovery succeeds for the saved owner before approval
+- **THEN** the owner sees review required and no tool registers
+
+#### Scenario: Discovery returns a different origin or an unsupported descriptor
+- **WHEN** the document has an unsupported tool count, changes the origin or includes an unsupported template or input
+- **THEN** the gateway withholds the tools before dispatch and does not send the credential to another origin
+
+#### Scenario: An approved JSON definition changes
+- **WHEN** the owner's approved call reloads a changed definition
+- **THEN** the gateway withdraws the tool before dispatch and requires a new approval
+
+### Requirement: Restore a saved custom API-key header
+
+The gateway SHALL use the bounded API-key header name from the matching saved
+auth templates for supported public HTTPS manuals. The reviewed descriptor
+SHALL retain the placeholder and saved header spelling.
+
+#### Scenario: An approved HTTPS GET uses a custom key header
+- **WHEN** a saved JSON or OpenAPI manual requires an eligible custom header and discovery matches the approved definition
+- **THEN** discovery and the individually approved call use that header with the current saved owner's credential
+- **AND** the request stays on the reviewed origin and the result redacts any echoed credential
+
+#### Scenario: The saved name is invalid or disagrees with the OpenAPI declaration
+- **WHEN** the saved name is malformed or reserved, or the document declares a different header
+- **THEN** the gateway exposes no tool and sends no operation request
+
+#### Scenario: The default key header is used
+- **WHEN** a saved manual uses the existing default header and matches its approval
+- **THEN** the gateway restores the tool and uses that header for approved calls
+
+### Requirement: Restore OpenAPI GETs authenticated by a security scheme
+
+The gateway SHALL accept a supported vault-backed public HTTPS OpenAPI GET
+with a matching security scheme and an empty or omitted operation parameter
+list. It SHALL preserve the reviewed descriptor for each supported shape.
+
+#### Scenario: An approved security-scheme-only GET is restored
+- **WHEN** an approved OpenAPI GET omits its operation parameters and the security scheme matches the saved header
+- **THEN** the gateway restores the tool for its owner
+- **AND** an empty parameter list preserves approval for an individually authorized call on the same origin
+
+#### Scenario: The operation adds the header as a required parameter
+- **WHEN** an approved security-scheme-only definition gains an explicit required header parameter
+- **THEN** the gateway detects the changed reviewed definition and withdraws the tool before dispatch
+
+### Requirement: Restore a vault-backed OpenAPI GET with one query string
+
+The gateway SHALL support one declared string query parameter on an approved
+public HTTPS OpenAPI GET using the saved API-key security scheme.
+
+#### Scenario: An approved query parameter is passed or omitted
+- **WHEN** the owner individually approves a call with a value for its declared query input
+- **THEN** the gateway sends exactly one encoded value on the reviewed origin with the saved header
+- **AND** an omitted optional input leaves the query empty, while a required input must be supplied
+
+#### Scenario: An undeclared credential input is attempted
+- **WHEN** the caller supplies an undeclared credential argument
+- **THEN** the gateway sends no operation request
+
+#### Scenario: The query definition changes
+- **WHEN** revalidation encounters a change to the required flag or another reviewed part of the query schema
+- **THEN** the gateway withdraws the tool before dispatch and requires a new review
+
+### Requirement: Restore grouped GETs in a vault-backed OpenAPI manual
+
+The gateway SHALL restore all supported GETs in an approved public HTTPS
+OpenAPI manual that matches the saved API-key security scheme and origin.
+
+#### Scenario: An approved manual restores two GETs
+- **WHEN** a saved approved manual contains two eligible GETs at the reviewed origin
+- **THEN** the gateway exposes both tools to the saved owner
+- **AND** individually approving one call dispatches only that GET using the saved header and its declared arguments
+
+#### Scenario: A sibling definition changes
+- **WHEN** revalidation encounters a changed definition for any tool in the approved manual
+- **THEN** the gateway withdraws the whole group before dispatch and requires a new review
+
+#### Scenario: The manual contains an unsupported operation
+- **WHEN** an operation in the group fails the supported OpenAPI checks
+- **THEN** the gateway withholds the whole group
+
+### Requirement: Restore grouped GETs in a vault-backed JSON manual
+
+The gateway SHALL restore all supported parameterless GETs in an approved
+vault-backed public HTTPS JSON manual when every operation matches its saved
+origin.
+
+#### Scenario: An approved JSON manual restores two GETs
+- **WHEN** a saved approved JSON manual contains two eligible GETs at the reviewed origin
+- **THEN** the gateway exposes both tools to the saved owner
+- **AND** an individual approval dispatches only the requested tool with the saved header
+
+#### Scenario: A sibling definition changes
+- **WHEN** revalidation encounters a changed definition for any tool in the approved JSON manual
+- **THEN** the gateway withdraws the whole group before dispatch and requires a new review
+
+#### Scenario: A sibling operation is invalid or points outside the approved origin
+- **WHEN** any descriptor in the group fails the operation or origin checks
+- **THEN** the gateway withholds the whole group before dispatch
+
+### Requirement: Review more saved public UTCP manuals at startup
+
+The gateway SHALL attempt up to sixteen eligible saved public HTTPS manuals
+with approval and independently up to sixteen without approval. It SHALL
+process these attempts sequentially in saved order and apply the existing
+owner, destination, approval and cancellation checks to every attempt.
+Explicit local review and activation SHALL allow at most eight selectors.
+
+#### Scenario: Either public startup category reaches sixteen attempts
+- **WHEN** more than sixteen eligible rows in each category are present with a disabled sibling
+- **THEN** the gateway checks the first sixteen eligible rows of each category in saved order
+- **AND** the overflow and disabled rows stay disconnected and send no requests
+- **AND** the saved owner can see tools only for approved rows with matching definitions
+- **AND** checked rows without approval show that review is required and expose no tools
+
+### Requirement: Restore a vault-backed HTTPS API key with a Bearer prefix
+
+For supported public HTTPS JSON and OpenAPI GETs, the gateway SHALL accept
+matching saved API-key header declarations with the literal Bearer prefix
+followed by the JAIT_API_KEY placeholder. It SHALL retain the full saved
+placeholder in the canonical descriptor, resolve the saved owner's current
+key and prepend the prefix only when constructing the sensitive header.
+
+#### Scenario: An approved tool uses a prefixed API key
+- **WHEN** discovery returns eligible definitions matching the saved approval
+- **THEN** the gateway exposes the approved tool to its saved owner
+- **AND** an individually approved call uses the current prefixed key for discovery and the operation on the reviewed origin
+- **AND** the response redacts any echoed key
+
+#### Scenario: A saved prefix or destination is outside the supported shape
+- **WHEN** the authentication declarations differ, the prefix is unsupported or the prefixed request would use local HTTP
+- **THEN** startup does not dispatch the request
+
+#### Scenario: The registered operation points outside the approved origin
+- **WHEN** a discovered operation points outside the saved public HTTPS origin
+- **THEN** the gateway withholds the tool before operation dispatch
+
+### Requirement: Verify configured UTCP connections through the Rust binary
+
+The inventory SHALL reference an enabled Rust integration test for the
+configured UTCP connection service after verifying native startup through the
+gateway executable.
+
+#### Scenario: An explicit local startup batch contains different approval states
+- **WHEN** a gateway starts with an approved saved manual, a manual with changed definitions, and a disabled sibling selected for local activation
+- **THEN** the gateway checks the enabled manuals in saved order and leaves the disabled sibling disconnected without requesting it
+- **AND** only the saved owner can see the approved tool and the changed manual requires a new review
+- **AND** the saved configuration remains intact
+
+### Requirement: Verify private events without interfering with the managed gateway
+The verification runner SHALL execute the unchanged compiled gateway and tests with one server slot per isolated network namespace.
+#### Scenario: The host gateway owns its slot
+- **WHEN** the two private socket cases, terminal approval and saved manual startup are checked
+- **THEN** each named test must pass exactly once in an offline fixture with no access to the host service or user state
+- **AND** a missing, skipped or failed test fails verification without changing the inventory or granting broadcast credit

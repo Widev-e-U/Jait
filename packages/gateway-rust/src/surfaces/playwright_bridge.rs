@@ -134,11 +134,7 @@ pub trait BridgePage: Send + Sync {
 
     /// Click `selector` with an optional page/element identity guard. Fails closed if
     /// the driver does not override guard verification.
-    fn click_with_guard<'a>(
-        &'a self,
-        selector: String,
-        guard: Option<Value>,
-    ) -> BridgeFuture<'a> {
+    fn click_with_guard<'a>(&'a self, selector: String, guard: Option<Value>) -> BridgeFuture<'a> {
         if guard.is_some() {
             Box::pin(async { Err("The browser cannot verify this target.".to_string()) })
         } else {
@@ -718,7 +714,10 @@ fn js_truthy(value: &Value) -> bool {
 /// `if (params.guard)` / `if (guard)`, so `false`/`0`/`""`/null all mean
 /// unguarded.
 fn guard_param(params: &Map<String, Value>) -> Option<Value> {
-    params.get("guard").filter(|value| js_truthy(value)).cloned()
+    params
+        .get("guard")
+        .filter(|value| js_truthy(value))
+        .cloned()
 }
 
 fn number_param(params: &Map<String, Value>, key: &str) -> Option<f64> {
@@ -818,7 +817,7 @@ pub async fn dispatch(page: &Arc<dyn BridgePage>, request: BridgeRequest) -> (Va
             let path = match params.get("path") {
                 Some(Value::String(value)) if !value.is_empty() => Some(value.clone()),
                 Some(Value::Number(number)) if number.as_f64().is_some_and(|n| n != 0.0) => {
-                    Some(js_number_string(&number))
+                    Some(js_number_string(number))
                 }
                 _ => None,
             };
@@ -1324,7 +1323,10 @@ mod tests {
         assert_eq!(parse_positive_integer_env(Some("  +12s"), 7), 12);
         assert_eq!(parse_positive_integer_env(Some("-3x"), 7), 7);
         assert_eq!(parse_positive_integer_env(Some("0.5"), 7), 7);
-        assert_eq!(parse_positive_integer_env(Some("99999999999999999999999"), 7), u64::MAX);
+        assert_eq!(
+            parse_positive_integer_env(Some("99999999999999999999999"), 7),
+            u64::MAX
+        );
         // JS `parseInt` skips a leading BOM but not NEL (the runtime twin in
         // `playwright_node_bridge.rs` already pins both edges).
         assert_eq!(parse_positive_integer_env(Some("\u{feff}+12s"), 7), 12);
@@ -1513,9 +1515,21 @@ mod tests {
             r##"{"id":"c3","method":"select","params":{"selector":"#c","value":"v","guard":""}}"##,
             "\n",
         )));
-        assert!(frames[1]["ok"].as_bool().unwrap_or(false), "{:?}", frames[1]);
-        assert!(frames[2]["ok"].as_bool().unwrap_or(false), "{:?}", frames[2]);
-        assert!(frames[3]["ok"].as_bool().unwrap_or(false), "{:?}", frames[3]);
+        assert!(
+            frames[1]["ok"].as_bool().unwrap_or(false),
+            "{:?}",
+            frames[1]
+        );
+        assert!(
+            frames[2]["ok"].as_bool().unwrap_or(false),
+            "{:?}",
+            frames[2]
+        );
+        assert!(
+            frames[3]["ok"].as_bool().unwrap_or(false),
+            "{:?}",
+            frames[3]
+        );
         assert_eq!(calls.len(), 3);
         // A truthy guard still fails closed on the default trait driver.
         let (frames, _, _) = block_on(run_session(
@@ -1641,13 +1655,19 @@ mod tests {
         );
         // TS normalizeText(errorMessage(err)): collapse + trim, no fallback.
         assert_eq!(normalize_error_message("   "), "");
-        assert_eq!(normalize_error_message("  boom\n\t happened  "), "boom happened");
+        assert_eq!(
+            normalize_error_message("  boom\n\t happened  "),
+            "boom happened"
+        );
         // TS `normalizeText` collapses JS `\s` runs: BOM collapses, NEL stays.
         assert_eq!(
             normalize_error_message("\u{feff}boom\u{feff}\u{feff}happened\u{feff}"),
             "boom happened"
         );
-        assert_eq!(normalize_error_message("boom\u{85}happened"), "boom\u{85}happened");
+        assert_eq!(
+            normalize_error_message("boom\u{85}happened"),
+            "boom\u{85}happened"
+        );
     }
     #[test]
     fn oversized_command_fails_before_dispatch() {
@@ -1696,13 +1716,17 @@ mod tests {
         block_on(async {
             let page: Arc<dyn BridgePage> = Arc::new(MockPage::default());
 
-            let bad_history = parse_request(r#"{"id":1,"method":"history","params":{"direction":"sideways"}}"#).unwrap();
+            let bad_history =
+                parse_request(r#"{"id":1,"method":"history","params":{"direction":"sideways"}}"#)
+                    .unwrap();
             let (resp, exit) = dispatch(&page, bad_history).await;
             assert!(!exit);
             assert_eq!(resp["ok"], false);
             assert_eq!(resp["error"], "Invalid history direction");
 
-            let review = parse_request(r##"{"id":2,"method":"reviewClick","params":{"selector":"#go"}}"##).unwrap();
+            let review =
+                parse_request(r##"{"id":2,"method":"reviewClick","params":{"selector":"#go"}}"##)
+                    .unwrap();
             let (resp, _) = dispatch(&page, review).await;
             assert_eq!(resp["ok"], false);
             assert_eq!(resp["error"], "The browser cannot verify this target.");
@@ -1715,12 +1739,15 @@ mod tests {
             assert_eq!(resp["ok"], false);
             assert_eq!(resp["error"], "The browser cannot verify this target.");
 
-            let empty_eval = parse_request(r#"{"id":4,"method":"evaluate","params":{"expression":"   "}}"#).unwrap();
+            let empty_eval =
+                parse_request(r#"{"id":4,"method":"evaluate","params":{"expression":"   "}}"#)
+                    .unwrap();
             let (resp, _) = dispatch(&page, empty_eval).await;
             assert_eq!(resp["ok"], false);
             assert_eq!(resp["error"], "Expression is required");
 
-            let empty_cdp = parse_request(r#"{"id":5,"method":"cdp","params":{"method":" "}}"#).unwrap();
+            let empty_cdp =
+                parse_request(r#"{"id":5,"method":"cdp","params":{"method":" "}}"#).unwrap();
             let (resp, _) = dispatch(&page, empty_cdp).await;
             assert_eq!(resp["ok"], false);
             assert_eq!(resp["error"], "CDP method is required");
@@ -1735,21 +1762,31 @@ mod tests {
             // TS `expression.trim()` / `method.trim()` strip a BOM: a
             // BOM-only value is missing; a NEL-only value is not JS
             // whitespace and reaches the page/driver.
-            let bom_eval = parse_request("{\"id\":1,\"method\":\"evaluate\",\"params\":{\"expression\":\"\\ufeff\"}}").unwrap();
+            let bom_eval = parse_request(
+                "{\"id\":1,\"method\":\"evaluate\",\"params\":{\"expression\":\"\\ufeff\"}}",
+            )
+            .unwrap();
             let (resp, _) = dispatch(&page, bom_eval).await;
             assert_eq!(resp["ok"], false);
             assert_eq!(resp["error"], "Expression is required");
 
-            let nel_eval = parse_request("{\"id\":2,\"method\":\"evaluate\",\"params\":{\"expression\":\"\\u0085\"}}").unwrap();
+            let nel_eval = parse_request(
+                "{\"id\":2,\"method\":\"evaluate\",\"params\":{\"expression\":\"\\u0085\"}}",
+            )
+            .unwrap();
             let (resp, _) = dispatch(&page, nel_eval).await;
             assert_eq!(resp["ok"], true);
 
-            let bom_cdp = parse_request("{\"id\":3,\"method\":\"cdp\",\"params\":{\"method\":\"\\ufeff\"}}").unwrap();
+            let bom_cdp =
+                parse_request("{\"id\":3,\"method\":\"cdp\",\"params\":{\"method\":\"\\ufeff\"}}")
+                    .unwrap();
             let (resp, _) = dispatch(&page, bom_cdp).await;
             assert_eq!(resp["ok"], false);
             assert_eq!(resp["error"], "CDP method is required");
 
-            let nel_cdp = parse_request("{\"id\":4,\"method\":\"cdp\",\"params\":{\"method\":\"\\u0085\"}}").unwrap();
+            let nel_cdp =
+                parse_request("{\"id\":4,\"method\":\"cdp\",\"params\":{\"method\":\"\\u0085\"}}")
+                    .unwrap();
             let (resp, _) = dispatch(&page, nel_cdp).await;
             assert_eq!(resp["ok"], false);
             assert_eq!(resp["error"], "cdp is not supported by this browser driver");

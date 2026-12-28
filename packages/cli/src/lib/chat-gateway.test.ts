@@ -248,3 +248,24 @@ describe("terminal chat", () => {
     expect(onContextUsage).toHaveBeenCalledWith({ total: 12000, limit: 200000, ratio: 0.06 });
   });
 });
+
+test("only scoped node session lists send the project path to the terminal gateway", async () => {
+  const project = { projectPath: "/repo/work & notes#1", nodeId: "node-1" };
+  const fetch = vi.fn(async (_url: URL, _init: RequestInit) => Response.json({ sessions: [
+    { id: sessionId, projectPath: project.projectPath },
+    { id: "another-session", projectPath: "/other" },
+  ] }));
+  vi.stubGlobal("fetch", fetch);
+  for (const scoped of [false, true]) {
+    const gateway = new ChatGateway(chatGatewayUrl(origin), token, project, scoped);
+    const sessions = await gateway.listSessions(scoped ? 200 : 0);
+    expect(sessions.map(session => session.id)).toEqual([sessionId]);
+    const [url, init] = fetch.mock.calls[scoped ? 1 : 0];
+    expect(init.method).toBe("GET");
+    expect(init.redirect).toBe("error");
+    expect(url.pathname).toBe(scoped ? "/api/terminal-chat/sessions" : "/api/sessions");
+    expect(url.searchParams.get("projectPath")).toBe(scoped ? project.projectPath : null);
+    expect(url.searchParams.get("status")).toBe("active");
+    expect(url.searchParams.get("limit")).toBe(scoped ? "50" : "1");
+  }
+});

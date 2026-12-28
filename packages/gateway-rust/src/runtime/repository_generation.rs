@@ -60,14 +60,14 @@ fn find_remote_node_for_cwd(nodes: &[Value], cwd: &str, provider_type: &str) -> 
         if is_windows_path && node.get("platform").and_then(Value::as_str) != Some("windows") {
             return None;
         }
-        let has_provider = node
-            .get("providers")
-            .and_then(Value::as_array)
-            .is_some_and(|providers| {
-                providers
-                    .iter()
-                    .any(|provider| provider.as_str() == Some(provider_type))
-            });
+        let has_provider =
+            node.get("providers")
+                .and_then(Value::as_array)
+                .is_some_and(|providers| {
+                    providers
+                        .iter()
+                        .any(|provider| provider.as_str() == Some(provider_type))
+                });
         if !has_provider {
             return None;
         }
@@ -701,7 +701,10 @@ mod tests {
             find_remote_node_for_cwd(&nodes(), "/nonexistent/repo", "claude").as_deref(),
             Some("win-node")
         );
-        assert_eq!(find_remote_node_for_cwd(&nodes(), "/nonexistent/repo", "gemini"), None);
+        assert_eq!(
+            find_remote_node_for_cwd(&nodes(), "/nonexistent/repo", "gemini"),
+            None
+        );
     }
 
     #[test]

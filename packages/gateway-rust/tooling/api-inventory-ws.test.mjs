@@ -335,3 +335,32 @@ test('the inventory lists the API client event declarations without counting req
     assert.equal(lookup(type, 'server-to-client-candidate'), undefined, type);
   }
 });
+
+test('browser pairing methods cannot be covered by the node credential path', () => {
+  const { http, clientCandidates } = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
+  const base = '/api/nodes/pairing';
+  const details = base + '/{}';
+  assert.deepEqual(clientCandidates.find(row => row.path === details).serverRoutes, []);
+  assert.deepEqual(http.filter(row => row.path === base || row.path === details)
+    .map(row => [row.method, row.path, row.rustFile]), [
+      ['POST', base, 'routes/node_pairing.rs'],
+      ['GET', details, 'routes/node_pairing.rs'],
+      ['POST', details, 'routes/node_pairing.rs'],
+    ]);
+});
+
+test('one CLI list call keeps ordinary and scoped GET routes separate', () => {
+  const { http, clientCandidates, clientRequestReviews } = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
+  const file = 'packages/cli/src/lib/chat-gateway.ts';
+  const ordinary = '/api/sessions';
+  const scoped = '/api/terminal-chat/sessions';
+  const review = clientRequestReviews.find(row => row.key === file + '|ChatGateway.listSessions');
+  assert.deepEqual([review.count, review.endpoint, review.scopedEndpoint], [1, ordinary, scoped]);
+  for (const path of [ordinary, scoped]) {
+    assert.ok(clientCandidates.find(row => row.path === path).files.includes(file));
+    assert.ok(http.some(row => row.path === path && row.method === 'GET'));
+  }
+  const route = http.find(row => row.path === scoped && row.method === 'GET');
+  assert.equal(route.rustFile, 'routes/terminal_chat.rs');
+  assert.equal(route.clientOnly, true);
+});

@@ -1,7 +1,7 @@
 //! Native counterparts of the Node Playwright bridge helpers in
 //! `surfaces/playwright-node-bridge.cjs`.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::text::{js_trim, js_whitespace};
 
@@ -11,9 +11,24 @@ use super::browser_cursor::{
 };
 
 pub(crate) const BRIDGE_OPERATIONS: &[&str] = &[
-    "navigate", "devToolsTarget", "history", "reload", "reviewClick", "click", "typeText",
-    "scroll", "select", "waitFor", "screenshot", "snapshot", "getMetrics", "diagnose",
-    "evaluate", "networkLog", "cdp", "close",
+    "navigate",
+    "devToolsTarget",
+    "history",
+    "reload",
+    "reviewClick",
+    "click",
+    "typeText",
+    "scroll",
+    "select",
+    "waitFor",
+    "screenshot",
+    "snapshot",
+    "getMetrics",
+    "diagnose",
+    "evaluate",
+    "networkLog",
+    "cdp",
+    "close",
 ];
 
 pub(crate) fn supports_operation(operation: &str) -> bool {
@@ -79,22 +94,40 @@ pub(crate) fn build_launch_strategies(
     timeout_ms: u64,
 ) -> Vec<LaunchStrategy> {
     let mut strategies = Vec::new();
-    let preferred = preferred_channel.map(js_trim).filter(|value| !value.is_empty());
+    let preferred = preferred_channel
+        .map(js_trim)
+        .filter(|value| !value.is_empty());
     let push = |strategies: &mut Vec<LaunchStrategy>, label: String, channel: Option<String>| {
-        if strategies.iter().any(|existing| existing.channel == channel) {
+        if strategies
+            .iter()
+            .any(|existing| existing.channel == channel)
+        {
             return;
         }
-        strategies.push(LaunchStrategy { label, channel, headless, timeout_ms });
+        strategies.push(LaunchStrategy {
+            label,
+            channel,
+            headless,
+            timeout_ms,
+        });
     };
     if let Some(channel) = preferred {
-        push(&mut strategies, format!("channel={channel}"), Some(channel.to_string()));
+        push(
+            &mut strategies,
+            format!("channel={channel}"),
+            Some(channel.to_string()),
+        );
     }
     push(&mut strategies, "default".to_string(), None);
     for channel in parse_csv_env(fallback_channels, &["chromium", "chrome", "msedge"]) {
         if Some(channel.as_str()) == preferred {
             continue;
         }
-        push(&mut strategies, format!("fallback channel={channel}"), Some(channel));
+        push(
+            &mut strategies,
+            format!("fallback channel={channel}"),
+            Some(channel),
+        );
     }
     strategies
 }
@@ -113,10 +146,7 @@ pub(crate) fn is_reusable_bootstrap_page_url(url: &str) -> bool {
     let normalized = js_trim(url).to_lowercase();
     matches!(
         normalized.as_str(),
-        "about:blank"
-            | "chrome://newtab/"
-            | "chrome://new-tab-page/"
-            | "edge://newtab/"
+        "about:blank" | "chrome://newtab/" | "chrome://new-tab-page/" | "edge://newtab/"
     ) || SEARCH_START_PAGES.contains(&normalized.as_str())
 }
 
@@ -229,7 +259,10 @@ pub(crate) fn history_target_index(
     }
     let current_url = entries.get(current_index)?.1.as_str();
     let mut target = current_index as i64 + step;
-    while let Some((id, url)) = usize::try_from(target).ok().and_then(|index| entries.get(index)) {
+    while let Some((id, url)) = usize::try_from(target)
+        .ok()
+        .and_then(|index| entries.get(index))
+    {
         if !skip_ids.contains(id) && url != current_url {
             break;
         }
@@ -281,7 +314,10 @@ impl RuntimeEventBuffer {
     /// Append an event and keep the same bounded window as the Node bridge.
     pub(crate) fn push(&mut self, payload: Value) -> RuntimeEvent {
         self.next_id += 1;
-        let event = RuntimeEvent { id: self.next_id, value: payload };
+        let event = RuntimeEvent {
+            id: self.next_id,
+            value: payload,
+        };
         self.events.push(event.clone());
         if self.events.len() > MAX_BROWSER_RUNTIME_EVENTS {
             let excess = self.events.len() - MAX_BROWSER_RUNTIME_EVENTS;
@@ -360,7 +396,8 @@ impl ConsoleFloodGuard {
                 "text": "Console capture resumed after flood pause.",
             }));
         }
-        self.recent.retain(|seen| at.saturating_sub(*seen) <= self.window_ms);
+        self.recent
+            .retain(|seen| at.saturating_sub(*seen) <= self.window_ms);
         self.recent.push(at);
         if self.recent.len() >= self.threshold {
             self.recent.clear();
@@ -407,10 +444,20 @@ pub(crate) struct NetworkRecorder {
 
 impl NetworkRecorder {
     pub(crate) fn new(limit: usize) -> Self {
-        Self { entries: Vec::new(), limit: limit.max(1), next_seq: 0 }
+        Self {
+            entries: Vec::new(),
+            limit: limit.max(1),
+            next_seq: 0,
+        }
     }
 
-    pub(crate) fn request(&mut self, request_id: &str, url: Option<&str>, method: Option<&str>, body: Option<&str>) {
+    pub(crate) fn request(
+        &mut self,
+        request_id: &str,
+        url: Option<&str>,
+        method: Option<&str>,
+        body: Option<&str>,
+    ) {
         if request_id.is_empty() {
             return;
         }
@@ -444,19 +491,34 @@ impl NetworkRecorder {
     /// signalled separately by `finished()`/`fail()` (CDP
     /// `loadingFinished`), so `finished` must stay false here.
     pub(crate) fn response(&mut self, request_id: &str, status: u16) {
-        if let Some(entry) = self.entries.iter_mut().rev().find(|entry| entry.request_id == request_id) {
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .rev()
+            .find(|entry| entry.request_id == request_id)
+        {
             entry.status = Some(status);
         }
     }
 
     pub(crate) fn finish(&mut self, request_id: &str) {
-        if let Some(entry) = self.entries.iter_mut().rev().find(|entry| entry.request_id == request_id) {
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .rev()
+            .find(|entry| entry.request_id == request_id)
+        {
             entry.finished = true;
         }
     }
 
     pub(crate) fn fail(&mut self, request_id: &str, error: &str) {
-        if let Some(entry) = self.entries.iter_mut().rev().find(|entry| entry.request_id == request_id) {
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .rev()
+            .find(|entry| entry.request_id == request_id)
+        {
             entry.finished = true;
             entry.failed = Some(error.to_string());
         }
@@ -480,7 +542,10 @@ mod tests {
         assert_eq!(parse_positive_integer_env(Some("  +12s"), 7), 12);
         assert_eq!(parse_positive_integer_env(Some("\u{feff}+12s"), 7), 12);
         assert_eq!(parse_positive_integer_env(Some("\u{85}12"), 7), 7);
-        assert_eq!(parse_positive_integer_env(Some("99999999999999999999999"), 7), u64::MAX);
+        assert_eq!(
+            parse_positive_integer_env(Some("99999999999999999999999"), 7),
+            u64::MAX
+        );
     }
 
     #[test]
@@ -496,7 +561,13 @@ mod tests {
         let strategies = build_launch_strategies(Some("chrome"), None, true, 45_000);
         assert_eq!(strategies[0].label, "channel=chrome");
         assert_eq!(strategies[1].label, "default");
-        assert_eq!(strategies.iter().filter(|item| item.channel.as_deref() == Some("chrome")).count(), 1);
+        assert_eq!(
+            strategies
+                .iter()
+                .filter(|item| item.channel.as_deref() == Some("chrome"))
+                .count(),
+            1
+        );
         assert_eq!(strategies.len(), 4);
         assert!(strategies.iter().skip(2).all(|item| item.headless));
 
@@ -507,7 +578,10 @@ mod tests {
             1_200,
         );
         assert_eq!(
-            strategies.iter().map(|item| item.channel.as_deref()).collect::<Vec<_>>(),
+            strategies
+                .iter()
+                .map(|item| item.channel.as_deref())
+                .collect::<Vec<_>>(),
             vec![Some("chrome"), None, Some("msedge")]
         );
     }
@@ -517,7 +591,9 @@ mod tests {
         assert!(is_reusable_bootstrap_page_url("about:blank"));
         assert!(is_reusable_bootstrap_page_url("\u{feff}about:blank"));
         assert!(!is_reusable_bootstrap_page_url("\u{85}about:blank"));
-        assert!(is_reusable_bootstrap_page_url(" https://START.DuckDuckGo.com/ "));
+        assert!(is_reusable_bootstrap_page_url(
+            " https://START.DuckDuckGo.com/ "
+        ));
         assert!(is_reusable_bootstrap_page_url("chrome://newtab/"));
         assert!(!is_reusable_bootstrap_page_url("https://example.test/"));
     }
@@ -580,9 +656,17 @@ mod tests {
         // first non-closed reusable-bootstrap tab in context order; an
         // ordinary page is never adopted, unreadable URLs never match.
         let tabs: Vec<(String, Option<String>, bool)> = vec![
-            ("ordinary".into(), Some("https://example.test/".into()), false),
+            (
+                "ordinary".into(),
+                Some("https://example.test/".into()),
+                false,
+            ),
             ("start".into(), Some("about:blank".into()), false),
-            ("search".into(), Some("https://start.duckduckgo.com/".into()), false),
+            (
+                "search".into(),
+                Some("https://start.duckduckgo.com/".into()),
+                false,
+            ),
         ];
         assert_eq!(select_initial_page(&tabs).as_deref(), Some("start"));
         // No reusable tab -> caller opens a fresh page.
@@ -591,16 +675,17 @@ mod tests {
         assert_eq!(
             select_initial_page(&[
                 ("start".into(), Some("about:blank".into()), true),
-                ("search".into(), Some("https://start.duckduckgo.com/".into()), false),
+                (
+                    "search".into(),
+                    Some("https://start.duckduckgo.com/".into()),
+                    false
+                ),
             ])
             .as_deref(),
             Some("search")
         );
         // Unreadable URL (page.url() throws in TS) never matches.
-        assert_eq!(
-            select_initial_page(&[("broken".into(), None, false)]),
-            None
-        );
+        assert_eq!(select_initial_page(&[("broken".into(), None, false)]), None);
         assert_eq!(select_initial_page(&[]), None);
     }
 
@@ -692,7 +777,10 @@ mod tests {
         }
         assert_eq!(buffer.events.len(), MAX_BROWSER_RUNTIME_EVENTS);
         assert_eq!(buffer.events[0].value["n"], json!(5));
-        assert_eq!(buffer.events.last().unwrap().id, (MAX_BROWSER_RUNTIME_EVENTS + 5) as u64);
+        assert_eq!(
+            buffer.events.last().unwrap().id,
+            (MAX_BROWSER_RUNTIME_EVENTS + 5) as u64
+        );
     }
 
     #[test]
@@ -701,7 +789,10 @@ mod tests {
         for index in 0..(CONSOLE_FLOOD_THRESHOLD - 1) {
             assert_eq!(guard.record(1_000 + index as u64), ConsoleDecision::Allow);
         }
-        assert!(matches!(guard.record(1_100), ConsoleDecision::Drop(Some(_))));
+        assert!(matches!(
+            guard.record(1_100),
+            ConsoleDecision::Drop(Some(_))
+        ));
         assert!(matches!(guard.record(2_000), ConsoleDecision::Drop(None)));
         assert!(matches!(
             guard.record(1_100 + CONSOLE_FLOOD_COOLDOWN_MS),
@@ -720,12 +811,13 @@ mod tests {
         // overflow) instead of wrapping into an immediate resume.
         let mut guard = ConsoleFloodGuard::from_env(|name| match name {
             "BROWSER_CONSOLE_FLOOD_THRESHOLD" => Some("1".to_string()),
-            "BROWSER_CONSOLE_FLOOD_COOLDOWN_MS" => {
-                Some("99999999999999999999999".to_string())
-            }
+            "BROWSER_CONSOLE_FLOOD_COOLDOWN_MS" => Some("99999999999999999999999".to_string()),
             _ => None,
         });
-        assert!(matches!(guard.record(1_000), ConsoleDecision::Drop(Some(_))));
+        assert!(matches!(
+            guard.record(1_000),
+            ConsoleDecision::Drop(Some(_))
+        ));
         assert!(guard.is_paused(2_000));
         assert!(matches!(guard.record(2_000), ConsoleDecision::Drop(None)));
     }
@@ -754,7 +846,10 @@ mod tests {
         recorder.finish("3");
         assert!(recorder.entries()[1].finished);
         recorder.fail("3", "net::ERR_FAILED");
-        assert_eq!(recorder.entries()[1].failed.as_deref(), Some("net::ERR_FAILED"));
+        assert_eq!(
+            recorder.entries()[1].failed.as_deref(),
+            Some("net::ERR_FAILED")
+        );
         // Seq stays monotonic after trimming instead of repeating at the cap.
         recorder.request("4", Some("https://four"), Some("GET"), None);
         assert_eq!(recorder.entries()[1].seq, 4);

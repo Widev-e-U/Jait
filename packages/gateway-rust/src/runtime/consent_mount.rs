@@ -113,7 +113,7 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
                 // Per-user prompt session with no stored row to lease.
                 manager.claim_for_session_with_scope(
                     id,
-                    &session,
+                    (&session, None),
                     (approve, scope),
                     DecisionVia::Click,
                     reason,

@@ -291,6 +291,8 @@ pub struct ThreadActivity {
     #[serde(default, skip_serializing_if = "OptionalField::is_missing")]
     pub payload: OptionalField<Value>,
     pub created_at: String,
+    #[serde(default, skip_serializing_if = "OptionalField::is_missing")]
+    pub details_deferred: OptionalField<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -473,4 +475,44 @@ pub struct UpdateJaitTodoRequest {
     pub due_date: OptionalField<Option<String>>,
     #[serde(default, skip_serializing_if = "OptionalField::is_missing")]
     pub tags: OptionalField<Vec<String>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn thread_activity_json() -> Value {
+        json!({
+            "id": "activity",
+            "threadId": "thread",
+            "kind": "context_flow",
+            "summary": "Context summary",
+            "payload": null,
+            "createdAt": "2026-12-28T00:00:00Z"
+        })
+    }
+
+    #[test]
+    fn thread_activity_preserves_optional_details_deferred() {
+        for marker in [None, Some(false), Some(true)] {
+            let mut input = thread_activity_json();
+            if let Some(marker) = marker {
+                input["detailsDeferred"] = json!(marker);
+            }
+            let activity: ThreadActivity = serde_json::from_value(input.clone()).unwrap();
+            let expected = marker.map_or(OptionalField::Missing, OptionalField::Present);
+            assert_eq!(activity.details_deferred, expected);
+            assert_eq!(serde_json::to_value(activity).unwrap(), input);
+        }
+    }
+
+    #[test]
+    fn thread_activity_rejects_non_boolean_details_deferred() {
+        for marker in [Value::Null, json!("true"), json!(1)] {
+            let mut input = thread_activity_json();
+            input["detailsDeferred"] = marker;
+            assert!(serde_json::from_value::<ThreadActivity>(input).is_err());
+        }
+    }
 }

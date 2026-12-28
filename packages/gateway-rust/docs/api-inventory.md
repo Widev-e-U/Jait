@@ -6,27 +6,27 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 
 ```json
 {
-  "httpTotal": 545,
-  "native-tested": 545,
+  "httpTotal": 551,
+  "native-tested": 551,
   "nativeRouteReferencePct": 100,
-  "nativeTested": 747,
-  "nativeTestedDenominator": 750,
-  "nativeTestedPct": 99.6,
+  "nativeTested": 754,
+  "nativeTestedDenominator": 756,
+  "nativeTestedPct": 99.74,
   "wsTotal": 164,
   "wsUpgrades": 6,
   "wsInbound": 48,
   "wsOutboundCandidates": 110,
   "wsWithoutDirectionalRustReference": 1,
-  "clientPathCandidates": 294,
-  "clientOnlyRoutes": 8,
-  "rustOnlyRoutes": 48,
-  "clientRequestCalls": 465,
-  "clientNonLiteralRequestCalls": 134,
-  "clientReviewedRequestSites": 101,
+  "clientPathCandidates": 301,
+  "clientOnlyRoutes": 14,
+  "rustOnlyRoutes": 63,
+  "clientRequestCalls": 470,
+  "clientNonLiteralRequestCalls": 139,
+  "clientReviewedRequestSites": 105,
   "backgroundServices": 41,
-  "backgroundServicesMissing": 1,
+  "backgroundServicesMissing": 0,
   "httpRustStatus": {
-    "native-tested": 545,
+    "native-tested": 551,
     "native-untested": 0,
     "missing": 0
   },
@@ -36,9 +36,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 1
   },
   "serviceRustStatus": {
-    "native-tested": 40,
+    "native-tested": 41,
     "native-untested": 0,
-    "missing": 1
+    "missing": 0
   }
 }
 ```
@@ -532,7 +532,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/sessions/:id/archive` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/sessions.ts |
 | POST | `/api/sessions/:sessionId/cancel` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary`, `tests/binary_thread_turns.rs::stop_and_send_runs_the_selected_queued_message_next_through_the_binary` | routes/chat.ts |
 | POST | `/api/sessions/:sessionId/fork` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/chat.ts |
-| POST | `/api/sessions/:id/generate-title` | native-tested | native-tested | `tests/binary_session_routes.rs::generate_title_uses_the_owners_provider_through_the_binary` | routes/sessions.ts |
+| POST | `/api/sessions/:id/generate-title` | native-tested | native-tested | `tests/binary_session_routes.rs::generate_title_uses_the_owners_provider_through_the_binary`, `tests/binary_ws_remote_ops.rs::named_paired_account_titles_project_chats_and_stops_after_an_owner_rename` | routes/sessions.ts |
 | POST | `/api/sessions/:sessionId/loop` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/chat.ts |
 | POST | `/api/sessions/:id/move` | native-tested | native-tested | `tests/binary_move_trust.rs::session_move_trust_and_project_search_through_the_binary` | routes/sessions.ts |
 | POST | `/api/sessions/:sessionId/plan/execute` | native-tested | native-tested | `tests/binary_session_routes.rs::session_loop_checks_plan_and_retry_tool_work_through_the_binary` | routes/chat.ts |
@@ -557,8 +557,8 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/threads/:id/send` | native-tested | native-tested | `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary` | routes/threads.ts |
 | POST | `/api/threads/:id/start` | native-tested | native-tested | `tests/binary_thread_routes.rs::halt_interrupts_running_acp_thread_through_binary` | routes/threads.ts |
 | POST | `/api/threads/:id/steer` | native-tested | native-tested | `tests/binary_thread_turns.rs::thread_steer_replaces_a_turn_waiting_for_consent_through_the_binary` | routes/threads.ts |
-| POST | `/api/threads/:id/stop` | native-tested | native-tested | `tests/binary_thread_turns.rs::thread_stop_and_interrupt_match_the_node_contract_through_the_binary` | routes/threads.ts |
-| POST | `/api/tools/execute` | native-tested | native-tested | `tests/binary_tool_policy.rs::direct_execution_tracks_live_disabled_tool_settings`, `tests/binary_thread_routes.rs::team_chat_tool_requires_consent_and_records_only_private_authority` | routes/terminals.ts |
+| POST | `/api/threads/:id/stop` | native-tested | native-tested | `tests/binary_thread_turns.rs::thread_stop_and_interrupt_match_the_node_contract_through_the_binary`, `tests/binary_ws_remote_ops.rs::ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary` | routes/threads.ts |
+| POST | `/api/tools/execute` | native-tested | native-tested | `tests/binary_floorplan.rs::floorplan_lookup_uses_the_authorized_session_root`, `tests/binary_tool_policy.rs::direct_execution_tracks_live_disabled_tool_settings`, `tests/binary_thread_routes.rs::team_chat_tool_requires_consent_and_records_only_private_authority`, `tests/binary_utcp_approval.rs::utcp_listing_requires_canonical_saved_approval` | routes/terminals.ts |
 | POST | `/api/trust/levels/:actionType/reset` | native-tested | native-tested | `tests/binary_move_trust.rs::session_move_trust_and_project_search_through_the_binary` | routes/trust.ts |
 | POST | `/api/update/apply` | native-tested | native-tested | `tests/binary_coverage_100_batch1.rs::gateway_update_apply_stages_validates_and_hands_off_to_systemd_through_the_binary` | routes/update.ts |
 | POST | `/api/update/nodes/:nodeId/apply` | native-tested | native-tested | `tests/binary_ws_messages.rs::node_update_apply_checks_authority_and_correlates_replies_through_the_binary` | routes/update.ts |
@@ -588,8 +588,14 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/chat/cancel` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` |  |
 | POST | `/api/jait-todos/{}/start` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` |  |
 | POST | `/api/jait-todos/{}/work` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` |  |
+| POST | `/api/nodes/pairing` | native-tested | native-tested | `tests/binary_node_credentials.rs::terminal_pairing_requires_browser_approval_and_revokes_both_credentials` |  |
+| GET | `/api/nodes/pairing/{}` | native-tested | native-tested | `tests/binary_node_credentials.rs::terminal_pairing_requires_browser_approval_and_revokes_both_credentials` |  |
+| POST | `/api/nodes/pairing/{}` | native-tested | native-tested | `tests/binary_node_credentials.rs::terminal_pairing_requires_browser_approval_and_revokes_both_credentials` |  |
+| POST | `/api/nodes/pairing/{}/poll` | native-tested | native-tested | `tests/binary_node_credentials.rs::terminal_pairing_requires_browser_approval_and_revokes_both_credentials` |  |
 | GET | `/api/projects/{}/skill-proposals` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::project_skill_proposals_are_reviewed_by_the_owner_through_the_binary` |  |
 | GET | `/api/sessions/{}/review` | native-tested | native-tested | `tests/binary_thread_turns.rs::supervision_side_fork_has_no_tools_and_records_composition` |  |
+| GET | `/api/terminal-chat/auth/settings` | native-tested | native-tested | `tests/binary_node_credentials.rs::terminal_pairing_requires_browser_approval_and_revokes_both_credentials` |  |
+| GET | `/api/terminal-chat/sessions` | native-tested | native-tested | `tests/binary_node_credentials.rs::terminal_pairing_requires_browser_approval_and_revokes_both_credentials` |  |
 | POST | `/api/threads/{}/question` | native-tested | native-tested | `tests/binary_thread_turns.rs::supervision_worker_review_and_question_require_the_thread_owner` |  |
 | GET | `/api/threads/{}/review` | native-tested | native-tested | `tests/binary_thread_turns.rs::supervision_worker_review_and_question_require_the_thread_owner` |  |
 
@@ -615,7 +621,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `sandboxMaintenance` (service) — native-tested; Rust keyword hint present; Node: index.ts:1858 jaitProvider.startSandboxMaintenance, providers/jait-provider.ts:195 setInterval; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
 - `channelAutoStart` (service) — native-tested; Rust keyword hint present; Node: index.ts:1868 channelManager.startEnabled; Rust: runtime/application.rs; tests: tests/binary_channels_routes.rs::enabled_channels_auto_start_on_gateway_restart_through_the_binary
 - `mcpConfiguredConnections` (service) — native-tested; Rust keyword hint present; Node: index.ts:1423 mcpManager.connectAll; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
-- `utcpConfiguredConnections` (service) — missing; Rust keyword hint present; Node: index.ts:1453 utcpManager.connectAll
+- `utcpConfiguredConnections` (service) — native-tested; Rust keyword hint present; Node: index.ts:1453 utcpManager.connectAll; Rust: runtime/application.rs; tests: tests/boot/utcp.rs::utcp_configured_connections_restore_reviewed_tools_for_the_saved_owner, tests/binary_utcp_ownership.rs::utcp_rejects_repeated_owner_before_discovery
 - `pluginBootstrap` (boot-task) — native-tested; Rust keyword hint present; Node: index.ts:1380 pluginManager.syncAndLoad; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
 - `graphifyBootstrap` (boot-task) — native-tested; Rust keyword hint present; Node: index.ts:1849 ensureGraphifyRuntime; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
 - `agentResponsibilityRunner` (service) — native-tested; Rust keyword hint absent; Node: services/agent-runner.ts:31 setInterval; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::responsibility_webhook_and_private_runner_through_the_binary
@@ -694,6 +700,8 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/auth/login` — POST /api/auth/login — apps/web/src/hooks/useAuth.ts
 - `/api/auth/logout` — POST /api/auth/logout — apps/web/src/lib/auth-token.ts
 - `/api/auth/me` — GET /api/auth/me — apps/web/src/hooks/useAuth.ts
+- `/api/auth/methods` — GET /api/auth/methods — apps/web/src/components/onboarding/NodePairingApproval.tsx
+- `/api/auth/oidc/start` — POST /api/auth/oidc/start — apps/web/src/components/onboarding/NodePairingApproval.tsx
 - `/api/auth/refresh` — POST /api/auth/refresh — apps/web/src/lib/auth-token.ts
 - `/api/auth/register` — POST /api/auth/register — apps/web/src/hooks/useAuth.ts
 - `/api/auth/session/bind` — POST /api/auth/session/bind — apps/web/src/hooks/useAuth.ts
@@ -789,6 +797,9 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/network/ssh/enable` — POST /api/network/ssh/enable — apps/web/src/hooks/useNetwork.ts
 - `/api/network/ssh/test` — POST /api/network/ssh/test — apps/web/src/hooks/useNetwork.ts
 - `/api/network/topology` — GET /api/network/topology — apps/web/src/components/network/network-panel.tsx
+- `/api/nodes/pairing` — client-only row (see HTTP table) — apps/web/src/components/onboarding/NodePairingApproval.tsx, packages/gateway/bin/node-browser-approval.mjs
+- `/api/nodes/pairing/{}` — client-only row (see HTTP table) — apps/web/src/components/onboarding/NodePairingApproval.tsx
+- `/api/nodes/pairing/{}/poll` — client-only row (see HTTP table) — packages/gateway/bin/node-browser-approval.mjs
 - `/api/persona-agents` — GET /api/persona-agents — apps/web/src/lib/agents-api.ts
 - `/api/persona-agents/{}` — DELETE /api/persona-agents/:id, POST /api/persona-agents/self-check, PUT /api/persona-agents/:id — apps/web/src/lib/agents-api.ts
 - `/api/persona-agents/{}/chat` — POST /api/persona-agents/:id/chat — apps/web/src/lib/agents-api.ts
@@ -945,6 +956,8 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/store/skills` — GET /api/store/skills — apps/web/src/components/settings/SkillSettings.tsx
 - `/api/store/skills/{}/install` — POST /api/store/skills/:slug/install — apps/web/src/components/settings/SkillSettings.tsx
 - `/api/team-rooms` — GET /api/team-rooms, POST /api/team-rooms — apps/web/src/lib/team-chat-api.ts
+- `/api/terminal-chat/auth/settings` — client-only row (see HTTP table) — packages/gateway/bin/node-browser-approval.mjs
+- `/api/terminal-chat/sessions` — client-only row (see HTTP table) — packages/cli/src/lib/chat-gateway.ts
 - `/api/terminals` — GET /api/terminals, POST /api/terminals — apps/web/src/components/chat/tool-call-card.tsx, apps/web/src/components/terminal/terminal-view.tsx, apps/web/src/lib/terminal-snapshot.ts, apps/web/src/lib/tool-terminal-live.ts
 - `/api/terminals/{}` — DELETE /api/terminals/:id, GET /api/terminals/:id, GET /api/terminals/shells — apps/web/src/components/terminal/terminal-view.tsx
 - `/api/terminals/{}/resize` — POST /api/terminals/:id/resize — apps/web/src/components/terminal/terminal-emulator.tsx
@@ -981,6 +994,10 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 
 Each request call (fetch, apiFetch, request, this.request, getJson) whose path is not a literal containing /api is listed here with the place its path is built. Reviewed in tooling/client-inventory.mjs; the table must match the source exactly.
 
+- `packages/gateway/bin/node-browser-approval.mjs|request` (1) — Fetch forwards the reviewed terminal approval routes relative to the gateway base.
+- `packages/gateway/bin/node-browser-approval.mjs|savedBrowserApprovalIsActive` (1) — GET checks the saved terminal chat token.
+- `packages/gateway/bin/node-browser-approval.mjs|requestBrowserApproval` (2) — POST creates the request, then POST polls its ID with the separate polling token.
+- `apps/web/src/components/onboarding/NodePairingApproval.tsx|gatewayRequest` (1) — Same-origin fetch forwards GET details and POST decisions for an encoded request ID, GET /api/auth/methods and POST /api/auth/oidc/start.
 - `apps/web/src/components/app-shell/gateway-switch.tsx|GatewaySwitch` (2) — GET status and POST switch target the local gateway supervisor under /_jait/gateway outside the backend API
 - `apps/web/src/components/settings/ToolApprovalsSettings.tsx|ToolApprovalsSettings` (1) — GET uses approvalsUrl for /api/consent/tool-approvals
 - `apps/web/src/components/settings/ToolApprovalsSettings.tsx|ToolApprovalsSettings.changeApprovals` (1) — POST and DELETE use /api/consent/tool-approvals, with an encoded tool name appended for individual deletion
@@ -1071,7 +1088,7 @@ Each request call (fetch, apiFetch, request, this.request, getJson) whose path i
 - `packages/cli/src/lib/chat-gateway.ts|ChatGateway.createSession` (1) — POST starts a terminal chat with project context
 - `packages/cli/src/lib/chat-gateway.ts|ChatGateway.checkSessionAccess` (1) — GET reads a session before the CLI attaches
 - `packages/cli/src/lib/chat-gateway.ts|ChatGateway.updateSessionSelection` (1) — PATCH saves the active provider and model
-- `packages/cli/src/lib/chat-gateway.ts|ChatGateway.listSessions` (1) — GET lists active sessions
+- `packages/cli/src/lib/chat-gateway.ts|ChatGateway.listSessions` (1) — GET lists active sessions with limit 1–50 and projectPath for scoped node chats with a project
 - `packages/cli/src/lib/chat-gateway.ts|ChatGateway.getUserSettings` (1) — GET reads user chat defaults
 - `packages/cli/src/lib/chat-gateway.ts|ChatGateway.listProviders` (1) — GET selects the provider catalog with an optional fresh query
 - `packages/cli/src/lib/chat-gateway.ts|ChatGateway.listModels` (1) — GET lists models for the selected provider
@@ -1138,7 +1155,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - client-to-server-candidate: `terminal.exit` — native-tested — `tests/binary_ws_remote_ops.rs::ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary`
 - client-to-server-candidate: `terminal.input` — native-tested — `tests/binary_ws_messages.rs::terminal_controls_are_owner_scoped_through_the_binary`
 - client-to-server-candidate: `terminal.op-response` — native-tested — `tests/binary_ws_remote_ops.rs::ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary`
-- client-to-server-candidate: `terminal.output` — native-tested — `tests/binary_ws_remote_ops.rs::ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary`
+- client-to-server-candidate: `terminal.output` — native-tested — `tests/binary_ws_remote_ops.rs::ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary`, `tests/binary_ws_remote_ops.rs::paired_terminal_redaction_filters_live_output_and_replay_through_the_binary`
 - client-to-server-candidate: `terminal.resize` — native-tested — `tests/binary_ws_messages.rs::terminal_controls_are_owner_scoped_through_the_binary`
 - client-to-server-candidate: `terminal.subscribe` — native-tested — `tests/binary_ws_messages.rs::terminal_controls_are_owner_scoped_through_the_binary`, `tests/binary_ws_messages.rs::terminal_subscribe_replays_buffered_output_in_stream_order`
 - client-to-server-candidate: `terminal.unsubscribe` — native-tested — `tests/binary_ws_messages.rs::terminal_controls_are_owner_scoped_through_the_binary`
@@ -1164,7 +1181,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `chat.deleted` — native-tested — `tests/binary_ws_messages.rs::chat_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`
 - server-to-client-candidate: `chat.moved` — native-tested — `tests/binary_ws_messages.rs::chat_move_broadcasts_only_after_valid_changes_through_the_binary`
 - server-to-client-candidate: `chat.session` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_persists_ordered_transcripts_for_the_owner`, `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
-- server-to-client-candidate: `chat.shutdown` — native-untested — no binary test
+- server-to-client-candidate: `chat.shutdown` — native-untested — exclusion only (no broadcast credit): `tests/thread/node_recovery.rs::offline_node_history_import_resumes_shutdown_once`
 - server-to-client-candidate: `chat.updated` — native-tested — `tests/binary_state_consent.rs::session_events_reach_only_the_owner_through_the_binary`
 - server-to-client-candidate: `consent.pending-snapshot` — native-tested — `tests/binary_ws_messages.rs::subscribe_and_resource_messages_are_scoped_through_the_binary`
 - server-to-client-candidate: `consent.required` — native-tested — `tests/binary_thread_turns.rs::thread_file_tools_create_files_and_refuse_secret_paths_through_the_binary`, `tests/binary_thread_turns.rs::thread_steer_replaces_a_turn_waiting_for_consent_through_the_binary`, `tests/binary_thread_turns.rs::thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_cannot_write`, `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`
@@ -1211,7 +1228,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `repo.created` — native-tested — `tests/binary_ws_messages.rs::repository_lifecycle_events_are_owner_scoped_through_the_binary`
 - server-to-client-candidate: `repo.deleted` — native-tested — `tests/binary_ws_messages.rs::repository_lifecycle_events_are_owner_scoped_through_the_binary`
 - server-to-client-candidate: `repo.updated` — native-tested — `tests/binary_project_repository_assignment.rs::failed_project_assignment_does_not_reconcile_repository`
-- server-to-client-candidate: `resource.worker-changed` — missing — no binary test — clientOnly
+- server-to-client-candidate: `resource.worker-changed` — missing — exclusion only (no broadcast credit): `tests/binary_ws_messages.rs::desktop_worker_sharing_refresh_preserves_terminal_denial` — clientOnly
 - server-to-client-candidate: `scheduler.executed` — native-tested — `tests/binary_ws_messages.rs::scheduler_completion_reaches_only_the_job_owner_through_the_binary`
 - server-to-client-candidate: `screen-share:answer` — native-tested — `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary`
 - server-to-client-candidate: `screen-share:control-handoff` — native-tested — `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`, `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary`
@@ -1237,7 +1254,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `terminal.execution` — native-tested — `tests/binary_thread_turns.rs::chat_terminal_run_uses_a_session_terminal_and_announces_executions_through_the_binary`
 - server-to-client-candidate: `terminal.exit` — native-tested — `tests/binary_ws_messages.rs::terminal_controls_are_owner_scoped_through_the_binary`
 - server-to-client-candidate: `terminal.op-request` — native-tested — `tests/binary_ws_remote_ops.rs::ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary`
-- server-to-client-candidate: `terminal.output` — native-tested — `tests/binary_ws_messages.rs::terminal_controls_are_owner_scoped_through_the_binary`, `tests/binary_ws_messages.rs::terminal_subscribe_replays_buffered_output_in_stream_order`
+- server-to-client-candidate: `terminal.output` — native-tested — `tests/binary_ws_messages.rs::terminal_controls_are_owner_scoped_through_the_binary`, `tests/binary_ws_messages.rs::terminal_subscribe_replays_buffered_output_in_stream_order`, `tests/binary_ws_remote_ops.rs::paired_terminal_redaction_filters_live_output_and_replay_through_the_binary`
 - server-to-client-candidate: `thread.activity` — native-tested — `tests/binary_thread_turns.rs::thread_activity_reaches_only_the_owner_in_the_route_order`
 - server-to-client-candidate: `thread.created` — native-tested — `tests/binary_ws_messages.rs::thread_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`
 - server-to-client-candidate: `thread.deleted` — native-tested — `tests/binary_ws_messages.rs::thread_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`

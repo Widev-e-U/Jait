@@ -246,11 +246,20 @@ fn search_tool_executes_real_fts_and_applies_context_ownership_over_input() {
 fn traces_tool_formats_counts_threads_missing_owner_and_all_inclusion_flags() {
     let mut steps = vec![];
     for user in [Some("owner"), Some("other"), Some(""), None] {
-        for chat in ["chat", "foreign", "unowned", "missing", "quote' OR 1=1--"] {
+        for chat in [
+            "chat",
+            "t1",
+            "foreign-t",
+            "foreign",
+            "unowned",
+            "missing",
+            "quote' OR 1=1--",
+        ] {
             steps.push(json!({"op":"traces","input":{"chatId":chat,"userId":"other"},"context":{"userId":user}}));
         }
     }
     for input in [
+        json!({"chatId":"t1","includeThreads":false}),
         json!({"chatId":"chat","includeThreads":false}),
         json!({"chatId":"chat","includeMessages":false}),
         json!({"chatId":"chat","includeContextFlow":true,"includeThinking":true,"includeToolCalls":false,"messageLimit":1,"activityLimit":1}),

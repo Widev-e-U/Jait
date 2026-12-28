@@ -1057,8 +1057,14 @@ mod tests {
 
     #[test]
     fn embed_theme_is_read_from_the_query() {
-        assert_eq!(theme_from_query(Some("theme=dark&x=1")).as_deref(), Some("dark"));
-        assert_eq!(theme_from_query(Some("theme=light")).as_deref(), Some("light"));
+        assert_eq!(
+            theme_from_query(Some("theme=dark&x=1")).as_deref(),
+            Some("dark")
+        );
+        assert_eq!(
+            theme_from_query(Some("theme=light")).as_deref(),
+            Some("light")
+        );
         assert_eq!(theme_from_query(Some("theme=auto")), None);
         assert_eq!(theme_from_query(Some("theme=")), None);
         assert_eq!(theme_from_query(None), None);

@@ -6,6 +6,7 @@ Finishing a background command can leave a chat's stream statistics one event be
 
 - Keep stream statistics consistent with terminal results and repair old gaps on demand.
 - Share project watches within equivalent permissions and reduce periodic scans on Linux.
+- Fix model history loading when profile briefings are present and avoid duplicating imported briefings.
 - Preserve chat contents, history limits, session isolation and filesystem notifications.
 
 ## Impact

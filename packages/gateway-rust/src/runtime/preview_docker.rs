@@ -2149,10 +2149,7 @@ mod tests {
             "cssContentSize": {"width": 0.0, "height": 10.0},
             "contentSize": {"width": 1024.0, "height": 768.0},
         });
-        assert_eq!(
-            full_page_clip(&unusable_css).map(|c| c.height),
-            Some(768.0)
-        );
+        assert_eq!(full_page_clip(&unusable_css).map(|c| c.height), Some(768.0));
     }
 
     #[test]
@@ -2184,9 +2181,7 @@ mod tests {
         // rather than silently expiring on the next console event.
         let mut guard = ConsoleCaptureGuard::from_lookup(|name| match name {
             "BROWSER_CONSOLE_FLOOD_THRESHOLD" => Some("1".to_string()),
-            "BROWSER_CONSOLE_FLOOD_COOLDOWN_MS" => {
-                Some("99999999999999999999999".to_string())
-            }
+            "BROWSER_CONSOLE_FLOOD_COOLDOWN_MS" => Some("99999999999999999999999".to_string()),
             _ => None,
         });
         let now = Instant::now();
@@ -2219,15 +2214,15 @@ mod tests {
         assert_eq!(format_console_arg(&json!({"value": 1e21})), "1e+21");
         assert_eq!(format_console_arg(&json!({"value": true})), "true");
         assert_eq!(format_console_arg(&json!({"value": null})), "null");
-        assert_eq!(
-            format_console_arg(&json!({"value": {"a": 1}})),
-            "{\"a\":1}"
-        );
+        assert_eq!(format_console_arg(&json!({"value": {"a": 1}})), "{\"a\":1}");
         assert_eq!(
             format_console_arg(&json!({"type": "number", "unserializableValue": "NaN"})),
             "NaN"
         );
-        assert_eq!(format_console_arg(&json!({"type": "undefined"})), "undefined");
+        assert_eq!(
+            format_console_arg(&json!({"type": "undefined"})),
+            "undefined"
+        );
     }
 
     const SOCKET: &str = "/run/jait preview/docker.sock";

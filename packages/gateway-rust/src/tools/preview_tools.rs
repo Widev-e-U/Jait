@@ -190,10 +190,7 @@ fn ellipsize_text(value: &str, max_chars: usize) -> String {
         units += width;
         kept.push(ch);
     }
-    format!(
-        "{}…",
-        kept.trim_end_matches(crate::text::js_whitespace)
-    )
+    format!("{}…", kept.trim_end_matches(crate::text::js_whitespace))
 }
 
 /// `formatEllipsedList(lines, maxItems)`: join preview lines, appending an
@@ -718,9 +715,7 @@ impl<C: Send + Sync> PreviewTools<C> {
                 let js_present = |key: &str| {
                     data.get(key).is_some_and(|value| match value {
                         Value::Null | Value::Bool(false) => false,
-                        Value::Number(number) => {
-                            number.as_f64().is_some_and(|n| n != 0.0)
-                        }
+                        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
                         Value::String(text) => !text.is_empty(),
                         _ => true,
                     })
@@ -834,10 +829,24 @@ mod tests {
         let context = json!({"sessionId": "s1"});
         let all = tools.logs(&json!({}), &context, &()).await;
         assert_eq!(all["ok"], true, "{all}");
-        assert!(all["message"].as_str().unwrap().starts_with("2 log entries"), "{all}");
+        assert!(
+            all["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("2 log entries"),
+            "{all}"
+        );
         assert_eq!(all["data"]["lastLogId"], 2);
-        let filtered = tools.logs(&json!({"stream": "stdout"}), &context, &()).await;
-        assert!(filtered["message"].as_str().unwrap().starts_with("1 log entries"), "{filtered}");
+        let filtered = tools
+            .logs(&json!({"stream": "stdout"}), &context, &())
+            .await;
+        assert!(
+            filtered["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("1 log entries"),
+            "{filtered}"
+        );
         assert_eq!(filtered["data"]["logs"][0]["text"], "a");
         assert_eq!(filtered["data"]["lastLogId"], 1);
     }
@@ -846,19 +855,19 @@ mod tests {
     async fn inspect_message_uses_js_truthiness_for_included_fragments() {
         let tools = PreviewTools::<()> {
             host: Arc::new(|method, _, _| {
-            Box::pin(async move {
-                Ok(Some(match method {
-                    "preview.service" => json!(true),
-                    "preview.inspect" => json!({
-                        "status": "running",
-                        "url": "http://127.0.0.1:5173/",
-                        "browserEvents": [],
-                        "metrics": false,
-                        "screenshot": "",
-                    }),
-                    _ => Value::Null,
-                }))
-            })
+                Box::pin(async move {
+                    Ok(Some(match method {
+                        "preview.service" => json!(true),
+                        "preview.inspect" => json!({
+                            "status": "running",
+                            "url": "http://127.0.0.1:5173/",
+                            "browserEvents": [],
+                            "metrics": false,
+                            "screenshot": "",
+                        }),
+                        _ => Value::Null,
+                    }))
+                })
             }),
         };
         let result = tools
@@ -890,7 +899,10 @@ mod tests {
             .inspect(&json!({}), &json!({"sessionId": "s1"}), &())
             .await;
         let message = result["message"].as_str().unwrap();
-        assert!(message.starts_with("Preview undefined at unknown"), "{message}");
+        assert!(
+            message.starts_with("Preview undefined at unknown"),
+            "{message}"
+        );
 
         // Typeless event lines interpolate type as "undefined" like TS.
         let tools = PreviewTools::<()> {
@@ -951,7 +963,9 @@ mod tests {
                     }
                     Ok(Some(match method {
                         "preview.service" => json!(true),
-                        "preview.start" => json!({"status": "ready", "url": "http://x.test/", "mode": "live"}),
+                        "preview.start" => {
+                            json!({"status": "ready", "url": "http://x.test/", "mode": "live"})
+                        }
                         _ => Value::Null,
                     }))
                 })
@@ -997,11 +1011,17 @@ mod tests {
         assert_eq!(shorten_url(Some("http://example.test")), "/");
         assert_eq!(shorten_url(Some("http://example.test?x=1")), "/?x=1");
         assert_eq!(shorten_url(Some("http://example.test#frag")), "/");
-        assert_eq!(shorten_url(Some("http://user:pass@example.test/a?b=1#c")), "/a?b=1");
+        assert_eq!(
+            shorten_url(Some("http://user:pass@example.test/a?b=1#c")),
+            "/a?b=1"
+        );
         assert_eq!(shorten_url(Some("http://example.test:8080/a")), "/a");
         // Opaque-path scheme with empty pathname falls back to host.
         assert_eq!(shorten_url(Some("foo://example.test")), "example.test");
-        assert_eq!(shorten_url(Some("foo://example.test:99")), "example.test:99");
+        assert_eq!(
+            shorten_url(Some("foo://example.test:99")),
+            "example.test:99"
+        );
         // Unparseable input ellipsises the raw string.
         assert_eq!(shorten_url(Some("not a url")), "not a url");
     }

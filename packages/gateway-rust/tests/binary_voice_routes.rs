@@ -1170,7 +1170,10 @@ async fn wake_review_honors_account_settings_and_rate_limit_through_binary() {
     assert!(reviews.lock().unwrap().is_empty());
 
     assert_eq!(
-        settings(&token, "reviewer", json!([])).await.unwrap().status(),
+        settings(&token, "reviewer", json!([]))
+            .await
+            .unwrap()
+            .status(),
         200
     );
     let boundary = format!("Hey Jay {}", "🦀".repeat(496));
@@ -1210,7 +1213,10 @@ async fn wake_review_honors_account_settings_and_rate_limit_through_binary() {
     }))
     .await;
     assert_eq!(
-        settings(&other, "unavailable", json!([])).await.unwrap().status(),
+        settings(&other, "unavailable", json!([]))
+            .await
+            .unwrap()
+            .status(),
         200
     );
     let failed_transcript = "Hey Jay, can you help?";

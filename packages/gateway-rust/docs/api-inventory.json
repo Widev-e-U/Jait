@@ -1,26 +1,26 @@
 {
   "summary": {
-    "httpTotal": 545,
-    "native-tested": 545,
+    "httpTotal": 551,
+    "native-tested": 551,
     "nativeRouteReferencePct": 100,
-    "nativeTested": 747,
-    "nativeTestedDenominator": 750,
-    "nativeTestedPct": 99.6,
+    "nativeTested": 754,
+    "nativeTestedDenominator": 756,
+    "nativeTestedPct": 99.74,
     "wsTotal": 164,
     "wsUpgrades": 6,
     "wsInbound": 48,
     "wsOutboundCandidates": 110,
     "wsWithoutDirectionalRustReference": 1,
-    "clientPathCandidates": 294,
-    "clientOnlyRoutes": 8,
-    "rustOnlyRoutes": 48,
-    "clientRequestCalls": 465,
-    "clientNonLiteralRequestCalls": 134,
-    "clientReviewedRequestSites": 101,
+    "clientPathCandidates": 301,
+    "clientOnlyRoutes": 14,
+    "rustOnlyRoutes": 63,
+    "clientRequestCalls": 470,
+    "clientNonLiteralRequestCalls": 139,
+    "clientReviewedRequestSites": 105,
     "backgroundServices": 41,
-    "backgroundServicesMissing": 1,
+    "backgroundServicesMissing": 0,
     "httpRustStatus": {
-      "native-tested": 545,
+      "native-tested": 551,
       "native-untested": 0,
       "missing": 0
     },
@@ -30,9 +30,9 @@
       "missing": 1
     },
     "serviceRustStatus": {
-      "native-tested": 40,
+      "native-tested": 41,
       "native-untested": 0,
-      "missing": 1
+      "missing": 0
     }
   },
   "http": [
@@ -8602,6 +8602,10 @@
         {
           "file": "tests/binary_session_routes.rs",
           "name": "generate_title_uses_the_owners_provider_through_the_binary"
+        },
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "named_paired_account_titles_project_chats_and_stops_after_an_owner_rename"
         }
       ],
       "rustStatus": "native-tested"
@@ -9035,6 +9039,10 @@
         {
           "file": "tests/binary_thread_turns.rs",
           "name": "thread_stop_and_interrupt_match_the_node_contract_through_the_binary"
+        },
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -9050,12 +9058,20 @@
       "rustFile": "runtime/tools_mount.rs",
       "binaryTests": [
         {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_lookup_uses_the_authorized_session_root"
+        },
+        {
           "file": "tests/binary_tool_policy.rs",
           "name": "direct_execution_tracks_live_disabled_tool_settings"
         },
         {
           "file": "tests/binary_thread_routes.rs",
           "name": "team_chat_tool_requires_consent_and_records_only_private_authority"
+        },
+        {
+          "file": "tests/binary_utcp_approval.rs",
+          "name": "utcp_listing_requires_canonical_saved_approval"
         }
       ],
       "rustStatus": "native-tested"
@@ -9586,6 +9602,83 @@
       "rustStatus": "native-tested"
     },
     {
+      "method": "POST",
+      "path": "/api/nodes/pairing",
+      "clientOnly": true,
+      "nodeFiles": [],
+      "clientFiles": [
+        "apps/web/src/components/onboarding/NodePairingApproval.tsx",
+        "packages/gateway/bin/node-browser-approval.mjs"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/node_pairing.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "terminal_pairing_requires_browser_approval_and_revokes_both_credentials"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/nodes/pairing/{}",
+      "clientOnly": true,
+      "nodeFiles": [],
+      "clientFiles": [
+        "apps/web/src/components/onboarding/NodePairingApproval.tsx"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/node_pairing.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "terminal_pairing_requires_browser_approval_and_revokes_both_credentials"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/nodes/pairing/{}",
+      "clientOnly": true,
+      "nodeFiles": [],
+      "clientFiles": [
+        "apps/web/src/components/onboarding/NodePairingApproval.tsx"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/node_pairing.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "terminal_pairing_requires_browser_approval_and_revokes_both_credentials"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/nodes/pairing/{}/poll",
+      "clientOnly": true,
+      "nodeFiles": [],
+      "clientFiles": [
+        "packages/gateway/bin/node-browser-approval.mjs"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/node_pairing.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "terminal_pairing_requires_browser_approval_and_revokes_both_credentials"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
       "method": "GET",
       "path": "/api/projects/{}/skill-proposals",
       "clientOnly": true,
@@ -9619,6 +9712,44 @@
         {
           "file": "tests/binary_thread_turns.rs",
           "name": "supervision_side_fork_has_no_tools_and_records_composition"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/terminal-chat/auth/settings",
+      "clientOnly": true,
+      "nodeFiles": [],
+      "clientFiles": [
+        "packages/gateway/bin/node-browser-approval.mjs"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/terminal_chat.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "terminal_pairing_requires_browser_approval_and_revokes_both_credentials"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/terminal-chat/sessions",
+      "clientOnly": true,
+      "nodeFiles": [],
+      "clientFiles": [
+        "packages/cli/src/lib/chat-gateway.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": false,
+      "rustFile": "routes/terminal_chat.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "terminal_pairing_requires_browser_approval_and_revokes_both_credentials"
         }
       ],
       "rustStatus": "native-tested"
@@ -10186,6 +10317,10 @@
         {
           "file": "tests/binary_ws_remote_ops.rs",
           "name": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary"
+        },
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "paired_terminal_redaction_filters_live_output_and_replay_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -10537,6 +10672,12 @@
       "rustReference": true,
       "status": "native-untested",
       "binaryTests": [],
+      "exclusionTests": [
+        {
+          "file": "tests/thread/node_recovery.rs",
+          "name": "offline_node_history_import_resumes_shutdown_once"
+        }
+      ],
       "rustStatus": "native-untested"
     },
     {
@@ -11188,6 +11329,12 @@
       ],
       "status": "missing",
       "binaryTests": [],
+      "exclusionTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "desktop_worker_sharing_refresh_preserves_terminal_denial"
+        }
+      ],
       "rustStatus": "missing"
     },
     {
@@ -11540,6 +11687,10 @@
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "terminal_subscribe_replays_buffered_output_in_stream_order"
+        },
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "paired_terminal_redaction_filters_live_output_and_replay_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -12244,9 +12395,19 @@
         "index.ts:1453 utcpManager.connectAll"
       ],
       "rustKeywordHint": true,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/boot/utcp.rs",
+          "name": "utcp_configured_connections_restore_reviewed_tools_for_the_saved_owner"
+        },
+        {
+          "file": "tests/binary_utcp_ownership.rs",
+          "name": "utcp_rejects_repeated_owner_before_discovery"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "pluginBootstrap",
@@ -13094,6 +13255,26 @@
       "serverPathReference": true,
       "serverRoutes": [
         "GET /api/auth/me"
+      ]
+    },
+    {
+      "path": "/api/auth/methods",
+      "files": [
+        "apps/web/src/components/onboarding/NodePairingApproval.tsx"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "GET /api/auth/methods"
+      ]
+    },
+    {
+      "path": "/api/auth/oidc/start",
+      "files": [
+        "apps/web/src/components/onboarding/NodePairingApproval.tsx"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "POST /api/auth/oidc/start"
       ]
     },
     {
@@ -14117,6 +14298,31 @@
       "serverRoutes": [
         "GET /api/network/topology"
       ]
+    },
+    {
+      "path": "/api/nodes/pairing",
+      "files": [
+        "apps/web/src/components/onboarding/NodePairingApproval.tsx",
+        "packages/gateway/bin/node-browser-approval.mjs"
+      ],
+      "serverPathReference": false,
+      "serverRoutes": []
+    },
+    {
+      "path": "/api/nodes/pairing/{}",
+      "files": [
+        "apps/web/src/components/onboarding/NodePairingApproval.tsx"
+      ],
+      "serverPathReference": false,
+      "serverRoutes": []
+    },
+    {
+      "path": "/api/nodes/pairing/{}/poll",
+      "files": [
+        "packages/gateway/bin/node-browser-approval.mjs"
+      ],
+      "serverPathReference": false,
+      "serverRoutes": []
     },
     {
       "path": "/api/persona-agents",
@@ -15831,6 +16037,22 @@
       ]
     },
     {
+      "path": "/api/terminal-chat/auth/settings",
+      "files": [
+        "packages/gateway/bin/node-browser-approval.mjs"
+      ],
+      "serverPathReference": false,
+      "serverRoutes": []
+    },
+    {
+      "path": "/api/terminal-chat/sessions",
+      "files": [
+        "packages/cli/src/lib/chat-gateway.ts"
+      ],
+      "serverPathReference": false,
+      "serverRoutes": []
+    },
+    {
       "path": "/api/terminals",
       "files": [
         "apps/web/src/components/chat/tool-call-card.tsx",
@@ -16152,6 +16374,37 @@
     }
   ],
   "clientRequestReviews": [
+    {
+      "key": "packages/gateway/bin/node-browser-approval.mjs|request",
+      "count": 1,
+      "expression": "new URL(route, base)",
+      "reason": "Fetch forwards the reviewed terminal approval routes relative to the gateway base."
+    },
+    {
+      "key": "packages/gateway/bin/node-browser-approval.mjs|savedBrowserApprovalIsActive",
+      "count": 1,
+      "expression": "\"api/terminal-chat/auth/settings\"",
+      "endpoint": "/api/terminal-chat/auth/settings",
+      "reason": "GET checks the saved terminal chat token."
+    },
+    {
+      "key": "packages/gateway/bin/node-browser-approval.mjs|requestBrowserApproval",
+      "count": 2,
+      "expressions": [
+        "route",
+        "`${route}/${requestId}/poll`"
+      ],
+      "endpoint": "/api/nodes/pairing",
+      "pollEndpoint": "/api/nodes/pairing/{}/poll",
+      "reason": "POST creates the request, then POST polls its ID with the separate polling token."
+    },
+    {
+      "key": "apps/web/src/components/onboarding/NodePairingApproval.tsx|gatewayRequest",
+      "count": 1,
+      "expression": "path",
+      "endpoint": "/api/nodes/pairing/{}",
+      "reason": "Same-origin fetch forwards GET details and POST decisions for an encoded request ID, GET /api/auth/methods and POST /api/auth/oidc/start."
+    },
     {
       "key": "apps/web/src/components/app-shell/gateway-switch.tsx|GatewaySwitch",
       "count": 2,
@@ -16617,8 +16870,9 @@
       "key": "packages/cli/src/lib/chat-gateway.ts|ChatGateway.listSessions",
       "count": 1,
       "endpoint": "/api/sessions",
-      "expression": "`api/sessions?status=active&limit=${clamped}`",
-      "reason": "GET lists active sessions"
+      "scopedEndpoint": "/api/terminal-chat/sessions",
+      "expression": "`api/sessions?${query}`",
+      "reason": "GET lists active sessions with limit 1–50 and projectPath for scoped node chats with a project"
     },
     {
       "key": "packages/cli/src/lib/chat-gateway.ts|ChatGateway.getUserSettings",
@@ -16705,11 +16959,20 @@
     "GET /api/consent/pending/approve-all",
     "GET /api/consent/pending/reject",
     "GET /api/meeting-recordings/summary-models",
+    "GET /api/nodes/pairing/{}",
     "GET /api/plugins/scan",
     "GET /api/projects/{}/skill-proposals",
     "GET /api/sessions/{}/review",
+    "GET /api/terminal-chat/auth/settings",
+    "GET /api/terminal-chat/projects/{}",
+    "GET /api/terminal-chat/providers",
+    "GET /api/terminal-chat/providers/{}/models",
+    "GET /api/terminal-chat/sessions",
+    "GET /api/terminal-chat/sessions/{}",
+    "GET /api/terminal-chat/skills",
     "GET /api/threads/{}/review",
     "GET /stall",
+    "PATCH /api/terminal-chat/sessions/{}",
     "POST /_matrix/client/v3/keys/claim",
     "POST /_matrix/client/v3/keys/query",
     "POST /_matrix/client/v3/keys/upload",
@@ -16722,6 +16985,12 @@
     "POST /api/jait-todos/{}/start",
     "POST /api/jait-todos/{}/work",
     "POST /api/me",
+    "POST /api/nodes/pairing",
+    "POST /api/nodes/pairing/{}",
+    "POST /api/nodes/pairing/{}/poll",
+    "POST /api/terminal-chat/chat",
+    "POST /api/terminal-chat/chat/cancel",
+    "POST /api/terminal-chat/sessions",
     "POST /api/threads/{}/question",
     "POST /botframework.com/oauth2/v2.0/token",
     "POST /chat/completions",

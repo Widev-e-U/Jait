@@ -2882,8 +2882,6 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const canFinishDictation = voiceRecording && onVoiceStop
   const showDictate = onVoiceInput && !voiceRecording && !voiceTranscribing
   const hasTrailingControls = Boolean(footerTrailingContent || actionMenu)
-  const alignMobileIdleIcons = matchSelectorSpacing && showDictate && !actionMenu
-  const mobileActions = matchSelectorSpacing && Boolean(actionMenu)
 
   const dictateButton = showDictate ? (
     <TooltipHint side="bottom" content={compactLayout || variant === 'meeting' ? 'Dictate with your configured speech-to-text provider' : 'Voice input'}>
@@ -2896,7 +2894,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         onClick={() => onVoiceInput()}
         aria-label={compactLayout ? 'Dictate' : 'Voice input'}
       >
-        <Mic className={alignMobileIdleIcons ? '-translate-x-1' : undefined} aria-hidden="true" />
+        <Mic aria-hidden="true" />
       </Button>
     </TooltipHint>
   ) : null
@@ -2928,8 +2926,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       >
         {/* Balance the visible gaps while keeping the full button hit areas. */}
         <Paperclip className={cn(
-          alignMobileIdleIcons && 'translate-x-1.5',
-          !compactLayout && alignAttachmentAndSend && (matchSelectorSpacing ? '-translate-x-1.5' : '-translate-x-0.5'),
+          !compactLayout && alignAttachmentAndSend && !matchSelectorSpacing && '-translate-x-0.5',
         )} aria-hidden="true" />
       </Button>
     </TooltipHint>
@@ -3016,7 +3013,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       >
         <MicOff className={cn(
           // The slash reaches 3 units farther right than Mic in the 24-unit viewBox.
-          matchSelectorSpacing && !actionMenu && '-translate-x-1.5',
+          matchSelectorSpacing && !actionMenu && '-translate-x-[12.5%]',
           !matchSelectorSpacing && alignDictationMicAndSend && '-translate-x-[12.5%]',
         )} aria-hidden="true" />
       </Button>
@@ -3024,10 +3021,10 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   )
   const secondaryStopButton = !stopTranscription && (showVoiceSend || showStreamingSend) && stopButton
   // On mobile, 34px buttons with a 1px gap put the icon centers 35px apart.
-  // The last center sits 17px + 12px from the edge of Send or Stop.
+  // Keep the original center-to-edge distance before Send or Stop (17px half-width plus gap).
   const actionMenuGap = matchSelectorSpacing ? 'gap-3' : 'gap-[15px] sm:[@media(pointer:fine)]:gap-[13px]'
   const sendGap = matchSelectorSpacing
-    ? compactToolbarGap
+    ? (dictateButton || canFinishDictation ? 'gap-2.5' : 'gap-3')
     : alignMicAndSend || alignDictationMicAndSend || alignAttachmentAndSend
       ? 'gap-[15px] sm:[@media(pointer:fine)]:gap-[11px]' : 'gap-1.5'
 
@@ -3434,7 +3431,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
               'flex min-w-0 items-center',
               matchSelectorSpacing || actionMenu ? compactToolbarGap : !alignMicAndSend && 'gap-1.5',
               actionMenu && '[&_button]:max-w-10',
-              mobileActions && 'composer-mobile-actions',
+              matchSelectorSpacing && 'composer-mobile-actions',
             )}>
               {matchSelectorSpacing && secondaryStopButton}
               {attachButton}

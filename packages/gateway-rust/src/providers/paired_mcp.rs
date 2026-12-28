@@ -445,7 +445,10 @@ mod tests {
         assert!(!path_within_root("/workspace/../etc", "/workspace"));
         assert!(!path_within_root("relative/path", "/workspace"));
 
-        assert!(path_within_root(r"C:\Users\alice\repo", r"C:\Users\alice\repo"));
+        assert!(path_within_root(
+            r"C:\Users\alice\repo",
+            r"C:\Users\alice\repo"
+        ));
         assert!(path_within_root(
             r"c:\users\alice\repo\packages\web",
             r"C:\Users\alice\repo"

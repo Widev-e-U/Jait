@@ -162,3 +162,12 @@ describe("team.chat", () => {
     expect(f.service.postRouted).not.toHaveBeenCalled();
   });
 });
+
+it("keeps running deliveries across history pages without exposing unrelated completed deliveries", async () => {
+  const { service, tool } = fixture();
+  Object.assign(service, { historyPage: () => ({ messages: [{ id: "m" }], hasMore: false }) });
+  const visible = [{ messageId: "m", status: "done" }, { messageId: "older", status: "running" }];
+  service.deliveries.mockReturnValue([...visible, { messageId: "other", status: "done" }]);
+  const result = await tool.execute({ action: "get", roomId: "room-1" }, context);
+  expect(result).toMatchObject({ ok: true, data: { deliveries: visible } });
+});

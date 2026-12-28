@@ -115,7 +115,9 @@ pub fn execute_with_id(
             let created = action == "create";
             let name = agent["name"].as_str().unwrap_or("undefined");
             let message = if created {
-                format!("Agent created: {name}. Saved agents work independently and run scheduled tasks. Jait requests individual approval for recognized outgoing actions such as sending email. Scripts and provider tools may access the network directly.")
+                format!(
+                    "Agent created: {name}. Saved agents work independently and run scheduled tasks. Jait requests individual approval for recognized outgoing actions such as sending email. Scripts and provider tools may access the network directly."
+                )
             } else {
                 format!("Agent updated: {name}")
             };

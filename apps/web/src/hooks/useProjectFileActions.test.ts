@@ -34,6 +34,23 @@ function useTestActions(approved: boolean) {
   return { actions, confirm, openProject, openFile }
 }
 
+describe('opening relative chat file links', () => {
+  it('opens the document in the active project', async () => {
+    const { actions, confirm, openFile } = useTestActions(false)
+    await actions.handleOpenMessagePath('Rueckmeldungen.md')
+    expect(openFile).toHaveBeenCalledWith('/project/Rueckmeldungen.md')
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('does not open a relative path that escapes the project root', async () => {
+    const { actions, confirm, openProject, openFile } = useTestActions(true)
+    await actions.handleOpenMessagePath('docs/../../outside.md')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(openProject).not.toHaveBeenCalled()
+    expect(openFile).not.toHaveBeenCalled()
+  })
+})
+
 describe('opening outside-project documents', () => {
   it('requires confirmation before granting access to the directory', async () => {
     const { actions, confirm, openProject, openFile } = useTestActions(false)

@@ -920,6 +920,87 @@ async fn provider_listing_omits_a_paired_account_deleted_during_status_checks() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn paired_terminal_redaction_filters_live_output_and_replay_through_the_binary() {
+    let gw = Gateway::start();
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let (owner, _, _) = register_owner_and_foreign(&http, &gw.base).await;
+    let credential = issue_node_credential(&gw.base, &owner).await;
+    let mut device = connect_node_with_providers(&gw.base, &credential, &[]).await;
+    let mut subscriber = ws_connect(&gw.base, Some(&owner)).await;
+    assert_eq!(
+        ws_recv_json(&mut subscriber).await["payload"]["authenticated"],
+        true
+    );
+    ws_send(
+        &mut subscriber,
+        json!({"type":"nodes.update-permissions","payload":{
+            "nodeId":"remote-node-1","grants":{"terminal":true}
+        }}),
+    )
+    .await;
+    ws_wait_type(&mut subscriber, "nodes.permissions").await;
+
+    let start = tokio::spawn(
+        http.post(format!("{}/api/terminals", gw.base))
+            .bearer_auth(&owner)
+            .json(&json!({"nodeId":"remote-node-1"}))
+            .send(),
+    );
+    let request = ws_wait_type(&mut device, "terminal.op-request").await;
+    assert_eq!(request["payload"]["op"], "start");
+    let id = request["payload"]["terminalId"].as_str().unwrap();
+    let output =
+        |data: &str| json!({"type":"terminal.output","payload":{"terminalId":id,"data":data}});
+    let prompt = "\x1b]633;B\x07";
+    ws_send(&mut device, output(prompt)).await;
+    ws_send(
+        &mut device,
+        json!({"type":"terminal.op-response","payload":{
+            "requestId":request["payload"]["requestId"],
+            "result":{"ok":true,"pid":40,"shell":"/bin/bash","reused":false}
+        }}),
+    )
+    .await;
+    assert!(start.await.unwrap().unwrap().status().is_success());
+    let subscribe = json!({"type":"terminal.subscribe","terminalId":id});
+    ws_send(&mut subscriber, subscribe.clone()).await;
+    assert_eq!(
+        ws_wait_type(&mut subscriber, "surface.connected").await["payload"]["subscribed"],
+        true
+    );
+    assert_eq!(
+        ws_wait_type(&mut subscriber, "surface.connected").await["payload"]["data"],
+        prompt
+    );
+
+    for chunk in [
+        "Token: gh",
+        "s_fixture.sample.",
+        "********",
+        "\r\nready\r\n",
+    ] {
+        ws_send(&mut device, output(chunk)).await;
+    }
+    for expected in ["Token: ", "[redacted GitHub App token]", "\r\nready\r\n"] {
+        let safe = ws_wait_type(&mut subscriber, "terminal.output").await;
+        assert_eq!(safe["payload"]["terminalId"], id);
+        assert_eq!(safe["payload"]["data"], expected);
+    }
+    ws_send(&mut subscriber, subscribe).await;
+    let subscribed = ws_wait_type(&mut subscriber, "surface.connected").await;
+    assert_eq!(subscribed["payload"]["subscribed"], true);
+    let replay = ws_wait_type(&mut subscriber, "surface.connected").await;
+    assert_eq!(replay["payload"]["replay"], true);
+    assert_eq!(
+        replay["payload"]["data"],
+        format!("{prompt}Token: [redacted GitHub App token]\r\nready\r\n"),
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary() {
     let mut gw = Gateway::start();
     let http = reqwest::Client::builder()
@@ -1842,6 +1923,22 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
             steered["payload"]["message"],
             json!("Steer the active paired turn")
         );
+        let reply = ws_wait_type(&mut owner_ws, "thread.activity").await;
+        assert_eq!(reply["payload"]["threadId"], thread_id);
+        assert_eq!(reply["payload"]["activity"]["id"], checkpoint.0);
+        assert_eq!(reply["payload"]["activity"]["payload"]["partial"], false);
+        assert_eq!(reply["payload"]["event"]["content"], "remote-reply");
+        let saved_reply: String = conn
+            .query_row(
+                "SELECT payload FROM agent_thread_activities WHERE thread_id = ?1 AND id = ?2",
+                rusqlite::params![thread_id, checkpoint.0],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&saved_reply).unwrap(),
+            reply["payload"]["activity"]["payload"]
+        );
         let queued_activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
         assert_eq!(queued_activity["payload"]["threadId"], thread_id);
         assert_eq!(
@@ -1862,6 +1959,29 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         ws_send(
             &mut paired_ws,
             json!({
+                "type": "provider.event",
+                "payload": {
+                    "sessionId": remote_session,
+                    "event": { "type": "token", "content": "steered-reply" }
+                }
+            }),
+        )
+        .await;
+        let event = ws_wait_type(&mut owner_ws, "session.event").await;
+        assert_eq!(event["payload"]["sessionId"], remote_session);
+        assert_eq!(event["payload"]["event"]["content"], "steered-reply");
+        let steered_checkpoint_id: String = conn
+            .query_row(
+                "SELECT id FROM agent_thread_activities WHERE thread_id = ?1
+                 AND json_extract(payload, '$.partial') = 1",
+                [thread_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_ne!(steered_checkpoint_id, checkpoint.0);
+        ws_send(
+            &mut paired_ws,
+            json!({
                 "type": "provider.op-response",
                 "payload": {
                     "requestId": steered["payload"]["requestId"],
@@ -1879,9 +1999,9 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         assert_eq!(body["result"]["turnId"], "remote-turn-2");
         assert_eq!(body["result"]["completed"], true);
         let activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
-        assert_eq!(activity["payload"]["activity"]["id"], checkpoint.0);
+        assert_eq!(activity["payload"]["activity"]["id"], steered_checkpoint_id);
         assert_eq!(activity["payload"]["activity"]["payload"]["partial"], false);
-        assert_eq!(activity["payload"]["event"]["content"], "remote-reply");
+        assert_eq!(activity["payload"]["event"]["content"], "steered-reply");
         let activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
         assert_eq!(activity["payload"]["event"]["type"], "turn.completed");
         assert_eq!(activity["payload"]["threadId"], thread_id);
@@ -2774,16 +2894,22 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         .unwrap();
     }
 
-    // A real process restart moves each running provider handle into thread recovery.
+    // A real restart records the handles for recovery and leaves both paired
+    // threads pinned to the original device until the owner stops them.
     let offline_thread = "legacy-remote-thread";
     {
         let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
-        conn.execute(
-            "UPDATE agent_threads SET provider_session_id = 'before-restart', status = 'running'
-             WHERE id IN (?1, ?2)",
-            [thread_id, offline_thread],
-        )
-        .unwrap();
+        for (id, handle) in [
+            (thread_id, "before-restart"),
+            (offline_thread, "offline-recovery-session"),
+        ] {
+            conn.execute(
+                "UPDATE agent_threads SET provider_session_id = ?2, status = 'running'
+                 WHERE id = ?1",
+                [id, handle],
+            )
+            .unwrap();
+        }
     }
     drop(paired_ws);
     drop(owner_ws);
@@ -2799,14 +2925,17 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         .optional()
         .unwrap()
     };
-    assert_eq!(binding(), ("interrupted".into(), None));
+    assert_eq!(
+        binding(),
+        ("interrupted".into(), Some("before-restart".into()))
+    );
     assert_eq!(
         recovery_session(thread_id).as_deref(),
         Some("before-restart")
     );
     assert_eq!(
         recovery_session(offline_thread).as_deref(),
-        Some("before-restart")
+        Some("offline-recovery-session")
     );
     let offline_stop = http
         .post(format!("{}/api/threads/{offline_thread}/stop", gw.base))
@@ -2816,6 +2945,17 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         .unwrap();
     assert_eq!(offline_stop.status(), 200);
     assert_eq!(recovery_session(offline_thread), None);
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        let handle: Option<String> = conn
+            .query_row(
+                "SELECT provider_session_id FROM agent_threads WHERE id = ?1",
+                [offline_thread],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(handle, None);
+    }
 
     let mut paired_ws = connect_registered_node(&gw.base, &node_cred).await;
     let mut owner_ws = ws_connect(&gw.base, Some(&owner_token)).await;
@@ -2865,12 +3005,19 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         assert_eq!(payload["sessionId"], session);
         assert_eq!(recovery_session(thread_id).as_deref(), Some(session));
         if let Some(replacement) = replacement {
-            let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
-            conn.execute(
+            let mut conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+            let tx = conn.transaction().unwrap();
+            tx.execute(
+                "UPDATE agent_threads SET provider_session_id = ?1 WHERE id = ?2",
+                [replacement, thread_id],
+            )
+            .unwrap();
+            tx.execute(
                 "UPDATE thread_recovery SET stale_provider_session_id = ?1 WHERE thread_id = ?2",
                 [replacement, thread_id],
             )
             .unwrap();
+            tx.commit().unwrap();
         }
         ws_send(
             &mut paired_ws,
@@ -2882,8 +3029,11 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         .await;
         assert_eq!(stop.await.unwrap().unwrap().status(), expected);
         assert_eq!(recovery_session(thread_id).as_deref(), replacement);
+        assert_eq!(
+            binding(),
+            ("interrupted".into(), replacement.map(str::to_owned))
+        );
     }
-    assert_eq!(binding(), ("interrupted".into(), None));
 }
 
 #[tokio::test(flavor = "multi_thread")]

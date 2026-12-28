@@ -17,25 +17,24 @@ fn key(s: &str) -> bool {
 }
 fn rows(db: &Connection, name: &str, user: &str, agent: &str) -> rusqlite::Result<Vec<Value>> {
     let mut stmt = db.prepare(&SQL[name])?;
-    let columns: Vec<String> = stmt.column_names().into_iter().map(String::from).collect();
-    let result = stmt
-        .query_map([user, agent], |row| {
-            let mut value = json!({});
-            for (i, column) in columns.iter().enumerate() {
-                value[column.as_str()] = match column.as_str() {
-                    "rule" => serde_json::from_str(&row.get::<_, String>(i)?)
-                        .map_err(|_| rusqlite::Error::InvalidQuery)?,
-                    "paused" => json!(row.get::<_, bool>(i)?),
-                    "revision" | "syncedAt" | "noteRevision" | "dueAt" => {
-                        json!(row.get::<_, Option<i64>>(i)?)
-                    }
-                    _ => json!(row.get::<_, Option<String>>(i)?),
-                };
-            }
-            Ok(value)
-        })?
-        .collect();
-    result
+    let columns: Vec<String> = stmt.column_names().map(String::from).collect();
+
+    stmt.query_map([user, agent], |row| {
+        let mut value = json!({});
+        for (i, column) in columns.iter().enumerate() {
+            value[column.as_str()] = match column.as_str() {
+                "rule" => serde_json::from_str(&row.get::<_, String>(i)?)
+                    .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                "paused" => json!(row.get::<_, bool>(i)?),
+                "revision" | "syncedAt" | "noteRevision" | "dueAt" => {
+                    json!(row.get::<_, Option<i64>>(i)?)
+                }
+                _ => json!(row.get::<_, Option<String>>(i)?),
+            };
+        }
+        Ok(value)
+    })?
+    .collect()
 }
 fn create(
     db: &Connection,
@@ -348,8 +347,10 @@ pub(super) async fn hook(
     // them before checking credentials, independently of subscription rules.
     let now = default_clock()();
     let event_key = |s: &str| (1..=512).contains(&s.encode_utf16().count());
-    if e.timestamp <= 0 || now.abs_diff(e.timestamp) > 300_000
-        || !event_key(&e.item) || !event_key(&e.revision)
+    if e.timestamp <= 0
+        || now.abs_diff(e.timestamp) > 300_000
+        || !event_key(&e.item)
+        || !event_key(&e.revision)
     {
         return error_response(400, "Invalid event");
     }

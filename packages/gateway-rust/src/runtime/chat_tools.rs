@@ -657,71 +657,79 @@ fn thread_port(
     // routes' turn admission.
     let providers_control = control.clone();
     let providers: Option<crate::tools::core_jait::JaitPort<String>> =
-        control.as_ref().map(|_| -> crate::tools::core_jait::JaitPort<String> {
-            Arc::new(move |method: &str, args: Vec<Value>, owner: &String| {
-                let owner = owner.clone();
-                let method = method.to_owned();
-                let control = providers_control.clone();
-                Box::pin(async move {
-                    let Some(control) = control else {
-                        return Ok(Some(json!({"error": "Provider service unavailable on this gateway."})));
-                    };
-                    match method.as_str() {
-                        "resolve" => {
-                            let provider_id = args.first().and_then(|arg| arg["providerId"].as_str());
-                            let session_id = args
-                                .first()
-                                .and_then(|arg| arg["context"]["sessionId"].as_str());
-                            match control
-                                .resolve_owned_provider(&owner, provider_id, session_id)
-                                .await
-                            {
-                                Ok(id) => Ok(Some(json!({"providerId": id}))),
-                                Err(message) => Ok(Some(json!({"error": message}))),
+        control
+            .as_ref()
+            .map(|_| -> crate::tools::core_jait::JaitPort<String> {
+                Arc::new(move |method: &str, args: Vec<Value>, owner: &String| {
+                    let owner = owner.clone();
+                    let method = method.to_owned();
+                    let control = providers_control.clone();
+                    Box::pin(async move {
+                        let Some(control) = control else {
+                            return Ok(Some(
+                                json!({"error": "Provider service unavailable on this gateway."}),
+                            ));
+                        };
+                        match method.as_str() {
+                            "resolve" => {
+                                let provider_id =
+                                    args.first().and_then(|arg| arg["providerId"].as_str());
+                                let session_id = args
+                                    .first()
+                                    .and_then(|arg| arg["context"]["sessionId"].as_str());
+                                match control
+                                    .resolve_owned_provider(&owner, provider_id, session_id)
+                                    .await
+                                {
+                                    Ok(id) => Ok(Some(json!({"providerId": id}))),
+                                    Err(message) => Ok(Some(json!({"error": message}))),
+                                }
                             }
-                        }
-                        "get" => {
-                            let id = args.first().and_then(Value::as_str).unwrap_or_default();
-                            Ok(control
-                                .provider_visible(&owner, id)
-                                .then(|| json!({"providerId": id})))
-                        }
-                        "checkAvailability" => {
-                            let id = args.first().and_then(Value::as_str).unwrap_or_default();
-                            Ok(Some(json!(control.provider_visible(&owner, id))))
-                        }
-                        "sendTurn" => {
-                            let prompt = args.get(1).and_then(Value::as_str).unwrap_or_default();
-                            let thread_id = args
-                                .get(3)
-                                .and_then(|arg| arg["threadId"].as_str())
-                                .unwrap_or_default()
-                                .to_owned();
-                            let mut payload = json!({"message": prompt});
-                            if let Some(attachments) = args.get(2).filter(|v| !v.is_null()) {
-                                payload["attachments"] = attachments.clone();
+                            "get" => {
+                                let id = args.first().and_then(Value::as_str).unwrap_or_default();
+                                Ok(control
+                                    .provider_visible(&owner, id)
+                                    .then(|| json!({"providerId": id})))
                             }
-                            match control
-                                .start_owned_thread_turn(&owner, &thread_id, "send", payload)
-                                .await
-                            {
-                                Ok(_) => Ok(Some(json!({"ok": true}))),
-                                Err(message) => Ok(Some(json!({"ok": false, "message": message}))),
+                            "checkAvailability" => {
+                                let id = args.first().and_then(Value::as_str).unwrap_or_default();
+                                Ok(Some(json!(control.provider_visible(&owner, id))))
                             }
+                            "sendTurn" => {
+                                let prompt =
+                                    args.get(1).and_then(Value::as_str).unwrap_or_default();
+                                let thread_id = args
+                                    .get(3)
+                                    .and_then(|arg| arg["threadId"].as_str())
+                                    .unwrap_or_default()
+                                    .to_owned();
+                                let mut payload = json!({"message": prompt});
+                                if let Some(attachments) = args.get(2).filter(|v| !v.is_null()) {
+                                    payload["attachments"] = attachments.clone();
+                                }
+                                match control
+                                    .start_owned_thread_turn(&owner, &thread_id, "send", payload)
+                                    .await
+                                {
+                                    Ok(_) => Ok(Some(json!({"ok": true}))),
+                                    Err(message) => {
+                                        Ok(Some(json!({"ok": false, "message": message})))
+                                    }
+                                }
+                            }
+                            // Retiring a provider session on a selection switch is
+                            // best-effort; admission clears the stored session.
+                            "stopSession" => Ok(Some(Value::Null)),
+                            "preflightScheduled" => Ok(Some(json!({"ok": true}))),
+                            // Auto routing beyond the recorded session default is
+                            // owned by the chat Auto provider; thread creation
+                            // treats a missing route as unavailable.
+                            "autoThread" => Ok(None),
+                            _ => Ok(None),
                         }
-                        // Retiring a provider session on a selection switch is
-                        // best-effort; admission clears the stored session.
-                        "stopSession" => Ok(Some(Value::Null)),
-                        "preflightScheduled" => Ok(Some(json!({"ok": true}))),
-                        // Auto routing beyond the recorded session default is
-                        // owned by the chat Auto provider; thread creation
-                        // treats a missing route as unavailable.
-                        "autoThread" => Ok(None),
-                        _ => Ok(None),
-                    }
+                    })
                 })
-            })
-        });
+            });
     // Runner port: start admissions through the chat routes; attached
     // starts wait for the stored terminal status.
     let runner_control = control.clone();
@@ -827,53 +835,57 @@ fn thread_port(
     });
     // Git port: stacked actions through the routes-wired git runner.
     let git_control = control.clone();
-    let git: Option<crate::tools::core_jait::JaitPort<String>> = control.as_ref().map(|_| -> crate::tools::core_jait::JaitPort<String> {
-        Arc::new(move |method, args, owner| {
-            let owner = owner.clone();
-            let method = method.to_owned();
-            let control = git_control.clone();
-            Box::pin(async move {
-                let Some(control) = control else {
-                    return Ok(None);
-                };
-                if method != "runStackedAction" {
-                    return Ok(None);
-                }
-                let Some(arg) = args.first() else {
-                    return Err(HostError::Error("Invalid git action.".into()));
-                };
-                let text = |key: &str| {
-                    arg[key]
-                        .as_str()
-                        .map(str::trim)
-                        .filter(|value| !value.is_empty())
-                        .map(str::to_owned)
-                };
-                match control
-                    .run_owned_git_action(
-                        &owner,
-                        arg["cwd"].as_str().unwrap_or_default(),
-                        arg["action"].as_str().unwrap_or("commit_push_pr"),
-                        text("commitMessage"),
-                        crate::services::calendar::truthy(&arg["featureBranch"]),
-                        text("baseBranch"),
-                        text("githubToken"),
-                    )
-                    .await
-                {
-                    Ok(result) => Ok(Some(result)),
-                    Err(message) => Err(HostError::Error(message)),
-                }
-            })
-        })
-    });
+    let git: Option<crate::tools::core_jait::JaitPort<String>> =
+        control
+            .as_ref()
+            .map(|_| -> crate::tools::core_jait::JaitPort<String> {
+                Arc::new(move |method, args, owner| {
+                    let owner = owner.clone();
+                    let method = method.to_owned();
+                    let control = git_control.clone();
+                    Box::pin(async move {
+                        let Some(control) = control else {
+                            return Ok(None);
+                        };
+                        if method != "runStackedAction" {
+                            return Ok(None);
+                        }
+                        let Some(arg) = args.first() else {
+                            return Err(HostError::Error("Invalid git action.".into()));
+                        };
+                        let text = |key: &str| {
+                            arg[key]
+                                .as_str()
+                                .map(str::trim)
+                                .filter(|value| !value.is_empty())
+                                .map(str::to_owned)
+                        };
+                        match control
+                            .run_owned_git_action(
+                                &owner,
+                                arg["cwd"].as_str().unwrap_or_default(),
+                                arg["action"].as_str().unwrap_or("commit_push_pr"),
+                                text("commitMessage"),
+                                crate::services::calendar::truthy(&arg["featureBranch"]),
+                                text("baseBranch"),
+                                text("githubToken"),
+                            )
+                            .await
+                        {
+                            Ok(result) => Ok(Some(result)),
+                            Err(message) => Err(HostError::Error(message)),
+                        }
+                    })
+                })
+            });
     let send_database = database.clone();
     // Saved-agent publishing mints under the agent's own GitHub App identity
     // (TS parity). One process-wide port mirrors the routes' singleton
     // service so its installation-token cache survives per-turn tool rebuilds.
     let agent_github: Option<crate::tools::core_jait::JaitPort<String>> = {
-        static GITHUB_PORT: std::sync::OnceLock<Option<crate::services::agent_github_port::GithubPort>> =
-            std::sync::OnceLock::new();
+        static GITHUB_PORT: std::sync::OnceLock<
+            Option<crate::services::agent_github_port::GithubPort>,
+        > = std::sync::OnceLock::new();
         let shared = GITHUB_PORT.get_or_init(|| {
             let jwt = std::env::var("JWT_SECRET")
                 .ok()
@@ -1009,7 +1021,8 @@ fn thread_port(
                             }
                             "addActivity" => {
                                 let id = arg.as_str().ok_or(InvalidQuery)?;
-                                let kind = args.get(1).and_then(Value::as_str).unwrap_or("activity");
+                                let kind =
+                                    args.get(1).and_then(Value::as_str).unwrap_or("activity");
                                 let summary =
                                     args.get(2).and_then(Value::as_str).unwrap_or_default();
                                 let payload = args.get(3).filter(|value| !value.is_null()).cloned();
@@ -1040,7 +1053,9 @@ fn thread_port(
                             "markInterrupted" => {
                                 let id = arg.as_str().ok_or(InvalidQuery)?;
                                 let now = threads::now_iso();
-                                crate::services::thread_recovery::mark_interrupted(db, id, &owner, &now)?;
+                                crate::services::thread_recovery::mark_interrupted(
+                                    db, id, &owner, &now,
+                                )?;
                                 Ok(threads::select_owned_thread(db, id, &owner)?)
                             }
                             _ => Err(InvalidQuery.into()),
@@ -1082,15 +1097,12 @@ fn thread_port(
                 } else {
                     let approve = input["approve"].as_bool().unwrap_or(false);
                     match control
-                        .respond_owned_thread_approval(
-                            owner,
-                            thread_id,
-                            request_id,
-                            approve,
-                        )
+                        .respond_owned_thread_approval(owner, thread_id, request_id, approve)
                         .await
                     {
-                        Ok(()) => json!({"ok":true,"message":"Approval response sent","data":{"threadId":thread_id}}),
+                        Ok(()) => {
+                            json!({"ok":true,"message":"Approval response sent","data":{"threadId":thread_id}})
+                        }
                         Err(error) => json!({"ok":false,"message":error.message()}),
                     }
                 };
@@ -1103,32 +1115,61 @@ fn thread_port(
             if action == "send"
                 && let Some(control) = control.as_ref()
             {
-                let thread_id = input["threadId"].as_str().unwrap_or_default().trim().to_owned();
+                let thread_id = input["threadId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned();
                 let prompt = input["prompt"]
                     .as_str()
                     .filter(|value| !value.trim().is_empty())
-                    .or_else(|| input["message"].as_str().filter(|value| !value.trim().is_empty()))
+                    .or_else(|| {
+                        input["message"]
+                            .as_str()
+                            .filter(|value| !value.trim().is_empty())
+                    })
                     .unwrap_or_default()
                     .to_owned();
                 if !thread_id.is_empty() && !prompt.is_empty() {
                     let (owner_db, id_db) = (owner.to_owned(), thread_id.clone());
                     let stored = database
-                        .run(move |db| -> Result<Option<Value>, Box<dyn std::error::Error + Send + Sync>> {
-                            Ok(threads::select_owned_thread(db, &id_db, &owner_db)?)
-                        })
+                        .run(
+                            move |db| -> Result<
+                                Option<Value>,
+                                Box<dyn std::error::Error + Send + Sync>,
+                            > {
+                                Ok(threads::select_owned_thread(db, &id_db, &owner_db)?)
+                            },
+                        )
                         .await
                         .ok()
                         .flatten();
                     if let Some(thread) = stored {
-                        let wanted_provider = input["providerId"].as_str().map(str::trim).filter(|value| !value.is_empty());
-                        let wanted_model = input["model"].as_str().map(str::trim).filter(|value| !value.is_empty());
-                        let selection_differs = wanted_provider.is_some_and(|value| thread["providerId"].as_str() != Some(value))
-                            || wanted_model.is_some_and(|value| thread["model"].as_str() != Some(value))
-                            || (input.as_object().is_some_and(|object| object.contains_key("reasoningEffort"))
+                        let wanted_provider = input["providerId"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|value| !value.is_empty());
+                        let wanted_model = input["model"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|value| !value.is_empty());
+                        let selection_differs = wanted_provider
+                            .is_some_and(|value| thread["providerId"].as_str() != Some(value))
+                            || wanted_model
+                                .is_some_and(|value| thread["model"].as_str() != Some(value))
+                            || (input
+                                .as_object()
+                                .is_some_and(|object| object.contains_key("reasoningEffort"))
                                 && !input["reasoningEffort"].is_null()
-                                && thread["reasoningEffort"].as_str() != input["reasoningEffort"].as_str());
+                                && thread["reasoningEffort"].as_str()
+                                    != input["reasoningEffort"].as_str());
                         if !selection_differs {
-                            let kind = if thread["providerSessionId"].as_str().unwrap_or_default().trim().is_empty() {
+                            let kind = if thread["providerSessionId"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .trim()
+                                .is_empty()
+                            {
                                 "start"
                             } else {
                                 "send"
@@ -1160,17 +1201,28 @@ fn thread_port(
                                             )
                                             .await
                                         {
-                                            Ok(thread) if matches!(thread["status"].as_str(), Some("completed" | "complete")) => {
+                                            Ok(thread)
+                                                if matches!(
+                                                    thread["status"].as_str(),
+                                                    Some("completed" | "complete")
+                                                ) =>
+                                            {
                                                 json!({"ok":true,"message":"Turn sent","data":{"threadId":thread_id}})
                                             }
-                                            Ok(thread) => json!({"ok":false,"message":thread["error"].as_str().unwrap_or("Thread turn did not complete"),"data":{"threadId":thread_id}}),
-                                            Err(message) => json!({"ok":false,"message":message,"data":{"threadId":thread_id}}),
+                                            Ok(thread) => {
+                                                json!({"ok":false,"message":thread["error"].as_str().unwrap_or("Thread turn did not complete"),"data":{"threadId":thread_id}})
+                                            }
+                                            Err(message) => {
+                                                json!({"ok":false,"message":message,"data":{"threadId":thread_id}})
+                                            }
                                         }
                                     } else {
                                         json!({"ok":true,"message":"Turn sent","data":{"threadId":thread_id}})
                                     }
                                 }
-                                Err(message) => json!({"ok":false,"message":message,"data":{"threadId":thread_id}}),
+                                Err(message) => {
+                                    json!({"ok":false,"message":message,"data":{"threadId":thread_id}})
+                                }
                             };
                             return Ok(rendered_result(result));
                         }
@@ -1253,30 +1305,39 @@ fn memory_port(database: DatabaseWorker) -> HostPort<Value> {
                                     source: crate::memory::entries::MemorySource {
                                         kind: source["type"].as_str().unwrap_or("agent").into(),
                                         id: source["id"].as_str().unwrap_or_default().into(),
-                                        surface: source["surface"].as_str().unwrap_or("chat").into(),
+                                        surface: source["surface"]
+                                            .as_str()
+                                            .unwrap_or("chat")
+                                            .into(),
                                     },
                                     expires_at: args["expiresAt"].as_str().map(str::to_owned),
                                 })
                                 .map_err(|e| {
-                                fail(match e {
-                                    crate::memory::engine::MemoryError::Backend(err) => {
-                                        err.to_string()
-                                    }
-                                    crate::memory::engine::MemoryError::Log(err) => {
-                                        err.to_string()
-                                    }
-                                    crate::memory::engine::MemoryError::Entropy(err) => {
-                                        err.to_string()
-                                    }
-                                })
-                            })?;
+                                    fail(match e {
+                                        crate::memory::engine::MemoryError::Backend(err) => {
+                                            err.to_string()
+                                        }
+                                        crate::memory::engine::MemoryError::Log(err) => {
+                                            err.to_string()
+                                        }
+                                        crate::memory::engine::MemoryError::Entropy(err) => {
+                                            err.to_string()
+                                        }
+                                    })
+                                })?;
                             serde_json::to_value(entry).map_err(|e| fail(e.to_string()))
                         }
                         "memory.search" => {
                             let scope = match args["scope"].as_str() {
-                                Some("project") => Some(crate::memory::entries::MemoryScope::Project),
-                                Some("contact") => Some(crate::memory::entries::MemoryScope::Contact),
-                                Some(other) => Some(crate::memory::entries::MemoryScope::Other(other.into())),
+                                Some("project") => {
+                                    Some(crate::memory::entries::MemoryScope::Project)
+                                }
+                                Some("contact") => {
+                                    Some(crate::memory::entries::MemoryScope::Contact)
+                                }
+                                Some(other) => {
+                                    Some(crate::memory::entries::MemoryScope::Other(other.into()))
+                                }
                                 None => None,
                             };
                             let query = args["query"].as_str().unwrap_or_default();
@@ -1292,7 +1353,8 @@ fn memory_port(database: DatabaseWorker) -> HostPort<Value> {
                                 .ok()
                                 .flatten()
                             };
-                            let my_project = session_project(ctx["sessionId"].as_str().unwrap_or_default());
+                            let my_project =
+                                session_project(ctx["sessionId"].as_str().unwrap_or_default());
                             entries.retain(|entry| {
                                 if entry.scope != crate::memory::entries::MemoryScope::Project {
                                     return true;
@@ -1400,7 +1462,11 @@ pub(crate) fn project_tool_definitions_cached() -> Result<&'static [Value], Stri
                 .filter_map(crate::tools::memory_tools::metadata)
                 .cloned(),
         )
-        .chain(crate::tools::conversation::definitions().into_iter().cloned())
+        .chain(
+            crate::tools::conversation::definitions()
+                .into_iter()
+                .cloned(),
+        )
         .collect())
     });
     DEFS.as_deref().map_err(Clone::clone)
@@ -2161,7 +2227,10 @@ pub(super) fn project_tools_for_call(
     tool: &str,
 ) -> Result<Arc<ConsentAwareExecutor>, String> {
     let direct_file_tool = matches!(tool, "file.read" | "file.stat" | "file.list")
-        && !options.external.iter().any(|entry| entry.definition["name"] == tool);
+        && !options
+            .external
+            .iter()
+            .any(|entry| entry.definition["name"] == tool);
     let (_, executor) =
         build_project_tools(user_id, session_id, consent, options, direct_file_tool)?;
     Ok(executor)
@@ -2282,7 +2351,11 @@ fn build_project_tools(
         ));
     }
     if attachment_db.is_some() {
-        turn_tools.extend(ATTACHMENT_DEFS.iter().map(|tool| borrowed_turn_tool(tool, "")));
+        turn_tools.extend(
+            ATTACHMENT_DEFS
+                .iter()
+                .map(|tool| borrowed_turn_tool(tool, "")),
+        );
     }
     if team_tools.is_some() {
         turn_tools.push(borrowed_turn_tool(
@@ -2305,9 +2378,8 @@ fn build_project_tools(
             }
         }
     }
-    let conversation_session_only = allowed_tools.is_some()
-        || consent_session_id.is_some()
-        || supervised_team_handoff;
+    let conversation_session_only =
+        allowed_tools.is_some() || consent_session_id.is_some() || supervised_team_handoff;
     if conversation_db.is_some() {
         for definition in crate::tools::conversation::definitions() {
             turn_tools.push(borrowed_turn_tool(definition, ""));
@@ -2368,7 +2440,10 @@ fn build_project_tools(
     }
     let proposal_definition = proposal_db.as_ref().map(|_| &*PROPOSAL_DEF);
     if let Some(definition) = proposal_definition {
-        turn_tools.push(borrowed_turn_tool(definition, project_skill_proposals::NAME));
+        turn_tools.push(borrowed_turn_tool(
+            definition,
+            project_skill_proposals::NAME,
+        ));
     }
     let messenger_definitions: Vec<&'static Value> = messenger
         .iter()
@@ -2393,7 +2468,8 @@ fn build_project_tools(
     } else {
         build_permissions(Vec::new())
     };
-    let management: Option<&'static [Value]> = mcp_manager.as_ref().map(|_| MANAGEMENT_DEFS.as_slice());
+    let management: Option<&'static [Value]> =
+        mcp_manager.as_ref().map(|_| MANAGEMENT_DEFS.as_slice());
     let mcp_reviewer = mcp_manager.map(|hub| hub.reviewer());
     let chat_actions: Option<&'static [Value]> =
         chat_reviewer.as_ref().map(|_| CHAT_ACTION_DEFS.as_slice());
@@ -2407,6 +2483,35 @@ fn build_project_tools(
     #[cfg(not(target_os = "linux"))]
     let private: Option<&'static Value> = None;
     let utcp_def = personal_tools.as_ref().map(|_| super::utcp::definition());
+    let mut active_utcp = personal_tools
+        .as_ref()
+        .filter(|_| !direct_file_tool && consent_session_id.is_none() && !supervised_team_handoff)
+        .map_or_else(Vec::new, |personal| {
+            super::utcp::active_for_owner(&personal.utcp_review, user_id)
+        });
+    active_utcp.retain(|tool| {
+        !external_names.contains(tool.name())
+            && allowed_tools.is_none_or(|allowed| allowed.contains(tool.name()))
+    });
+    for tool in &active_utcp {
+        external_names.insert(tool.name().to_owned());
+        permissions.insert(
+            tool.name().to_owned(),
+            ToolPermission {
+                tool_name: tool.name().into(),
+                consent_level: ConsentLevel::Dangerous,
+                risk: Risk::High,
+                allowed_commands: None,
+                denied_commands: None,
+                allowed_paths: None,
+                denied_paths: None,
+                description: tool.definition["description"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .into(),
+            },
+        );
+    }
     let mail_defs: Option<&'static [Value]> = personal_tools.as_ref().map(|_| MAIL_DEFS.as_slice());
     let plan_defs: Option<&'static [Value]> = personal_tools.as_ref().map(|_| PLAN_DEFS.as_slice());
     let account_defs: Option<&'static [Value]> =
@@ -2428,12 +2533,13 @@ fn build_project_tools(
                 .iter()
                 .flat_map(|s| s.iter())
                 .chain(chat_actions.iter().flat_map(|s| s.iter()))
-                .chain(private.into_iter())
+                .chain(private)
                 .chain(account_defs.iter().flat_map(|s| s.iter()))
                 .chain(plan_defs.iter().flat_map(|s| s.iter()))
                 .chain(utcp_def)
                 .chain(mail_defs.iter().flat_map(|s| s.iter()))
                 .chain(external.iter().map(|tool| &tool.definition))
+                .chain(active_utcp.iter().map(|tool| &tool.definition))
                 .filter(|definition| definition["tier"] != "core")
                 .filter_map(|definition| definition["name"].as_str().map(str::to_owned)),
         );
@@ -2462,7 +2568,7 @@ fn build_project_tools(
         .chain(plan_defs.iter().flat_map(|s| s.iter()))
         .chain(utcp_def)
         .chain(mail_defs.iter().flat_map(|s| s.iter()))
-        .chain(private.into_iter())
+        .chain(private)
     {
         let entry = borrowed_turn_tool(definition, "");
         let read = entry.name == super::account_tools::GET
@@ -2767,11 +2873,13 @@ fn build_project_tools(
                     (personal_tools, account_defs.map(|s| [&s[0], &s[1]]), plan_defs)
                 {
                     let dir = personal.utcp_dir.clone();
+                    let review = personal.utcp_review.clone();
                     registry.register(super::utcp::definition().clone(), Rc::new(move |_, _, ctx| {
                         let owner = ctx.capabilities.execution().user_id.clone();
                         let dir = dir.clone();
+                        let review = review.clone();
                         Box::pin(async move {
-                            let out = tokio::task::spawn_blocking(move || super::utcp::list(&dir, &owner))
+                            let out = tokio::task::spawn_blocking(move || super::utcp::list(&dir, &owner, &review))
                                 .await
                                 .unwrap_or_else(|_| json!({"ok":false,"message":"Could not read UTCP manuals"}));
                             Ok(rendered_result(out))
@@ -3095,9 +3203,22 @@ fn build_project_tools(
                         }),
                     );
                 }
+                let mut active_utcp = active_utcp;
+                active_utcp.retain(|tool| !registry.has(tool.name()));
+                for tool in &active_utcp {
+                    let handler = tool.clone();
+                    registry.register(tool.definition.clone(), Rc::new(move |_, input, ctx| {
+                        let tool = handler.clone();
+                        let args = input.value();
+                        Box::pin(async move {
+                            Ok(rendered_result(tool.execute(args, ctx.capabilities.execution()).await))
+                        })
+                    }));
+                }
                 let registry = Rc::new_cyclic(
                     |registry_ref: &std::rc::Weak<ToolRegistry<RegistryAuthority>>| {
                         let list_registry = registry_ref.clone();
+                        let list_utcp = active_utcp.clone();
                         registry.register(
                             meta_tools::list_metadata().clone(),
                             Rc::new(move |_definition, input, ctx| {
@@ -3107,7 +3228,9 @@ fn build_project_tools(
                                     ctx.capabilities.execution().origin == crate::security::consent_executor::ExecutionOrigin::Mcp;
                                 let result = meta_tools::list_registered(
                                     &registry,
-                                    &list_disabled,
+                                    &super::utcp::discovery_policy(
+                                        &list_disabled, &list_utcp, ctx.capabilities.execution(),
+                                    ),
                                     &input.value(),
                                     mcp,
                                     Some(&ctx.capabilities.execution().user_id),
@@ -3116,6 +3239,7 @@ fn build_project_tools(
                             }),
                         );
                         let search_registry = registry_ref.clone();
+                        let search_utcp = active_utcp.clone();
                         registry.register(
                             meta_tools::search_metadata().clone(),
                             Rc::new(move |_definition, input, ctx| {
@@ -3126,7 +3250,9 @@ fn build_project_tools(
                                     ctx.capabilities.execution().origin == crate::security::consent_executor::ExecutionOrigin::Mcp;
                                 let result = meta_tools::search_registered(
                                     &registry,
-                                    &search_disabled,
+                                    &super::utcp::discovery_policy(
+                                        &search_disabled, &search_utcp, ctx.capabilities.execution(),
+                                    ),
                                     &input.value(),
                                     mcp,
                                     Some(&ctx.capabilities.execution().user_id),
@@ -3140,10 +3266,13 @@ fn build_project_tools(
                             Rc::new(move |_definition, input, ctx| {
                                 let catalog =
                                     registry_ref.upgrade().expect("registry owns the catalog");
+                                let disabled = super::utcp::discovery_policy(
+                                    &catalog_disabled, &active_utcp, ctx.capabilities.execution(),
+                                );
                                 let tool = CatalogTool::new(NativeCatalog {
                                     registry: &catalog,
                                     user_id: Some(&ctx.capabilities.execution().user_id),
-                                    disabled: &catalog_disabled,
+                                    disabled: &disabled,
                                 });
                                 let context = match ctx.capabilities.execution().origin {
                                     crate::security::consent_executor::ExecutionOrigin::Mcp => json!({"requestedBy":"mcp-client"}),

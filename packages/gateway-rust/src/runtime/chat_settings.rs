@@ -963,7 +963,10 @@ impl ChatFactory for SettingsChatFactory {
             let terminal_node = selection.terminal_node.as_deref();
             let explicit_native = selection.provider.as_deref() == Some("jait");
             if terminal_node.is_some() && !explicit_native {
-                return Err(PrepareError::refused(400, "CHAT_OPTION_UNSUPPORTED_FOR_PROVIDER"));
+                return Err(PrepareError::refused(
+                    400,
+                    "CHAT_OPTION_UNSUPPORTED_FOR_PROVIDER",
+                ));
             }
             let default_acp = selection.operator_acp
                 || (!explicit_native
@@ -1169,7 +1172,9 @@ impl ChatFactory for SettingsChatFactory {
                 && todo_delivery.is_none()
                 && team_delivery.is_none();
             let (mut tools, turn_tools) = if let Some(node) = terminal_node {
-                let hub = self.node_hub.as_ref()
+                let hub = self
+                    .node_hub
+                    .as_ref()
                     .and_then(|hub| hub.lock().ok()?.clone())
                     .filter(|hub| hub.has_connected_paired_node(node))
                     .ok_or_else(|| PrepareError::refused(503, "REMOTE_NODE_UNAVAILABLE"))?;
@@ -1181,6 +1186,7 @@ impl ChatFactory for SettingsChatFactory {
                     &user.id,
                     node,
                     &disabled_tools,
+                    allowed_tools.as_ref(),
                     read_only || selection.plan_mode,
                 )
                 .await?
@@ -1193,7 +1199,9 @@ impl ChatFactory for SettingsChatFactory {
                         #[cfg(target_os = "linux")]
                         secret_files: self.secret_files.clone().filter(|_| interactive),
                         personal_tools: self.personal_tools.clone().filter(|_| {
-                            interactive && allowed_tools.is_none() && selection.persona.id().is_none()
+                            interactive
+                                && allowed_tools.is_none()
+                                && selection.persona.id().is_none()
                         }),
                         chat_reviewer: self
                             .team_tools
@@ -1225,15 +1233,14 @@ impl ChatFactory for SettingsChatFactory {
                         messenger: self.messenger.clone(),
                         calendar: self.calendar.clone(),
                         team_tools: self.team_tools.clone(),
-                    thread_read_db: Some(self.auth.worker()),
-                    thread_control: self.thread_control.clone(),
-                    memory_db: Some(self.auth.worker()),
-                    conversation_db: Some(self.auth.worker()),
+                        thread_read_db: Some(self.auth.worker()),
+                        thread_control: self.thread_control.clone(),
+                        memory_db: Some(self.auth.worker()),
+                        conversation_db: Some(self.auth.worker()),
                         query_tools: self.query_tools.clone(),
-                        browser_tools: self
-                            .browser_tools
-                            .as_ref()
-                            .map(|tools| tools.for_jait_turn(&user.id, &session.id, resolved.clone())),
+                        browser_tools: self.browser_tools.as_ref().map(|tools| {
+                            tools.for_jait_turn(&user.id, &session.id, resolved.clone())
+                        }),
                         floorplan: self.floorplan.clone(),
                         homeassistant: self.homeassistant.clone(),
                         allowed_tools: allowed_tools.as_ref(),
@@ -1309,9 +1316,7 @@ impl ChatFactory for SettingsChatFactory {
             } else {
                 None
             };
-            if delegation_eligible
-                && let Some(names) = &mut initial_tool_names
-            {
+            if delegation_eligible && let Some(names) = &mut initial_tool_names {
                 names.insert("agent".to_owned());
                 names.insert("agent.spawn".to_owned());
             }
@@ -1369,36 +1374,34 @@ impl ChatFactory for SettingsChatFactory {
                     agent_spawn["name"] = json!("agent.spawn");
                     Some([agent, agent_spawn])
                 });
-            let spawn_host: Option<Arc<dyn super::chat_turn::SpawnHost>> =
-                if delegation_eligible
-                    && let Some([agent_def, agent_spawn_def]) = AGENT_SPAWN_DEFS.as_ref()
-                {
-                    let child_definitions = tools.clone();
-                    tools.push(super::chat_tools::borrowed_turn_tool(agent_def, "agent"));
-                    tools.push(super::chat_tools::borrowed_turn_tool(
-                        agent_spawn_def,
-                        "agent.spawn",
-                    ));
-                    let template = provider_model.clone();
-                    let project = instructions.session;
-                    let provider_for: super::sub_agent::ChildProviderFactory =
-                        Arc::new(move |child_system, sub_agent_id| {
-                            let mut model = template.clone();
-                            model.system = format!("{child_system}\n\n{project}");
-                            model.reminder = None;
-                            model.cache_route["sessionId"] = json!(sub_agent_id);
-                            Arc::new(model)
-                                as Arc<dyn super::chat_turn::TurnProvider>
-                        });
-                    Some(Arc::new(super::sub_agent::NativeSpawnHost::new(
-                        provider_for,
-                        turn_tools.clone(),
-                        child_definitions,
-                        resolved.openai_model.clone(),
-                    )) as Arc<dyn super::chat_turn::SpawnHost>)
-                } else {
-                    None
-                };
+            let spawn_host: Option<Arc<dyn super::chat_turn::SpawnHost>> = if delegation_eligible
+                && let Some([agent_def, agent_spawn_def]) = AGENT_SPAWN_DEFS.as_ref()
+            {
+                let child_definitions = tools.clone();
+                tools.push(super::chat_tools::borrowed_turn_tool(agent_def, "agent"));
+                tools.push(super::chat_tools::borrowed_turn_tool(
+                    agent_spawn_def,
+                    "agent.spawn",
+                ));
+                let template = provider_model.clone();
+                let project = instructions.session;
+                let provider_for: super::sub_agent::ChildProviderFactory =
+                    Arc::new(move |child_system, sub_agent_id| {
+                        let mut model = template.clone();
+                        model.system = format!("{child_system}\n\n{project}");
+                        model.reminder = None;
+                        model.cache_route["sessionId"] = json!(sub_agent_id);
+                        Arc::new(model) as Arc<dyn super::chat_turn::TurnProvider>
+                    });
+                Some(Arc::new(super::sub_agent::NativeSpawnHost::new(
+                    provider_for,
+                    turn_tools.clone(),
+                    child_definitions,
+                    resolved.openai_model.clone(),
+                )) as Arc<dyn super::chat_turn::SpawnHost>)
+            } else {
+                None
+            };
             Ok(PreparedChat {
                 steering: None,
                 config: TurnConfig {
@@ -1413,7 +1416,9 @@ impl ChatFactory for SettingsChatFactory {
                     timeout: None,
                 },
                 provider: Arc::new(provider_model),
-                tools: if let Some(terminals) = self.terminals.clone().filter(|_| terminal_node.is_none()) {
+                tools: if let Some(terminals) =
+                    self.terminals.clone().filter(|_| terminal_node.is_none())
+                {
                     Arc::new(MonitoredChatTools {
                         tools: turn_tools,
                         terminals,

@@ -55,6 +55,76 @@ pub struct ParsedStream {
     pub usage: Option<Value>,
     pub interrupted: bool,
 }
+/// Only measured per-prompt counts are retained. Context-window updates
+/// describe capacity and must never be added to billed token totals.
+#[derive(Default)]
+pub(crate) struct ReportedTokens {
+    input: u64,
+    output: u64,
+}
+
+impl ReportedTokens {
+    pub(crate) fn add_acp(&mut self, usage: &Value) {
+        if let Some(counts) = super::usage::parse_acp_usage(usage, "prompt") {
+            self.input = self.input.saturating_add(counts.input_tokens);
+            self.output = self.output.saturating_add(counts.output_tokens);
+        }
+    }
+
+    pub(crate) fn add_stream(&mut self, usage: &Value) {
+        self.add_acp(&json!({
+            "inputTokens": usage["prompt_tokens"],
+            "outputTokens": usage["completion_tokens"],
+        }));
+    }
+
+    fn total(&self) -> Option<u64> {
+        self.input
+            .checked_add(self.output)
+            .filter(|n| (1..=9_007_199_254_740_991).contains(n))
+    }
+
+    pub(crate) fn combine_followups(mut self, result: &mut Value) {
+        if self.total().is_none() || !result.is_object() {
+            return;
+        }
+        self.add_acp(&result["usage"]);
+        if self.total().is_some() {
+            result["usage"] = json!({"inputTokens":self.input,"outputTokens":self.output});
+        }
+    }
+
+    pub(crate) fn stream_usage(&self) -> Option<Value> {
+        let total = self.total()?;
+        Some(
+            json!({"prompt_tokens":self.input,"completion_tokens":self.output,"total_tokens":total}),
+        )
+    }
+
+    pub(crate) fn summary(&self) -> Option<Value> {
+        let total = self.total()?;
+        Some(
+            json!({"promptTokens":self.input,"completionTokens":self.output,
+            "totalTokens":total,"tokenUsageEstimated":false}),
+        )
+    }
+}
+
+#[test]
+fn usage_combines_followups_and_rounds_without_copying_provider_metadata() {
+    let mut prompts = ReportedTokens::default();
+    prompts.add_acp(&json!({"inputTokens":3,"outputTokens":2,"extra":"private"}));
+    prompts.add_acp(&json!({"input_tokens":4,"output_tokens":1}));
+    prompts.add_acp(&json!({"inputTokens":-1,"outputTokens":12}));
+    let mut rounds = ReportedTokens::default();
+    rounds.add_stream(&prompts.stream_usage().unwrap());
+    rounds.add_stream(&json!({"prompt_tokens":5,"completion_tokens":6}));
+    assert_eq!(
+        rounds.summary().unwrap(),
+        json!({"promptTokens":12,"completionTokens":9,"totalTokens":21,"tokenUsageEstimated":false})
+    );
+}
+
 #[derive(Debug)]
 pub enum StreamFailure {
     /// A size rejection before streaming, with no tool or token delivered.
@@ -327,7 +397,10 @@ impl OpenAiHttp {
             ));
         }
         let batch_sink = ACTIVE_BATCH_SINK
-            .try_with(|scoped| (scoped.sink_ptr == Arc::as_ptr(&sink) as *const () as usize).then(|| scoped.batch.clone()))
+            .try_with(|scoped| {
+                (scoped.sink_ptr == Arc::as_ptr(&sink) as *const () as usize)
+                    .then(|| scoped.batch.clone())
+            })
             .ok()
             .flatten();
         let mut decoder = SseDecoder::default();
@@ -342,7 +415,12 @@ impl OpenAiHttp {
             // Non-blockingly drain any additional HTTP chunks already buffered in hyper
             // so back-to-back tokens commit together without adding any delay.
             if batch_sink.is_some() {
-                while !eof && !decoder.done && decoded.is_ok() && events.len() < 32 && !cancel.is_cancelled() {
+                while !eof
+                    && !decoder.done
+                    && decoded.is_ok()
+                    && events.len() < 32
+                    && !cancel.is_cancelled()
+                {
                     let ready = tokio::select! {
                         biased;
                         result = response.chunk() => Some(result),
@@ -357,7 +435,9 @@ impl OpenAiHttp {
                             decoded = decoder.read_events(None, &mut events);
                         }
                         Some(Err(_)) => {
-                            return Err(StreamFailure::Other("Model stream connection failed".into()));
+                            return Err(StreamFailure::Other(
+                                "Model stream connection failed".into(),
+                            ));
                         }
                         None => break,
                     }

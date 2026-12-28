@@ -37,8 +37,8 @@ pub(crate) mod project_tool_batch;
 
 pub mod sandbox_background_process;
 
-pub mod sandbox_manager;
 pub mod sandbox_host;
+pub mod sandbox_manager;
 
 pub mod engines;
 pub mod host_software;

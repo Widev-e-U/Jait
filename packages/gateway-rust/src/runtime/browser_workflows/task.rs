@@ -3,16 +3,14 @@
 mod adaptive;
 mod reasoning;
 use super::{Checked, Workflows, definition, failure, owner, successful};
+use crate::text::js_trim;
 use crate::{
     execution::process_runner::ProcessCancellation,
     runtime::preview_mount::PreviewRuntime,
-    security::consent_executor::{
-        ConsentAwareExecutor, ToolExecutionContext, ToolResult,
-    },
+    security::consent_executor::{ConsentAwareExecutor, ToolExecutionContext, ToolResult},
     services::jait_llm::call_jait_llm_completion,
 };
 use adaptive::Resume;
-use crate::text::js_trim;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
@@ -731,14 +729,26 @@ mod tests {
         let safe = successful("Captured", shared.clone());
         assert_eq!(task_tool_result("browser.snapshot", safe.clone()), safe);
         let refused = ToolResult::schedule_review_required();
-        assert_eq!(task_tool_result("browser.snapshot", refused.clone()), refused);
+        assert_eq!(
+            task_tool_result("browser.snapshot", refused.clone()),
+            refused
+        );
         for (message, data) in [
             ("Capture suppressed", shared),
-            ("Captured", json!({"secretSafe":true,"textPreview":"fixture text"})),
-            ("Captured", json!({"secretSafe":false,"captureSuppressed":true,"textPreview":"fixture text"})),
+            (
+                "Captured",
+                json!({"secretSafe":true,"textPreview":"fixture text"}),
+            ),
+            (
+                "Captured",
+                json!({"secretSafe":false,"captureSuppressed":true,"textPreview":"fixture text"}),
+            ),
             ("Captured", json!({"textPreview":"fixture text"})),
         ] {
-            assert_eq!(task_tool_result("browser.snapshot", successful(message, data)), failure(UNAVAILABLE));
+            assert_eq!(
+                task_tool_result("browser.snapshot", successful(message, data)),
+                failure(UNAVAILABLE)
+            );
         }
     }
 

@@ -37,9 +37,14 @@ function isLikelyProjectFilePath(path: string, fragment: string): boolean {
   return /\.[A-Za-z0-9]+(?::\d+(?::\d+)?)?$/.test(baseName)
 }
 
-function extractColonLocation(path: string, fragment: string): ProjectLinkTarget | null {
-  if (fragment) return null
+function isRelativeProjectFilePath(path: string, fragment: string): boolean {
+  const normalized = path.replace(/\\/g, '/')
+  // eslint-disable-next-line no-control-regex -- Control characters are invalid in link paths.
+  return !/^(?:\/|~\/)|[:\u0000-\u001f\u007f]|\/$/.test(normalized)
+    && isLikelyProjectFilePath(normalized, fragment)
+}
 
+function extractColonLocation(path: string): ProjectLinkTarget | null {
   const normalized = path.replace(/\\/g, '/')
   const slashIndex = normalized.lastIndexOf('/')
   const baseName = slashIndex >= 0 ? normalized.slice(slashIndex + 1) : normalized
@@ -50,9 +55,10 @@ function extractColonLocation(path: string, fragment: string): ProjectLinkTarget
     ? `${path.slice(0, slashIndex + 1)}${baseMatch[1] ?? ''}`
     : (baseMatch[1] ?? '')
 
-  if (!isAbsoluteProjectPath(candidatePath) || !isLikelyProjectFilePath(candidatePath, `L${baseMatch[2]}`)) {
-    return null
-  }
+  const isFile = isAbsoluteProjectPath(candidatePath)
+    ? isLikelyProjectFilePath(candidatePath, `L${baseMatch[2]}`)
+    : isRelativeProjectFilePath(candidatePath, '')
+  if (!isFile) return null
 
   const target: ProjectLinkTarget = {
     path: candidatePath,
@@ -103,10 +109,13 @@ export function parseProjectLinkTarget(href?: string | null): ProjectLinkTarget 
     return null
   }
 
-  const colonLocationTarget = extractColonLocation(decodedPath, fragment)
+  const absolute = isAbsoluteProjectPath(decodedPath)
+  if (!absolute && pathPart.includes('?')) return null
+
+  const colonLocationTarget = fragment ? null : extractColonLocation(decodedPath)
   if (colonLocationTarget) return colonLocationTarget
 
-  if (!isAbsoluteProjectPath(decodedPath)) return null
+  if (!absolute && !isRelativeProjectFilePath(decodedPath, fragment)) return null
 
   const target: ProjectLinkTarget = { path: decodedPath }
 

@@ -151,15 +151,20 @@ pub(crate) fn terminal_session_matches(
     }) else {
         return Ok(false);
     };
-    let Some(path) = session.project_path.as_ref() else {
+    let Some(path) = session
+        .project_path
+        .as_deref()
+        .filter(|v| valid_project_root(v))
+    else {
         return Ok(false);
     };
-    Ok(device_project(db, project_id, owner, node)?
-        .is_some_and(|project| project.root_path.as_ref() == Some(path))
-        && NodeCredentialsService::new(Some(db))
-            .owner(node)?
-            .as_deref()
-            == Some(owner))
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM projects p JOIN nodes n ON n.node_id=p.node_id
+         WHERE p.id=?1 AND p.root_path=?2 AND p.status='active'
+            AND p.node_id=?3 AND p.user_id=?4 AND n.user_id=?4)",
+        params![project_id, path, node, owner],
+        |row| row.get(0),
+    )
 }
 
 fn scoped_session(

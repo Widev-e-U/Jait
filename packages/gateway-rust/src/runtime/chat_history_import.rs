@@ -10,10 +10,10 @@ use super::{
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 
+mod interrupted;
 #[cfg(test)]
 mod tests;
 mod tools;
-mod interrupted;
 
 const TABLE: &str = "CREATE TABLE IF NOT EXISTS rust_chat_imports(
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,

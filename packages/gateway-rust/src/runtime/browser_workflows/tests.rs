@@ -35,11 +35,15 @@ async fn advisory_model_is_bound_only_on_the_selected_turn_clone() {
         openai_base_url: "https://example.test/v1".into(),
         openai_api_key: String::new(),
         openai_model: "selected-for-this-turn".into(),
-        context_window: 8192., num_ctx: None,
+        context_window: 8192.,
+        num_ctx: None,
     };
     native.bind_jait_turn_model(&ctx.user_id, &ctx.session_id, selected);
     assert!(workflows.model_for(&ctx).is_none());
-    assert_eq!(native.model_for(&ctx).unwrap().openai_model, "selected-for-this-turn");
+    assert_eq!(
+        native.model_for(&ctx).unwrap().openai_model,
+        "selected-for-this-turn"
+    );
     let mut other = ctx.clone();
     other.user_id = "other".into();
     assert!(native.model_for(&other).is_none());

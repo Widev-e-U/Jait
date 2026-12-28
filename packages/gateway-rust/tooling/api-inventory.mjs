@@ -4,7 +4,7 @@
 import { readdirSync, readFileSync, statSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { clientEndpointCandidates, clientPathCandidates, clientRequestSites, clientRouteShape, clientShapeMatchesRoute, normalizeClientPath, reviewClientRequests } from './client-inventory.mjs';
+import { approvalClient, clientEndpointCandidates, clientPathCandidates, clientRequestSites, clientRouteShape, clientShapeMatchesRoute, normalizeClientPath, reviewClientRequests } from './client-inventory.mjs';
 import { applyBinaryEvidence } from './binary-test-evidence.mjs';
 import { broadcastHelperLiterals, clientFrameLiterals, exportedFrameBuilders, objectTypeValues, parseTs, stringLiteralUnion, switchArms, websocketCandidates } from './ws-inventory.mjs';
 import { backgroundInventory } from './services-inventory.mjs';
@@ -296,7 +296,7 @@ for (const route of gatewayRoutes(nodeSources)) {
 
 // Modules whose routers the production composition root (runtime/application.rs, Gateway
 // mount_* helpers) actually serves. Everything else is a library router no binary serves yet.
-const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/terminals.rs', 'routes/projects.rs', 'routes/project.rs', 'routes/chat.rs', 'routes/chat_usage.rs', 'routes/store.rs', 'routes/threads.rs', 'routes/reminders.rs', 'routes/filesystem.rs', 'routes/secrets.rs', 'routes/git.rs', 'routes/plans.rs', 'routes/plan_runs.rs', 'routes/meeting_recordings.rs', 'routes/meeting_recordings/participant_voices.rs', 'routes/meeting_recordings/notes.rs', 'routes/repo_proposals.rs', 'routes/repositories.rs', 'routes/assistant_profiles.rs', 'routes/floorplan.rs', 'routes/user_questions.rs', 'routes/code_graph.rs', 'routes/update.rs', 'routes/environment.rs', 'routes/calendar.rs', 'routes/voice.rs', 'routes/skills.rs', 'routes/consent.rs', 'routes/providers.rs', 'routes/pull_requests.rs', 'routes/jobs.rs', 'routes/maintenance.rs', 'routes/trust.rs', 'routes/network.rs', 'routes/channels.rs', 'routes/plugins.rs', 'routes/screen_share.rs', 'routes/hooks.rs', 'routes/email.rs', 'routes/agent_github_apps.rs', 'routes/agent_control.rs', 'routes/preview.rs', 'routes/mobile.rs', 'routes/security_assessments.rs', 'routes/security_workbench.rs', 'routes/mcp_server.rs', 'routes/messenger.rs', 'routes/browser_devtools.rs', 'routes/browser_profiles.rs', 'routes/node_credentials.rs', 'routes/preview_file.rs', 'routes/browser_screenshot.rs', 'routes/preview_proxy.rs', 'runtime/tools_mount.rs', 'runtime/application.rs', 'runtime/team_chat_mount.rs']);
+const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/terminals.rs', 'routes/projects.rs', 'routes/project.rs', 'routes/chat.rs', 'routes/chat_usage.rs', 'routes/store.rs', 'routes/threads.rs', 'routes/reminders.rs', 'routes/filesystem.rs', 'routes/secrets.rs', 'routes/git.rs', 'routes/plans.rs', 'routes/plan_runs.rs', 'routes/meeting_recordings.rs', 'routes/meeting_recordings/participant_voices.rs', 'routes/meeting_recordings/notes.rs', 'routes/repo_proposals.rs', 'routes/repositories.rs', 'routes/assistant_profiles.rs', 'routes/floorplan.rs', 'routes/user_questions.rs', 'routes/code_graph.rs', 'routes/update.rs', 'routes/environment.rs', 'routes/calendar.rs', 'routes/voice.rs', 'routes/skills.rs', 'routes/consent.rs', 'routes/providers.rs', 'routes/pull_requests.rs', 'routes/jobs.rs', 'routes/maintenance.rs', 'routes/trust.rs', 'routes/network.rs', 'routes/channels.rs', 'routes/plugins.rs', 'routes/screen_share.rs', 'routes/hooks.rs', 'routes/email.rs', 'routes/agent_github_apps.rs', 'routes/agent_control.rs', 'routes/preview.rs', 'routes/mobile.rs', 'routes/security_assessments.rs', 'routes/security_workbench.rs', 'routes/mcp_server.rs', 'routes/messenger.rs', 'routes/browser_devtools.rs', 'routes/browser_profiles.rs', 'routes/node_credentials.rs', 'routes/node_pairing.rs', 'routes/terminal_chat.rs', 'routes/preview_file.rs', 'routes/browser_screenshot.rs', 'routes/preview_proxy.rs', 'runtime/tools_mount.rs', 'runtime/application.rs', 'runtime/team_chat_mount.rs']);
 // Mounted, but the production host behind them refuses the effect (no connector, loader, device or backend
 // yet). They are served and are NOT counted native.
 const FAIL_CLOSED = new Set([]);
@@ -564,34 +564,55 @@ for (const root of ['apps/web/src', 'apps/desktop/src', 'apps/desktop/src-tauri/
     if (/\.(?:[cm]?ts|tsx)$/.test(file)) requestSites.push(...clientRequestSites(sourcePath, text));
   }
 }
+requestSites.push(...clientRequestSites(approvalClient, readFileSync(join(repo, approvalClient), 'utf8')));
 const clientRequests = reviewClientRequests(requestSites);
-for (const { key, endpoint } of clientRequests) {
-  if (!endpoint) continue;
-  const shape = clientRouteShape(endpoint);
+for (const { key, endpoint, scopedEndpoint, pollEndpoint } of clientRequests) {
   const [file] = key.split('|', 1);
-  clientEndpoints.add(shape);
-  if (!clientFiles.has(shape)) clientFiles.set(shape, new Set());
-  clientFiles.get(shape).add(file);
+  for (const path of [endpoint, scopedEndpoint, pollEndpoint]) {
+    if (!path) continue;
+    const shape = clientRouteShape(path);
+    clientEndpoints.add(shape);
+    if (!clientFiles.has(shape)) clientFiles.set(shape, new Set());
+    clientFiles.get(shape).add(file);
+  }
 }
 const nonLiteralRequestCalls = requestSites.filter((site) => !site.literal).length;
 // Actual endpoint candidates without a registered Node path get their own inventory row.
 // Reviewed URL prefixes stay visible in the client path list.
+// These reviewed calls have known methods and parameter positions. A pairing
+// request ID must not intersect /api/nodes/:id/credential by wildcard matching.
+const exactClientMethods = new Map([
+  ['/api/terminal-chat/auth/settings', ['GET']],
+  ['/api/nodes/pairing/{}/poll', ['POST']],
+  ['/api/terminal-chat/sessions', ['GET']],
+  ['/api/nodes/pairing', ['POST']],
+  ['/api/nodes/pairing/{}', ['GET', 'POST']],
+]);
 const clientCandidates = [...clientFiles.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([shape, files]) => {
   const serverRoutes = nodeEntries
-    .filter((entry) => clientShapeMatchesRoute(shape, normalizeClientPath(entry.path)))
+    .filter((entry) => exactClientMethods.has(shape)
+      ? shape === normalizeClientPath(entry.path) && exactClientMethods.get(shape).includes(entry.method)
+      : clientShapeMatchesRoute(shape, normalizeClientPath(entry.path)))
     .map((entry) => `${entry.method} ${entry.path}`);
   const candidate = { path: shape, files: [...files].sort(), serverPathReference: serverRoutes.length > 0, serverRoutes };
   if (!candidate.serverPathReference && !clientEndpoints.has(shape)) candidate.reviewedPrefix = true;
   return candidate;
 });
-const clientOnlyEntries = clientCandidates.filter((candidate) => !candidate.serverPathReference && !candidate.reviewedPrefix).map((candidate) => {
+const clientOnlyEntries = clientCandidates.flatMap(candidate => {
+  const methods = exactClientMethods.get(candidate.path);
+  if (!methods) return [candidate];
+  return methods.filter(method => !candidate.serverRoutes.some(route => route.startsWith(method + ' ')))
+    .map(method => ({ ...candidate, method, serverPathReference: false }));
+}).filter((candidate) => !candidate.serverPathReference && !candidate.reviewedPrefix).map((candidate) => {
   // Prefer a concrete route such as GET /api/sessions/{}/review over a catch-all.
   const keys = [...rustRoutes].sort();
   const routePath = (key) => key.slice(key.indexOf(' ') + 1);
-  const rustKey = keys.find((key) => routePath(key) === candidate.path)
+  const rustKey = candidate.method
+    ? keys.find(key => key === candidate.method + ' ' + candidate.path)
+    : keys.find((key) => routePath(key) === candidate.path)
     ?? keys.find((key) => clientShapeMatchesRoute(candidate.path, routePath(key)));
   return {
-    method: rustKey ? rustKey.slice(0, rustKey.indexOf(' ')) : 'ANY',
+    method: candidate.method ?? (rustKey ? rustKey.slice(0, rustKey.indexOf(' ')) : 'ANY'),
     path: candidate.path,
     clientOnly: true,
     nodeFiles: [],
@@ -648,6 +669,8 @@ const composedServices = new Map([
   ['graphifyBootstrap', 'runtime/application.rs'],
   ['sandboxMaintenance', 'runtime/application.rs'],
   ['mcpConfiguredConnections', 'runtime/application.rs'],
+  // Application::serve starts eligible UTCP HTTPS reviews. The full service mapping remains open.
+  ['utcpConfiguredConnections', 'runtime/application.rs'],
   // Application::serve restores and syncs Matrix sessions and refreshes presence; Teams reauth polls per user.
   ['messengerBridgeStatusProbe', 'runtime/application.rs'],
   ['messengerConnection', 'runtime/application.rs'],
@@ -772,7 +795,7 @@ if (write || check) {
     '',
     'Client-to-server candidates come from the string arms of the Node hub switch on msg.type and of the voice-assistant socket. Server-to-client candidates come from the literal `type` values of object literals in every Node gateway source (read as an AST), literal types passed to broadcast helpers, the voice-assistant frames and the screen-share relays, which forward the type they receive. clientOnly candidates come from client handlers, serialized frames and the API client event union when the Node scan has no entry in that direction. Forwarded web events are read from their reviewed downstream switches. These are source candidates and can include events declared by the client that the server never emits. A Rust reference is only a lexical match: a client-to-server reference is a handler arm in the Rust hub or voice client dispatch, and a server-to-client reference is the quoted type name anywhere in the Rust sources, so an unrelated quoted word (for example the voice-assistant frame "status") can match. It does not establish mounting, behavior, coverage, or parity.',
     '',
-    ...wsEntries.filter((w) => w.direction !== 'upgrade').map((w) => `- ${w.direction}: \`${w.type}\` — ${w.rustStatus} — ${w.binaryTests.map((t) => `\`${t.file}::${t.name}\``).join(', ') || 'no binary test'}${w.clientOnly ? ' — clientOnly' : ''}${w.disposition ? ` — ${w.disposition}` : ''}`),
+    ...wsEntries.filter((w) => w.direction !== 'upgrade').map((w) => `- ${w.direction}: \`${w.type}\` — ${w.rustStatus} — ${w.binaryTests.map((t) => `\`${t.file}::${t.name}\``).join(', ') || (w.exclusionTests ? 'exclusion only (no broadcast credit): ' + w.exclusionTests.map((t) => `\`${t.file}::${t.name}\``).join(', ') : 'no binary test')}${w.clientOnly ? ' — clientOnly' : ''}${w.disposition ? ` — ${w.disposition}` : ''}`),
     '',
     '### Reviewed client literals outside the WebSocket protocol',
     '',

@@ -278,17 +278,56 @@ pub(crate) fn refresh_batch(db: &mut Connection) -> Result<bool, OperationError>
     Ok(!ids.is_empty())
 }
 
+pub(crate) enum Range {
+    Preset,
+    From(DateTime<Utc>),
+    All,
+}
+
 pub(crate) fn load(
     db: &Connection,
     user: &str,
     period: Period,
     now: DateTime<Utc>,
+    range: Range,
     provider: Option<String>,
     model: Option<String>,
 ) -> Result<History, OperationError> {
     let today = now.date_naive();
-    let monthly = matches!(period, Period::Year);
-    let dates: Vec<_> = if monthly {
+    let start = match range {
+        Range::Preset => None,
+        Range::From(date) => Some(date),
+        Range::All => {
+            let first: Option<String> = db.query_row(
+                "SELECT min(u.created_at) FROM sessions s JOIN chat_usage u ON u.session_id=s.id WHERE s.user_id=?1",
+                [user], |row| row.get(0))?;
+            Some(
+                first
+                    .and_then(|value| value.parse::<DateTime<Utc>>().ok())
+                    .unwrap_or(now)
+                    .min(now),
+            )
+        }
+    };
+    let monthly = matches!(range, Range::All)
+        || matches!(period, Period::Year)
+        || start.is_some_and(|date| now - date > chrono::Duration::days(90));
+    let dates: Vec<_> = if let Some(start) = start {
+        let mut cursor = start.date_naive();
+        if monthly {
+            cursor = cursor.with_day(1).unwrap();
+        }
+        let mut dates = Vec::new();
+        while cursor <= today {
+            dates.push(cursor);
+            cursor = if monthly {
+                cursor + Months::new(1)
+            } else {
+                cursor + Days::new(1)
+            };
+        }
+        dates
+    } else if monthly {
         let this_month = today.with_day(1).expect("months have a first day");
         (0..12)
             .rev()
@@ -323,7 +362,10 @@ pub(crate) fn load(
             |row| row.get(0),
         )?,
     };
-    let from = format!("{}T00:00:00.000Z", history.buckets[0].date);
+    let from = start.map_or_else(
+        || format!("{}T00:00:00.000Z", history.buckets[0].date),
+        |date| date.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    );
     let until = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     // Resolve ownership on every request, including after a session transfer.
     let mut statement = db.prepare(
@@ -392,12 +434,36 @@ mod tests {
                 user,
                 Period::Week,
                 "2025-12-08T23:59:59Z".parse().unwrap(),
+                Range::Preset,
                 None,
                 None,
             )
             .unwrap()
         };
         assert!(refresh_batch(&mut db).unwrap());
+        let end = "2026-12-08T23:59:59Z".parse().unwrap();
+        let all = load(&db, "alice", Period::Month, end, Range::All, None, None).unwrap();
+        assert_eq!(all.buckets.len(), 13);
+        assert!(all.tracked_replies > 0);
+        assert_eq!(
+            load(&db, "bob", Period::Month, end, Range::All, None, None)
+                .unwrap()
+                .buckets
+                .len(),
+            1
+        );
+        let custom = load(
+            &db,
+            "alice",
+            Period::Week,
+            "2025-12-09T01:00:00Z".parse().unwrap(),
+            Range::From("2025-12-08T12:00:01Z".parse().unwrap()),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(custom.buckets.len(), 2);
+        assert_eq!(custom.tracked_replies, 0);
         let initial = history(&db, "alice");
         assert!((1..=32).contains(&initial.tracked_replies));
         assert!(initial.refreshed_at.is_none());

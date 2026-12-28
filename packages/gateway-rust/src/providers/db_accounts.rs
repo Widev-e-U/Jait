@@ -265,6 +265,55 @@ impl AccountAdapterFactory for NativeAccountFactory {
         })
     }
 
+    fn read_subscription_usage(
+        &self,
+        account: &ProviderAccountRecord,
+    ) -> BoxFuture<'static, Result<Value, String>> {
+        let adapter = self.adapters.lock().ok().and_then(|adapters| {
+            let adapter = adapters.get(&account.id)?;
+            (adapter.owner_user_id == account.user_id
+                && adapter.provider_type == account.provider_type
+                && adapter.node_id == "gateway"
+                && adapter.created_at == account.created_at
+                && !adapter.fenced.load(Ordering::SeqCst))
+            .then(|| adapter.clone())
+        });
+        Box::pin(async move {
+            let adapter = adapter.ok_or("Usage profile unavailable")?;
+            let scope = adapter.scope.as_ref().ok_or("Usage profile unavailable")?;
+            scope.verify()?;
+            let result = match adapter.provider_type.as_str() {
+                "mistral-vibe" => {
+                    adapter
+                        .local
+                        .as_ref()
+                        .ok_or("Vibe unavailable")?
+                        .read_vibe_usage()
+                        .await?
+                }
+                kind => {
+                    let command = match kind {
+                        "antigravity-acp" => "agy",
+                        "muse" | "muse-code" => "muse",
+                        _ => return Err("Unsupported usage provider".into()),
+                    };
+                    let executable = usage_executable(command)
+                        .ok_or_else(|| format!("{command} is unavailable on this gateway"))?;
+                    crate::services::provider_quota_fetchers::fetch_private_cli_usage(
+                        scope,
+                        &executable,
+                    )
+                    .await
+                    .map_err(|_| {
+                        format!("Could not read {command} usage. Check this profile’s sign-in.")
+                    })?
+                }
+            };
+            scope.verify()?;
+            Ok(result)
+        })
+    }
+
     fn read_codex_rate_limits(
         &self,
         account: &ProviderAccountRecord,
@@ -319,16 +368,7 @@ fn resolve_codex_usage_executable() -> Option<String> {
         "" => "codex",
         command => command,
     };
-    let path = Path::new(command);
-    let executable = if path.is_absolute() {
-        executable_path(path)
-    } else if path.components().count() == 1 {
-        std::env::split_paths(&std::env::var_os("PATH")?)
-            .filter(|directory| directory.is_absolute())
-            .find_map(|directory| executable_path(&directory.join(command)))
-    } else {
-        None
-    }?;
+    let executable = usage_executable(command)?;
     // The global npm command is a JavaScript shim. Mount the actual native
     // binary inside the account, without mounting the host's package tree.
     let executable = if executable.ends_with("@openai/codex/bin/codex.js") {
@@ -337,6 +377,19 @@ fn resolve_codex_usage_executable() -> Option<String> {
         executable
     };
     executable.into_os_string().into_string().ok()
+}
+
+fn usage_executable(command: &str) -> Option<PathBuf> {
+    let path = Path::new(command);
+    if path.is_absolute() {
+        executable_path(path)
+    } else if path.components().count() == 1 {
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .filter(|directory| directory.is_absolute())
+            .find_map(|directory| executable_path(&directory.join(command)))
+    } else {
+        None
+    }
 }
 
 fn executable_path(path: &Path) -> Option<PathBuf> {

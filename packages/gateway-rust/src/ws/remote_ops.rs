@@ -235,11 +235,7 @@ impl WsHub {
             .await
     }
 
-    async fn node_target(
-        &self,
-        user: &str,
-        node: &str,
-    ) -> Result<String, FilesystemRequestError> {
+    async fn node_target(&self, user: &str, node: &str) -> Result<String, FilesystemRequestError> {
         self.config
             .nodes
             .as_ref()
@@ -379,8 +375,11 @@ impl WsHub {
     }
 
     fn provider_op_capability(op: &str) -> Option<NodeCapability> {
-        matches!(op, "start-session" | "send-turn" | "stop-session" | "update")
-            .then_some(NodeCapability::Agent)
+        matches!(
+            op,
+            "start-session" | "send-turn" | "stop-session" | "update"
+        )
+        .then_some(NodeCapability::Agent)
     }
 
     fn provider_timeout(op: Option<&str>) -> Option<Duration> {

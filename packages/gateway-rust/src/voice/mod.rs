@@ -191,25 +191,22 @@ pub fn normalize_transcript(text: &str) -> String {
     .expect("static regex")
     .replace_all(&dotted_with_dot, "Jait$1")
     .into_owned();
-    let lone_j =
-        regex::Regex::new(r"(?i)^\s*j\s*$").expect("static regex");
+    let lone_j = regex::Regex::new(r"(?i)^\s*j\s*$").expect("static regex");
     let lone_j = lone_j.replace(&spelled, "Jait").into_owned();
-    let greeting_j_dot = regex::Regex::new(
-        r"(?i)^(\s*(?:(?:hey|hi|hallo|hello|hej|okay|ok)[\s,]+)?)[Jj]\.(\s|$)",
-    )
-    .expect("static regex");
-    let greeting_j_dot = greeting_j_dot
-        .replace(&lone_j, "${1}Jait$2")
-        .into_owned();
+    let greeting_j_dot =
+        regex::Regex::new(r"(?i)^(\s*(?:(?:hey|hi|hallo|hello|hej|okay|ok)[\s,]+)?)[Jj]\.(\s|$)")
+            .expect("static regex");
+    let greeting_j_dot = greeting_j_dot.replace(&lone_j, "${1}Jait$2").into_owned();
     let greeting_j = regex::Regex::new(
         r"(?i)^(\s*(?:(?:hey|hi|hallo|hello|hej|okay|ok)[\s,]+)+)[Jj]([^\p{L}\p{N}]|$)",
     )
     .expect("static regex");
-    let greeting_j = greeting_j.replace(&greeting_j_dot, "${1}Jait$2").into_owned();
-    let greeting_jit = regex::Regex::new(
-        r"(?i)^(\s*(?:(?:hey|hi|hallo|hello|hej|okay|ok)[\s,]+)+)jit(?-u:\b)",
-    )
-    .expect("static regex");
+    let greeting_j = greeting_j
+        .replace(&greeting_j_dot, "${1}Jait$2")
+        .into_owned();
+    let greeting_jit =
+        regex::Regex::new(r"(?i)^(\s*(?:(?:hey|hi|hallo|hello|hej|okay|ok)[\s,]+)+)jit(?-u:\b)")
+            .expect("static regex");
     let greeting_jit = greeting_jit.replace(&greeting_j, "${1}Jait").into_owned();
     regex::Regex::new(
         r"(?i)(?-u:\b)(jade|jaid|jate|jayd|jayit|jayt|jayed|jayett|jeid|jäit|dschaid|tscheit|dscheit|tschait|tschäd|jäd|chait)(?-u:\b)",
@@ -487,7 +484,10 @@ mod tests {
             normalize_transcript("J. mach das bitte"),
             "Jait mach das bitte"
         );
-        assert_eq!(normalize_transcript("Hey J. run the tests"), "Hey Jait run the tests");
+        assert_eq!(
+            normalize_transcript("Hey J. run the tests"),
+            "Hey Jait run the tests"
+        );
         assert_eq!(normalize_transcript("J"), "Jait");
         // A mid-sentence initial is not an address and stays untouched.
         assert_eq!(

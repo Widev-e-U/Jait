@@ -1554,9 +1554,8 @@ impl McpBearerAuth {
                 // projectless, assigned) gets the same tools as an ordinary
                 // personal chat. Only mode gates inside `project_tools()`
                 // (question branch / ask-only / handoff / persona) apply.
-                let loops = allowed
-                    && scope.attachments
-                    && scope.scope.selection.persona.id().is_none();
+                let loops =
+                    allowed && scope.attachments && scope.scope.selection.persona.id().is_none();
                 Ok((
                     allowed,
                     uploads,
@@ -1685,6 +1684,14 @@ pub(crate) fn project_mcp_tool_definitions()
 }
 
 impl ProjectMcpTools {
+    fn manual_listing_allowed(ctx: &crate::routes::mcp_server::McpToolContext) -> bool {
+        ctx.user_id.is_some()
+            && ctx.session_id.is_some()
+            && !ctx.session_id_inferred
+            && ctx.paired_grant.is_none()
+            && ctx.acp_revoked.is_none()
+    }
+
     fn acp_tool_allowed(
         &self,
         name: &str,
@@ -1745,6 +1752,7 @@ impl ProjectMcpTools {
         saved_loops: Option<std::sync::Arc<crate::tools::loop_tools::MonitoredLoopTools>>,
     ) -> Result<Self, String> {
         let descriptors = project_mcp_tool_definitions()?
+            .chain(std::iter::once(super::utcp::definition().clone()))
             .chain(crate::tools::email_tools::definitions())
             .map(|d| {
                 let name = d["name"].as_str().unwrap_or_default();
@@ -1761,6 +1769,7 @@ impl ProjectMcpTools {
                     | "calendar_events"
                     | "chat.attachment.list"
                     | super::account_tools::GET
+                    | super::utcp::LIST
                     | "chat.attachment.read" => "read",
                     "terminal.run" => "execute",
                     "user.ask" => "low",
@@ -1774,7 +1783,7 @@ impl ProjectMcpTools {
                     d["parameters"].clone(),
                     risk,
                     d["category"].as_str().unwrap_or("core"),
-                    !account_name(name),
+                    !account_name(name) && name != super::utcp::LIST,
                 )
             })
             .collect();
@@ -1838,11 +1847,15 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                         }),
                 );
             }
-            Ok(self.descriptors
+            Ok(self
+                .descriptors
                 .iter()
                 .map(Cow::Borrowed)
                 .chain(additional.into_iter().map(Cow::Owned))
                 .filter(|tool| {
+                    if tool.name == super::utcp::LIST && !Self::manual_listing_allowed(ctx) {
+                        return false;
+                    }
                     if crate::tools::loop_tools::is_loop_tool(&tool.name)
                         && (ctx.acp_revoked.is_none()
                             || !ctx.acp_loops
@@ -1921,6 +1934,10 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             };
             if name == super::tools_mount::OUTLOOK_PROJECT_UPLOAD && ctx.paired_grant.is_none() {
                 return Err("Paired authority required".into());
+            }
+            let manual_listing = name == super::utcp::LIST;
+            if manual_listing && !Self::manual_listing_allowed(&ctx) {
+                return Err(format!("Unknown tool: {name}"));
             }
             let account = account_name(name);
             let loop_tool = crate::tools::loop_tools::is_loop_tool(name);
@@ -2120,7 +2137,8 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     supervised_team_handoff: supervised_handoff,
                     questions: Some(self.questions.clone()),
                     question_resume: ctx.question_resume,
-                    personal_tools: (account || paired.is_some()).then_some(personal),
+                    personal_tools: (account || manual_listing || paired.is_some())
+                        .then_some(personal),
                     external,
                     ..self.services.options(&self.auth)
                 },

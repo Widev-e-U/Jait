@@ -301,6 +301,7 @@ async fn service_errors_and_non_error_throws_escape_with_no_later_side_effects()
 #[test]
 fn result_serializes_clipped_surrogates_as_json_escapes() {
     let result = MemoryToolResult {
+        change_fields: None,
         ok: json!(true),
         message: jait_gateway::contracts::bounded_json::Utf16Text(vec![0xd83e, 0x2026]),
         data: None,

@@ -1,8 +1,8 @@
 //! Noninteractive discovery with an injected database. No global or environment fallback.
 use super::valid_loader;
-use crate::services::user_secrets::{SaveSecretParams, UserSecretService};
+use crate::services::user_secrets::UserSecretService;
 use rusqlite::Connection;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 fn resolve(
     db: &Connection,
@@ -31,9 +31,63 @@ fn resolve(
         .filter(|v| !v.is_empty())
 }
 
+pub(in super::super) fn header_available(
+    db: &Connection,
+    vault: &UserSecretService,
+    config: &Value,
+    owner: &str,
+) -> bool {
+    header_key(db, vault, config, owner).is_some()
+}
+
+pub(in super::super) fn header_key(
+    db: &Connection,
+    vault: &UserSecretService,
+    config: &Value,
+    owner: &str,
+) -> Option<String> {
+    let id = config["id"].as_str()?;
+    let effective = format!("{}_JAIT_API_KEY", id.replace('_', "__"));
+    resolve(db, vault, config, owner, &effective)
+}
+
+/// Redact an echoed key in JSON values. Withhold an object that uses the key
+/// in a member name, since rewriting names may merge unrelated fields.
+pub(in super::super) fn redact_response(value: &mut Value, key: &str) -> bool {
+    fn redact(value: &mut Value, key: &str, marker: &str, depth: usize) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        match value {
+            Value::String(text) => {
+                if text.contains(key) {
+                    *text = text.replace(key, marker);
+                }
+                true
+            }
+            Value::Array(values) => values
+                .iter_mut()
+                .all(|item| redact(item, key, marker, depth + 1)),
+            Value::Object(fields) => fields
+                .iter_mut()
+                .all(|(name, item)| !name.contains(key) && redact(item, key, marker, depth + 1)),
+            _ => true,
+        }
+    }
+
+    let marker = if "[redacted]".contains(key) {
+        ""
+    } else {
+        "[redacted]"
+    };
+    !key.is_empty() && redact(value, key, marker, 0)
+}
+
 #[test]
 fn utcp_intake_owner_vault() {
+    use crate::services::user_secrets::SaveSecretParams;
     use crate::services::users::UserService;
+    use serde_json::json;
     let db = Connection::open_in_memory().unwrap();
     crate::db::migrate_database(&db).unwrap();
     let users = UserService::new(&db);

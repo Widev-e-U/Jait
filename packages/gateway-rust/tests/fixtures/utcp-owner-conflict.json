@@ -1,0 +1,1 @@
+{"manuals":[{"id":"plain","name":"plain","ownerId":"first-owner","owner\u0049d":"last-owner","callTemplate":{"call_template_type":"http","http_method":"GET","url":"http://127.0.0.1:19876/private-manual","name":"plain","allowed_communication_protocols":["http"]},"vaultVariables":{},"applyApiKeyToTools":false,"allowPrivateNetwork":false,"enabled":true}]}

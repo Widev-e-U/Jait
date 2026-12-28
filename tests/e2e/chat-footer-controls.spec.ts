@@ -241,7 +241,7 @@ test.describe('mobile chat spacing', () => {
   }
 
   for (const action of ['Send message', 'Stop generating']) {
-    test(`keeps the gap before ${action} when the microphone is hidden`, async ({ page }) => {
+    test(`centers mobile icons and preserves their spacing before ${action} with and without voice`, async ({ page }) => {
       await page.setViewportSize({ width: 390, height: 844 })
       await mockMobileProvider(page)
       const fixture = `/src/e2e-fixtures/index.html?mobile&toggle-voice${action === 'Send message' ? '&idle' : ''}`
@@ -255,26 +255,25 @@ test.describe('mobile chat spacing', () => {
       await expect(mic).toBeVisible()
       const micBox = (await mic.boundingBox())!
       const primaryWithMic = (await primary.boundingBox())!
-      const micEdge = await mic.locator('svg').evaluate(iconRightEdge)
+      await expectCenteredIcon(attach)
+      await expectCenteredIcon(mic)
       const attachWithMic = (await attach.boundingBox())!
       const selectors = await composer.locator('button:has(svg.lucide-chevron-down)').evaluateAll(
         buttons => buttons.slice(0, 2).map(button => button.getBoundingClientRect()),
       )
       const selectorSpacing = selectors[1].left - selectors[0].right
       expect(micBox.x - attachWithMic.x - attachWithMic.width).toBeCloseTo(selectorSpacing, 0)
-      expect(primaryWithMic.x - micBox.x - micBox.width).toBeCloseTo(selectorSpacing, 0)
+      expect(micBox.x + micBox.width / 2 - attachWithMic.x - attachWithMic.width / 2).toBeCloseTo(35, 0)
+      expect(primaryWithMic.x - micBox.x - micBox.width / 2).toBeCloseTo(27, 0)
 
       await page.getByRole('button', { name: 'Hide microphone' }).click()
       await expect(attach).toBeVisible()
       await expect(mic).toHaveCount(0)
       const attachBox = (await attach.boundingBox())!
       const primaryWithoutMic = (await primary.boundingBox())!
-      const attachEdge = await attach.locator('svg').evaluate(iconRightEdge)
-
+      await expectCenteredIcon(attach)
       expect(primaryWithoutMic.x).toBeCloseTo(primaryWithMic.x, 0)
-      expect(primaryWithoutMic.x - attachBox.x - attachBox.width)
-        .toBeCloseTo(primaryWithMic.x - micBox.x - micBox.width, 0)
-      expect(primaryWithoutMic.x - attachEdge).toBeCloseTo(primaryWithMic.x - micEdge, 0)
+      expect(primaryWithoutMic.x - attachBox.x - attachBox.width / 2).toBeCloseTo(29, 0)
     })
   }
 
@@ -293,21 +292,16 @@ test.describe('mobile chat spacing', () => {
     const selectors = composer.locator('button:has(svg.lucide-chevron-down)')
     const shots = process.env.JAIT_DICTATION_SCREENSHOT === '1' ? resolve(__dirname, '../../.jait/shots') : undefined
 
-    function iconLeftEdge(icon: SVGSVGElement) {
-      const matrix = icon.getScreenCTM()!
-      const halfStroke = Number.parseFloat(getComputedStyle(icon).strokeWidth) / 2
-      return matrix.e + (icon.getBBox().x - halfStroke) * matrix.a
-    }
-
     await expect(mic).toBeVisible()
     await expect(selectors).toHaveCount(4)
     if (shots) await page.evaluate(() => document.documentElement.classList.add('dark'))
     const composerIdle = (await composer.boundingBox())!
     const idle = [(await attach.boundingBox())!, (await mic.boundingBox())!, (await send.boundingBox())!]
     const lastSelectorIdle = (await selectors.last().boundingBox())!
-    const beforeMic = await mic.locator('svg').evaluate(iconLeftEdge) - await attach.locator('svg').evaluate(iconRightEdge)
+    const micIcon = (await mic.locator('svg').boundingBox())!
+    expect(micIcon.x + micIcon.width / 2).toBeCloseTo(idle[1].x + idle[1].width / 2, 0)
+    expect(micIcon.y + micIcon.height / 2).toBeCloseTo(idle[1].y + idle[1].height / 2, 0)
     const afterMic = idle[2].x - await mic.locator('svg').evaluate(iconRightEdge)
-    expect(Math.abs(beforeMic - afterMic)).toBeLessThanOrEqual(2)
 
     if (shots) await composer.screenshot({ path: resolve(shots, 'composer-spacing-idle-mobile.png') })
     await mic.click()
@@ -420,8 +414,12 @@ test.describe('mobile chat spacing', () => {
     const selectors = composer.locator('button:has(svg.lucide-chevron-down)')
     await expect(selectors).toHaveCount(5)
     const attach = composer.getByRole('button', { name: 'Attach files' })
-    const before = (await attach.boundingBox())!
     const row = composer.locator('.overflow-x-auto')
+    // The narrower action buttons leave room for all five selectors at 384px.
+    expect(await row.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+    await page.setViewportSize({ width: 360, height: 844 })
+    expect(await row.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0)
+    const before = (await attach.boundingBox())!
     expect((await selectors.first().boundingBox())!.y).toBeCloseTo(before.y, 0)
     if (browserName === 'chromium') {
       const cdp = await page.context().newCDPSession(page)

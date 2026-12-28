@@ -135,13 +135,14 @@ impl ReminderRoutes {
                                 let owned = engine.list(None)?.iter().any(|entry| {
                                     entry.id == id
                                         && entry.source.surface == "chat"
-                                        && db.query_row(
-                                            "SELECT user_id FROM sessions WHERE id=?1",
-                                            [&entry.source.id],
-                                            |row| row.get::<_, String>(0),
-                                        )
-                                        .map(|session_owner| session_owner == owner)
-                                        .unwrap_or(false)
+                                        && db
+                                            .query_row(
+                                                "SELECT user_id FROM sessions WHERE id=?1",
+                                                [&entry.source.id],
+                                                |row| row.get::<_, String>(0),
+                                            )
+                                            .map(|session_owner| session_owner == owner)
+                                            .unwrap_or(false)
                                 });
                                 if !owned {
                                     return Ok(json!(false));

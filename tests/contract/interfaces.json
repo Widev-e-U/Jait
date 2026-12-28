@@ -37598,42 +37598,74 @@
     },
     {
       "path": "packages/gateway/src/services/primary-link.ts",
-      "fingerprint": "9f9601f27c766b57",
+      "fingerprint": "56dce78d12e53b77",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
-        "packages/gateway/src/services/primary-link.ts#config:15240",
-        "packages/gateway/src/services/primary-link.ts#config:15269",
-        "packages/gateway/src/services/primary-link.ts#config:20568",
-        "packages/gateway/src/services/primary-link.ts#config:20718",
-        "packages/gateway/src/services/primary-link.ts#config:21868",
-        "packages/gateway/src/services/primary-link.ts#dependency:1038",
-        "packages/gateway/src/services/primary-link.ts#dependency:1090",
-        "packages/gateway/src/services/primary-link.ts#dependency:1145",
-        "packages/gateway/src/services/primary-link.ts#dependency:1199",
-        "packages/gateway/src/services/primary-link.ts#dependency:1242",
-        "packages/gateway/src/services/primary-link.ts#dependency:1281",
-        "packages/gateway/src/services/primary-link.ts#dependency:1326",
+        "packages/gateway/src/services/primary-link.ts#bridge:11185",
+        "packages/gateway/src/services/primary-link.ts#bridge:12152",
+        "packages/gateway/src/services/primary-link.ts#config:19522",
+        "packages/gateway/src/services/primary-link.ts#config:19551",
+        "packages/gateway/src/services/primary-link.ts#config:24891",
+        "packages/gateway/src/services/primary-link.ts#config:25041",
+        "packages/gateway/src/services/primary-link.ts#config:26191",
+        "packages/gateway/src/services/primary-link.ts#dependency:1055",
+        "packages/gateway/src/services/primary-link.ts#dependency:1107",
+        "packages/gateway/src/services/primary-link.ts#dependency:1162",
+        "packages/gateway/src/services/primary-link.ts#dependency:1216",
+        "packages/gateway/src/services/primary-link.ts#dependency:1295",
+        "packages/gateway/src/services/primary-link.ts#dependency:1334",
+        "packages/gateway/src/services/primary-link.ts#dependency:1379",
         "packages/gateway/src/services/primary-link.ts#dependency:824",
         "packages/gateway/src/services/primary-link.ts#dependency:856",
-        "packages/gateway/src/services/primary-link.ts#dependency:952",
-        "packages/gateway/src/services/primary-link.ts#platform:2474",
-        "packages/gateway/src/services/primary-link.ts#platform:2484",
-        "packages/gateway/src/services/primary-link.ts#platform:28601",
-        "packages/gateway/src/services/primary-link.ts#platform:4157",
-        "packages/gateway/src/services/primary-link.ts#platform:4196",
-        "packages/gateway/src/services/primary-link.ts#platform:4231"
+        "packages/gateway/src/services/primary-link.ts#dependency:958",
+        "packages/gateway/src/services/primary-link.ts#platform:11170",
+        "packages/gateway/src/services/primary-link.ts#platform:12327",
+        "packages/gateway/src/services/primary-link.ts#platform:2620",
+        "packages/gateway/src/services/primary-link.ts#platform:2630",
+        "packages/gateway/src/services/primary-link.ts#platform:34153",
+        "packages/gateway/src/services/primary-link.ts#platform:4303",
+        "packages/gateway/src/services/primary-link.ts#platform:4342",
+        "packages/gateway/src/services/primary-link.ts#platform:4377"
       ],
-      "claims_fingerprint": "58e11efc8615e27f",
+      "claims_fingerprint": "11e4ccb964aa26b5",
       "claims": [
         {
-          "id": "packages/gateway/src/services/primary-link.ts#config:15240",
+          "id": "packages/gateway/src/services/primary-link.ts#bridge:11185",
+          "kind": "bridge",
+          "name": "taskkill",
+          "start": 11185,
+          "end": 11306,
+          "fingerprint": "3670fe2648550ffe",
+          "details": {
+            "expression": "\"taskkill\""
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/services/primary-link.ts#bridge:12152",
+          "kind": "bridge",
+          "name": "<dynamic executable>",
+          "start": 12152,
+          "end": 12465,
+          "fingerprint": "a24c85a65ba90b39",
+          "details": {
+            "expression": "command"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/services/primary-link.ts#config:19522",
           "kind": "config",
           "name": "INVOCATION_ID",
-          "start": 15240,
-          "end": 15265,
+          "start": 19522,
+          "end": 19547,
           "fingerprint": "e953021f3dacf3f3",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -37643,11 +37675,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#config:15269",
+          "id": "packages/gateway/src/services/primary-link.ts#config:19551",
           "kind": "config",
           "name": "JAIT_ALLOW_REMOTE_UPDATE",
-          "start": 15269,
-          "end": 15305,
+          "start": 19551,
+          "end": 19587,
           "fingerprint": "6940480defdcf12c",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -37657,11 +37689,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#config:20568",
+          "id": "packages/gateway/src/services/primary-link.ts#config:24891",
           "kind": "config",
           "name": "JAIT_ALLOW_REMOTE_UPDATE",
-          "start": 20568,
-          "end": 20604,
+          "start": 24891,
+          "end": 24927,
           "fingerprint": "6940480defdcf12c",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -37671,11 +37703,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#config:20718",
+          "id": "packages/gateway/src/services/primary-link.ts#config:25041",
           "kind": "config",
           "name": "INVOCATION_ID",
-          "start": 20718,
-          "end": 20743,
+          "start": 25041,
+          "end": 25066,
           "fingerprint": "e953021f3dacf3f3",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -37685,11 +37717,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#config:21868",
+          "id": "packages/gateway/src/services/primary-link.ts#config:26191",
           "kind": "config",
           "name": "JAIT_UNIT",
-          "start": 21868,
-          "end": 21889,
+          "start": 26191,
+          "end": 26212,
           "fingerprint": "4c5b35fd1a2fdab6",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -37699,11 +37731,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#dependency:1038",
+          "id": "packages/gateway/src/services/primary-link.ts#dependency:1055",
           "kind": "dependency",
           "name": "node:path",
-          "start": 1038,
-          "end": 1089,
+          "start": 1055,
+          "end": 1106,
           "fingerprint": "dc08b8f17e64a240",
           "details": {
             "resolution": "static import; runtime/optional/type-only classification pending"
@@ -37713,11 +37745,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#dependency:1090",
+          "id": "packages/gateway/src/services/primary-link.ts#dependency:1107",
           "kind": "dependency",
           "name": "node:os",
-          "start": 1090,
-          "end": 1144,
+          "start": 1107,
+          "end": 1161,
           "fingerprint": "4bbb01e5be2ad66b",
           "details": {
             "resolution": "static import; runtime/optional/type-only classification pending"
@@ -37727,11 +37759,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#dependency:1145",
+          "id": "packages/gateway/src/services/primary-link.ts#dependency:1162",
           "kind": "dependency",
           "name": "node:crypto",
-          "start": 1145,
-          "end": 1198,
+          "start": 1162,
+          "end": 1215,
           "fingerprint": "63cf8095ce7f30be",
           "details": {
             "resolution": "static import; runtime/optional/type-only classification pending"
@@ -37741,12 +37773,12 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#dependency:1199",
+          "id": "packages/gateway/src/services/primary-link.ts#dependency:1216",
           "kind": "dependency",
           "name": "node:child_process",
-          "start": 1199,
-          "end": 1241,
-          "fingerprint": "a7ffa41828892d18",
+          "start": 1216,
+          "end": 1294,
+          "fingerprint": "708c1ac7cb06c153",
           "details": {
             "resolution": "static import; runtime/optional/type-only classification pending"
           },
@@ -37755,11 +37787,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#dependency:1242",
+          "id": "packages/gateway/src/services/primary-link.ts#dependency:1295",
           "kind": "dependency",
           "name": "node:util",
-          "start": 1242,
-          "end": 1280,
+          "start": 1295,
+          "end": 1333,
           "fingerprint": "ab1eee2df06bdb81",
           "details": {
             "resolution": "static import; runtime/optional/type-only classification pending"
@@ -37769,11 +37801,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#dependency:1281",
+          "id": "packages/gateway/src/services/primary-link.ts#dependency:1334",
           "kind": "dependency",
           "name": "node:module",
-          "start": 1281,
-          "end": 1325,
+          "start": 1334,
+          "end": 1378,
           "fingerprint": "80fe6a96f41b6e8a",
           "details": {
             "resolution": "static import; runtime/optional/type-only classification pending"
@@ -37783,11 +37815,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#dependency:1326",
+          "id": "packages/gateway/src/services/primary-link.ts#dependency:1379",
           "kind": "dependency",
           "name": "@jait/shared",
-          "start": 1326,
-          "end": 1379,
+          "start": 1379,
+          "end": 1432,
           "fingerprint": "c5f53b47b4ff34f5",
           "details": {
             "resolution": "static import; runtime/optional/type-only classification pending"
@@ -37815,8 +37847,8 @@
           "kind": "dependency",
           "name": "node:fs/promises",
           "start": 856,
-          "end": 951,
-          "fingerprint": "9d9ffdab1a7d6c23",
+          "end": 957,
+          "fingerprint": "c0dde78a6338b4db",
           "details": {
             "resolution": "static import; runtime/optional/type-only classification pending"
           },
@@ -37825,12 +37857,12 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#dependency:952",
+          "id": "packages/gateway/src/services/primary-link.ts#dependency:958",
           "kind": "dependency",
           "name": "node:fs",
-          "start": 952,
-          "end": 1037,
-          "fingerprint": "15b878fb6efeeed4",
+          "start": 958,
+          "end": 1054,
+          "fingerprint": "284c64edfa04a54f",
           "details": {
             "resolution": "static import; runtime/optional/type-only classification pending"
           },
@@ -37839,11 +37871,39 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#platform:2474",
+          "id": "packages/gateway/src/services/primary-link.ts#platform:11170",
+          "kind": "platform",
+          "name": "win32",
+          "start": 11170,
+          "end": 11177,
+          "fingerprint": "2ff1776a53ead0f2",
+          "details": {
+            "resolution": "source branch candidate; support and CI evidence pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/services/primary-link.ts#platform:12327",
+          "kind": "platform",
+          "name": "win32",
+          "start": 12327,
+          "end": 12334,
+          "fingerprint": "2ff1776a53ead0f2",
+          "details": {
+            "resolution": "source branch candidate; support and CI evidence pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/services/primary-link.ts#platform:2620",
           "kind": "platform",
           "name": "linux",
-          "start": 2474,
-          "end": 2481,
+          "start": 2620,
+          "end": 2627,
           "fingerprint": "acc6dbc764d4340d",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
@@ -37853,11 +37913,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#platform:2484",
+          "id": "packages/gateway/src/services/primary-link.ts#platform:2630",
           "kind": "platform",
           "name": "android",
-          "start": 2484,
-          "end": 2493,
+          "start": 2630,
+          "end": 2639,
           "fingerprint": "c143fba88551ecca",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
@@ -37867,11 +37927,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#platform:28601",
+          "id": "packages/gateway/src/services/primary-link.ts#platform:34153",
           "kind": "platform",
           "name": "win32",
-          "start": 28601,
-          "end": 28608,
+          "start": 34153,
+          "end": 34160,
           "fingerprint": "2ff1776a53ead0f2",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
@@ -37881,11 +37941,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#platform:4157",
+          "id": "packages/gateway/src/services/primary-link.ts#platform:4303",
           "kind": "platform",
           "name": "win32",
-          "start": 4157,
-          "end": 4164,
+          "start": 4303,
+          "end": 4310,
           "fingerprint": "2ff1776a53ead0f2",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
@@ -37895,11 +37955,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#platform:4196",
+          "id": "packages/gateway/src/services/primary-link.ts#platform:4342",
           "kind": "platform",
           "name": "darwin",
-          "start": 4196,
-          "end": 4204,
+          "start": 4342,
+          "end": 4350,
           "fingerprint": "df9e0b81d2e8d820",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
@@ -37909,11 +37969,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/primary-link.ts#platform:4231",
+          "id": "packages/gateway/src/services/primary-link.ts#platform:4377",
           "kind": "platform",
           "name": "linux",
-          "start": 4231,
-          "end": 4238,
+          "start": 4377,
+          "end": 4384,
           "fingerprint": "acc6dbc764d4340d",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
@@ -52111,7 +52171,7 @@
     },
     {
       "path": "packages/gateway/src/tools/prompts/shared-sections.ts",
-      "fingerprint": "2159b34e76b6dc8d",
+      "fingerprint": "09024d61e1cbc798",
       "migration_owner": "R06-execution",
       "status": "pending",
       "required_test_ids": [],

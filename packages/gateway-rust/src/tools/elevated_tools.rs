@@ -292,52 +292,40 @@ impl ElevatedSpawnPort for SystemElevatedSpawn {
                 .map(|err| tokio::spawn(read_capped_tail(err)));
 
             let deadline = std::time::Duration::from_millis(request.timeout_ms.max(1));
-            let (exit_code, signal, timed_out) =
-                match tokio::time::timeout(deadline, child.wait()).await {
-                    Ok(Ok(status)) => {
-                        #[cfg(unix)]
-                        let sig = {
-                            use std::os::unix::process::ExitStatusExt as _;
-                            status.signal().map(|code| format!("SIG{code}"))
-                        };
-                        #[cfg(not(unix))]
-                        let sig = None;
-                        (status.code().map(i64::from), sig, false)
-                    }
-                    Ok(Err(error)) => {
-                        return Err(HostError::Error(format!(
-                            "wait {}: {error}",
-                            request.command
-                        )));
-                    }
-                    Err(_) => {
-                        // TS `terminate()`: SIGTERM first so wrappers can
-                        // run their `finally` cleanup (temp-file removal),
-                        // escalating to SIGKILL after a 500ms grace.
-                        #[cfg(unix)]
-                        {
-                            if let Some(pid) = child.id() {
-                                // SAFETY: pid is our live child's pid.
-                                unsafe {
-                                    libc::kill(pid as i32, libc::SIGTERM);
-                                }
-                            }
-                            if tokio::time::timeout(
-                                std::time::Duration::from_millis(500),
-                                child.wait(),
-                            )
-                            .await
-                            .is_err()
-                            {
-                                let _ = child.kill().await;
-                                let _ = tokio::time::timeout(
-                                    std::time::Duration::from_millis(500),
-                                    child.wait(),
-                                )
-                                .await;
+            let (exit_code, signal, timed_out) = match tokio::time::timeout(deadline, child.wait())
+                .await
+            {
+                Ok(Ok(status)) => {
+                    #[cfg(unix)]
+                    let sig = {
+                        use std::os::unix::process::ExitStatusExt as _;
+                        status.signal().map(|code| format!("SIG{code}"))
+                    };
+                    #[cfg(not(unix))]
+                    let sig = None;
+                    (status.code().map(i64::from), sig, false)
+                }
+                Ok(Err(error)) => {
+                    return Err(HostError::Error(format!(
+                        "wait {}: {error}",
+                        request.command
+                    )));
+                }
+                Err(_) => {
+                    // TS `terminate()`: SIGTERM first so wrappers can
+                    // run their `finally` cleanup (temp-file removal),
+                    // escalating to SIGKILL after a 500ms grace.
+                    #[cfg(unix)]
+                    {
+                        if let Some(pid) = child.id() {
+                            // SAFETY: pid is our live child's pid.
+                            unsafe {
+                                libc::kill(pid as i32, libc::SIGTERM);
                             }
                         }
-                        #[cfg(not(unix))]
+                        if tokio::time::timeout(std::time::Duration::from_millis(500), child.wait())
+                            .await
+                            .is_err()
                         {
                             let _ = child.kill().await;
                             let _ = tokio::time::timeout(
@@ -346,9 +334,19 @@ impl ElevatedSpawnPort for SystemElevatedSpawn {
                             )
                             .await;
                         }
-                        (None, None, true)
                     }
-                };
+                    #[cfg(not(unix))]
+                    {
+                        let _ = child.kill().await;
+                        let _ = tokio::time::timeout(
+                            std::time::Duration::from_millis(500),
+                            child.wait(),
+                        )
+                        .await;
+                    }
+                    (None, None, true)
+                }
+            };
 
             let collect = |handle: Option<tokio::task::JoinHandle<String>>| async move {
                 match handle {
@@ -847,13 +845,19 @@ mod tests {
     fn non_empty_trimmed_uses_js_whitespace() {
         // TS `command.trim()` / `username?.trim()` / `reason?.trim()` strip a
         // BOM but not NEL; Rust `str::trim` did the reverse.
-        assert_eq!(non_empty_trimmed(Some(&json!("\u{feff}alice\u{feff}"))).as_deref(), Some("alice"));
+        assert_eq!(
+            non_empty_trimmed(Some(&json!("\u{feff}alice\u{feff}"))).as_deref(),
+            Some("alice")
+        );
         assert_eq!(non_empty_trimmed(Some(&json!("\u{feff}"))), None);
         assert_eq!(
             non_empty_trimmed(Some(&json!("\u{85}alice"))).as_deref(),
             Some("\u{85}alice")
         );
-        assert_eq!(non_empty_trimmed(Some(&json!("\u{85}"))).as_deref(), Some("\u{85}"));
+        assert_eq!(
+            non_empty_trimmed(Some(&json!("\u{85}"))).as_deref(),
+            Some("\u{85}")
+        );
     }
 
     struct FakeSecret {
@@ -1278,14 +1282,21 @@ mod tests {
         // `...(truncated)` prefix — the final char survives, the head goes.
         let over = format!("{}b", "a".repeat(MAX_OUTPUT_CHARS));
         let truncated = truncate_output(&over);
-        assert!(truncated.starts_with("...(truncated)\n"), "{}", &truncated[..32]);
+        assert!(
+            truncated.starts_with("...(truncated)\n"),
+            "{}",
+            &truncated[..32]
+        );
         assert!(truncated.ends_with('b'));
         assert_eq!(truncated.encode_utf16().count(), MAX_OUTPUT_CHARS + 15);
         // Astral text budgets in UTF-16 units: 100_001 emoji = 200_002
         // units, tail is 100_000 whole emoji.
         let astral = "\u{1F600}".repeat(100_001);
         let truncated = truncate_output(&astral);
-        assert_eq!(truncated.chars().filter(|c| *c == '\u{1F600}').count(), 100_000);
+        assert_eq!(
+            truncated.chars().filter(|c| *c == '\u{1F600}').count(),
+            100_000
+        );
     }
 
     #[tokio::test]
@@ -1339,10 +1350,8 @@ mod tests {
 
             // Timeout termination is SIGTERM-first (TS `terminate()`), so a
             // wrapper's TERM trap runs before any SIGKILL escalation.
-            let dir = std::env::temp_dir().join(format!(
-                "jait-elev-term-test-{}",
-                std::process::id()
-            ));
+            let dir =
+                std::env::temp_dir().join(format!("jait-elev-term-test-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).expect("temp dir");
             let trapped = runner

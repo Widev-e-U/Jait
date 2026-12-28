@@ -444,7 +444,6 @@ fn resolve_ffmpeg_in(path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 async fn encode(frames: Frames, format: Format, rate: f64) -> Result<Vec<u8>, &'static str> {
-    use std::io;
     let mut command = Command::new(resolve_ffmpeg().ok_or(ENCODER)?);
     command
         .env_clear()
@@ -599,8 +598,7 @@ mod tests {
         assert!(record_precheck(&ctx("s1", "/project", false)).is_none());
         // Missing session or project is rejected first (TS order).
         assert_eq!(
-            record_precheck(&ctx("", "/project", false))
-                .unwrap()["message"],
+            record_precheck(&ctx("", "/project", false)).unwrap()["message"],
             "A chat session and project are required."
         );
         assert_eq!(
@@ -616,10 +614,8 @@ mod tests {
 
     #[test]
     fn ffmpeg_resolves_from_absolute_path_entries_only() {
-        let dir = std::env::temp_dir().join(format!(
-            "jait-ffmpeg-resolve-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("jait-ffmpeg-resolve-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("ffmpeg"), b"fake").unwrap();
         let missing = dir.join("missing");
@@ -628,10 +624,7 @@ mod tests {
             resolve_ffmpeg_in(Some(std::ffi::OsStr::new("relative/bin"))),
             None
         );
-        assert_eq!(
-            resolve_ffmpeg_in(Some(missing.as_os_str())),
-            None
-        );
+        assert_eq!(resolve_ffmpeg_in(Some(missing.as_os_str())), None);
         let joined = std::env::join_paths([&missing, &dir]).unwrap();
         assert_eq!(
             resolve_ffmpeg_in(Some(joined.as_os_str())),

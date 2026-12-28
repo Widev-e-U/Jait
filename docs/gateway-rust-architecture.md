@@ -176,6 +176,26 @@ ownership, visible status and a working cancel path. A session fork copies only
 reviewed durable conversation state; it gets new lifecycle/provider handles and
 does not inherit active loop state, cancellation or approval authority.
 
+### Continuing long chats
+
+The [turn store](../packages/gateway-rust/src/runtime/chat_store.rs) admits a new
+turn after checking the active owner and the previous turn's state. The number
+and size of earlier messages and stream frames do not determine admission.
+Existing chats keep their session IDs and append-only logs. No quota reset,
+history migration or fork is needed.
+
+The [transcript reader](../packages/gateway-rust/src/runtime/chat_projection.rs)
+serves pages of saved messages. A repair rebuilds display content one turn at a
+time, including tool calls, command notices and interrupted replies. The
+[model replay window](../packages/gateway-rust/src/runtime/chat_store/replay.rs)
+uses a recent portion of the journal to leave room for the incoming request.
+It marks omissions, retains valid checkpoint references, and tracks older tool
+IDs so a shorter request cannot authorize a duplicate call.
+
+Per-record, per-turn and provider request limits still apply. Disk usage grows
+with the saved log. A full repair scans the journal and retains identifiers for
+reconciliation, so its cost still depends on the conversation's length.
+
 ### Where concurrency belongs
 
 | Area | Migration direction | Acceptance evidence required |

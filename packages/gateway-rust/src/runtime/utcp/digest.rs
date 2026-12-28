@@ -1,4 +1,4 @@
-//! Offline parity checks only. Host locale can change TypeScript ordering.
+//! Descriptor comparison only. Host locale can change TypeScript ordering.
 use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
 use serde_json::Value;
 use sha2::{Digest, Sha256};

@@ -79,6 +79,23 @@ describe('project-links', () => {
     expect(parseProjectLinkTarget('https://example.com')).toBeNull()
   })
 
+  it('recognizes relative Markdown destinations with escaped filenames and locations', () => {
+    expect(parseProjectLinkTarget('Rueckmeldungen.md')).toEqual({ path: 'Rueckmeldungen.md' })
+    expect(parseProjectLinkTarget('docs/R%C3%BCckmeldung%20Entwurf.md#L12C4')).toEqual({
+      path: 'docs/Rückmeldung Entwurf.md', line: 12, column: 4,
+    })
+    expect(parseProjectLinkTarget('./R%C3%BCckmeldung%20%231.md:12:4')).toEqual({
+      path: './Rückmeldung #1.md', line: 12, column: 4,
+    })
+    expect(parseProjectLinkTarget('../R%C3%BCckmeldung.md')).toEqual({ path: '../Rückmeldung.md' })
+  })
+
+  it('leaves fragments, relative routes with queries, and non-file schemes out of file handling', () => {
+    for (const href of ['#L12', 'settings', 'settings?q=guide.md', 'mailto:team@example.com', 'javascript:123', 'data:image/png;base64,test.png', 'file%00.md']) {
+      expect(parseProjectLinkTarget(href), href).toBeNull()
+    }
+  })
+
   it('returns null for malformed percent-encoded paths instead of throwing', () => {
     expect(parseProjectLinkTarget('/project/Jait/apps/web/src/%E0%A4%A.tsx#L10')).toBeNull()
     expect(parseProjectLinkTarget('https://example.jait.dev/project/%E0%A4%A.tsx#L10')).toBeNull()

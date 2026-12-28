@@ -329,7 +329,10 @@ impl<'a> SessionService<'a> {
                 && b[17..19].iter().all(u8::is_ascii_digit)
                 && b[20..23].iter().all(u8::is_ascii_digit)
         }
-        fn text_ref<'r>(row: &'r rusqlite::Row<'r>, col: usize) -> rusqlite::Result<Option<&'r str>> {
+        fn text_ref<'r>(
+            row: &'r rusqlite::Row<'r>,
+            col: usize,
+        ) -> rusqlite::Result<Option<&'r str>> {
             match row.get_ref(col)? {
                 rusqlite::types::ValueRef::Null => Ok(None),
                 rusqlite::types::ValueRef::Text(bytes) => {
@@ -364,8 +367,9 @@ impl<'a> SessionService<'a> {
                 None => created,
             };
             let unread = match baseline {
-                None => crate::services::subscription_usage_fetchers::js_date_parse(last_str)
-                    .is_some(),
+                None => {
+                    crate::services::subscription_usage_fetchers::js_date_parse(last_str).is_some()
+                }
                 Some(base_str) => {
                     if canonical_utc_iso(last_str) && canonical_utc_iso(base_str) {
                         last_str > base_str
@@ -599,10 +603,7 @@ impl<'a> SessionService<'a> {
             .query_row([id], |row| row.get(0))
             .optional()?;
         let now = self.millis(&self.now()?)?.expect("valid clock");
-        let parsed = previous
-            .as_deref()
-            .map(|v| self.millis(v))
-            .transpose()?;
+        let parsed = previous.as_deref().map(|v| self.millis(v)).transpose()?;
         if parsed == Some(None) {
             return Err(rusqlite::Error::InvalidQuery);
         }

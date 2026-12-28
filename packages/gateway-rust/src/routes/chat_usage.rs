@@ -1,7 +1,7 @@
 use super::auth::{self, AuthState, response};
 use crate::{
     db::worker::DatabaseError,
-    services::chat_usage_history::{self, Period},
+    services::chat_usage_history::{self, Period, Range},
 };
 use axum::{
     Router,
@@ -30,6 +30,8 @@ async fn history(
     let mut period = None;
     let mut provider = None;
     let mut model = None;
+    let mut start = None;
+    let mut all = None;
     let mut end = None;
     let mut duplicate_filter = false;
     for (name, value) in
@@ -39,6 +41,8 @@ async fn history(
             "period" => &mut period,
             "provider" => &mut provider,
             "model" => &mut model,
+            "start" => &mut start,
+            "all" => &mut all,
             "end" => &mut end,
             _ => continue,
         };
@@ -60,23 +64,35 @@ async fn history(
         return response(400, json!({"error":"INVALID_FILTER"}));
     }
     let mut now = chrono::Utc::now();
-    if let Some(end) = end {
-        let Some(date) = end
-            .parse::<chrono::NaiveDate>()
-            .ok()
-            .filter(|date| end.len() == 10 && date.to_string() == end && *date <= now.date_naive())
-        else {
+    let since = match start.as_deref() {
+        Some(value) => match boundary(value, false) {
+            Some(date) => Some(date),
+            None => return response(400, json!({"error":"INVALID_START_DATE"})),
+        },
+        None => None,
+    };
+    if let Some(value) = &end {
+        let Some(date) = boundary(value, true).filter(|date| {
+            *date <= now || (value.len() == 10 && date.date_naive() == now.date_naive())
+        }) else {
             return response(400, json!({"error":"INVALID_END_DATE"}));
         };
-        now = now.min(date.and_hms_milli_opt(23, 59, 59, 999).unwrap().and_utc());
+        now = now.min(date);
     }
+    let range = match all.as_deref() {
+        Some("true" | "1") if since.is_none() && end.is_none() => Range::All,
+        None | Some("false" | "0") if since.is_none_or(|date| date <= now) => {
+            since.map_or(Range::Preset, Range::From)
+        }
+        _ => return response(400, json!({"error":"INVALID_RANGE"})),
+    };
     // Refresh one bounded batch first so recently seeded replies are visible;
     // the periodic sweep continues draining larger backlogs.
     match auth
         .worker()
         .run_mut(move |db| {
             chat_usage_history::refresh_batch(db)?;
-            chat_usage_history::load(db, &user.id, period, now, provider, model)
+            chat_usage_history::load(db, &user.id, period, now, range, provider, model)
         })
         .await
     {
@@ -93,4 +109,36 @@ async fn history(
         }
         Err(_) => response(500, json!({"error":"Internal Server Error"})),
     }
+}
+
+fn boundary(value: &str, end: bool) -> Option<chrono::DateTime<chrono::Utc>> {
+    if value.len() == 10 {
+        let date = value.parse::<chrono::NaiveDate>().ok()?;
+        if date.to_string() != value {
+            return None;
+        }
+        return Some(
+            if end {
+                date.and_hms_milli_opt(23, 59, 59, 999)?
+            } else {
+                date.and_hms_opt(0, 0, 0)?
+            }
+            .and_utc(),
+        );
+    }
+    let date = chrono::DateTime::parse_from_rfc3339(value).ok()?.to_utc();
+    (date.date_naive().to_string().len() == 10).then_some(date)
+}
+
+#[test]
+fn usage_range_boundaries() {
+    assert_eq!(
+        boundary("2026-01-03T00:59:59.999+01:00", true),
+        boundary("2026-01-02", true)
+    );
+    assert_eq!(
+        boundary("2026-01-02T00:00:00.000Z", false),
+        boundary("2026-01-02", false)
+    );
+    assert!(boundary("2026-02-29", false).is_none());
 }

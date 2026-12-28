@@ -732,6 +732,7 @@ export function buildReasoningEffortRequestField(
 }
 
 interface SendMessageOptions {
+  onSendStart?: (sessionId: string) => (accepted: boolean) => void
   personaAgentId?: string
   token?: string | null
   sessionId?: string | null  // explicit override — avoids stale-closure race after createSession
@@ -2036,6 +2037,8 @@ export function useChat(
     // the optimistic user message. Clear only our own marker on rejection.
     const pendingSend = { clientMessageId: userMessage.id, content, at: Date.now(), confirmed: false }
     localPendingSendRef.current = pendingSend
+    const finishSend = options.onSendStart?.(requestSessionId)
+    let accepted = false
     const clearPendingSend = () => {
       if (localPendingSendRef.current === pendingSend) localPendingSendRef.current = null
     }
@@ -2162,6 +2165,7 @@ export function useChat(
         return 'queued'
       }
 
+      accepted = true
       // The turn is running. Release the socket — every event it would have
       // carried is already on this session's subscription, and the gateway
       // keeps producing the turn after a client close.
@@ -2228,6 +2232,8 @@ export function useChat(
         }, 250)
       }
       return 'retry'
+    } finally {
+      finishSend?.(accepted)
     }
   }, [authToken, onLoginRequired, resumeSessionStream, sessionId])
 

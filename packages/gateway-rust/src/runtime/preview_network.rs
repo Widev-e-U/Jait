@@ -515,11 +515,10 @@ mod tests {
             }
         }
         // Read-path truncation uses the shared clampBody (UTF-16 units + marker).
-        let clamped =
-            read(&mut log, json!({"bodyLimit":2})).0["entries"][0]["requestBody"]["text"]
-                .as_str()
-                .unwrap()
-                .to_string();
+        let clamped = read(&mut log, json!({"bodyLimit":2})).0["entries"][0]["requestBody"]["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
         assert!(clamped.starts_with("{\""), "{clamped}");
         assert!(clamped.contains("[truncated"), "{clamped}");
     }

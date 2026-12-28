@@ -51,3 +51,68 @@ pub fn terminal_output_slice(
     let line_start = prefix.rfind(['\n', '\r']).map(|i| i + 1).unwrap_or(0);
     format!("{}{}", &prefix[line_start..], output)
 }
+
+/// Redact GitHub App credentials in a terminal stream without retaining token bodies.
+#[derive(Default)]
+pub(crate) struct TerminalOutputRedactor {
+    prefix_fragment: String,
+    in_token: bool,
+}
+
+impl TerminalOutputRedactor {
+    pub(crate) fn push(&mut self, data: &str) -> String {
+        const PREFIX: &str = "ghs_";
+        let mut chunk = std::mem::take(&mut self.prefix_fragment);
+        chunk.push_str(data);
+        let mut pending = chunk.as_str();
+        let mut output = String::new();
+        while !pending.is_empty() {
+            if self.in_token {
+                pending = pending.trim_start_matches(|c: char| {
+                    c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '*' | '-')
+                });
+                if pending.is_empty() {
+                    break;
+                }
+                self.in_token = false;
+            }
+            if let Some((before, after)) = pending.split_once(PREFIX) {
+                output.push_str(before);
+                output.push_str("[redacted GitHub App token]");
+                pending = after;
+                self.in_token = true;
+                continue;
+            }
+
+            // Only a partial prefix can affect how the next chunk is read.
+            let keep = (1..PREFIX.len())
+                .rev()
+                .find(|&length| pending.ends_with(&PREFIX[..length]))
+                .unwrap_or(0);
+            let (ready, fragment) = pending.split_at(pending.len() - keep);
+            output.push_str(ready);
+            self.prefix_fragment.push_str(fragment);
+            break;
+        }
+        output
+    }
+}
+
+#[cfg(test)]
+mod redaction_tests {
+    use super::TerminalOutputRedactor;
+
+    #[test]
+    fn terminal_redaction_preserves_split_ordinary_text_and_discards_token_body() {
+        let mut redactor = TerminalOutputRedactor::default();
+        assert_eq!(redactor.push("notes g"), "notes ");
+        assert_eq!(redactor.push("h"), "");
+        assert_eq!(redactor.push("x and gh"), "ghx and ");
+        assert_eq!(
+            redactor.push("s_fixture.payload."),
+            "[redacted GitHub App token]"
+        );
+        assert_eq!(redactor.push("****"), "");
+        assert_eq!(redactor.push("\r\n"), "\r\n");
+    }
+}

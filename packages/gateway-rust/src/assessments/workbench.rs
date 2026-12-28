@@ -567,9 +567,14 @@ impl SecurityWorkbench {
             if let Some(port) = measured.get("port") {
                 finding["port"] = port.clone();
             }
-            finding["evidenceKey"] = json!(evidence_key(measured,&finding));
-            if let Some(previous) = &existing && disposition != "open" {
-                finding["reviewRequired"] = json!(previous["reviewRequired"] == true || previous["evidenceKey"] != finding["evidenceKey"]);
+            finding["evidenceKey"] = json!(evidence_key(measured, &finding));
+            if let Some(previous) = &existing
+                && disposition != "open"
+            {
+                finding["reviewRequired"] = json!(
+                    previous["reviewRequired"] == true
+                        || previous["evidenceKey"] != finding["evidenceKey"]
+                );
             }
             if let Some(existing) = existing
                 && truthy(&existing["decisionBy"])
@@ -746,7 +751,9 @@ impl SecurityWorkbench {
             .map(|f| {
                 let mut f = f.clone();
                 f["target"] = replace(&f["target"]);
-                if let Some(fields) = f.as_object_mut() { fields.remove("evidenceKey"); }
+                if let Some(fields) = f.as_object_mut() {
+                    fields.remove("evidenceKey");
+                }
                 if truthy(&f["decisionBy"]) {
                     f["decisionBy"] = json!("operator");
                 } else {

@@ -432,6 +432,42 @@ export async function dispatch(call: any): Promise<unknown> {
     return { hidden, foreignSubmit, foreignCancel, pending, expiresAt: request.expiresAt, outcome,
       result: await result, remaining: service.listPending().length, events };
   }
+  if (call.op === 'sourcereview.remotePolicy') {
+    const subject = await import(specifier);
+    if (call.action === 'timeout') return subject.proxyTimeoutMs(call.tool, call.input);
+    const { mkdir, mkdtemp, rm } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const base = fileURLToPath(new URL('../../../.jait/artifacts/disposable/', import.meta.url));
+    await mkdir(base, { recursive: true });
+    const fixture = await mkdtemp(join(base, 'remote-policy-'));
+    const nodes = [
+      { id: 'gateway', platform: 'linux', isGateway: true },
+      { id: 'node-linux', platform: 'linux', isGateway: false },
+      { id: 'node-windows', platform: 'windows', isGateway: false },
+    ];
+    let scans = 0;
+    const lookups: string[] = [];
+    const ws = {
+      getFsNodes() {
+        scans++;
+        return nodes;
+      },
+      findNodeByDeviceId(id: string) {
+        lookups.push(id);
+        return nodes.find(node => node.id === id && !node.isGateway);
+      },
+    };
+    const projectPath = call.path === 'existing' ? fixture
+      : call.path === 'windows' ? "C:\\Users\\test\\repo" : join(fixture, 'missing-project');
+    try {
+      const node = subject.resolveRemoteNodeForSession(ws, projectPath, call.projectNodeId, call.tool);
+      return { node, scans, lookups };
+    } finally {
+      await rm(fixture, { recursive: true, force: true });
+    }
+  }
+
   if (call.op === 'sourcereview.remoteDispatch') {
     const { createRemoteToolExecutor } = await import(specifier);
     const repo = new URL('../../../', import.meta.url);
@@ -912,10 +948,12 @@ export async function dispatch(call: any): Promise<unknown> {
   }
   if (call.op === 'sourcereview.executeWrapper') {
     const {mock}=await import('bun:test');const registry={},secret={},ws={},env=()=>({}),context={sessionId:'execute-fixture'},calls:unknown[]=[]; const result={ok:true,message:'inner terminal result'};
+    const sshTargetParameter = {type: 'object', required: ['host', 'username']};
     mock.module(new URL('packages/gateway/src/tools/terminal-tools.ts',new URL('../../../', import.meta.url)).pathname,()=>({
+      sshTargetParameter,
       createTerminalRunTool(...args:unknown[]){calls.push(['factory',args[0]===registry,args[1]===undefined,args[2]===ws,args[3]===secret,args[4]===env]);return {async execute(input:unknown,c:unknown){calls.push(['execute',input,c===context]);if(call.fail)throw new Error('fixture terminal rejected');return result;}};}
     }));
-    try{const subject=await import(specifier),tool=subject.createExecuteTool(registry,secret,ws,env);try{const received=await tool.execute(call.input,context);return {name:tool.name,required:tool.parameters.required,resultIdentity:received===result,result:received,calls};}catch(error){return {error:(error as Error).message,calls};}}finally{mock.restore();}
+    try{const subject=await import(specifier),tool=subject.createExecuteTool(registry,secret,ws,env);try{const received=await tool.execute(call.input,context);return {name:tool.name,sshSchemaIdentity:tool.parameters.properties.ssh===sshTargetParameter,required:tool.parameters.required,resultIdentity:received===result,result:received,calls};}catch(error){return {error:(error as Error).message,calls};}}finally{mock.restore();}
   }
   if (call.op === 'sourcereview.securityTools') {
     const {mock}=await import('bun:test');const calls:unknown[]=[];const signal=new AbortController().signal;
@@ -1262,11 +1300,18 @@ export async function dispatch(call: any): Promise<unknown> {
       publicBaseUrl(){calls.push(['baseUrl']);return 'https://gateway.fixture';},
       webhookSecret(userId:unknown,agentId:unknown){calls.push(['webhookSecret',userId,agentId]);return call.webhookSecret??null;},
       async testConnection(userId:unknown,agentId:unknown){calls.push(['test',userId,agentId]);if(call.error)throw new Error(call.error);return call.testResult??{ok:true};},
-      async resolveAgentGithubEnv(userId:unknown,agentId:unknown){calls.push(['env',userId,agentId]);if(call.error)throw new Error(call.error);return call.env??null;}
+      async verify(userId: unknown, agentId: unknown) {
+        calls.push(['verify', userId, agentId]);
+        if (call.error) throw new Error(call.error);
+        return call.verification;
+      },
+      async resolveAgentGithubEnv(userId:unknown,agentId:unknown){calls.push(['env',userId,agentId]);throw new Error('Unexpected credential retrieval');}
     };
     const deps:any={service(){calls.push(['service']);return service;}};
     if(call.currentAgentId!==undefined)deps.currentAgentId=(context:unknown)=>{calls.push(['identity',context]);return call.currentAgentId;};
-    const tool=call.token?subject.createAgentGithubTokenTool(deps):subject.createAgentGithubTool(deps);
+    const name=call.token?'agent.github.token':'agent.github';
+    const tool=subject.createAgentGithubTools(deps).find((definition:{name:string})=>definition.name===name);
+    if(!tool)throw new Error('Missing GitHub tool '+name);
     return {result:await tool.execute(call.input??{},call.context??{userId:'owner',threadId:'thread'}),calls};
   }
   if (call.op === 'sourcereview.maintenanceService') {
@@ -2119,6 +2164,10 @@ else{let secrets;try{secrets=JSON.parse(fs.readFileSync(path.join(state,'host-se
     }
 
     case 'sourcereview.output': {
+      if (Array.isArray(call.chunks)) {
+        const redactor = new m.TerminalOutputRedactor();
+        return call.chunks.map((chunk: string) => redactor.push(chunk));
+      }
       const number = (x: unknown) => x === 'nan' ? NaN : x === 'infinity' ? Infinity : x;
       return m.getTerminalOutputSlice(call.buffer, call.count, number(call.offset), number(call.end), call.lines, call.trim);
     }

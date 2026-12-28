@@ -105,7 +105,7 @@ impl<'a> SqlPersonaThreads<'a> {
 
 impl PersonaThreadLookup for SqlPersonaThreads<'_> {
     fn thread_for(&self, thread_id: &str) -> Option<ThreadOwner> {
-        use rusqlite::{params, OptionalExtension};
+        use rusqlite::{OptionalExtension, params};
         self.db
             .query_row(
                 "SELECT user_id, persona_agent_id FROM agent_threads WHERE id = ?1",

@@ -7,10 +7,10 @@
 mod filesystem_requests;
 mod remote_ops;
 
+use crate::security::control_access::is_virtual_consent_session;
 pub use filesystem_requests::FilesystemRequestError;
 use filesystem_requests::PendingFilesystemRead;
 use remote_ops::{PendingRemoteOp, RemoteOpKind};
-use crate::security::control_access::is_virtual_consent_session;
 
 use crate::{
     runtime::node_ws::GATEWAY_NODE_ID,
@@ -1436,9 +1436,7 @@ impl WsHub {
         let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
         let queue = inner.pending_paired_steers.get_mut(thread_id)?;
         let index = queue.iter().position(|steer| {
-            steer.owner == owner
-                && steer.node == node
-                && steer.provider_session == provider_session
+            steer.owner == owner && steer.node == node && steer.provider_session == provider_session
         })?;
         let steer = queue.remove(index);
         if queue.is_empty() {
@@ -1446,7 +1444,6 @@ impl WsHub {
         }
         Some(steer)
     }
-
 
     pub(crate) fn clear_paired_session_steers(
         &self,
@@ -1494,10 +1491,19 @@ impl WsHub {
             .unwrap_or_else(|error| error.into_inner())
             .provider_event_listeners
             .insert(key.clone(), callback);
-        ProviderEventListenerGuard { hub: Arc::downgrade(self), key }
+        ProviderEventListenerGuard {
+            hub: Arc::downgrade(self),
+            key,
+        }
     }
 
-    pub(crate) fn deliver_provider_event(&self, owner: &str, node: &str, session_id: &str, event: &Value) {
+    pub(crate) fn deliver_provider_event(
+        &self,
+        owner: &str,
+        node: &str,
+        session_id: &str,
+        event: &Value,
+    ) {
         let callbacks: Vec<ProviderEventCallback> = {
             let inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
             inner
@@ -3009,7 +3015,10 @@ impl WsHub {
                 } => {
                     for session_id in session_ids {
                         let permitted = if is_virtual_consent_session(session_id) {
-                            authority.virtual_consent_owner(session_id).await.is_some_and(|owner| owner.user_id == *user_id)
+                            authority
+                                .virtual_consent_owner(session_id)
+                                .await
+                                .is_some_and(|owner| owner.user_id == *user_id)
                         } else {
                             authority.session_owned(user_id, session_id).await
                         };
@@ -5697,15 +5706,18 @@ mod tests {
         assert_eq!(hub.queue_paired_steer(pending_paired_steer("second")), 2);
         assert_eq!(hub.pending_paired_steer_count("thread"), 2);
 
-        assert!(hub
-            .take_paired_steer("other-owner", "paired", "thread", "provider-session")
-            .is_none());
-        assert!(hub
-            .take_paired_steer("owner", "other-node", "thread", "provider-session")
-            .is_none());
-        assert!(hub
-            .take_paired_steer("owner", "paired", "thread", "other-session")
-            .is_none());
+        assert!(
+            hub.take_paired_steer("other-owner", "paired", "thread", "provider-session")
+                .is_none()
+        );
+        assert!(
+            hub.take_paired_steer("owner", "other-node", "thread", "provider-session")
+                .is_none()
+        );
+        assert!(
+            hub.take_paired_steer("owner", "paired", "thread", "other-session")
+                .is_none()
+        );
         assert_eq!(hub.pending_paired_steer_count("thread"), 2);
 
         let first = hub

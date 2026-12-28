@@ -70,7 +70,12 @@ fn too_large() -> Box<Response> {
 
 enum Transport {
     Parsed(serde_json::Value),
-    Bytes(axum::body::Bytes, axum::http::HeaderMap, usize, tokio::sync::OwnedSemaphorePermit),
+    Bytes(
+        axum::body::Bytes,
+        axum::http::HeaderMap,
+        usize,
+        tokio::sync::OwnedSemaphorePermit,
+    ),
 }
 
 async fn transport(state: &ChatRoutes, request: Request) -> Result<Transport, Box<Response>> {

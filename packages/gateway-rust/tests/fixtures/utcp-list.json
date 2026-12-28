@@ -28,6 +28,38 @@
       "allowPrivateNetwork": true
     },
     {
+      "id": "header",
+      "name": "header",
+      "ownerId": "owner",
+      "vaultVariables": {
+        "JAIT_API_KEY": "vault-canary"
+      },
+      "callTemplate": {
+        "name": "header",
+        "call_template_type": "http",
+        "http_method": "GET",
+        "url": "https://example.org/canary",
+        "allowed_communication_protocols": [
+          "http"
+        ],
+        "auth": {
+          "auth_type": "api_key",
+          "api_key": "${JAIT_API_KEY}",
+          "var_name": "X-API-Key",
+          "location": "header"
+        },
+        "auth_tools": {
+          "auth_type": "api_key",
+          "api_key": "${JAIT_API_KEY}",
+          "var_name": "X-API-Key",
+          "location": "header"
+        }
+      },
+      "applyApiKeyToTools": true,
+      "enabled": true,
+      "allowPrivateNetwork": false
+    },
+    {
       "id": "foreign",
       "name": "foreign",
       "ownerId": "another",
@@ -37,6 +69,38 @@
         "call_template_type": "http",
         "url": "https://example.org/canary"
       }
+    },
+    {
+      "id": "team_api",
+      "name": "team_api",
+      "ownerId": "owner",
+      "vaultVariables": {
+        "team__api_JAIT_API_KEY": "vault-canary"
+      },
+      "callTemplate": {
+        "name": "team_api",
+        "call_template_type": "http",
+        "http_method": "GET",
+        "url": "https://example.org/canary",
+        "allowed_communication_protocols": [
+          "http"
+        ],
+        "auth": {
+          "auth_type": "api_key",
+          "api_key": "${JAIT_API_KEY}",
+          "var_name": "X-API-Key",
+          "location": "header"
+        },
+        "auth_tools": {
+          "auth_type": "api_key",
+          "api_key": "${JAIT_API_KEY}",
+          "var_name": "X-API-Key",
+          "location": "header"
+        }
+      },
+      "applyApiKeyToTools": true,
+      "enabled": true,
+      "allowPrivateNetwork": false
     }
   ],
   "expected": [
@@ -61,6 +125,30 @@
       ],
       "allowPrivateNetwork": true,
       "approved": true
+    },
+    {
+      "id": "header",
+      "name": "header",
+      "status": "disconnected",
+      "toolCount": 0,
+      "reviewRequired": false,
+      "variables": [
+        "JAIT_API_KEY"
+      ],
+      "allowPrivateNetwork": false,
+      "approved": false
+    },
+    {
+      "id": "team_api",
+      "name": "team_api",
+      "status": "disconnected",
+      "toolCount": 0,
+      "reviewRequired": false,
+      "variables": [
+        "team__api_JAIT_API_KEY"
+      ],
+      "allowPrivateNetwork": false,
+      "approved": false
     }
   ]
 }

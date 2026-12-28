@@ -341,3 +341,29 @@ fn fallback(kind: &str) -> Vec<Value> {
         })
         .collect()
 }
+
+impl AcpAdapter {
+    pub(crate) async fn read_vibe_usage(&self) -> Result<Value, String> {
+        const FAILED: &str = "Could not read Mistral Vibe usage";
+        if self.account.is_none() || self.provider.config.provider_type != "mistral-vibe" {
+            return Err(FAILED.into());
+        }
+        let (mut transport, _events, initialized) =
+            self.spawn_initialized().await.map_err(|_| FAILED)?;
+        let result = async {
+            let (session, _) = open_probe_session(&mut transport, true)
+                .await
+                .map_err(|_| FAILED)?;
+            let response = timeout(
+                Duration::from_millis(acp_probe_timeout_ms()),
+                transport.request("_account/read", json!({"sessionId":session})),
+            )
+            .await;
+            close_probe_session(&mut transport, &initialized, session).await;
+            response.map_err(|_| FAILED)?.map_err(|_| FAILED)
+        }
+        .await;
+        transport.shutdown().await;
+        result.map_err(str::to_owned)
+    }
+}

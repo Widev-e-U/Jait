@@ -1283,6 +1283,23 @@ describe('isInlineToolCall', () => {
 })
 
 describe('AgentToolCallWrapper', () => {
+  it.each(['running', 'pending', 'success'] as const)('keeps a compact header during execution (%s)', async status => {
+    const { AgentToolCallWrapper } = await import('./tool-call-card')
+    const calls: ToolCallInfo[] = ['jait.terminal', 'todo', 'file.read', 'jait.terminal'].map((tool, i) => ({
+      callId: String(i), tool, args: {}, status: i === 3 ? status : 'success', startedAt: i,
+    }))
+    const html = renderToStaticMarkup(createElement(AgentToolCallWrapper, {
+      calls, provider: 'codex', isStreaming: status === 'success',
+    }))
+    const header = html.split('</button>')[0]
+    expect(header).toContain('aria-expanded="true"')
+    expect(header).toContain('animate-spin')
+    expect(header.match(/ring-2 ring-background/g)).toHaveLength(3)
+    expect(header).toContain('<span aria-hidden="true">4 tool calls</span>')
+    expect(header).toContain(`<span class="sr-only">${summarizeCollapsedToolCalls(calls)}</span>`)
+    expect(header).not.toContain('tool-stack-enter')
+  })
+
   it('keeps completed browser actions visible inside either group wrapper', () => {
     const calls: ToolCallInfo[] = ['browser.navigate', 'browser.click', 'browser.snapshot'].map((tool, index) => ({
       callId: String(index), tool, args: {}, status: 'success', startedAt: 1, completedAt: 2,
@@ -1510,7 +1527,7 @@ describe('OpenCode Code Mode execute cards', () => {
     expect(markup).not.toContain('Ran command')
   })
 
-  it('shows the code while running instead of a blank terminal', () => {
+  it('shows the running status once above the code while waiting for output', () => {
     const markup = renderToStaticMarkup(createElement(ToolCallCard, {
       call: {
         callId: 'call_cm2',
@@ -1520,9 +1537,24 @@ describe('OpenCode Code Mode execute cards', () => {
         startedAt: 1,
       },
     }))
-    expect(markup).toContain('Running code')
+    expect(markup.match(/Running code/g)).toHaveLength(1)
     expect(markup).toContain('await tools.jait_core.todo')
     expect(markup).toContain('jait_terminal({command:&quot;bun run deploy:local --plan&quot;')
+  })
+
+  it('shows streaming output below the running code', () => {
+    const markup = renderToStaticMarkup(createElement(ToolCallCard, {
+      call: {
+        callId: 'call_cm3',
+        tool: 'execute',
+        args: codeModeArgs,
+        status: 'running',
+        startedAt: 1,
+        streamingOutput: 'Checking deployment plan',
+      },
+    }))
+    expect(markup).toContain('await tools.jait_core.todo')
+    expect(markup.indexOf('Checking deployment plan')).toBeGreaterThan(markup.indexOf('await tools.jait_core.todo'))
   })
 })
 

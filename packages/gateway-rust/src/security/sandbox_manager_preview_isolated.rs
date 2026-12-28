@@ -928,10 +928,8 @@ mod tests {
             pending_create: Mutex::new(Some((created, create_reply))),
             ..Engine::default()
         });
-        let mut start = Box::pin(launcher.launch_isolated(
-            Arc::new(Authority(AtomicUsize::new(4))),
-            launch,
-        ));
+        let mut start =
+            Box::pin(launcher.launch_isolated(Arc::new(Authority(AtomicUsize::new(4))), launch));
         tokio::select! {
             _ = &mut start => panic!("start completed before the create reply"),
             ready = timeout(Duration::from_secs(2), daemon_created) => ready.unwrap().unwrap(),

@@ -94,7 +94,7 @@ use std::{
     task::{Context, Poll},
     time::Duration,
 };
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 
 pub struct PreparedChat {
     pub steering: Option<mpsc::Sender<AcpSteeringMessage>>,
@@ -632,7 +632,10 @@ impl ChatRoutes {
             )
             .route("/api/sessions/{id}/fork", post(session_fork))
             .route("/api/sessions/{id}/review", get(supervision::review))
-            .route("/api/threads/{id}/question", post(supervision::worker_question))
+            .route(
+                "/api/threads/{id}/question",
+                post(supervision::worker_question),
+            )
             .route("/api/threads/{id}/review", get(supervision::worker_review))
             .route(
                 "/api/sessions/{id}/messages/{index}/context-flow",
@@ -769,7 +772,8 @@ impl ChatRoutes {
         kind: &str,
         payload: Value,
     ) -> Result<Value, String> {
-        self.admit_mounted(owner, thread_id, kind, payload, None).await
+        self.admit_mounted(owner, thread_id, kind, payload, None)
+            .await
     }
 
     pub(crate) async fn start_scheduled_check(
@@ -779,8 +783,14 @@ impl ChatRoutes {
         message: String,
         admission: crate::services::persona_self_check::ScheduledAdmission,
     ) -> Result<Value, String> {
-        self.admit_mounted(owner, thread_id, "start", json!({"message":message}),
-            Some(ThreadStatusGuard::Scheduled(admission))).await
+        self.admit_mounted(
+            owner,
+            thread_id,
+            "start",
+            json!({"message":message}),
+            Some(ThreadStatusGuard::Scheduled(admission)),
+        )
+        .await
     }
 
     async fn admit_mounted(
@@ -847,7 +857,7 @@ impl ChatRoutes {
                     Ok(Some(session.id))
                 })
                 .await;
-            if let Err(_) = ensured {
+            if ensured.is_err() {
                 return Err("Could not prepare a chat session for this thread".into());
             }
         }
@@ -1046,7 +1056,6 @@ impl TurnLease {
 }
 impl Drop for TurnLease {
     fn drop(&mut self) {
-
         self.cancellation.cancel();
         let waiters = {
             let mut turns = self.routes.active.turns.lock().unwrap();
@@ -1106,8 +1115,6 @@ struct ChatBody {
     admission_scope: Option<crate::services::input_requests::QuestionResume>,
     #[serde(skip)]
     controlled: Option<actions::Submission>,
-    #[serde(skip)]
-    terminal_node: Option<String>,
 }
 fn client_message_id(input: &ChatBody) -> Option<String> {
     let id = input.client_message_id.as_ref()?.as_str()?;
@@ -1415,12 +1422,16 @@ impl RestartSelection {
     fn encode(selection: &TurnSelection) -> serde_json::Result<String> {
         serde_json::to_string(&Self {
             selection: selection.clone(),
-            supervised: selection.runtime_mode == Some(crate::providers::contracts::RuntimeMode::Supervised),
+            supervised: selection.runtime_mode
+                == Some(crate::providers::contracts::RuntimeMode::Supervised),
         })
     }
 
     fn decode(raw: &str) -> serde_json::Result<TurnSelection> {
-        let Self { mut selection, supervised } = serde_json::from_str(raw)?;
+        let Self {
+            mut selection,
+            supervised,
+        } = serde_json::from_str(raw)?;
         if supervised {
             selection.runtime_mode = Some(crate::providers::contracts::RuntimeMode::Supervised);
         }
@@ -1503,17 +1514,36 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
 }
 
 impl ChatRoutes {
-    pub(super) async fn terminal_send(&self, user: AuthUser, node: String, value: Value) -> Response {
+    pub(super) async fn terminal_send(
+        &self,
+        user: AuthUser,
+        node: String,
+        value: Value,
+    ) -> Response {
         let mut input = match parse_chat_request(value) {
             Ok(input) => input,
             Err(error) => return *error,
         };
-        if !matches!(input.selection.provider.as_deref(), None | Some("jait" | "auto")) {
+        if !matches!(
+            input.selection.provider.as_deref(),
+            None | Some("jait" | "auto")
+        ) {
             return response(400, json!({"error":"CHAT_OPTION_UNSUPPORTED_FOR_PROVIDER"}));
         }
-        input.selection.provider.get_or_insert_with(|| "jait".into());
-        input.selection.runtime_mode = Some(crate::providers::contracts::RuntimeMode::Supervised);
-        input.terminal_node = Some(node);
+        if input.selection.swarm_mode
+            || input.selection.runtime_mode
+                == Some(crate::providers::contracts::RuntimeMode::FullAccess)
+        {
+            return response(
+                400,
+                json!({"error":"CHAT_OPTION_UNSUPPORTED_FOR_TERMINAL_NODE"}),
+            );
+        }
+        input
+            .selection
+            .provider
+            .get_or_insert_with(|| "jait".into());
+        input.selection.terminal_node = Some(node);
         admit_chat_input(self, user, input).await
     }
 
@@ -1536,7 +1566,7 @@ async fn admit_chat_input(state: &ChatRoutes, user: AuthUser, input: ChatBody) -
         return response(400, json!({"error":"INVALID_CHAT_REQUEST"}));
     }
     let client_id = client_message_id(&input);
-    let can_preload = input.terminal_node.is_none()
+    let can_preload = input.selection.terminal_node.is_none()
         && input.queued_message_id.is_none()
         && client_id.is_none()
         && input.loop_revision.is_none();
@@ -1628,7 +1658,7 @@ async fn admit_chat_input(state: &ChatRoutes, user: AuthUser, input: ChatBody) -
         }
         // A send during a chat turn joins the session's queue, as Node's does. A thread turn or a
         // device change still refuses with CHAT_BUSY.
-        Err(AdmitError::Busy { chat_turn: true }) => {
+        Err(AdmitError::Busy { chat_turn: true }) if input.selection.terminal_node.is_none() => {
             return state.queue_send(&user.id, &input).await;
         }
         Err(error) => return error.response(),
@@ -1958,52 +1988,59 @@ async fn start_scoped_turn_inner(
 ) -> Response {
     let client_id = client_message_id(&input);
     let owner = user.id.clone();
-    let (session, saved_runtime_mode, preloaded_persona) = match preloaded {
-        _ if input.terminal_node.is_some() => {
-            let node = input.terminal_node.clone().expect("terminal node");
-            let id = input.session_id.clone();
-            let owner = owner.clone();
-            let lookup = state.auth.with_read_database(move |db| {
+    let terminal_node = input.selection.terminal_node.clone();
+    let (session, saved_runtime_mode, preloaded_persona) = if let Some(node) = terminal_node.clone()
+    {
+        let id = input.session_id.clone();
+        let owner = owner.clone();
+        let lookup = state
+            .auth
+            .with_read_database(move |db| {
                 let Some(session) = SessionService::new(db).get(&id, Some(&owner))? else {
                     return Ok(None);
                 };
-                Ok(super::terminal_chat::terminal_session_matches(db, &session, &owner, &node)?
-                    .then_some(session))
-            }).await;
-            match lookup {
-                Ok(Some(session)) => (session, None, None),
-                Ok(None) => return response(404, json!({"error":"SESSION_NOT_FOUND"})),
-                Err(_) => return auth::internal_error(),
-            }
+                Ok(
+                    super::terminal_chat::terminal_session_matches(db, &session, &owner, &node)?
+                        .then_some(session),
+                )
+            })
+            .await;
+        match lookup {
+            Ok(Some(session)) => (session, None, None),
+            Ok(None) => return response(404, json!({"error":"SESSION_NOT_FOUND"})),
+            Err(_) => return auth::internal_error(),
         }
-        Some(preloaded) => {
-            if !preloaded.local {
-                return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
+    } else {
+        match preloaded {
+            Some(preloaded) => {
+                if !preloaded.local {
+                    return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
+                }
+                (
+                    preloaded.session,
+                    preloaded.saved_runtime_mode,
+                    preloaded.resolved_persona,
+                )
             }
-            (
-                preloaded.session,
-                preloaded.saved_runtime_mode,
-                preloaded.resolved_persona,
+            None => match local_turn_session_and_mode(
+                state,
+                &user.id,
+                &input.session_id,
+                input.selection.handoff.is_none(),
             )
+            .await
+            {
+                Ok((session, saved_mode)) => (session, saved_mode, None),
+                Err(error) => return *error,
+            },
         }
-        None => match local_turn_session_and_mode(
-            state,
-            &user.id,
-            &input.session_id,
-            input.selection.handoff.is_none(),
-        )
-        .await
-        {
-            Ok((session, saved_mode)) => (session, saved_mode, None),
-            Err(error) => return *error,
-        },
     };
     let project_root = session
         .project_path
         .as_ref()
         .map(PathBuf::from)
         .unwrap_or_else(|| state.project_root.clone());
-    if input.terminal_node.is_none() && !project_root.is_absolute() {
+    if input.selection.terminal_node.is_none() && !project_root.is_absolute() {
         return response(409, json!({"error":"SESSION_PROJECT_ROOT_INVALID"}));
     }
     if let Some(source) = &relay
@@ -2022,7 +2059,7 @@ async fn start_scoped_turn_inner(
             Ok(choice) => persona::apply_resolved(&session.id, choice, &mut input.selection),
             Err((status, body)) => return response(status, body),
         }
-    } else if input.terminal_node.is_none()
+    } else if input.selection.terminal_node.is_none()
         && let Err(error) = persona::apply(state, &user.id, &session, &mut input.selection).await
     {
         return *error;
@@ -2056,6 +2093,7 @@ async fn start_scoped_turn_inner(
         saved_runtime_mode
     };
     let resolved_runtime_mode = match &input.selection.handoff {
+        _ if terminal_node.is_some() => crate::providers::contracts::RuntimeMode::Supervised,
         Some(grant) if grant.requires_supervision() => {
             crate::providers::contracts::RuntimeMode::Supervised
         }
@@ -2070,7 +2108,8 @@ async fn start_scoped_turn_inner(
     };
     // Persist an explicit choice, as the reference does, except for synthetic notifications,
     // queued messages and team-profile turns, whose posture comes from their own authority.
-    if !matches!(admission, Admission::Recovery { .. })
+    if terminal_node.is_none()
+        && !matches!(admission, Admission::Recovery { .. })
         && let (Some(mode), None, None, None) = (
             explicit_runtime_mode,
             &input.selection.handoff,
@@ -2098,7 +2137,6 @@ async fn start_scoped_turn_inner(
         }
     }
     input.selection.runtime_mode = Some(resolved_runtime_mode);
-    input.selection.terminal_node = input.terminal_node.clone();
     let loop_at_start = crate::services::chat_loops::read_chat_loop(session.metadata.as_deref());
     if input.background_terminal_continuation && loop_at_start.is_some() {
         return response(202, json!({"ok": true, "skipped": "loop-changed"}));
@@ -2119,9 +2157,13 @@ async fn start_scoped_turn_inner(
             .system_notification
             .as_deref()
             .unwrap_or(&input.content);
-        let node = match auto_chat_node(state, &user.id, &session).await {
-            Ok(node) => node,
-            Err(error) => return *error,
+        let node = if let Some(node) = terminal_node.clone() {
+            node
+        } else {
+            match auto_chat_node(state, &user.id, &session).await {
+                Ok(node) => node,
+                Err(error) => return *error,
+            }
         };
         let remote_node = (node != "gateway").then_some(node.as_str());
         let hub = state
@@ -2130,7 +2172,7 @@ async fn start_scoped_turn_inner(
             .and_then(|slot| slot.lock().ok()?.clone());
         let accounts = state.provider_directory.as_ref();
         let paired = match (remote_node, hub.as_deref(), accounts) {
-            (Some(node), Some(hub), Some(accounts)) if input.terminal_node.is_none() => {
+            (Some(node), Some(hub), Some(accounts)) if input.selection.terminal_node.is_none() => {
                 Some(crate::runtime::auto_provider::Paired {
                     node,
                     hub,
@@ -2192,7 +2234,7 @@ async fn start_scoped_turn_inner(
                 .with_client_message_id(client_id)
                 .with_display_segments(display_segments)
                 .with_project_activity(state.project_activity.clone());
-            if input.terminal_node.is_some() {
+            if input.selection.terminal_node.is_some() {
                 // A restart cannot reauthorize a new terminal turn on the device.
                 store
             } else {
@@ -2218,40 +2260,43 @@ async fn start_scoped_turn_inner(
         on_output: None,
         on_nested_event: None,
     };
-    let check_empty_queue = relay.is_none()
+    let check_empty_queue = terminal_node.is_none()
+        && relay.is_none()
         && admission == Admission::Direct
         && input.controlled.is_none()
         && input.queued_message_id.is_none();
-    // Combine stream capacity check, history load, and empty-queue check into one read-pool hop.
+    // Combine turn readiness check, history load, and empty-queue check into one read-pool hop.
     enum TurnPreflight {
         NeedsInit,
-        CapacityErr,
+        ReadinessErr,
         HistoryErr,
         Ready {
             history: crate::runtime::chat_turn::TurnHistory<crate::runtime::chat_turn::TurnEvent>,
             queue_empty: bool,
         },
     }
+    let max_history_bytes = prepared.config.max_history_bytes;
     let preflight_owner = owner.clone();
     let preflight_session = input.session_id.clone();
     let preflight = state
         .auth
         .with_read_database(move |db| {
             let tx = db.unchecked_transaction()?;
-            match chat_store::check_stream_capacity_on_db(&tx, &preflight_owner, &preflight_session)
-            {
-                Ok(chat_store::StreamCapacityRead::NeedsInit) => return Ok(TurnPreflight::NeedsInit),
-                Ok(chat_store::StreamCapacityRead::Ok) => {}
+            match chat_store::check_turn_ready_on_db(&tx, &preflight_owner, &preflight_session) {
+                Ok(chat_store::TurnReadiness::NeedsInit) => {
+                    return Ok(TurnPreflight::NeedsInit);
+                }
+                Ok(chat_store::TurnReadiness::Ok) => {}
                 Err(error) => {
-                    eprintln!("[chat_store] stream capacity check failed: {error}");
-                    return Ok(TurnPreflight::CapacityErr);
+                    eprintln!("[chat_store] turn readiness check failed: {error}");
+                    return Ok(TurnPreflight::ReadinessErr);
                 }
             }
             let history = match chat_store::load_history_on_db(
                 &tx,
                 &preflight_owner,
                 &preflight_session,
-                true,
+                Some(max_history_bytes),
             ) {
                 Ok(history) => history,
                 Err(_) => return Ok(TurnPreflight::HistoryErr),
@@ -2289,14 +2334,14 @@ async fn start_scoped_turn_inner(
             };
             (admitted, queue_empty)
         }
-        Ok(TurnPreflight::CapacityErr) => {
+        Ok(TurnPreflight::ReadinessErr) => {
             return response(503, json!({"error":"CHAT_STREAM_CAPACITY_UNAVAILABLE"}));
         }
         Ok(TurnPreflight::HistoryErr) => {
             return response(503, json!({"error":"CHAT_ADMISSION_UNAVAILABLE"}));
         }
         Ok(TurnPreflight::NeedsInit) | Err(_) => {
-            if store.check_stream_capacity().await.is_err() {
+            if store.check_turn_ready().await.is_err() {
                 return response(503, json!({"error":"CHAT_STREAM_CAPACITY_UNAVAILABLE"}));
             }
             let admitted = match state
@@ -2317,7 +2362,7 @@ async fn start_scoped_turn_inner(
         }
     };
     if !input.uploads.is_empty() {
-        match upload_event(&state, input.uploads.clone(), input.content.clone()).await {
+        match upload_event(state, input.uploads.clone(), input.content.clone()).await {
             Ok(event) => admitted.upload_event = Some(event),
             Err(refusal) => return refusal,
         }
@@ -2343,46 +2388,68 @@ async fn start_scoped_turn_inner(
         ) {
             return response(409, json!({"error":"DIRECT_CHAT_CHANGED"}));
         }
-    } else if admission == Admission::Direct && input.controlled.is_none() {
-        if !preflight_queue_empty {
-            match state
-                .claim_send(
-                    &input.session_id,
-                    input.queued_message_id.as_deref(),
-                    &input.content,
-                    &input.uploads,
-                    input.selection.persona.id(),
-                )
-                .await
-            {
-                Ok(Claim::Claimed(queue)) => {
-                    if let Some(queue) = queue {
-                        state.publish_queue(&owner, &input.session_id, &queue);
-                    }
+    } else if terminal_node.is_none()
+        && admission == Admission::Direct
+        && input.controlled.is_none()
+        && !preflight_queue_empty
+    {
+        match state
+            .claim_send(
+                &input.session_id,
+                input.queued_message_id.as_deref(),
+                &input.content,
+                &input.uploads,
+                input.selection.persona.id(),
+            )
+            .await
+        {
+            Ok(Claim::Claimed(queue)) => {
+                if let Some(queue) = queue {
+                    state.publish_queue(&owner, &input.session_id, &queue);
                 }
-                Ok(Claim::Consumed) => {
-                    return skipped_queued_send(
-                        input.queued_message_id.as_deref().unwrap_or_default(),
-                    );
-                }
-                Err(()) => return auth::internal_error(),
             }
+            Ok(Claim::Consumed) => {
+                return skipped_queued_send(input.queued_message_id.as_deref().unwrap_or_default());
+            }
+            Err(()) => return auth::internal_error(),
         }
     }
     // Keep the previous failure visible if preparation or capacity checks fail.
     state.events.clear_failure(&input.session_id);
-    let (sender, receiver) = mpsc::channel(state.limits.channel_capacity);
+    let acp = prepared.steering.is_some();
+    let usage_model = prepared.config.model.clone();
+    let usage_provider = input
+        .selection
+        .provider
+        .as_deref()
+        .map(provider_type_from_id)
+        .unwrap_or(if acp { "Unknown" } else { "jait" })
+        .to_owned();
+    let store = if acp {
+        store.with_immediate_stream_writes()
+    } else {
+        store
+    };
+    let capacity = if acp {
+        ACP_LIVE_QUEUE_FRAMES
+    } else {
+        state.limits.channel_capacity
+    };
+    let (sender, receiver) = mpsc::channel(capacity);
     if admission == Admission::Synthetic {
         let start =
             crate::runtime::chat_store::synthetic_request_frame(input.system_notice.as_deref());
         // The channel is open and empty, so this frame precedes provider output.
         sender
-            .try_send(format!("data: {start}\n\n"))
+            .try_send(LiveFrame {
+                data: format!("data: {start}\n\n"),
+                _bytes: None,
+            })
             .expect("empty chat channel");
     }
     // The terminal frame has its own bounded slot, so a full token channel
     // cannot discard completion/error after cancellation.
-    let (terminal_sender, terminal_receiver) = oneshot::channel();
+    let (terminal_sender, terminal_receiver) = ChatStreamEnd::channel();
     let serial = Arc::new(tokio::sync::Mutex::new(()));
     let (steering, native_input) = if let Some(sender) = prepared.steering.take() {
         (SteeringSender::Acp(sender), None)
@@ -2392,6 +2459,12 @@ async fn start_scoped_turn_inner(
     };
     let flags = StreamFlags {
         persists_steering_in_turn: native_input.is_some(),
+        acp_live: acp.then(|| AcpLiveStream {
+            terminal: terminal_sender.clone(),
+            bytes: Arc::new(Semaphore::new(
+                ACP_LIVE_QUEUE_BYTES.max(state.limits.event_bytes),
+            )),
+        }),
         ..StreamFlags::default()
     };
     lease.start_streaming(
@@ -2496,7 +2569,7 @@ async fn start_scoped_turn_inner(
             // Cancellation can arrive through a provider or tool error. Leave the durable
             // turn open for restart recovery and signal only the live client here.
             let terminal = json!({"type":"done","session_id":session_id,"cancelled":true,"prompt_count":null,"remaining_prompts":null});
-            let _ = terminal_sender.send(format!("data: {terminal}\n\n"));
+            terminal_sender.send(terminal);
             return;
         }
         let has_timed_out_tools = flags.has_timed_out_tools.load(Ordering::Acquire);
@@ -2517,7 +2590,10 @@ async fn start_scoped_turn_inner(
                 Err(error) => public_error_event(error),
             }
         };
-        let persisted = store.finish_turn(event, Box::new(_lease)).await;
+        let usage = result.as_ref().ok().and_then(|outcome| outcome.usage_summary.as_ref())
+            .filter(|_| event["type"] == "done")
+            .map(|summary| json!({"provider":usage_provider,"model":usage_model,"usageSummary":summary}));
+        let persisted = store.finish_turn(event, Box::new(_lease), usage).await;
         // Reference chat.ts:6446 (guarded by isGoalLoopTurn): the loop records the
         // finished turn — iteration, duration, summary, budget pause, error or pause —
         // before the completion notification reads the updated loop.
@@ -2648,7 +2724,7 @@ async fn start_scoped_turn_inner(
                 failure
             }
         };
-        let _ = terminal_sender.send(format!("data: {terminal}\n\n"));
+        terminal_sender.send(terminal);
         drop(sender);
         // Poll the notification first so its queue lookup precedes the drain.
         // Slow summarization or push delivery must not hold up the next turn.
@@ -3625,7 +3701,8 @@ struct ThreadStatusUpdate {
 }
 
 fn empty_supervised_check(grant: &team_handoff_authority::ThreadHandoff) -> bool {
-    grant.self_check && grant.requires_supervision()
+    grant.self_check
+        && grant.requires_supervision()
         && grant.allowed_tools.as_ref().is_some_and(Vec::is_empty)
 }
 
@@ -3934,7 +4011,6 @@ impl ChatRoutes {
                 background_terminal_continuation: false,
                 admission_scope: None,
                 controlled: None,
-                terminal_node: None,
             },
             lease,
             Admission::Recovery { attempts },
@@ -4327,8 +4403,6 @@ async fn complete_acknowledged_remote_turn(
         paired_assistant::PairedAssistant,
         thread_provider_events::ThreadProviderEvents,
     };
-    let team_delivery = team_delivery;
-    let answer = answer;
     let lookup = binding.clone();
     let completion = state
         .auth
@@ -4477,7 +4551,7 @@ async fn send_bound_remote_thread(
     hub: Arc<crate::ws::WsHub>,
     binding: RemoteThreadBinding,
     startup: Option<RemoteStart>,
-    steer: bool,
+    previous_turn: Option<(String, String)>,
     restart: Option<(String, ProcessCancellation)>,
     params: Value,
     team_admission: Option<Box<team_execution::Admission>>,
@@ -4488,6 +4562,7 @@ async fn send_bound_remote_thread(
             agent_control,
             node_credentials::NodeCredentialsService,
             node_permissions::{NodeCapability, NodePermissionsService},
+            paired_assistant::PairedAssistant,
             thread_activity,
         },
         ws::FilesystemRequestError,
@@ -4581,12 +4656,18 @@ async fn send_bound_remote_thread(
                 Some(prepared)
             } else {
                 match lookup.current_status(&tx)?.as_deref() {
-                    Some("running") if steer => {}
                     Some("running") => {
-                        return Ok(Err(response(
-                            409,
-                            json!({"error":"A turn is already in progress"}),
-                        )));
+                        let same_turn = if let Some((started_at, activity_id)) = &previous_turn {
+                            lookup.turn_is_current(&tx, started_at, activity_id)?
+                        } else {
+                            false
+                        };
+                        if !same_turn {
+                            return Ok(Err(response(
+                                409,
+                                json!({"error":"A turn is already in progress"}),
+                            )));
+                        }
                     }
                     None => {
                         return Ok(Err(response(
@@ -4619,6 +4700,15 @@ async fn send_bound_remote_thread(
             {
                 return Ok(Err(response(409, json!({"error":"TEAM_HANDOFF_CHANGED"}))));
             }
+            let mut events = Vec::new();
+            if previous_turn.is_some() {
+                // Finalize the reply before mark_running changes the checkpoint's turn stamp.
+                PairedAssistant::load(&tx, &lookup.thread_id)?.finish(
+                    &lookup.provider_session,
+                    None,
+                    &mut events,
+                )?;
+            }
             let summary: String = summary.chars().take(500).collect();
             let activity = thread_activity::append_committed_activity(
                 &tx,
@@ -4635,32 +4725,36 @@ async fn send_bound_remote_thread(
                 &lookup.provider_session,
                 &started_at,
             )?;
-            let status = thread_status_event(&tx, &lookup.thread_id, "running", None)?;
+            let activity_id = activity["id"].as_str().unwrap_or_default().to_owned();
+            events.push((
+                "thread.activity",
+                json!({"threadId":lookup.thread_id,"activity":activity}),
+            ));
+            events.push((
+                "thread.status",
+                thread_status_event(&tx, &lookup.thread_id, "running", None)?,
+            ));
             tx.commit()?;
             Ok(Ok((
                 started_at,
-                activity,
-                status,
+                activity_id,
+                events,
                 prepared,
                 stale_provider_session,
                 team_admission_for_db,
             )))
         })
         .await;
-    let (started_at, activity, status, prepared, stale_provider_session, team_admission) =
+    let (started_at, activity_id, events, prepared, stale_provider_session, team_admission) =
         match admission {
             Ok(Ok(admission)) => admission,
             Ok(Err(response)) => return response,
             Err(_) => return auth::internal_error(),
         };
-    let activity_id = activity["id"].as_str().unwrap_or_default().to_owned();
-    if let Some(events) = &state.user_events {
-        events(
-            &binding.owner,
-            "thread.activity",
-            json!({"threadId":binding.thread_id,"activity":activity}),
-        );
-        events(&binding.owner, "thread.status", status);
+    if let Some(publish) = &state.user_events {
+        for (kind, body) in events {
+            publish(&binding.owner, kind, body);
+        }
     }
     let dispatch_check = {
         let (auth, binding, started_at, activity_id, expected_handoff) = (
@@ -4818,32 +4912,32 @@ async fn send_bound_remote_thread(
     };
     let failure = match run_turn.await {
         Ok(result) => {
-            if result["completed"] == true {
-                if let Some(pending) = hub.take_paired_steer(
+            if result["completed"] == true
+                && let Some(pending) = hub.take_paired_steer(
                     &binding.owner,
                     &binding.node,
                     &binding.thread_id,
                     &binding.provider_session,
-                ) {
-                    let params = json!({
-                        "threadId": binding.thread_id,
-                        "sessionId": binding.provider_session,
-                        "providerThreadId": binding.provider_session,
-                        "message": pending.message,
-                    });
-                    return Box::pin(send_bound_remote_thread(
-                        state,
-                        hub,
-                        binding.as_ref().clone(),
-                        None,
-                        true,
-                        None,
-                        params,
-                        team_admission,
-                        ("message", pending.summary, pending.payload),
-                    ))
-                    .await;
-                }
+                )
+            {
+                let params = json!({
+                    "threadId": binding.thread_id,
+                    "sessionId": binding.provider_session,
+                    "providerThreadId": binding.provider_session,
+                    "message": pending.message,
+                });
+                return Box::pin(send_bound_remote_thread(
+                    state,
+                    hub,
+                    binding.as_ref().clone(),
+                    None,
+                    Some((started_at, activity_id)),
+                    None,
+                    params,
+                    team_admission,
+                    ("message", pending.summary, pending.payload),
+                ))
+                .await;
             }
             let answer = ["text", "answer", "content"]
                 .iter()
@@ -5097,6 +5191,7 @@ async fn admit_thread_turn(
                 swarm_mode: false,
                 plan_mode: false,
                 operator_acp: false,
+                terminal_node: None,
                 routed_backend: None,
                 routed_label: None,
                 persona: Default::default(),
@@ -5150,9 +5245,12 @@ async fn admit_thread_turn(
     // legacy handoff is refused first; a tool-limited handoff may only run
     // on the `jait` provider, which enforces the limit locally.
     if matches!(&start_guard, Some(ThreadStatusGuard::Scheduled(_))) {
-        if action != ThreadAction::Start || !handoff.as_ref().is_some_and(empty_supervised_check)
-            || effective_provider.as_deref() != Some("jait") || provider_session_id.is_some()
-            || execution_node.is_some() || working_directory.is_some()
+        if action != ThreadAction::Start
+            || !handoff.as_ref().is_some_and(empty_supervised_check)
+            || effective_provider.as_deref() != Some("jait")
+            || provider_session_id.is_some()
+            || execution_node.is_some()
+            || working_directory.is_some()
         {
             return response(403, json!({"error":"SELF_CHECK_SCOPE_CHANGED"}));
         }
@@ -5201,39 +5299,38 @@ async fn admit_thread_turn(
     if !has_remote_node
         && action != ThreadAction::Steer
         && !matches!(selection.provider.as_deref(), Some("jait"))
-    {
-        if let (Some(directory), Some(provider_id), Some(nodes_handle)) = (
+        && let (Some(directory), Some(provider_id), Some(nodes_handle)) = (
             working_directory.as_deref(),
             selection.provider.as_deref(),
             state.filesystem_nodes.as_ref(),
-        ) {
-            let requires_remote =
-                repository_device.is_some() || !std::path::Path::new(directory).exists();
-            if requires_remote {
-                let snapshot = nodes_handle.nodes(&owner).await;
-                if let Some(node) = snapshot.as_array().and_then(|nodes| {
-                    select_remote_node_for_provider(
-                        nodes,
-                        directory,
-                        provider_id,
-                        repository_device.as_deref(),
-                    )
-                }) {
-                    let (update_owner, update_id, update_node) =
-                        (owner.clone(), lookup.clone(), node.clone());
-                    let _ = state
-                        .auth
-                        .with_database(move |db| {
-                            db.execute(
-                                "UPDATE agent_threads SET execution_node_id = ?1 \
+        )
+    {
+        let requires_remote =
+            repository_device.is_some() || !std::path::Path::new(directory).exists();
+        if requires_remote {
+            let snapshot = nodes_handle.nodes(&owner).await;
+            if let Some(node) = snapshot.as_array().and_then(|nodes| {
+                select_remote_node_for_provider(
+                    nodes,
+                    directory,
+                    provider_id,
+                    repository_device.as_deref(),
+                )
+            }) {
+                let (update_owner, update_id, update_node) =
+                    (owner.clone(), lookup.clone(), node.clone());
+                let _ = state
+                    .auth
+                    .with_database(move |db| {
+                        db.execute(
+                            "UPDATE agent_threads SET execution_node_id = ?1 \
                                  WHERE id = ?2 AND user_id = ?3",
-                                rusqlite::params![update_node, update_id, update_owner],
-                            )?;
-                            Ok::<_, DbError>(())
-                        })
-                        .await;
-                    execution_node = Some(node);
-                }
+                            rusqlite::params![update_node, update_id, update_owner],
+                        )?;
+                        Ok::<_, DbError>(())
+                    })
+                    .await;
+                execution_node = Some(node);
             }
         }
     }
@@ -5249,6 +5346,18 @@ async fn admit_thread_turn(
         None
     };
 
+    let status = status.unwrap_or_default();
+    if action == ThreadAction::Steer
+        && (status != "running"
+            || (remote_node.is_some()
+                && !provider_session_id.as_deref().is_some_and(valid_session)))
+    {
+        return response(
+            409,
+            json!({"error":"CONFLICT","details":"No running thread session to steer"}),
+        );
+    }
+
     if let Some(node) = remote_node {
         let connected = state
             .ws_hub
@@ -5260,7 +5369,6 @@ async fn admit_thread_turn(
         }
     }
 
-    let status = status.unwrap_or_default();
     if action == ThreadAction::Resume {
         if !matches!(status.as_str(), "error" | "interrupted" | "blocked")
             || matches!(pr_state.as_deref(), Some("merged" | "closed"))
@@ -5270,14 +5378,7 @@ async fn admit_thread_turn(
                 json!({"error":"Only stopped or failed work can be resumed"}),
             );
         }
-    } else if action == ThreadAction::Steer {
-        if status != "running" {
-            return response(
-                409,
-                json!({"error":"CONFLICT","details":"No running thread session to steer"}),
-            );
-        }
-    } else if status == "running" {
+    } else if action != ThreadAction::Steer && status == "running" {
         return response(409, json!({"error":"A turn is already in progress"}));
     }
     if let Err(error) = check_thread_halt(&state, &user.id, action).await {
@@ -5435,7 +5536,7 @@ async fn admit_thread_turn(
                 hub,
                 binding,
                 startup,
-                steer,
+                None,
                 recovery,
                 params,
                 team_admission,
@@ -5609,7 +5710,7 @@ async fn admit_thread_turn(
         Ok(store) => store,
         Err(_) => return auth::internal_error(),
     };
-    if store.check_stream_capacity().await.is_err() {
+    if store.check_turn_ready().await.is_err() {
         return response(503, json!({"error":"CHAT_STREAM_CAPACITY_UNAVAILABLE"}));
     }
     let admitted_upload = if uploads.is_empty() {
@@ -5698,10 +5799,20 @@ async fn admit_thread_turn(
         emit_status();
         emit_activity();
     }
+    let acp = prepared.steering.is_some();
+    let store = if acp {
+        store.with_immediate_stream_writes()
+    } else {
+        store
+    };
     let (sender, mut receiver) = mpsc::channel(state.limits.channel_capacity);
     tokio::spawn(async move { while receiver.recv().await.is_some() {} });
     let serial = Arc::new(tokio::sync::Mutex::new(()));
     let flags = StreamFlags::default();
+    let ws_session_events = state
+        .session_events
+        .clone()
+        .map(|sink| (sink, context.user_id.clone(), session_id.clone()));
     let sink = event_sink(
         sender.clone(),
         cancellation.clone(),
@@ -5709,11 +5820,20 @@ async fn admit_thread_turn(
         store.clone(),
         serial.clone(),
         flags.clone(),
-        state
-            .session_events
-            .clone()
-            .map(|sink| (sink, context.user_id.clone(), session_id.clone())),
+        ws_session_events.clone(),
     );
+    let batch = acp.then(|| ScopedBatchSink {
+        sink_ptr: Arc::as_ptr(&sink) as *const () as usize,
+        batch: event_batch_sink(
+            sender.clone(),
+            cancellation.clone(),
+            state.limits.clone(),
+            store.clone(),
+            serial.clone(),
+            flags.clone(),
+            ws_session_events,
+        ),
+    });
     let manager = state.manager.clone();
     let auth_state = state.auth.clone();
     let thread_events = state.thread_events.clone();
@@ -5736,9 +5856,15 @@ async fn admit_thread_turn(
             sink,
         };
 
-        let result = match admitted_upload {
-            Some(admitted) => manager.run_prepared(turn, admitted, None).await,
-            None => manager.run(turn).await,
+        let run = async {
+            match admitted_upload {
+                Some(admitted) => manager.run_prepared(turn, admitted, None).await,
+                None => manager.run(turn).await,
+            }
+        };
+        let result = match batch {
+            Some(batch) => ACTIVE_BATCH_SINK.scope(batch, run).await,
+            None => run.await,
         };
         let _serial = serial.lock().await;
         flags.closed.store(true, Ordering::Release);
@@ -5836,7 +5962,6 @@ async fn admit_thread_turn(
         }
         team_wake.notify_one();
         drop(sender);
-
     });
     if action == ThreadAction::Steer {
         return response(200, json!({"ok":true,"steered":true,"status":"running"}));
@@ -5901,7 +6026,11 @@ fn public_error(error: &SessionTurnError) -> &'static str {
         SessionTurnError::Turn(TurnError::Provider(message)) => {
             // ACP and streaming clients can include secrets in the diagnostic.
             let detail = message.to_ascii_lowercase();
-            if detail.contains("connection closed")
+            if crate::providers::acp_provider::is_local_delivery_error(message) {
+                "The gateway could not keep up with provider events."
+            } else if detail == "partial response exceeds persistence limit" {
+                "The reply reached the gateway's output limit."
+            } else if detail.contains("connection closed")
                 || detail.contains("stream disconnected")
                 || detail.contains("broken pipe")
                 || detail.contains("connection reset")
@@ -5912,8 +6041,6 @@ fn public_error(error: &SessionTurnError) -> &'static str {
                 || detail.contains("did not start in time")
             {
                 "The provider request timed out."
-            } else if detail.starts_with("acp owner event capacity exceeded") {
-                "The gateway could not keep up with provider events."
             } else if detail.starts_with("acp spawn failed") || detail.starts_with("spawn(") {
                 "The gateway could not start the provider."
             } else if detail.starts_with("acp transport error") {
@@ -5948,10 +6075,43 @@ impl Drop for StreamTaskFailure {
         }
     }
 }
+#[derive(Clone)]
+struct ChatStreamEnd(Arc<Mutex<Option<oneshot::Sender<String>>>>);
+
+impl ChatStreamEnd {
+    fn channel() -> (Self, oneshot::Receiver<String>) {
+        let (sender, receiver) = oneshot::channel();
+        (Self(Arc::new(Mutex::new(Some(sender)))), receiver)
+    }
+
+    fn send(&self, terminal: Value) {
+        let sender = self.0.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(sender) = sender {
+            let _ = sender.send(format!("data: {terminal}\n\n"));
+        }
+    }
+}
+
+const ACP_LIVE_QUEUE_FRAMES: usize = 256;
+const ACP_LIVE_QUEUE_BYTES: usize = 1024 * 1024;
+
+#[derive(Clone)]
+struct AcpLiveStream {
+    terminal: ChatStreamEnd,
+    bytes: Arc<Semaphore>,
+}
+
+#[derive(Debug)]
+struct LiveFrame {
+    data: String,
+    _bytes: Option<OwnedSemaphorePermit>,
+}
+
 /// Lifecycle flags shared by the sink and the turn task for one chat stream.
 #[derive(Clone, Default)]
 struct StreamFlags {
     persists_steering_in_turn: bool,
+    acp_live: Option<AcpLiveStream>,
     bytes: Arc<AtomicUsize>,
     closed: Arc<AtomicBool>,
     delivery_failed: Arc<AtomicBool>,
@@ -5960,6 +6120,45 @@ struct StreamFlags {
 }
 
 impl StreamFlags {
+    async fn deliver_live(
+        &self,
+        sender: &mpsc::Sender<LiveFrame>,
+        data: String,
+        timeout: Duration,
+    ) {
+        let delivered = if let Some(live) = &self.acp_live {
+            // The batch is already committed. Keep a bounded window for slow
+            // direct readers, then let the client catch up from stored events.
+            live.bytes
+                .clone()
+                .try_acquire_many_owned(data.len() as u32)
+                .is_ok_and(|permit| {
+                    sender
+                        .try_send(LiveFrame {
+                            data,
+                            _bytes: Some(permit),
+                        })
+                        .is_ok()
+                })
+        } else {
+            let frame = LiveFrame { data, _bytes: None };
+            matches!(
+                tokio::time::timeout(timeout, sender.send(frame)).await,
+                Ok(Ok(()))
+            )
+        };
+        if !delivered {
+            self.detach_live();
+        }
+    }
+
+    fn detach_live(&self) {
+        self.delivery_failed.store(true, Ordering::Release);
+        if let Some(live) = &self.acp_live {
+            live.terminal.send(json!({"type":"replay_required"}));
+        }
+    }
+
     fn reserve_frame(&self, limits: &ChatLimits, size: usize) -> bool {
         size <= limits.event_bytes
             && self
@@ -5975,7 +6174,7 @@ impl StreamFlags {
 
 #[derive(Clone)]
 struct ReceiptStream {
-    sender: mpsc::WeakSender<String>,
+    sender: mpsc::WeakSender<LiveFrame>,
     serial: Arc<tokio::sync::Mutex<()>>,
     flags: StreamFlags,
 }
@@ -5991,13 +6190,12 @@ impl ReceiptStream {
             return;
         };
         let data = format!("data: {data}\n\n");
-        if !self.flags.reserve_frame(limits, data.len())
-            || !matches!(
-                tokio::time::timeout(limits.send_timeout, sender.send(data)).await,
-                Ok(Ok(()))
-            )
-        {
-            self.flags.delivery_failed.store(true, Ordering::Release);
+        if self.flags.reserve_frame(limits, data.len()) {
+            self.flags
+                .deliver_live(&sender, data, limits.send_timeout)
+                .await;
+        } else {
+            self.flags.detach_live();
         }
     }
 }
@@ -6076,13 +6274,8 @@ fn shrink_string_field_to_fit(event: &mut Value, field: &str, budget: usize) {
 fn bound_stream_event(mut event: Value, budget: usize) -> Value {
     let kind = match event.get("type").and_then(Value::as_str) {
         Some(
-            kind @ ("tool.start"
-            | "tool_start"
-            | "tool.output"
-            | "tool_output"
-            | "tool.result"
-            | "tool_result"
-            | "activity"),
+            kind @ ("tool.start" | "tool_start" | "tool.output" | "tool_output" | "tool.result"
+            | "tool_result" | "activity"),
         ) => kind.to_owned(),
         _ => return event,
     };
@@ -6126,9 +6319,8 @@ fn bound_stream_event(mut event: Value, budget: usize) -> Value {
                         .collect();
                     // Drop bulky payload blobs (like ACP embedded file content) first.
                     keys.sort_by(|a, b| {
-                        let prio = |k: &str| {
-                            matches!(k, "content" | "rawOutput" | "rawInput" | "Content")
-                        };
+                        let prio =
+                            |k: &str| matches!(k, "content" | "rawOutput" | "rawInput" | "Content");
                         prio(&b.0).cmp(&prio(&a.0)).then_with(|| b.1.cmp(&a.1))
                     });
                     for (key, size) in keys {
@@ -6212,7 +6404,11 @@ fn encode_stream_frame(event: &Value) -> Result<(String, Option<String>), serde_
             kind: &'a str,
             content: &'a str,
         }
-        let stored = serde_json::to_string(&StoredTextFrame { kind, content, attempt })?;
+        let stored = serde_json::to_string(&StoredTextFrame {
+            kind,
+            content,
+            attempt,
+        })?;
         let client = serde_json::to_string(&ClientTextFrame { kind, content })?;
         return Ok((stored, Some(client)));
     }
@@ -6226,7 +6422,7 @@ fn encode_stream_frame(event: &Value) -> Result<(String, Option<String>), serde_
 }
 
 fn event_batch_sink(
-    sender: mpsc::Sender<String>,
+    sender: mpsc::Sender<LiveFrame>,
     cancellation: ProcessCancellation,
     limits: ChatLimits,
     store: SqliteTurnStore,
@@ -6360,14 +6556,10 @@ fn event_batch_sink(
                     }
                 }
                 if !sse_chunk.is_empty() && !flags.delivery_failed.load(Ordering::Acquire) {
-                    let delivered = tokio::select! {
+                    tokio::select! {
                         biased;
                         _ = cancellation.wait_cancelled() => return Err("Chat stream cancelled".into()),
-                        result = tokio::time::timeout(limits.send_timeout, sender.send(sse_chunk)) =>
-                            matches!(result, Ok(Ok(()))),
-                    };
-                    if !delivered {
-                        flags.delivery_failed.store(true, Ordering::Release);
+                        () = flags.deliver_live(&sender, sse_chunk, limits.send_timeout) => {},
                     }
                 }
                 Ok(())
@@ -6379,7 +6571,7 @@ fn event_batch_sink(
 }
 
 fn event_sink(
-    sender: mpsc::Sender<String>,
+    sender: mpsc::Sender<LiveFrame>,
     cancellation: ProcessCancellation,
     limits: ChatLimits,
     store: SqliteTurnStore,
@@ -6498,14 +6690,10 @@ fn event_sink(
                     ws_sink(owner, session, kind, payload);
                 }
                 if !flags.delivery_failed.load(Ordering::Acquire) {
-                    let delivered = tokio::select! {
+                    tokio::select! {
                         biased;
                         _ = cancellation.wait_cancelled() => return Err("Chat stream cancelled".into()),
-                        result = tokio::time::timeout(limits.send_timeout, sender.send(data)) =>
-                            matches!(result, Ok(Ok(()))),
-                    };
-                    if !delivered {
-                        flags.delivery_failed.store(true, Ordering::Release);
+                        () = flags.deliver_live(&sender, data, limits.send_timeout) => {},
                     }
                 }
                 Ok(())
@@ -6516,7 +6704,7 @@ fn event_sink(
     })
 }
 struct ChatStream {
-    receiver: mpsc::Receiver<String>,
+    receiver: mpsc::Receiver<LiveFrame>,
     terminal: Option<oneshot::Receiver<String>>,
     ready_terminal: Option<String>,
 }
@@ -6524,7 +6712,7 @@ impl Stream for ChatStream {
     type Item = Result<String, Infallible>;
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         match self.receiver.poll_recv(cx) {
-            Poll::Ready(Some(event)) => Poll::Ready(Some(Ok(event))),
+            Poll::Ready(Some(frame)) => Poll::Ready(Some(Ok(frame.data))),
             // A trusted adapter may retain a sink clone. Once its turn has
             // completed, an empty token queue must not hide the final frame.
             Poll::Pending | Poll::Ready(None) => match self.terminal.as_mut() {
@@ -8061,7 +8249,9 @@ async fn messages(
                     }
                 }
             }
-            "view" if !prompt_index && !metrics_view && value == "prompt-index" => prompt_index = true,
+            "view" if !prompt_index && !metrics_view && value == "prompt-index" => {
+                prompt_index = true
+            }
             "view" if !prompt_index && !metrics_view && value == "metrics" => metrics_view = true,
             _ => {
                 invalid_query = true;
@@ -8173,10 +8363,7 @@ async fn messages(
                 }
                 return private_history_bytes_response(bytes);
             }
-            Ok(crate::runtime::chat_projection::HttpWindowResult::Ready {
-                owner,
-                mut value,
-            }) => {
+            Ok(crate::runtime::chat_projection::HttpWindowResult::Ready { owner, mut value }) => {
                 let turns = state.active.turns.lock().unwrap();
                 if snapshot.revision.as_ref().unwrap().load(Ordering::Relaxed) != revision {
                     continue;

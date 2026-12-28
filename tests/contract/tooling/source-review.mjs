@@ -39,7 +39,7 @@ const fnv = bytes => {
 };
 const members = values => [...new Set(values)].sort();
 
-export function reviewedInventory(manifest, registry, report, read) {
+export function reviewedInventory(manifest, registry, report, read, { unchangedOnly = false, reportPath } = {}) {
   assert.equal(registry.schema_version, 1, 'unsupported source-review schema');
   assert.equal(report.profile, 'source-runtime-review', 'wrong report profile');
   assert.equal(report.backend_label, 'typescript', 'reference backend required');
@@ -77,17 +77,20 @@ export function reviewedInventory(manifest, registry, report, read) {
     assert.equal(members(source.case_ids).length, source.case_ids.length, 'duplicate case reference');
     const item = updated.source_files.find(file => file.path === source.path);
     assert.ok(item, `source missing from coverage inventory: ${source.path}`);
-    assert.equal(item.fingerprint, fnv(read(source.path)), `source inventory drift: ${source.path}`);
     const mutation = report.mutations.find(m => m.path === source.path);
     assert.equal(mutation?.case, source.mutation.case_id, 'mutation case differs from review');
     assert.ok(source.case_ids.includes(mutation.case), 'mutation borrows unrelated case');
     assert.deepEqual([mutation.before, mutation.mutated, mutation.restored], ['passed', 'assertion-failed', 'passed'], 'mutation requires pass/fail/restore');
     assert.ok(mutation.error.includes('equality assertion failed') || mutation.error.includes('source behavior assertion failed'), 'setup failures do not prove behavior');
+    const fingerprint = fnv(read(source.path));
+    if (unchangedOnly && item.fingerprint !== fingerprint) continue;
+    assert.equal(item.fingerprint, fingerprint, `source inventory drift: ${source.path}`);
     item.status = 'verified';
     item.parity_review = `${source.review} Executable review: tests/contract/source-reviews.json; Rust-owned cases and assertion-failing source mutation with restored pass: tests/contract/tests/source_review.rs. Reference source runtime coverage only; native implementation and broader migration acceptance remain separate.`;
     item.gap = 'Reviewed reference runtime behavior; native migration and wider acceptance gates remain separate.';
-    // The caller supplies the project-relative report path after validation.
-    item.rust_cases = source.case_ids.map(id => ({ id, source: 'tests/contract/tests/source_review.rs' }));
+    item.rust_cases = source.case_ids.map(id => ({
+      id, source: 'tests/contract/tests/source_review.rs', ...(reportPath ? { report: reportPath } : {}),
+    }));
   }
   return updated;
 }
@@ -95,8 +98,9 @@ export function reviewedInventory(manifest, registry, report, read) {
 function main() {
   const args = process.argv.slice(2);
   const apply = args.includes('--apply');
-  const paths = args.filter(arg => arg !== '--apply');
-  assert.equal(paths.length, 1, 'usage: node source-review.mjs <project-relative-report.json> [--apply]');
+  const unchangedOnly = args.includes('--unchanged-only');
+  const paths = args.filter(arg => arg !== '--apply' && arg !== '--unchanged-only');
+  assert.equal(paths.length, 1, 'usage: node source-review.mjs <project-relative-report.json> [--apply] [--unchanged-only]');
   const reportPath = paths[0];
   assert.ok(reportPath.startsWith('.jait/artifacts/') && !reportPath.split(/[\\/]/).includes('..'), 'report must be project-local artifact');
   const read = path => {
@@ -106,12 +110,17 @@ function main() {
   };
   const manifest = JSON.parse(read('tests/contract/coverage.json'));
   const registry = JSON.parse(read('tests/contract/source-reviews.json'));
-  const updated = reviewedInventory(manifest, registry, JSON.parse(read(reportPath)), read);
-  for (const source of registry.sources) {
-    for (const item of updated.source_files.find(file => file.path === source.path).rust_cases) item.report = reportPath;
-  }
+  const updated = reviewedInventory(manifest, registry, JSON.parse(read(reportPath)), read, { unchangedOnly, reportPath });
+  const updatedSources = registry.sources.filter(source => {
+    const row = updated.source_files.find(file => file.path === source.path);
+    return row.fingerprint === fnv(read(source.path));
+  }).length;
   if (apply) writeFileSync(resolve(root, 'tests/contract/coverage.json'), JSON.stringify(updated, null, 2) + '\n');
   const verified = updated.source_files.filter(s => s.status === 'verified').length;
-  console.log(JSON.stringify({ applied: apply, reviewed_sources: registry.sources.length, verified_sources: verified, total_sources: updated.source_files.length, pending_sources: updated.source_files.length - verified }));
+  console.log(JSON.stringify({
+    applied: apply, reviewed_sources: registry.sources.length, updated_sources: updatedSources,
+    deferred_sources: registry.sources.length - updatedSources, verified_sources: verified,
+    total_sources: updated.source_files.length, pending_sources: updated.source_files.length - verified,
+  }));
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main();

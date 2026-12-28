@@ -530,10 +530,10 @@ impl crate::routes::environment::EnvironmentControlPlane for EnvironmentNodes {
     }
 }
 
-type RuntimeModeSync =
-    Arc<dyn Fn(&str, crate::providers::contracts::RuntimeMode) + Send + Sync>;
+type RuntimeModeSync = Arc<dyn Fn(&str, crate::providers::contracts::RuntimeMode) + Send + Sync>;
 
 pub struct Application {
+    utcp_review: super::utcp::PendingReview,
     gateway: Gateway,
     auth: AuthState,
     providers: crate::providers::registry::ProviderRegistry,
@@ -1409,28 +1409,26 @@ impl Application {
             .ok()
             .and_then(|url| crate::providers::paired_mcp::Grants::from_public_url(url.trim()));
         let thread_routes = ThreadRoutes::with_provider_check(auth.clone(), {
-                    let registry = provider_registry.clone();
-                    Arc::new(move |user: &str, provider: &str| {
-                        registry.is_visible_to(provider, user)
-                    })
-                })
-                .with_consent(consent.clone())
-                .with_paired_mcp(paired_mcp.clone())
-                .with_persona_node_provider_check({
-                    let nodes = nodes.clone();
-                    Arc::new(move |owner, provider| {
-                        let nodes = nodes.clone();
-                        Box::pin(async move {
-                            nodes.filesystem_nodes(owner).await.is_ok_and(|nodes| {
-                                nodes.iter().any(|node| {
-                                    node["providers"].as_array().is_some_and(|providers| {
-                                        providers.iter().any(|id| id.as_str() == Some(&provider))
-                                    })
-                                })
+            let registry = provider_registry.clone();
+            Arc::new(move |user: &str, provider: &str| registry.is_visible_to(provider, user))
+        })
+        .with_consent(consent.clone())
+        .with_paired_mcp(paired_mcp.clone())
+        .with_persona_node_provider_check({
+            let nodes = nodes.clone();
+            Arc::new(move |owner, provider| {
+                let nodes = nodes.clone();
+                Box::pin(async move {
+                    nodes.filesystem_nodes(owner).await.is_ok_and(|nodes| {
+                        nodes.iter().any(|node| {
+                            node["providers"].as_array().is_some_and(|providers| {
+                                providers.iter().any(|id| id.as_str() == Some(&provider))
                             })
                         })
                     })
-                });
+                })
+            })
+        });
         let thread_control = Arc::new(thread_routes.clone());
         let scheduler_stop = crate::execution::process_runner::ProcessCancellation::default();
         // Reconcile scheduler state before starting services that retain database ownership.
@@ -1633,7 +1631,9 @@ impl Application {
             .map_err(std::io::Error::other)?;
         email_routes.calendar = Some(calendar.clone());
         let email = email_routes.email.clone();
+        let utcp_review = super::utcp::PendingReview::default();
         let personal_tools = super::tools_mount::PersonalTools {
+            utcp_review: utcp_review.clone(),
             utcp_dir: state_dir.clone(),
             account: account_tools,
             mail: super::mail_tools::MailTools {
@@ -1767,7 +1767,10 @@ impl Application {
                         )]);
                         crate::services::json_state::SessionStateService::new(db)
                             .set(&session_id, &entries)?;
-                        sync(&session_id, crate::providers::contracts::RuntimeMode::FullAccess);
+                        sync(
+                            &session_id,
+                            crate::providers::contracts::RuntimeMode::FullAccess,
+                        );
                         Ok(true)
                     }))
                     .map_err(|error| error.to_string())?;
@@ -2052,7 +2055,9 @@ impl Application {
                 )
                 .map_err(ApplicationError::from)?,
             )),
-            settings: Some(Arc::new(crate::routes::providers::DbSettingsStore::new(&auth))),
+            settings: Some(Arc::new(crate::routes::providers::DbSettingsStore::new(
+                &auth,
+            ))),
             probes: Some(Arc::new(
                 crate::providers::http_probes::HttpProviderProbes::from_env()
                     .map_err(ApplicationError::from)?,
@@ -2721,6 +2726,7 @@ impl Application {
                 scheduler_stop,
                 session_waits,
                 state_dir,
+                utcp_review,
                 external_mcp,
                 devtools,
                 email,
@@ -3127,6 +3133,12 @@ impl Application {
         let boot_plugins = self.plugins.clone();
         let boot_mcp = self.external_mcp.clone();
         let boot_stop = scheduler_stop.clone();
+        let startup_review = super::utcp::start_review(
+            self.state_dir.clone(),
+            self.auth.clone(),
+            self.utcp_review.clone(),
+            scheduler_stop.clone(),
+        );
         let startup_recovery = tokio::spawn(async move {
             let config_dir = recovery_state_dir.clone();
             let _ = tokio::task::spawn_blocking(move || super::utcp::inspect(&config_dir)).await;
@@ -3304,6 +3316,9 @@ impl Application {
         let _ = (&mut sandbox_maintenance.task).await;
         let _ = (&mut persona_self_check_sweep.task).await;
         let _ = startup_self_check_task.await;
+        if let Some(task) = startup_review {
+            let _ = task.await;
+        }
         let _ = startup_recovery.await;
         if let Some(loop_worker) = loop_worker {
             let _ = loop_worker.await;

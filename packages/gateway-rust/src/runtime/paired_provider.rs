@@ -80,8 +80,8 @@ impl PairedProviderHost {
             .ok_or_else(|| "start-session requires sessionId".to_string())?;
         let provider_type =
             string_param(params, "providerType").unwrap_or_else(|| "codex".to_string());
-        let provider_id = string_param(params, "providerId")
-            .unwrap_or_else(|| provider_type.clone());
+        let provider_id =
+            string_param(params, "providerId").unwrap_or_else(|| provider_type.clone());
         let cwd = string_param(params, "workingDirectory")
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| {
@@ -104,7 +104,7 @@ impl PairedProviderHost {
                 .and_then(Value::as_array)
                 .is_some_and(|servers| !servers.is_empty()),
         )
-                .map_err(|error| format!("Failed to start {provider_type}: {error}"))?;
+        .map_err(|error| format!("Failed to start {provider_type}: {error}"))?;
         transport
             .initialize(&provider_type)
             .await
@@ -180,7 +180,9 @@ impl PairedProviderHost {
             let mut sessions = self.sessions.lock().await;
             if let Some(previous) = sessions.insert(session_id.clone(), Arc::clone(&session)) {
                 let mut transport = previous.transport.lock().await;
-                transport.shutdown_session(Some(&previous.acp_session_id)).await;
+                transport
+                    .shutdown_session(Some(&previous.acp_session_id))
+                    .await;
             }
         }
 
@@ -230,9 +232,10 @@ impl PairedProviderHost {
 
         // The gateway uses its own local session id for start/send routing and
         // maps the provider session id returned by start-session.
-        let session = self.find_session(&session_id).await.ok_or_else(|| {
-            format!("Provider session not found: {session_id}")
-        })?;
+        let session = self
+            .find_session(&session_id)
+            .await
+            .ok_or_else(|| format!("Provider session not found: {session_id}"))?;
 
         let mut blocks = vec![json!({"type": "text", "text": message})];
         if let Some(attachments) = params.get("attachments").and_then(Value::as_array) {
@@ -379,9 +382,7 @@ fn env_params(params: &Map<String, Value>) -> Vec<(String, String)> {
         .map(|env| {
             env.iter()
                 .filter_map(|(key, value)| {
-                    value
-                        .as_str()
-                        .map(|value| (key.clone(), value.to_string()))
+                    value.as_str().map(|value| (key.clone(), value.to_string()))
                 })
                 .collect()
         })
@@ -554,10 +555,12 @@ mod tests {
         assert_eq!(response["type"], json!("provider.op-response"));
         assert_eq!(response["payload"]["requestId"], json!(42));
         assert!(response["payload"].get("result").is_none());
-        assert!(response["payload"]["error"]
-            .as_str()
-            .expect("error text")
-            .contains("Unsupported provider operation"));
+        assert!(
+            response["payload"]["error"]
+                .as_str()
+                .expect("error text")
+                .contains("Unsupported provider operation")
+        );
     }
 
     #[tokio::test]
@@ -572,7 +575,9 @@ mod tests {
             "start-session requires sessionId"
         );
         assert_eq!(
-            host.send_turn(&empty, &tx).await.expect_err("send session id"),
+            host.send_turn(&empty, &tx)
+                .await
+                .expect_err("send session id"),
             "send-turn requires sessionId"
         );
         let missing_session = Map::from_iter([("sessionId".to_string(), json!("missing"))]);
@@ -593,7 +598,9 @@ mod tests {
             "Provider session not found: missing"
         );
         assert_eq!(
-            host.stop_session(&empty).await.expect_err("stop session id"),
+            host.stop_session(&empty)
+                .await
+                .expect_err("stop session id"),
             "stop-session requires sessionId"
         );
     }

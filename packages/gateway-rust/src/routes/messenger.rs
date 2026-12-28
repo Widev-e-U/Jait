@@ -795,7 +795,9 @@ impl NativeMessengerService {
     pub(crate) fn agent_snapshot(&self, user: &str, room: &str) -> Option<Value> {
         let sessions = self.sessions.lock().ok()?;
         let session = sessions.get(user)?;
-        if !session.assistant_access { return None; }
+        if !session.assistant_access {
+            return None;
+        }
         serde_json::to_value(messenger_snapshot(Some(session), Some(room))).ok()
     }
 
@@ -1065,13 +1067,9 @@ impl NativeMessengerService {
         let mut messages = serde_json::Map::new();
         for device in &devices {
             let user_id = &device.user_id;
-            let peer_key = verified_claimed_curve_key(
-                &body,
-                user_id,
-                &device.device_id,
-                &device.signed_keys,
-            )
-            .ok_or(())?;
+            let peer_key =
+                verified_claimed_curve_key(&body, user_id, &device.device_id, &device.signed_keys)
+                    .ok_or(())?;
             let ciphertext = store
                 .encrypt_olm_for_device(peer_key, &plaintext)
                 .map_err(|_| ())?;

@@ -652,7 +652,11 @@ fn goal_harness() -> Harness {
 
 fn goal_snapshot(room: jait_gateway::services::team_chat::TeamRoom) -> Value {
     let mut snapshot = serde_json::to_value(room).unwrap();
-    let goal = &mut snapshot["goal"];
+    normalize_goal_timestamps(&mut snapshot["goal"]);
+    snapshot
+}
+
+fn normalize_goal_timestamps(goal: &mut Value) {
     let updated = goal["updatedAt"].as_str().unwrap().to_owned();
     assert!(jait_gateway::services::provider_reset_windows::parse_iso(&updated).is_some());
     goal["updatedAt"] = json!("<timestamp>");
@@ -662,7 +666,6 @@ fn goal_snapshot(room: jait_gateway::services::team_chat::TeamRoom) -> Value {
             *timestamp = json!("<timestamp>");
         }
     }
-    snapshot
 }
 
 #[test]
@@ -765,7 +768,10 @@ fn context_matches_actual_typescript_for_leader_and_member() {
         .unwrap();
     assert_eq!(
         active_goal_context_parts(&active),
-        active_goal_context_parts(vectors["context.activeDev"].as_str().unwrap())
+        (
+            vectors["context.dev"].as_str().unwrap().lines().collect(),
+            vectors["goal.set"]["goal"].clone()
+        )
     );
 }
 

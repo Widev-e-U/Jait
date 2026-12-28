@@ -84,10 +84,7 @@ fn executable_on_path(directories: &[PathBuf], command: &str) -> bool {
         #[cfg(windows)]
         {
             for extension in ["exe", "cmd", "bat"] {
-                if directory
-                    .join(format!("{command}.{extension}"))
-                    .is_file()
-                {
+                if directory.join(format!("{command}.{extension}")).is_file() {
                     return true;
                 }
             }
@@ -299,7 +296,8 @@ impl PrimaryLink {
         let mut commands = commands::Commands::new();
         let mut deadline = tokio::time::Instant::now() + IDLE_BEFORE_PING;
         let mut waiting = false;
-        let paired_provider = std::sync::Arc::new(crate::runtime::paired_provider::PairedProviderHost::new());
+        let paired_provider =
+            std::sync::Arc::new(crate::runtime::paired_provider::PairedProviderHost::new());
         let (provider_out, mut provider_frames) = tokio::sync::mpsc::unbounded_channel::<Value>();
         loop {
             let frame = tokio::time::timeout_at(deadline, socket.next());
@@ -414,12 +412,7 @@ impl PrimaryLink {
                             op,
                             params,
                         } => {
-                            paired_provider.dispatch(
-                                request_id,
-                                op,
-                                params,
-                                provider_out.clone(),
-                            );
+                            paired_provider.dispatch(request_id, op, params, provider_out.clone());
                             None
                         }
                         #[cfg(unix)]
@@ -652,7 +645,8 @@ impl PrimaryLink {
             ),
             Err(error) => error_response(ResponseKind::NodeUpdate, Some(request_id), &error),
         })
-    }}
+    }
+}
 
 /// Gate a primary-link remote update before any release lookup or apply work.
 /// The in-flight flag is taken only after capability, invocation and version

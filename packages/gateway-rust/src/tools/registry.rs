@@ -48,6 +48,14 @@ pub struct RegisteredTool<C> {
     pub definition: Value,
     pub execute: ExecutePort<C>,
 }
+impl<C> RegisteredTool<C> {
+    pub(super) fn matches_utcp_owner(&self, user: Option<&str>) -> bool {
+        let metadata = &self.definition["sourceMetadata"];
+        metadata["kind"] == "utcp"
+            && user.is_some_and(|id| !id.is_empty() && metadata["ownerId"] == id)
+    }
+}
+
 pub struct RankedToolMatch<C> {
     pub tool: Rc<RegisteredTool<C>>,
     pub score: Cell<f64>,
@@ -680,9 +688,7 @@ impl<C: Clone> ToolRegistry<C> {
                     return false;
                 }
                 if source == "utcp" {
-                    let metadata = &d["sourceMetadata"];
-                    return metadata["kind"] == "utcp"
-                        && user_id.is_some_and(|id| !id.is_empty() && metadata["ownerId"] == id);
+                    return t.matches_utcp_owner(user_id);
                 }
                 !mcp || source == "mcp"
                     || source.starts_with("plugin:")
@@ -799,15 +805,34 @@ impl<C: Clone> ToolRegistry<C> {
             .unwrap_or_else(|| json!((self.ids)()));
         // A remote schema must never coerce approved arguments into another
         // payload. Reject malformed schemas here without contacting the peer.
-        let reviewed = (tool.definition["source"] == "mcp").then(|| input.value());
-        let validation = match validate_tool_input(&tool.definition["parameters"], input) {
-            Ok(valid) => valid,
-            Err(_) if reviewed.is_some() => return Ok(fail("Unsupported MCP input schema")),
-            Err(error) => return Err(RegistryError::Validation(error)),
+        let source = &tool.definition["source"];
+        let parameters = &tool.definition["parameters"];
+        let validation = if source == "utcp" {
+            // Object clones share mutable nodes. Validate a separate wire copy
+            // so even nested coercions cannot overwrite the caller's input.
+            let wire = input.stringify();
+            let Ok(mut candidate) = ToolInput::parse(&wire) else {
+                return Ok(fail("Unsupported UTCP input"));
+            };
+            let Ok(valid) = validate_tool_input(parameters, &mut candidate) else {
+                return Ok(fail("Unsupported UTCP input schema"));
+            };
+            if candidate.stringify() != wire {
+                return Ok(fail("UTCP arguments must match the reviewed input types"));
+            }
+            valid
+        } else {
+            let reviewed = (source == "mcp").then(|| input.value());
+            let valid = match validate_tool_input(parameters, input) {
+                Ok(valid) => valid,
+                Err(_) if reviewed.is_some() => return Ok(fail("Unsupported MCP input schema")),
+                Err(error) => return Err(RegistryError::Validation(error)),
+            };
+            if reviewed.is_some_and(|approved| approved != input.value()) {
+                return Ok(fail("MCP arguments must match the reviewed input types"));
+            }
+            valid
         };
-        if reviewed.is_some_and(|approved| approved != input.value()) {
-            return Ok(fail("MCP arguments must match the reviewed input types"));
-        }
         let base = |kind: &str, status: &str, action_id: Value, parent: Option<&Value>| {
             let mut b =
                 json!({"actionId":action_id,"actionType":kind,"toolName":name,"status":status});
@@ -991,4 +1016,98 @@ fn utcp_audit_redacts_nested_inputs_without_mutating_execution() {
         json!({"clientSecret":"[redacted]", "headers":[{"X-Secret-ID":"id", "X-Auth-Value":"[redacted]", "Authorization":"[redacted]"}],"args":[{"apiKey":"[redacted]", "jobId":1}]})
     );
     assert_eq!(input.value(), original);
+}
+
+#[tokio::test]
+async fn utcp_intake_preserves_reviewed_arguments() {
+    let context = RegistryContext {
+        fields: json!({}),
+        capabilities: (),
+    };
+    let schema = json!({"type":"object","properties":{
+        "count":{"type":"integer"},
+        "options":{"type":"object","properties":{"enabled":{"type":"boolean"}}}
+    }});
+    let typed = json!({"count":2,"options":{"enabled":true}});
+    let mut registry = ToolRegistry::new(Rc::new(|| "test".into()));
+    let calls = Rc::new(Cell::new(0));
+    for source in ["utcp", "mcp", "builtin"] {
+        let seen = calls.clone();
+        let expected = typed.clone();
+        registry.register(
+            json!({"name":source,"source":source,"parameters":schema}),
+            Rc::new(move |_, input, _| {
+                assert_eq!(input.value(), expected);
+                seen.set(seen.get() + 1);
+                Box::pin(async {
+                    Ok(RegistryResult {
+                        ok: json!(true),
+                        message: "done".into(),
+                        data: None,
+                        change_fields: None,
+                    })
+                })
+            }),
+        );
+    }
+    for (source, value, message) in [
+        (
+            "utcp",
+            json!({"count":"2"}),
+            "UTCP arguments must match the reviewed input types",
+        ),
+        (
+            "utcp",
+            json!({"options":{"enabled":"true"}}),
+            "UTCP arguments must match the reviewed input types",
+        ),
+        (
+            "mcp",
+            json!({"count":"2"}),
+            "MCP arguments must match the reviewed input types",
+        ),
+    ] {
+        let mut input = ToolInput::new(&value);
+        let before = input.stringify();
+        let result = registry
+            .execute(source, &mut input, &context, None)
+            .await
+            .unwrap();
+        assert_eq!(result.ok, false);
+        assert_eq!(String::from_utf16_lossy(&result.message.0), message);
+        if source == "utcp" {
+            assert_eq!(input.stringify(), before);
+        }
+    }
+    for source in ["utcp", "mcp"] {
+        let name = format!("invalid.{source}");
+        registry.register(
+            json!({"name":name,"source":source,"parameters":{}}),
+            Rc::new(|_, _, _| panic!("malformed schema reached handler")),
+        );
+        let mut input = ToolInput::new(&typed);
+        let result = registry
+            .execute(&name, &mut input, &context, None)
+            .await
+            .unwrap();
+        assert_eq!(result.ok, false);
+        assert_eq!(
+            String::from_utf16_lossy(&result.message.0),
+            format!("Unsupported {} input schema", source.to_uppercase())
+        );
+    }
+    assert_eq!(calls.get(), 0);
+    for (source, value) in [
+        ("utcp", typed.clone()),
+        ("builtin", json!({"count":"2","options":{"enabled":"true"}})),
+    ] {
+        let mut input = ToolInput::new(&value);
+        let result = registry
+            .execute(source, &mut input, &context, None)
+            .await
+            .unwrap();
+        assert_eq!(result.ok, true);
+        assert_eq!(input.value(), typed);
+    }
+    assert_eq!(calls.get(), 2);
 }

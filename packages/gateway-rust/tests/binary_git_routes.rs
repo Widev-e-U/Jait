@@ -1329,7 +1329,11 @@ async fn git_checkout_local_branch_matches_typescript_contract() {
         "{body}"
     );
     let (_, status_body) = api.post("/api/git/status", json!({"cwd": repo})).await;
-    assert_eq!(status_body["branch"], default_branch.as_str(), "{status_body}");
+    assert_eq!(
+        status_body["branch"],
+        default_branch.as_str(),
+        "{status_body}"
+    );
 
     // Known local branch switches; TS returns `{ ok: true }` for localBranch.
     let (status, body) = api

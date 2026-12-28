@@ -4,9 +4,9 @@
 //! the managed Linux Chromium preview is unavailable to run a local standalone
 //! browser.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use super::playwright_node_bridge::{parse_positive_integer_env, LaunchStrategy};
+use super::playwright_node_bridge::{LaunchStrategy, parse_positive_integer_env};
 use crate::text::{js_trim, js_whitespace};
 
 pub(crate) const DEFAULT_LAUNCH_TIMEOUT_MS: u64 = 45_000;
@@ -50,7 +50,10 @@ pub(crate) struct BrowserTargetError(pub String);
 
 /// Accept the TypeScript browser request's `target`/`mode` values while
 /// rejecting malformed remote-device identifiers before they reach a host.
-pub(crate) fn parse_browser_target(input: &Value, default_headless: bool) -> Result<BrowserTarget, BrowserTargetError> {
+pub(crate) fn parse_browser_target(
+    input: &Value,
+    default_headless: bool,
+) -> Result<BrowserTarget, BrowserTargetError> {
     let raw_kind = js_trim(
         input
             .get("target")
@@ -59,8 +62,14 @@ pub(crate) fn parse_browser_target(input: &Value, default_headless: bool) -> Res
             .unwrap_or("local"),
     )
     .to_ascii_lowercase();
-    let headless = input.get("headless").and_then(Value::as_bool).unwrap_or(default_headless);
-    let persistent = input.get("persistent").and_then(Value::as_bool).unwrap_or(false);
+    let headless = input
+        .get("headless")
+        .and_then(Value::as_bool)
+        .unwrap_or(default_headless);
+    let persistent = input
+        .get("persistent")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let node_id = input
         .get("nodeId")
         .or_else(|| input.get("node_id"))
@@ -83,11 +92,17 @@ pub(crate) fn parse_browser_target(input: &Value, default_headless: bool) -> Res
             persistent,
         }),
         "remote" | "remote-device" | "device" => {
-            let node_id = node_id.ok_or_else(|| BrowserTargetError("nodeId is required for a remote browser".to_string()))?;
+            let node_id = node_id.ok_or_else(|| {
+                BrowserTargetError("nodeId is required for a remote browser".to_string())
+            })?;
             if node_id.encode_utf16().count() > 128
-                || node_id.chars().any(|ch| ch.is_control() || js_whitespace(ch))
+                || node_id
+                    .chars()
+                    .any(|ch| ch.is_control() || js_whitespace(ch))
             {
-                return Err(BrowserTargetError("nodeId is invalid for a remote browser".to_string()));
+                return Err(BrowserTargetError(
+                    "nodeId is invalid for a remote browser".to_string(),
+                ));
             }
             Ok(BrowserTarget {
                 kind: BrowserTargetKind::RemoteDevice,
@@ -96,7 +111,9 @@ pub(crate) fn parse_browser_target(input: &Value, default_headless: bool) -> Res
                 persistent,
             })
         }
-        other => Err(BrowserTargetError(format!("unknown browser target: {other}"))),
+        other => Err(BrowserTargetError(format!(
+            "unknown browser target: {other}"
+        ))),
     }
 }
 
@@ -131,7 +148,10 @@ pub(crate) fn should_use_managed_container(
 }
 
 pub(crate) fn launch_timeout_ms(env: impl Fn(&str) -> Option<String>) -> u64 {
-    parse_positive_integer_env(env("BROWSER_LAUNCH_TIMEOUT_MS").as_deref(), DEFAULT_LAUNCH_TIMEOUT_MS)
+    parse_positive_integer_env(
+        env("BROWSER_LAUNCH_TIMEOUT_MS").as_deref(),
+        DEFAULT_LAUNCH_TIMEOUT_MS,
+    )
 }
 
 pub(crate) fn standalone_launch_strategies(
@@ -199,7 +219,10 @@ fn replace_host(url: &str, allowed_hosts: &[&str], replacement: &str, http_only:
     } else {
         host
     };
-    if !allowed_hosts.iter().any(|allowed| host.eq_ignore_ascii_case(allowed)) {
+    if !allowed_hosts
+        .iter()
+        .any(|allowed| host.eq_ignore_ascii_case(allowed))
+    {
         return url.to_string();
     }
     if parsed.set_host(Some(replacement)).is_err() {
@@ -229,33 +252,71 @@ mod tests {
 
     #[test]
     fn parses_local_standalone_and_remote_targets() {
-        assert_eq!(parse_browser_target(&json!({}), true).unwrap().kind, BrowserTargetKind::Local);
-        let standalone = parse_browser_target(&json!({"target": "standalone", "headless": false}), true).unwrap();
+        assert_eq!(
+            parse_browser_target(&json!({}), true).unwrap().kind,
+            BrowserTargetKind::Local
+        );
+        let standalone =
+            parse_browser_target(&json!({"target": "standalone", "headless": false}), true)
+                .unwrap();
         assert_eq!(standalone.kind, BrowserTargetKind::Standalone);
         assert!(!standalone.headless);
-        let remote = parse_browser_target(&json!({"mode": "remote-device", "nodeId": "desktop-1"}), true).unwrap();
+        let remote = parse_browser_target(
+            &json!({"mode": "remote-device", "nodeId": "desktop-1"}),
+            true,
+        )
+        .unwrap();
         assert_eq!(remote.node_id.as_deref(), Some("desktop-1"));
         assert!(parse_browser_target(&json!({"target": "remote"}), true).is_err());
-        assert!(parse_browser_target(&json!({"target": "remote", "nodeId": "bad id"}), true).is_err());
+        assert!(
+            parse_browser_target(&json!({"target": "remote", "nodeId": "bad id"}), true).is_err()
+        );
         assert!(parse_browser_target(&json!({"target": "bogus"}), true).is_err());
     }
 
     #[test]
     fn managed_container_is_linux_only_and_other_hosts_fall_back_to_standalone() {
         let local = parse_browser_target(&json!({}), true).unwrap();
-        assert!(should_use_managed_container(&local, HostPlatform::Linux, true));
-        assert!(!should_use_managed_container(&local, HostPlatform::MacOs, true));
-        assert!(!should_use_managed_container(&local, HostPlatform::Windows, true));
+        assert!(should_use_managed_container(
+            &local,
+            HostPlatform::Linux,
+            true
+        ));
+        assert!(!should_use_managed_container(
+            &local,
+            HostPlatform::MacOs,
+            true
+        ));
+        assert!(!should_use_managed_container(
+            &local,
+            HostPlatform::Windows,
+            true
+        ));
         assert!(target_supported(&local, HostPlatform::Linux, true, false));
         assert!(target_supported(&local, HostPlatform::Linux, true, true));
         assert!(target_supported(&local, HostPlatform::MacOs, false, true));
         assert!(target_supported(&local, HostPlatform::Windows, true, true));
         assert!(!target_supported(&local, HostPlatform::MacOs, false, false));
         let standalone = parse_browser_target(&json!({"target": "standalone"}), true).unwrap();
-        assert!(target_supported(&standalone, HostPlatform::Windows, true, true));
-        assert!(!should_use_managed_container(&standalone, HostPlatform::Linux, true));
-        let remote = parse_browser_target(&json!({"target": "remote", "nodeId": "pc"}), true).unwrap();
-        assert!(!target_supported(&remote, HostPlatform::Other, false, false));
+        assert!(target_supported(
+            &standalone,
+            HostPlatform::Windows,
+            true,
+            true
+        ));
+        assert!(!should_use_managed_container(
+            &standalone,
+            HostPlatform::Linux,
+            true
+        ));
+        let remote =
+            parse_browser_target(&json!({"target": "remote", "nodeId": "pc"}), true).unwrap();
+        assert!(!target_supported(
+            &remote,
+            HostPlatform::Other,
+            false,
+            false
+        ));
     }
 
     #[test]
@@ -267,7 +328,8 @@ mod tests {
         assert_eq!(mac["platform"], json!("macos"));
         let linux = target_descriptor(&local, HostPlatform::Linux, true, true);
         assert_eq!(linux["managedContainer"], json!(true));
-        let remote = parse_browser_target(&json!({"target": "remote", "nodeId": "pc"}), true).unwrap();
+        let remote =
+            parse_browser_target(&json!({"target": "remote", "nodeId": "pc"}), true).unwrap();
         let descriptor = target_descriptor(&remote, HostPlatform::Windows, true, false);
         assert_eq!(descriptor["kind"], json!("remote-device"));
         assert_eq!(descriptor["nodeId"], json!("pc"));
@@ -369,19 +431,35 @@ mod tests {
         let bom = parse_browser_target(&json!({"target": "\u{feff}standalone"}), true).unwrap();
         assert_eq!(bom.kind, BrowserTargetKind::Standalone);
         assert!(parse_browser_target(&json!({"target": "\u{85}standalone"}), true).is_err());
-        let remote =
-            parse_browser_target(&json!({"target": "remote", "nodeId": "\u{feff}desktop-1\u{feff}"}), true)
-                .unwrap();
+        let remote = parse_browser_target(
+            &json!({"target": "remote", "nodeId": "\u{feff}desktop-1\u{feff}"}),
+            true,
+        )
+        .unwrap();
         assert_eq!(remote.node_id.as_deref(), Some("desktop-1"));
         // An internal BOM is JS whitespace and rejected; an internal NEL is a
         // control character and still rejected by the control check.
-        assert!(parse_browser_target(&json!({"target": "remote", "nodeId": "desk\u{feff}top"}), true).is_err());
-        assert!(parse_browser_target(&json!({"target": "remote", "nodeId": "desk\u{85}top"}), true).is_err());
+        assert!(
+            parse_browser_target(
+                &json!({"target": "remote", "nodeId": "desk\u{feff}top"}),
+                true
+            )
+            .is_err()
+        );
+        assert!(
+            parse_browser_target(
+                &json!({"target": "remote", "nodeId": "desk\u{85}top"}),
+                true
+            )
+            .is_err()
+        );
         // The 128 bound counts UTF-16 units like JS `.length`: 64 astral
         // characters (128 units, 256 bytes) pass, 65 (130 units) do not.
         let within = "\u{1f600}".repeat(64);
         assert!(parse_browser_target(&json!({"target": "remote", "nodeId": within}), true).is_ok());
         let beyond = "\u{1f600}".repeat(65);
-        assert!(parse_browser_target(&json!({"target": "remote", "nodeId": beyond}), true).is_err());
+        assert!(
+            parse_browser_target(&json!({"target": "remote", "nodeId": beyond}), true).is_err()
+        );
     }
 }

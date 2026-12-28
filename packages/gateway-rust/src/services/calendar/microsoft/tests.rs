@@ -102,12 +102,20 @@ async fn authorization_requires_a_refresh_token_and_reports_provider_rejection()
     let clock: Clock = Arc::new(|| 1000);
     for (status, error) in [
         (200, "Microsoft did not grant ongoing calendar access."),
-        (401, "Microsoft calendar authorization failed. Sign in again in Messenger."),
+        (
+            401,
+            "Microsoft calendar authorization failed. Sign in again in Messenger.",
+        ),
     ] {
         let http: Transport = Arc::new(move |request| {
             Box::pin(async move {
                 assert_eq!(request.url, format!("{AUTHORITY}/token"));
-                assert!(request.body.unwrap().contains("grant_type=authorization_code"));
+                assert!(
+                    request
+                        .body
+                        .unwrap()
+                        .contains("grant_type=authorization_code")
+                );
                 Ok(Response {
                     status,
                     data: Ok(json!({"access_token":"fixture-access","expires_in":120})),

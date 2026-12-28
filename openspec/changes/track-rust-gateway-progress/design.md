@@ -120,3 +120,360 @@ Add the descriptor to the local MCP adapter only, outside the account shortcut a
 
 ## Shutdown checkpoint tracking
 Keep the scanner and denominator intact. Explain the persisted checkpoint and the limits of the history import test in the open interface row.
+
+## Browser pairing inventory
+Review the single fetch(path) wrapper and check the encoded request ID expression. Preserve the lexical base path and the dynamic endpoint as separate candidates. Assign no automatic test credit.
+
+Use exact method and normalized path matching for reviewed pairing calls. The credential endpoint has a different parameter position. Verify the router merge in runtime/application.rs.
+
+## Terminal session query
+Exercise ChatGateway against a stub fetch with an encoded project path. Check both route prefixes and the bounded query. Keep this client evidence separate from Rust binary evidence.
+
+Expand the reviewed list call to its scoped GET while keeping one request site. Verify the mounted router, match the exact method and reserve credit for binary evidence.
+
+Use the existing isolated Node history import fixture after restart. Read authenticated event replay to a completed turn and observe every socket frame through owned subscription hydration. Keep the candidate open without proof of a TypeScript broadcast.
+
+Check the error frame and close code for a chat-only credential before confirming the separate node credential works. Exercise listing with two folders and a gateway-owned session at the same path.
+
+Reuse only the disposable gateway database and test credentials across child restarts. Check persisted manual bytes and an authenticated control request after restart. Never activate discovery or use external credentials in this fixture.
+
+Treat localhost and its dot-delimited subdomains as loopback only in the UTCP policy. Keep the shared outbound guard unchanged. The injected listener pins the parsed hostname to the supplied loopback socket. Keep remote manuals from directing calls there. No startup networking or secret reads.
+
+Check the entire supplied address set before pinning any result. Reject empty, oversized, mismatched-port and mixed-scope sets. Keep the listener test restricted to an explicitly supplied local socket. Mirror the external MCP limit of 32 addresses. No production networking.
+
+Use a separate wsExclusions manifest collection keyed by direction and type. Validate enabled test declarations using the existing evidence checks. Refuse overlaps with positive mappings and retain every candidate and original status in the denominator.
+
+Compare client-only paths with the distinct route paths and check the full reviewed method/path list independently, including both approval operations.
+
+For listing only, accept the matching auth and auth_tools placeholders from normalizeCallTemplate when the default variable is mapped. Check the remaining template with the existing URL and GET restrictions. Retain all owner, file, duplicate and consent checks.
+
+Review the terminal helper separately because request takes the base first and the relative endpoint second. Check the three call expressions and wrapper fetch. Require exact GET settings and POST polling mappings. Test responses locally with mock fetch and the paired device binary suite.
+
+Use JAIT_RUST_UTCP_LOCAL_REVIEW as an optional JSON selector with exactly ownerId, id and url. Require an existing database user and one enabled, unambiguous, credential-free, unapproved GET manual with the exact selected URL on literal 127.0.0.1 and an explicit unprivileged port. No DNS, redirects, proxy, retries, secrets or registration. Reuse bounded discovery and bind the result to the original row in application memory. Match the current scoped file again when listing. Cancel the independent startup task at shutdown. A failed or stale review stays disconnected. This is separate from the offline inspection, which never makes requests. Do not mark the service complete.
+
+For a previously approved local row, require the operator to identify the saved approvedToolDigest in addition to the owner, ID and URL. Only a matching lower-case 64-character hexadecimal digest is eligible. A different fresh digest means review is pending. Preserve the saved approval and publish no tools. This step does not implement tool registration for an unchanged digest.
+
+The review task emits a fixed stderr event only after an exact digest match. The binary test listens before startup and awaits this event before inspecting the listing. This distinguishes a completed match from premature observation of the offline default. TypeScript registers matching tools. The Rust opt-in remains review-only pending owner, vault, registry and invocation checks.
+
+TypeScript validates tool parameters and can convert strings to numbers or booleans. For remote UTCP definitions the native registry should validate an isolated copy and refuse dispatch when validation changes the reviewed JSON. Keep built-in coercion and existing MCP responses. Exercise the registry with an in-memory handler only. This safeguard confers no authority to open a manual or invoke a remote tool.
+
+TypeScript checks both attempt identity and current manual identity after openManual returns. The Rust local startup task has one attempt and reads saved state. Before accepting a completed review, repeat the scoped read and selection and compare the complete selected row. Suppress both pending and matched results if it changed or cannot be read. Emit only a fixed stale diagnostic for a discarded completion so a local binary test can wait deterministically. This comparison cannot detect a change reverted before the second read. It confers no execution authority.
+
+Keep the reviewed service table and all exclusions intact. Assert the exact count and the single runner startup site. Check the per-job authorization timer separately in the exclusions. Reuse the responsibility binary test to verify private execution.
+
+TypeScript checks assertOwner again in callTool. Rust filters discovery by owner but RegistryOwner dispatches by name. Apply the same metadata check to the authenticated execution user before invoking the registry. Never derive identity from arguments. Test with an in-memory handler and retain the consent executor and all existing visibility restrictions. Owner equality alone cannot establish MCP settings access, vault authority or permission to publish a tool.
+
+Check owner before origin at the serial registry. Ordinary MCP carries no proof of settings access. The account origin is reserved for account operations. Neither can authorize UTCP by submitting settingsAccess in tool arguments. Leave consent and publication unchanged.
+
+Use the validated manual ID as the template name. Strip one matching prefix and compare local names within the batch after digest approval. Check for replacement before reporting a fixed collision diagnostic. Leave offline startup and publication unchanged.
+
+Keep the reviewed row and its outcome together. Return the TypeScript collision message for a bounded ordinary tool identifier only after the listing checks owner, uniqueness and row equality. Use a generic error for unsafe identifiers. Retain the fixed diagnostic without names, avoid persistence and keep tools unpublished.
+
+## Namespaced header listing
+After validating the owner and template name, accept the short variable or its exact manual namespace with underscores doubled. Check metadata only. Preserve the exact header shape and reject unrelated namespaces.
+
+## Configured header credential check
+JAIT_RUST_UTCP_VAULT_CHECK selects ownerId, id and url only. Reject simultaneous local review. Require unique ownership, a matching enabled standard header and an existing user. Use the existing secret service on the primary database worker because get_value records usage. Only a boolean leaves the worker. Recheck the row before showing a generic error to the owner. Never prompt, connect, or publish. Emit a fixed completion event without the outcome.
+
+## Failed local discovery
+Recheck the full selected row on failure just as on success. Keep cancellation and stale responses out of listings. Store a fixed error in the existing in-memory result and emit a payload-free completion diagnostic. Leave saved approvals, registration and network policy unchanged.
+
+## Validate approved discovery metadata
+Share the parameter and discovery metadata checks between the startup review and isolated registry tests. Preserve the digest check before wrapper conversion. Reject a malformed batch before reporting any match. Keep registration disabled and never echo remote tags. The live registry is immutable after startup and includes compatibility entries in get and has.
+
+## Invalid manual tool names
+Preserve the fixed TypeScript validation message before digest comparison. Carry a typed failure through the existing stale response check and owner-scoped listing. Never echo the name or change approval. Keep wrapped-name collisions distinct. Startup has no per-run chat registry and must not create one to simulate occupancy.
+
+## Ordered local reviews
+Keep single selectors compatible. Accept an explicit manuals object in JAIT_RUST_UTCP_LOCAL_REVIEW with up to eight distinct selectors for one owner to bound cumulative work. Snapshot eligible rows in file order. Recheck each entire row before and after the request and when listing. Store separate write-once outcomes. Keep offline vault checks exclusive and never publish tools.
+
+## Execute wrapper review
+Provide a distinct SSH schema object in the mock, verify the wrapper exposes it and compare a synthetic target at the inner call. Preserve rejection and mutation controls.
+
+## Project activity delivery
+Use the existing project activity binary test. Insert a redundant owner membership into its temporary database before opening the listeners. Check that the owner and member receive just one frame each and keep the outsider, revocation and archive checks. Compare with the real TypeScript audience lookup and the gateway's per-recipient broadcast.
+
+## Speech hint reference review
+Compare the shipped TypeScript and Rust core defaults and run the live reference with an unset, explicit and whitespace-only JAIT_STT_PROMPT. Replace only the obsolete default hint in the existing vectors. Keep the explicit empty and Realtime semantics, case inventory and source mutation requirements.
+
+## Floor plan tool coverage
+Compare the four registered tool handlers. Verify the application binary uses its authorized session root for lookup, including omitted and blank root values. Check scan and build through the gateway against a disposable skill fixture. Record partial source evidence while the full tool differential is pending.
+
+## Floor plan guidance migration
+Strip the generated block through the bundled helper. Append the original line ending only when the remaining content needs one. Preserve existing trailing line endings and rerun the real skill build.
+
+## Mobile push registration retirement
+Check the live TypeScript service's structured provider error. The native transport should decode only the bounded error required to detect an unregistered token and discard unrelated provider details. On a confirmed 404 delete the exact device, owner and token. Keep alarm errors and the rotation guard. Make the isolated TypeScript retirement vector return a structured error.
+
+## Private event evidence in the matrix
+Render the governed exclusion tests already available in the WebSocket inventory. Use the existing blue status for these private entries. Preserve the denominator, the native test mapping counter and the green evidence rules.
+
+## Voice declaration reconciliation
+Compare the pinned test source and each existing test declaration with the live file. Rerun the retained translated declarations against the live implementation. Capture the added declarations as pending and update only that file's coverage row.
+
+## Legacy GitHub connection check
+Resolve both tool names through the live factory. Spy on the owner and agent arguments to the connection test. Make credential retrieval fail the fixture and require the legacy delegation mutation to fail an assertion before restoration.
+
+## Scoped floor plan defaults
+Compare the same authenticated direct tool call through both gateways. Use the existing Rust binary test that checks an omitted root, a blank root and a different root. Retain the existing direct execution mappings and add the scoped lookup evidence.
+
+## Remote executor reference cases
+Call the live timeout and node-selection functions with fixed input and an isolated device registry. Keep the existing source case IDs, exact timeout values, known path cases and grace-period mutation. Leave the separate declaration coverage review pending.
+
+## Remote terminal declaration reconciliation
+Match the prior declarations to the live file by exact test body and suite. Keep their reviewed Rust case IDs and reports while updating their source positions. Record the added redaction declaration as pending and rerun the original and retained reference cases.
+
+## Remote terminal credential redaction
+Keep a per-surface redactor that holds at most an incomplete prefix and discards a matched token body as chunks arrive. Run it before storing, counting, capturing or notifying any output. Relay the same processed text to WebSocket subscribers. Verify live output and replay with a synthetic token split across frames.
+
+## Attach fresh reports to unchanged source reviews
+Keep strict application as the default. An explicit unchanged-only run validates the complete report, every source hash, fixture and mutation. It attaches evidence within the matching inventory rows and leaves source drift for individual review. The coverage audit continues to report unresolved inventory drift.
+
+## Paired steering requires a running provider session
+Check the running status and the saved paired provider session before checking node availability. Preserve native local steering through its active turn and keep the paired binding requirement for dispatch.
+
+## Reconcile the remaining invalid reference evidence
+Keep the existing source cases and mutation controls. Extend their Rust-owned observations to cover streamed redaction and GitHub verification outcomes. Match both recorded fingerprints against the commit before the changes, compare the live diffs and validate a current report before updating either record.
+
+## Keep assistant replies when paired steering advances a turn
+Check the completed turn's binding, admission activity and stamp before advancing a running thread. Within the authorized follow-up admission transaction, finalize the buffered assistant reply before updating the stamp. Publish the final checkpoint with its original activity ID before the queued user activity. A reply already finalized by a provider event needs no further update.
+
+## Stopping paired recovery
+
+An interrupted paired thread can still carry the provider handle recorded in its recovery row. When the handles match, use the existing stale-session Stop path. Both Stop entry points must recheck the session, node, recovery row and retained-handle classification before sending the request and before committing. A connected device still needs the owner's agent grant. If it reports that the old session is gone, commit the stop. When the device is offline, cancel local recovery and clear the saved handle. Keep live-session Stop behavior and reject replies that arrive after a rebind.
+
+## Isolated titles from paired providers
+
+Send an explicit empty MCP server list for the temporary supervised title session. Collect normal assistant tokens using the existing remote text collector. Fence title startup and sending with the saved chat routing and name. Keep cleanup scoped to the same owner, provider account, temporary session and device connection, so a chat rename can cancel the title turn while still allowing cleanup.
+
+## Governed count for per-user tool approval routes
+
+Compare the earlier consent source with its current registrations while keeping the rest of the scanner input fixed. Keep the existing method and path checks for listing, saving, removing one approval and clearing all approvals. Update the exact expected total after confirming the four additions.
+
+## Register an approved local UTCP tool
+
+Use `JAIT_RUST_UTCP_LOCAL_TOOLS` with the exact `ownerId`, `id`, `url` and `approvedToolDigest` of one saved manual. The startup selector is exclusive with the review and vault-check selectors. Use the existing owner lookup, scoped configuration reader, exact loopback socket and bounded discovery. The first supported catalog contains one parameterless JSON UTCP GET descriptor with a safe name and a different path on the same socket. Apply the TypeScript client's name prefix and output and tag defaults before computing the approval digest. It uses no credentials, substitutions, query parameters, redirects, proxy or retries.
+
+Mount the reviewed definition in the owner's local registry for explicit discovery and direct HTTP execution. Use the existing authority and tool policy checks and require individual consent even when the session approves other tools automatically. MCP invocation stays restricted to the existing settings authority. Reread the selected row before and after each discovery, compare the fresh digest, and check cancellation before sending the reviewed GET. A changed definition retires the entry across chat registries until the next validated startup. Keep the saved state intact. This scope leaves authenticated OpenAPI, nonlocal transports and manual management pending.
+
+## Activate an approved loopback OpenAPI operation
+
+Reuse the bounded OpenAPI conversion for one parameterless GET and compare its wire descriptor with the TypeScript client's digest. In activation mode, the server URL must be the exact origin of the selected literal loopback socket. Pass that socket from the validated saved selector to conversion and revalidate it before dispatch. The existing review-only path retains its public HTTPS conversion rules. Activation uses the registered owner's individual consent and reopens the manual before dispatch. The first supported OpenAPI document carries no credentials or security definitions.
+
+## Review OpenAPI discovery with the owner's stored key
+
+Reuse the existing local review selector. Require a saved approval digest and the default vault-backed X-API-Key header template on a unique enabled manual. Resolve the namespaced key in the selected owner's vault through the existing database worker. Confirm the saved row again before connecting and after reading the response.
+
+Send the header only to the selected literal socket with the bounded, direct local transport. Convert one same-origin OpenAPI GET with a matching API key header scheme. Strip that header from the wire descriptor's tool inputs and retain the saved auth placeholder for approval comparison. The review only publishes an owner-scoped status. Keep the offline vault check and the activation selector's existing credential-free behavior.
+
+## Dispatch the approved vault-backed OpenAPI operation
+
+Use the same explicit owner, manual, literal socket and approval digest for activation and review. Keep the saved vault mapping and database handle with the active tool. Resolve the owner's key again after individual consent, then recheck the selected row and reopen the manual on the pinned socket. Compare the fresh digest and confirm the row again before dispatching to the approved operation path with that call's key. The startup and dispatch requests use the existing bounded local transport.
+
+Check the registry definition for the resolved key and publish only safe metadata. Before returning a tool response, redact values that echo the key and withhold a response that uses the key as a field name. Missing stored credentials fail before either HTTP request. The startup diagnostics and tool result carry no credential.
+
+## Activate multiple approved local UTCP manuals
+
+Reuse the bounded review selection of at most eight unique manuals for local activation. Every selector must supply the saved digest and literal loopback URL. All selectors must belong to one owner. Traverse the saved file in order and recheck each matching row before discovery. An enabled manual that fails discovery reports its own outcome, and startup proceeds to the next selection.
+
+Publish each approved local tool to the authenticated owner's eligible tool discovery and execution surfaces. The namespace includes the validated manual ID. Apply the existing local origin, tool visibility and individual consent checks to each tool.
+
+## Activate every approved GET in one local UTCP manual
+
+Validate every JSON descriptor and compare the digest of the complete set with the saved approval. Check every invocation URL against the exact selected loopback socket and validate all tool names before publishing the group. Keep the saved snapshot, revocation state and active call lock at the manual level. Each tool retains its specific endpoint and definition.
+
+A call uses the current manual and approval for all siblings. A changed definition anywhere in the set withdraws every sibling before the requested operation runs. The existing byte and descriptor limits, owner selection and access policy still apply.
+
+## Restore approved public UTCP manuals at startup
+
+Without an explicit local review mode, select enabled, uniquely named, credential-free HTTPS rows with saved tool approval. Use the existing startup limit and check that each owner still exists and the complete row still matches before discovery. Keep failures isolated per row.
+
+Resolve the hostname under a deadline. Validate and pin the complete answer set before opening HTTPS without a proxy or redirects. Keep invocation URLs on the discovery origin and use the same validated client for the discovery and operation of an approved call. Reject manual changes, incompatible definitions and invalid destinations before dispatch. Preserve individual consent, owner visibility and settings access.
+
+Verify the successful startup path with the normal gateway binary in a container
+without external networking. Bind the TLS fixture to an address inside the
+container, resolve its reserved test hostname locally and trust only the fixture
+CA in the test process. Exercise a failed manual followed by an approved one.
+Check owner visibility, individual consent, request order and withdrawal of
+tools when the definition changes.
+
+## Discover public UTCP manuals before tool approval
+
+Share the public startup destination checks and descriptor validation. A saved
+row without an approval digest can reach the existing review-required outcome.
+An explicitly malformed digest leaves the row ineligible. Give approved and
+unapproved public rows separate startup capacity and traverse them together in
+saved order. This keeps space for approved tools when many manuals need review.
+
+Repeat the saved-row check before and after discovery. A successful discovery
+records the review-required state for the matching owner. Only a matching saved
+approval can publish the tool.
+
+## Restore an approved vault-backed HTTPS manual at startup
+
+Use the existing saved approval slots and owner checks for the exact saved
+API-key header template. Accept the existing single parameterless OpenAPI 3
+GET shape. Require the operation URL to share the discovery origin. Use the
+existing public address validation, pinned connection and ordinary TLS
+verification for both requests. Local vault-backed manuals still use their
+explicit loopback selector.
+
+Resolve the owner credential without prompting and withhold the tool if it is
+unavailable. On an individual approved call, reload the saved row and the
+owner credential, then compare fresh definitions with the existing digest
+before sending the operation. Apply the existing result redaction. Verify the
+round trip with synthetic keys and the isolated HTTPS fixture.
+
+Record the application startup call as a reviewed composition point. Keep
+the service open until the interface-level binary evidence covers its
+contract. Scoped HTTPS fixture results stay in the improvement log.
+
+## Discover public vault-backed UTCP manuals before approval
+
+Reuse the supported vault-backed HTTPS GET discovery checks when the saved
+approval digest is absent. Use the existing discovery allowance for rows
+without approval and require the complete saved row to match before reading
+the key and after discovery. Only the saved owner can see the review state.
+Keep source validation, same-origin checks, the owner-scoped vault lookup
+and the existing rule that only matching approvals publish tools. Keep the
+explicit local vault review and activation requirements.
+
+## Activate a public OpenAPI GET with one query string
+
+Convert one required string query parameter to the TypeScript input schema.
+Keep the endpoint and authority in the reviewed definition and keep the query
+value in tool input. At dispatch, require exactly the declared string input
+and encode it as a query pair on the approved endpoint. Apply the existing
+URL size limit and validated HTTPS origin. Keep the existing registration and
+revalidation rules and restrict the new shape to credential-free public HTTPS.
+
+## Restore approved public OpenAPI manuals with multiple GETs
+
+Apply the existing discovery tool limit to the OpenAPI paths. Validate each GET
+with the existing path, schema and origin rules, and reject the entire document
+if any operation is unsupported or an operation ID repeats. Preserve the saved
+approval, individual consent, and atomic registration and revocation through the
+existing active manual. The multiple operation case applies to credential-free
+public HTTPS. Require a single operation for authenticated or selected local manuals.
+
+## Restore TypeScript reference evidence for control access
+
+Register the six existing Rust test IDs in a dedicated internal reference
+fixture. The runner resolves each ID to the reviewed assertions and TypeScript
+fixture, checks the original declaration fingerprint, and emits the same ID
+when the assertions pass. Match the report to the current source snapshot and
+update only the six report paths after a successful run. Audit coverage again
+to identify the remaining source drift.
+
+## Preserve approval when OpenAPI omits an empty parameter list
+
+Default the absent operation field to an empty list in the bounded OpenAPI
+converter. Use the same input schema and descriptor as an explicit empty
+list. Keep explicit values subject to the existing list validation and require
+the reviewed header parameter for authenticated discovery. Cover a mixed
+approved HTTPS batch in the isolated gateway binary, including a change
+between omitted and empty lists and revocation when a sibling definition changes.
+
+## Activate a public OpenAPI GET with an optional query string
+
+An absent parameter required flag or an explicit false flag produces the same
+descriptor as the TypeScript client, with the string input declared and its name
+absent from the required list. Dispatch accepts an empty argument object for an
+optional input. With the declared string present, encode one query pair and
+enforce the existing URL length bound. Reject invalid flags, argument types and
+undeclared names. Use the existing credential-free HTTPS path, owner scope,
+individual consent and complete manual revalidation.
+
+## Restore a vault-backed HTTPS JSON manual
+
+Reuse bounded JSON manual parsing and the plain GET descriptor checks. Check each
+authenticated JSON operation against the saved public HTTPS origin and require
+a URL distinct from the discovery URL. Attach the approved header
+placeholder from saved configuration after normalizing the descriptor. Use
+the existing owner vault lookup, consent, per-call revalidation and result
+redaction. Keep the authenticated OpenAPI path available for OpenAPI documents.
+
+## Restore a saved custom API-key header
+
+Accept bounded, dash-separated API-key header names ending in `-Key` on
+the existing public HTTPS path. Exclude protocol and forwarding header
+namespaces. Keep the existing default key header for explicit local fixtures.
+Validate both saved auth templates and use the exact saved spelling in the
+reviewed descriptor. Match the OpenAPI scheme and input header without regard
+to case. Use the same validated header for discovery, revalidation and
+dispatch. Retain owner vault lookup, address pinning, response redaction and
+individual consent.
+
+## Restore OpenAPI GETs authenticated by a security scheme
+
+After matching the saved header to the OpenAPI security scheme and origin,
+allow an omitted or empty operation parameter list for the existing public
+HTTPS GET shape. Serialize its descriptor inputs without a required field.
+Keep the empty required array that TypeScript produces after removing an
+explicitly declared required header. Use the existing credential lookup, tool
+consent and per-call approval check.
+
+## Restore a vault-backed OpenAPI GET with one query string
+
+Use the same bounded OpenAPI query schema and URL encoding for credential-free
+and vault-backed public HTTPS GETs. Keep the saved header placeholder in the
+reviewed descriptor. The existing dispatch path supplies that header from the
+owner's vault on the reviewed origin after consent and revalidation. Reject
+sensitive query field names and inputs outside the reviewed schema.
+
+## Restore grouped GETs in a vault-backed OpenAPI manual
+
+Use the existing public OpenAPI operation count and validation for groups
+with a matched API-key security scheme. Bind each supported GET to the
+same verified origin and saved header placeholder. Use the existing
+whole-manual approval digest and owner-scoped registration. Test that consent
+applies to the individual call and revalidation withdraws the whole group.
+Keep the single-operation limit for explicit local selection.
+
+## Restore grouped GETs in a vault-backed JSON manual
+
+Normalize every descriptor with the existing parameterless JSON GET checks.
+Confirm that every operation is distinct from the manual URL and belongs to
+the saved discovery origin before returning the group with the saved header
+placeholder. Use the existing operation count, whole-manual digest,
+owner-scoped registration and per-tool consent checks.
+
+## Review more saved public UTCP manuals at startup
+
+Reserve sixteen write-once outcomes for saved public rows with a valid
+approval and sixteen for saved public rows without one. A full category
+cannot consume the other category's outcomes. Walk the file in order and
+await each review before starting the next one. This caps retained outcomes
+at thirty-two and keeps one discovery request in flight. Snapshot validation,
+destination checks, timeouts, cancellation and per-tool consent apply to all
+selected rows. Explicit local batches keep their eight-selector limit.
+
+Run the normal gateway binary in the isolated HTTPS fixture with seventeen
+eligible rows in each category and a disabled sibling. Verify request order,
+owner-scoped listings, registered tools and the disconnected overflow rows.
+
+## Restore a vault-backed HTTPS API key with a Bearer prefix
+
+Accept the exact Bearer-prefixed JAIT_API_KEY placeholder alongside the
+unprefixed placeholder in matching saved API-key header declarations.
+Validate the header name with the existing rules. Restrict the prefixed form
+to public HTTPS. The approved descriptor keeps the entire saved template.
+Build the sensitive header value from the literal prefix and the owner's
+current key at request time. Redact the raw key wherever it appears in the
+result. Reuse the pinned connection, consent and digest check.
+Verify both JSON and OpenAPI fixtures, including an off-origin operation and
+a changed definition.
+
+## Verify configured UTCP connections through the Rust binary
+
+Use a saved manual file and a synthetic loopback HTTP provider with explicit
+local activation selectors. Select the same saved owner and endpoints by exact
+match. Supply a matching approval, a stale approval and a disabled sibling.
+Check the observed requests and owner-scoped listings through the native API,
+and confirm that startup leaves the file intact. Pair the integration test with
+the isolated HTTPS suite when reviewing the service mapping. The mapping covers
+the supported startup behavior. The public eligibility and count limits still
+differ from TypeScript and remain documented.
+
+## Linux test isolation
+Build with the warm runner and run each named test in its own networkless container with a read-only fixture and private disposable storage. Keep the server lock unchanged. Fail on missing tests or skipped results. Preserve every inventory key and keep private-event evidence separate from broadcast credit and green comparisons.

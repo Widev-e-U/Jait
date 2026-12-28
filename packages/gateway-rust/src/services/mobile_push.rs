@@ -14,6 +14,7 @@ type Result<T> = std::result::Result<T, String>;
 mod tests;
 const MAX_RESPONSE: usize = 64 * 1024;
 const MAX_DEVICES: usize = 256;
+const FCM_ERROR_TYPE: &str = "type.googleapis.com/google.firebase.fcm.v1.FcmError";
 #[derive(Clone, Deserialize)]
 pub struct FirebaseServiceAccount {
     pub project_id: String,
@@ -128,17 +129,37 @@ pub fn native_push_transport() -> Result<PushTransport> {
                 }
                 body.extend_from_slice(&chunk);
             }
-            // Failed provider bodies may contain identifiers or credentials;
-            // never return/log their arbitrary text through a tool diagnostic.
-            let body = if (200..300).contains(&status) && !body.is_empty() {
-                serde_json::from_slice(&body).map_err(|_| "Invalid mobile push JSON")?
-            } else {
-                Value::Null
-            };
-            Ok(PushResponse { status, body })
+            Ok(PushResponse {
+                status,
+                body: decode_response_body(status, &body)?,
+            })
         })
     }))
 }
+fn decode_response_body(status: u16, body: &[u8]) -> Result<Value> {
+    if (200..300).contains(&status) && !body.is_empty() {
+        return serde_json::from_slice(body).map_err(|_| "Invalid mobile push JSON".into());
+    }
+    // Keep only the retirement signal from a failed response. Other provider
+    // details can contain credentials or identifiers and must stay private.
+    if status == 404 && serde_json::from_slice(body).is_ok_and(|error| is_unregistered(&error)) {
+        return Ok(json!({"error":{"details":[{
+            "@type":FCM_ERROR_TYPE,
+            "errorCode":"UNREGISTERED"
+        }]}}));
+    }
+    Ok(Value::Null)
+}
+
+fn is_unregistered(body: &Value) -> bool {
+    body["error"]["details"].as_array().is_some_and(|details| {
+        details.iter().any(|detail| {
+            detail["@type"].as_str() == Some(FCM_ERROR_TYPE)
+                && detail["errorCode"].as_str() == Some("UNREGISTERED")
+        })
+    })
+}
+
 struct AccessToken {
     value: String,
     expires_at: i64,
@@ -341,7 +362,7 @@ impl MobilePushService {
         if (200..300).contains(&response.status) {
             return Ok(());
         }
-        if !alarm && matches!(response.status, 400 | 404) {
+        if !alarm && response.status == 404 && is_unregistered(&response.body) {
             let row = registration.clone();
             // An old failed delivery must not remove a freshly rotated token or
             // the registration now owned by a different authenticated user.

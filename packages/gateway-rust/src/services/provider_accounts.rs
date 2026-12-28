@@ -102,6 +102,12 @@ pub trait AccountAdapterFactory: Send + Sync {
     ) -> futures_util::future::BoxFuture<'static, Result<Value, String>> {
         Box::pin(async { Err("Codex usage refresh failed".into()) })
     }
+    fn read_subscription_usage(
+        &self,
+        _account: &ProviderAccountRecord,
+    ) -> futures_util::future::BoxFuture<'static, Result<Value, String>> {
+        Box::pin(async { Err("Provider usage probe unavailable".into()) })
+    }
     /// Update an existing adapter's display name without discarding active sessions.
     fn rename(&self, id: &str, name: &str) -> Result<(), String>;
     /// Invalidate model and authentication probes after credential replacement.
@@ -1098,14 +1104,18 @@ impl ProviderAccountService {
             }
             "claude-code" => self.refresh_claude_code(account, usage, transport).await,
             "opencode" => self.refresh_open_code_go(account, usage, transport).await,
-            "antigravity-acp" => {
-                Err("Antigravity usage refresh is unavailable on the Rust gateway".into())
-            }
-            "muse" | "muse-code" => {
-                Err("Muse usage refresh is unavailable on the Rust gateway".into())
-            }
-            "mistral-vibe" => {
-                Err("Mistral Vibe usage refresh is unavailable on the Rust gateway".into())
+            "antigravity-acp" | "muse" | "muse-code" | "mistral-vibe" => {
+                let response = self.factory.read_subscription_usage(account).await?;
+                if let Some(_guard) = self.lock_usage_account(account).await? {
+                    usage
+                        .record_subscription(
+                            account.id.clone(),
+                            account.provider_type.clone(),
+                            response,
+                        )
+                        .await?;
+                }
+                Ok(())
             }
             _ => Ok(()),
         }

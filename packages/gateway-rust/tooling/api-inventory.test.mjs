@@ -40,10 +40,26 @@ test('inventory does not turn path references into tested parity claims', () => 
   assert.ok(chatCandidate.files.includes('packages/api-client/src/client.ts'));
   assert.ok(inventory.clientCandidates.some((candidate) => !candidate.serverPathReference));
   const clientOnly = inventory.clientCandidates.filter((candidate) => !candidate.serverPathReference && !candidate.reviewedPrefix);
-  assert.equal(summary.clientOnlyRoutes, clientOnly.length);
-  for (const candidate of clientOnly) {
-    assert.ok(inventory.http.some((route) => route.clientOnly && route.path === candidate.path), `client-only row for ${candidate.path}`);
-  }
+  const routes = inventory.http.filter((route) => route.clientOnly);
+  assert.equal(summary.clientOnlyRoutes, routes.length);
+  assert.deepEqual([...new Set(routes.map(route => route.path))].sort(), clientOnly.map(c => c.path).sort());
+  // Details and decisions share a URL. Require every method exactly once.
+  assert.deepEqual(routes.map(route => route.method + ' ' + route.path).sort(), [
+    'GET /api/nodes/pairing/{}',
+    'GET /api/projects/{}/skill-proposals',
+    'GET /api/sessions/{}/review',
+    'GET /api/terminal-chat/auth/settings',
+    'GET /api/terminal-chat/sessions',
+    'GET /api/threads/{}/review',
+    'POST /api/agents/{}/github-app/installation-url',
+    'POST /api/chat/cancel',
+    'POST /api/jait-todos/{}/start',
+    'POST /api/jait-todos/{}/work',
+    'POST /api/nodes/pairing',
+    'POST /api/nodes/pairing/{}',
+    'POST /api/nodes/pairing/{}/poll',
+    'POST /api/threads/{}/question',
+  ]);
   for (const path of ['/api/dev-file', '/api/dev-proxy', '/api/meeting-recordings', '/api/security/findings']) {
     assert.ok(inventory.clientCandidates.find((candidate) => candidate.path === path)?.reviewedPrefix, path);
     assert.ok(!inventory.http.some((route) => route.path === path), path);
@@ -248,4 +264,26 @@ test('native skill tool installation and gateway update apply are verified throu
   const updateApply = inventory.http.find((entry) => entry.method === 'POST' && entry.path === '/api/update/apply');
   assert.equal(updateApply?.status, 'native-tested', '/api/update/apply');
   assert.equal(updateApply.rustStatus, 'native-tested', '/api/update/apply');
+});
+
+test('socket exclusions preserve candidate status and cannot establish a broadcast', () => {
+  const key = { direction: 'server-to-client-candidate', type: 'internal.event' };
+  const record = { ...key, tests: [{ file: 'tests/socket.rs', name: 'keeps_private' }] };
+  const source = '#[tokio::test]\nasync fn keeps_private() {}';
+  const run = (rows, ws = [], exclusions = [record], code = source) => applyBinaryEvidence(
+    [], rows, [], { version: 1, http: [], ws, services: [], wsExclusions: exclusions }, () => code,
+  );
+  for (const status of ['missing', 'native-untested']) {
+    const row = { ...key, status };
+    assert.deepEqual(run([row]), { tested: 0, total: 1, nativeTestedPct: 0 });
+    assert.equal(row.status, status);
+    assert.deepEqual(row.binaryTests, []);
+    assert.deepEqual(row.exclusionTests, record.tests);
+  }
+  assert.throws(() => run([{ ...key }], [record]), /Conflicting WebSocket/);
+  assert.throws(() => run([], [], [record]), /Unknown or duplicate/);
+  assert.throws(() => run([{ ...key }], [], [record, record]), /Unknown or duplicate/);
+  for (const code of ['', '#[ignore]\n' + source]) {
+    assert.throws(() => run([{ ...key }], [], [record], code), /Missing or ignored/);
+  }
 });

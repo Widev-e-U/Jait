@@ -19,6 +19,9 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungsten
 #[path = "boot/external_mcp.rs"]
 mod external_mcp;
 
+#[path = "boot/utcp.rs"]
+mod utcp;
+
 type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 fn reserve_port() -> u16 {
@@ -1454,14 +1457,26 @@ async fn utcp_intake_through_the_binary_stays_offline() {
     authenticated["callTemplate"]["url"] = json!(url);
     authenticated["approvedToolDigest"] = header["digest"].clone();
     let authenticated = json!({"manuals":[authenticated]});
-    let collision: Value = serde_json::from_str(include_str!("fixtures/utcp-collision.json")).unwrap();
+    let collision: Value =
+        serde_json::from_str(include_str!("fixtures/utcp-collision.json")).unwrap();
     let mut persisted = reviewed.clone();
     persisted["manuals"][0]["approvedToolDigest"] = collision["digest"].clone();
     persisted["manuals"][0]["tools"] = collision["tools"].clone();
     let mut localhost = reviewed.clone();
     localhost["manuals"][0]["callTemplate"]["url"] = json!(format!(
-        "http://localhost:{}/private-manual", listener.local_addr().unwrap().port()
+        "http://localhost:{}/private-manual",
+        listener.local_addr().unwrap().port()
     ));
+    let mut named = localhost.clone();
+    named["manuals"][0]["callTemplate"]["url"] = json!(format!(
+        "http://tools.localhost:{}/private-manual",
+        listener.local_addr().unwrap().port()
+    ));
+    let mut lookalike = named["manuals"][0].clone();
+    lookalike["id"] = json!("lookalike");
+    lookalike["callTemplate"]["name"] = json!("lookalike");
+    lookalike["callTemplate"]["url"] = json!("http://tools.localhost.example/manual");
+    named["manuals"].as_array_mut().unwrap().push(lookalike);
     let mut embedded = reviewed.clone();
     for field in ["manual", "tools", "pendingToolDigest", "digest"] {
         let mut row = reviewed["manuals"][0].clone();
@@ -1471,8 +1486,10 @@ async fn utcp_intake_through_the_binary_stays_offline() {
         embedded["manuals"].as_array_mut().unwrap().push(row);
     }
     let mut mapped = mixed.clone();
-    mapped["manuals"][0]["vaultVariables"] = json!({"A":"secret-canary","fixture_B":"secret-canary"});
-    mapped["manuals"][0]["callTemplate"]["headers"] = json!({"X":"$A ${B} $MISSING_CANARY $MISSING_CANARY"});
+    mapped["manuals"][0]["vaultVariables"] =
+        json!({"A":"secret-canary","fixture_B":"secret-canary"});
+    mapped["manuals"][0]["callTemplate"]["headers"] =
+        json!({"X":"$A ${B} $MISSING_CANARY $MISSING_CANARY"});
     mapped["manuals"][1]["vaultVariables"] = json!({"MISSING_CANARY":"secret-canary"});
     mapped["manuals"][1]["callTemplate"] = json!({"url":"$OTHER"});
     let mut transports = mapped.clone();
@@ -1509,23 +1526,82 @@ async fn utcp_intake_through_the_binary_stays_offline() {
     independent["callTemplate"]["name"] = json!("independent");
     let ambiguous = json!({"manuals":[disabled, mixed["manuals"][0], independent]});
     // Keep the TypeScript writer's bytes except for the ephemeral listener port.
-    let stored = include_str!("fixtures/utcp-stored.json")
-        .replace("127.0.0.1:19876", &listener.local_addr().unwrap().to_string());
+    let stored = include_str!("fixtures/utcp-stored.json").replace(
+        "127.0.0.1:19876",
+        &listener.local_addr().unwrap().to_string(),
+    );
     for (body, expected, _mode) in [
-        (stored, json!({"event":"utcp.offline","offline":1,"unsupported":2,"missingMappings":1}), 0o600),
-        (ambiguous.to_string(), json!({"event":"utcp.offline","offline":1,"unsupported":1}), 0o600),
-        (persisted.to_string(), json!({"event":"utcp.offline","offline":0,"unsupported":2}), 0o600),
-        (authenticated.to_string(), json!({"event":"utcp.offline","offline":0,"unsupported":1}), 0o600),
-        (localhost.to_string(), json!({"event":"utcp.offline","offline":1,"unsupported":1}), 0o600),
-        (embedded.to_string(), json!({"event":"utcp.offline","offline":1,"unsupported":5}), 0o600),
-        (transports.to_string(), json!({"event":"utcp.offline","offline":0,"unsupported":4,"missingMappings":1}), 0o600),
-        (isolated.to_string(), json!({"event":"utcp.offline","offline":1,"unsupported":4}), 0o600),
-        (mapped.to_string(), json!({"event":"utcp.offline","offline":0,"unsupported":2,"missingMappings":1}), 0o600),
-        (reviewed.to_string(), json!({"event":"utcp.offline","offline":1,"unsupported":1}), 0o600),
-        (mixed.to_string(), json!({"event":"utcp.offline","offline":1,"unsupported":1}), 0o600),
-        ("{secret-canary".to_string(), json!({"event":"utcp.invalid-config"}), 0o600),
+        (
+            stored,
+            json!({"event":"utcp.offline","offline":1,"unsupported":2,"missingMappings":1}),
+            0o600,
+        ),
+        (
+            ambiguous.to_string(),
+            json!({"event":"utcp.offline","offline":1,"unsupported":1}),
+            0o600,
+        ),
+        (
+            persisted.to_string(),
+            json!({"event":"utcp.offline","offline":0,"unsupported":2}),
+            0o600,
+        ),
+        (
+            authenticated.to_string(),
+            json!({"event":"utcp.offline","offline":0,"unsupported":1}),
+            0o600,
+        ),
+        (
+            named.to_string(),
+            json!({"event":"utcp.offline","offline":1,"unsupported":2}),
+            0o600,
+        ),
+        (
+            localhost.to_string(),
+            json!({"event":"utcp.offline","offline":1,"unsupported":1}),
+            0o600,
+        ),
+        (
+            embedded.to_string(),
+            json!({"event":"utcp.offline","offline":1,"unsupported":5}),
+            0o600,
+        ),
+        (
+            transports.to_string(),
+            json!({"event":"utcp.offline","offline":0,"unsupported":4,"missingMappings":1}),
+            0o600,
+        ),
+        (
+            isolated.to_string(),
+            json!({"event":"utcp.offline","offline":1,"unsupported":4}),
+            0o600,
+        ),
+        (
+            mapped.to_string(),
+            json!({"event":"utcp.offline","offline":0,"unsupported":2,"missingMappings":1}),
+            0o600,
+        ),
+        (
+            reviewed.to_string(),
+            json!({"event":"utcp.offline","offline":1,"unsupported":1}),
+            0o600,
+        ),
+        (
+            mixed.to_string(),
+            json!({"event":"utcp.offline","offline":1,"unsupported":1}),
+            0o600,
+        ),
+        (
+            "{secret-canary".to_string(),
+            json!({"event":"utcp.invalid-config"}),
+            0o600,
+        ),
         #[cfg(unix)]
-        (mixed.to_string(), json!({"event":"utcp.invalid-config"}), 0o660),
+        (
+            mixed.to_string(),
+            json!({"event":"utcp.invalid-config"}),
+            0o660,
+        ),
     ] {
         let dir = scratch_dir("utcp-intake");
         let state = dir.join("state");
@@ -1544,15 +1620,34 @@ async fn utcp_intake_through_the_binary_stays_offline() {
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let output = std::fs::read_to_string(&log).unwrap();
-                assert!(!["owner-canary", "secret-canary", "private-manual", "MISSING_CANARY", "mapping-canary", collision["digest"].as_str().unwrap(), header["digest"].as_str().unwrap(), saved]
-                    .iter().any(|key| output.contains(key)));
-                if output.lines().any(|line| serde_json::from_str::<Value>(line).ok().as_ref() == Some(&expected)) {
+                assert!(
+                    ![
+                        "owner-canary",
+                        "secret-canary",
+                        "private-manual",
+                        "MISSING_CANARY",
+                        "mapping-canary",
+                        collision["digest"].as_str().unwrap(),
+                        header["digest"].as_str().unwrap(),
+                        saved
+                    ]
+                    .iter()
+                    .any(|key| output.contains(key))
+                );
+                if output.lines().any(|line| {
+                    serde_json::from_str::<Value>(line).ok().as_ref() == Some(&expected)
+                }) {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
-        }).await.expect("missing aggregate UTCP diagnostic");
+        })
+        .await
+        .expect("missing aggregate UTCP diagnostic");
         assert_eq!(std::fs::read_to_string(config).unwrap(), body);
-        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
     }
 }

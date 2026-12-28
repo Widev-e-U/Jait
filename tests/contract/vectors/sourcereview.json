@@ -4146,6 +4146,25 @@
         "lines": 1,
         "module": "output",
         "op": "sourcereview.output"
+      },
+      {
+        "op": "sourcereview.output",
+        "module": "output",
+        "chunks": [
+          "Token: gh",
+          "s_fixture.sample.",
+          "********",
+          "\r\nready"
+        ]
+      },
+      {
+        "op": "sourcereview.output",
+        "module": "output",
+        "chunks": [
+          "notes g",
+          "h",
+          "x then ready"
+        ]
       }
     ],
     "assertions": [
@@ -4156,7 +4175,18 @@
           "b\nc\nd\n",
           "c\nd\n",
           "abcdef\nghi",
-          "old\nkept\n"
+          "old\nkept\n",
+          [
+            "Token: ",
+            "[redacted GitHub App token]",
+            "",
+            "\r\nready"
+          ],
+          [
+            "notes ",
+            "",
+            "ghx then ready"
+          ]
         ]
       }
     ]
@@ -24895,6 +24925,20 @@
           "command": "exit 0",
           "explanation": "fixture"
         }
+      },
+      {
+        "op": "sourcereview.executeWrapper",
+        "module": "executeWrapper",
+        "input": {
+          "command": "pwd",
+          "explanation": "fixture",
+          "ssh": {
+            "host": "fixture.invalid",
+            "username": "tester",
+            "port": 2222,
+            "strictHostKeyChecking": true
+          }
+        }
       }
     ],
     "assertions": [
@@ -24935,7 +24979,8 @@
                 },
                 true
               ]
-            ]
+            ],
+            "sshSchemaIdentity": true
           },
           {
             "name": "execute",
@@ -24965,7 +25010,8 @@
                 },
                 true
               ]
-            ]
+            ],
+            "sshSchemaIdentity": true
           },
           {
             "name": "execute",
@@ -24994,7 +25040,44 @@
                 },
                 true
               ]
-            ]
+            ],
+            "sshSchemaIdentity": true
+          },
+          {
+            "name": "execute",
+            "required": [
+              "command",
+              "explanation"
+            ],
+            "resultIdentity": true,
+            "result": {
+              "ok": true,
+              "message": "inner terminal result"
+            },
+            "calls": [
+              [
+                "factory",
+                true,
+                true,
+                true,
+                true,
+                true
+              ],
+              [
+                "execute",
+                {
+                  "command": "pwd",
+                  "ssh": {
+                    "host": "fixture.invalid",
+                    "username": "tester",
+                    "port": 2222,
+                    "strictHostKeyChecking": true
+                  }
+                },
+                true
+              ]
+            ],
+            "sshSchemaIdentity": true
           }
         ]
       }
@@ -63423,7 +63506,7 @@
               "realtimeVoice": "marin",
               "voiceEscalationAsyncMs": 12000,
               "voiceEscalationFillerMs": 2500,
-              "sttPrompt": "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+              "sttPrompt": "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')",
               "primaryGateway": "",
               "primaryToken": "",
               "nodeName": "",
@@ -63481,7 +63564,7 @@
               "realtimeVoice": "marin",
               "voiceEscalationAsyncMs": 12000,
               "voiceEscalationFillerMs": 2500,
-              "sttPrompt": "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+              "sttPrompt": "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')",
               "primaryGateway": "",
               "primaryToken": "",
               "nodeName": "",
@@ -63540,7 +63623,7 @@
               "realtimeVoice": "marin",
               "voiceEscalationAsyncMs": 12000,
               "voiceEscalationFillerMs": 2500,
-              "sttPrompt": "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+              "sttPrompt": "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')",
               "primaryGateway": "",
               "primaryToken": "",
               "nodeName": "",
@@ -63598,7 +63681,7 @@
               "realtimeVoice": "marin",
               "voiceEscalationAsyncMs": 12000,
               "voiceEscalationFillerMs": 2500,
-              "sttPrompt": "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+              "sttPrompt": "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')",
               "primaryGateway": "",
               "primaryToken": "",
               "nodeName": "",
@@ -63658,7 +63741,7 @@
               "realtimeVoice": "marin",
               "voiceEscalationAsyncMs": 12000,
               "voiceEscalationFillerMs": 2500,
-              "sttPrompt": "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+              "sttPrompt": "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')",
               "primaryGateway": "",
               "primaryToken": "",
               "nodeName": "",
@@ -63718,7 +63801,7 @@
               "realtimeVoice": "marin",
               "voiceEscalationAsyncMs": 12000,
               "voiceEscalationFillerMs": 2500,
-              "sttPrompt": "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+              "sttPrompt": "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')",
               "primaryGateway": "",
               "primaryToken": "",
               "nodeName": "",
@@ -63777,7 +63860,7 @@
               "realtimeVoice": "marin",
               "voiceEscalationAsyncMs": 12000,
               "voiceEscalationFillerMs": 2500,
-              "sttPrompt": "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+              "sttPrompt": "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')",
               "primaryGateway": "",
               "primaryToken": "",
               "nodeName": "",
@@ -63836,7 +63919,7 @@
               "realtimeVoice": "marin",
               "voiceEscalationAsyncMs": 12000,
               "voiceEscalationFillerMs": 2500,
-              "sttPrompt": "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+              "sttPrompt": "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')",
               "primaryGateway": "",
               "primaryToken": "",
               "nodeName": "",
@@ -63896,7 +63979,7 @@
               "realtimeVoice": "marin",
               "voiceEscalationAsyncMs": 12000,
               "voiceEscalationFillerMs": 2500,
-              "sttPrompt": "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+              "sttPrompt": "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')",
               "primaryGateway": "https://primary.fixture",
               "primaryToken": "fixture-token",
               "nodeName": "Fixture",
@@ -63954,7 +64037,7 @@
               "realtimeVoice": "marin",
               "voiceEscalationAsyncMs": 12000,
               "voiceEscalationFillerMs": 2500,
-              "sttPrompt": "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+              "sttPrompt": "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')",
               "primaryGateway": "",
               "primaryToken": "",
               "nodeName": "",
@@ -64012,7 +64095,7 @@
               "realtimeVoice": "marin",
               "voiceEscalationAsyncMs": 12000,
               "voiceEscalationFillerMs": 2500,
-              "sttPrompt": "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+              "sttPrompt": "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')",
               "primaryGateway": "",
               "primaryToken": "",
               "nodeName": "",
@@ -64070,7 +64153,7 @@
               "realtimeVoice": "marin",
               "voiceEscalationAsyncMs": 12000,
               "voiceEscalationFillerMs": 2500,
-              "sttPrompt": "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+              "sttPrompt": "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')",
               "primaryGateway": "",
               "primaryToken": "",
               "nodeName": "",
@@ -64128,7 +64211,7 @@
               "realtimeVoice": "marin",
               "voiceEscalationAsyncMs": 12000,
               "voiceEscalationFillerMs": 2500,
-              "sttPrompt": "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+              "sttPrompt": "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')",
               "primaryGateway": "",
               "primaryToken": "",
               "nodeName": "",
@@ -64187,7 +64270,7 @@
               "realtimeVoice": "marin",
               "voiceEscalationAsyncMs": 12000,
               "voiceEscalationFillerMs": 2500,
-              "sttPrompt": "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+              "sttPrompt": "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')",
               "primaryGateway": "https://primary.fixture",
               "primaryToken": "",
               "nodeName": "",
@@ -64246,7 +64329,7 @@
               "realtimeVoice": "marin",
               "voiceEscalationAsyncMs": 12000,
               "voiceEscalationFillerMs": 2500,
-              "sttPrompt": "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+              "sttPrompt": "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')",
               "primaryGateway": "https://primary.fixture",
               "primaryToken": "",
               "nodeName": "",
@@ -64305,7 +64388,7 @@
               "realtimeVoice": "marin",
               "voiceEscalationAsyncMs": 12000,
               "voiceEscalationFillerMs": 2500,
-              "sttPrompt": "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+              "sttPrompt": "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')",
               "primaryGateway": "https://primary.fixture",
               "primaryToken": "",
               "nodeName": "",
@@ -64364,7 +64447,7 @@
               "realtimeVoice": "marin",
               "voiceEscalationAsyncMs": 12000,
               "voiceEscalationFillerMs": 2500,
-              "sttPrompt": "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+              "sttPrompt": "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')",
               "primaryGateway": "",
               "primaryToken": "",
               "nodeName": "",
@@ -70910,6 +70993,7 @@
         "statuses": {
           "token-a": 404
         },
+        "errorBody": "{\"error\":{\"details\":[{\"@type\":\"type.googleapis.com/google.firebase.fcm.v1.FcmError\",\"errorCode\":\"UNREGISTERED\"}]}}",
         "steps": [
           {
             "kind": "completed",
@@ -75181,18 +75265,40 @@
     "id": "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_67_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remotePolicy",
         "module": "reusedRemoteExecutor",
-        "source": "packages/gateway/src/tools/remote-executor.ts",
-        "source_test": "packages/gateway/src/tools/remote-executor.test.ts",
-        "fixture": "gateway-src-tools-remote-executor-test-15c0d319",
-        "test": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_67_3"
+        "action": "timeout",
+        "tool": "terminal.run",
+        "input": {}
+      },
+      {
+        "op": "sourcereview.remotePolicy",
+        "module": "reusedRemoteExecutor",
+        "action": "timeout",
+        "tool": "execute",
+        "input": {
+          "command": "ls"
+        }
+      },
+      {
+        "op": "sourcereview.remotePolicy",
+        "module": "reusedRemoteExecutor",
+        "action": "timeout",
+        "tool": "jait.terminal",
+        "input": {
+          "timeout": 3600000
+        }
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          3630000,
+          3630000,
+          3630000
+        ]
       }
     ]
   },
@@ -75200,18 +75306,32 @@
     "id": "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_73_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remotePolicy",
         "module": "reusedRemoteExecutor",
-        "source": "packages/gateway/src/tools/remote-executor.ts",
-        "source_test": "packages/gateway/src/tools/remote-executor.test.ts",
-        "fixture": "gateway-src-tools-remote-executor-test-15c0d319",
-        "test": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_73_3"
+        "action": "timeout",
+        "tool": "terminal.run",
+        "input": {
+          "timeout": 0
+        }
+      },
+      {
+        "op": "sourcereview.remotePolicy",
+        "module": "reusedRemoteExecutor",
+        "action": "timeout",
+        "tool": "terminal.run",
+        "input": {
+          "timeout": -1
+        }
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          3630000,
+          3630000
+        ]
       }
     ]
   },
@@ -75219,18 +75339,22 @@
     "id": "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_78_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remotePolicy",
         "module": "reusedRemoteExecutor",
-        "source": "packages/gateway/src/tools/remote-executor.ts",
-        "source_test": "packages/gateway/src/tools/remote-executor.test.ts",
-        "fixture": "gateway-src-tools-remote-executor-test-15c0d319",
-        "test": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_78_3"
+        "action": "timeout",
+        "tool": "terminal.run",
+        "input": {
+          "timeout": 9007199254740991
+        }
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          86430000
+        ]
       }
     ]
   },
@@ -75238,18 +75362,33 @@
     "id": "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_84_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remotePolicy",
         "module": "reusedRemoteExecutor",
-        "source": "packages/gateway/src/tools/remote-executor.ts",
-        "source_test": "packages/gateway/src/tools/remote-executor.test.ts",
-        "fixture": "gateway-src-tools-remote-executor-test-15c0d319",
-        "test": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_84_3"
+        "action": "timeout",
+        "tool": "terminal.run",
+        "input": {
+          "isBackground": true
+        }
+      },
+      {
+        "op": "sourcereview.remotePolicy",
+        "module": "reusedRemoteExecutor",
+        "action": "timeout",
+        "tool": "execute",
+        "input": {
+          "isBackground": true,
+          "timeout": 3600000
+        }
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          120000,
+          120000
+        ]
       }
     ]
   },
@@ -75257,18 +75396,32 @@
     "id": "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_89_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remotePolicy",
         "module": "reusedRemoteExecutor",
-        "source": "packages/gateway/src/tools/remote-executor.ts",
-        "source_test": "packages/gateway/src/tools/remote-executor.test.ts",
-        "fixture": "gateway-src-tools-remote-executor-test-15c0d319",
-        "test": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_89_3"
+        "action": "timeout",
+        "tool": "fs.read",
+        "input": {
+          "path": "/x"
+        }
+      },
+      {
+        "op": "sourcereview.remotePolicy",
+        "module": "reusedRemoteExecutor",
+        "action": "timeout",
+        "tool": "jait.terminal.list",
+        "input": {
+          "terminalId": "t"
+        }
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          120000,
+          120000
+        ]
       }
     ]
   },
@@ -75276,18 +75429,23 @@
     "id": "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_105_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remotePolicy",
         "module": "reusedRemoteExecutor",
-        "source": "packages/gateway/src/tools/remote-executor.ts",
-        "source_test": "packages/gateway/src/tools/remote-executor.test.ts",
-        "fixture": "gateway-src-tools-remote-executor-test-15c0d319",
-        "test": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_105_3"
+        "action": "select",
+        "path": "existing"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "node": null,
+            "scans": 0,
+            "lookups": []
+          }
+        ]
       }
     ]
   },
@@ -75295,18 +75453,23 @@
     "id": "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_113_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remotePolicy",
         "module": "reusedRemoteExecutor",
-        "source": "packages/gateway/src/tools/remote-executor.ts",
-        "source_test": "packages/gateway/src/tools/remote-executor.test.ts",
-        "fixture": "gateway-src-tools-remote-executor-test-15c0d319",
-        "test": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_113_3"
+        "action": "select",
+        "path": "missing"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "node": "node-linux",
+            "scans": 1,
+            "lookups": []
+          }
+        ]
       }
     ]
   },
@@ -75314,18 +75477,23 @@
     "id": "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_119_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remotePolicy",
         "module": "reusedRemoteExecutor",
-        "source": "packages/gateway/src/tools/remote-executor.ts",
-        "source_test": "packages/gateway/src/tools/remote-executor.test.ts",
-        "fixture": "gateway-src-tools-remote-executor-test-15c0d319",
-        "test": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_119_3"
+        "action": "select",
+        "path": "windows"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "node": "node-windows",
+            "scans": 1,
+            "lookups": []
+          }
+        ]
       }
     ]
   },
@@ -75333,18 +75501,37 @@
     "id": "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_125_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remotePolicy",
         "module": "reusedRemoteExecutor",
-        "source": "packages/gateway/src/tools/remote-executor.ts",
-        "source_test": "packages/gateway/src/tools/remote-executor.test.ts",
-        "fixture": "gateway-src-tools-remote-executor-test-15c0d319",
-        "test": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_125_3"
+        "action": "select",
+        "path": "existing"
+      },
+      {
+        "op": "sourcereview.remotePolicy",
+        "module": "reusedRemoteExecutor",
+        "action": "select",
+        "path": "existing",
+        "projectNodeId": "node-linux"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "node": null,
+            "scans": 0,
+            "lookups": []
+          },
+          {
+            "node": "node-linux",
+            "scans": 0,
+            "lookups": [
+              "node-linux"
+            ]
+          }
+        ]
       }
     ]
   },
@@ -75352,18 +75539,26 @@
     "id": "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_135_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remotePolicy",
         "module": "reusedRemoteExecutor",
-        "source": "packages/gateway/src/tools/remote-executor.ts",
-        "source_test": "packages/gateway/src/tools/remote-executor.test.ts",
-        "fixture": "gateway-src-tools-remote-executor-test-15c0d319",
-        "test": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_135_3"
+        "action": "select",
+        "path": "missing",
+        "projectNodeId": "dead-node-id"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "node": "node-linux",
+            "scans": 1,
+            "lookups": [
+              "dead-node-id"
+            ]
+          }
+        ]
       }
     ]
   },
@@ -75371,18 +75566,25 @@
     "id": "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_142_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remotePolicy",
         "module": "reusedRemoteExecutor",
-        "source": "packages/gateway/src/tools/remote-executor.ts",
-        "source_test": "packages/gateway/src/tools/remote-executor.test.ts",
-        "fixture": "gateway-src-tools-remote-executor-test-15c0d319",
-        "test": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_142_3"
+        "action": "select",
+        "path": "missing",
+        "projectNodeId": "gateway",
+        "tool": "jait.terminal"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "node": null,
+            "scans": 0,
+            "lookups": []
+          }
+        ]
       }
     ]
   },
@@ -86683,7 +86885,7 @@
           {
             "result": {
               "ok": false,
-              "message": "Authenticated user required to mint an agent GitHub token."
+              "message": "Authenticated user required to inspect GitHub App connections."
             },
             "calls": []
           }
@@ -86708,9 +86910,13 @@
           {
             "result": {
               "ok": false,
-              "message": "No agent identity resolved; pass agentId explicitly."
+              "message": "Specify agentId (or run inside that agent's thread) to test its connection."
             },
-            "calls": []
+            "calls": [
+              [
+                "service"
+              ]
+            ]
           }
         ]
       }
@@ -86843,6 +87049,25 @@
           "agentId": "agent"
         },
         "webhookSecret": "fixture-secret"
+      },
+      {
+        "op": "sourcereview.agentGithubTools",
+        "module": "agentGithubTools",
+        "input": {
+          "action": "verify",
+          "agentId": " agent "
+        },
+        "verification": {
+          "connection": {
+            "status": "connected",
+            "installationId": "123"
+          },
+          "app": null
+        },
+        "context": {
+          "userId": "fixture-owner",
+          "threadId": "fixture-thread"
+        }
       }
     ],
     "assertions": [
@@ -86885,6 +87110,29 @@
               [
                 "webhookSecret",
                 "owner",
+                "agent"
+              ]
+            ]
+          },
+          {
+            "result": {
+              "ok": true,
+              "message": "Agent agent GitHub App verified (connected, installation 123).",
+              "data": {
+                "connection": {
+                  "status": "connected",
+                  "installationId": "123"
+                },
+                "app": null
+              }
+            },
+            "calls": [
+              [
+                "service"
+              ],
+              [
+                "verify",
+                "fixture-owner",
                 "agent"
               ]
             ]
@@ -86957,7 +87205,8 @@
         "token": true,
         "input": {
           "agentId": "agent"
-        }
+        },
+        "error": "fixture connection is missing"
       }
     ],
     "assertions": [
@@ -86968,14 +87217,14 @@
           {
             "result": {
               "ok": false,
-              "message": "Agent agent has no GitHub App connected. Connect it on the Agents page first."
+              "message": "Agent GitHub App test failed: fixture connection is missing"
             },
             "calls": [
               [
                 "service"
               ],
               [
-                "get",
+                "test",
                 "owner",
                 "agent"
               ]
@@ -86995,13 +87244,7 @@
         "input": {
           "agentId": "agent"
         },
-        "connection": {
-          "status": "error",
-          "lastError": "broken"
-        },
-        "env": {
-          "GH_TOKEN": "fixture-must-not-mint"
-        }
+        "error": "fixture installation is unavailable"
       }
     ],
     "assertions": [
@@ -87012,14 +87255,14 @@
           {
             "result": {
               "ok": false,
-              "message": "Agent agent GitHub App is error: broken."
+              "message": "Agent GitHub App test failed: fixture installation is unavailable"
             },
             "calls": [
               [
                 "service"
               ],
               [
-                "get",
+                "test",
                 "owner",
                 "agent"
               ]
@@ -87039,8 +87282,8 @@
         "input": {
           "agentId": "agent"
         },
-        "connection": {
-          "status": "pending"
+        "testResult": {
+          "ok": false
         }
       }
     ],
@@ -87051,15 +87294,18 @@
         "value": [
           {
             "result": {
-              "ok": false,
-              "message": "Agent agent GitHub App is pending: not usable yet."
+              "ok": true,
+              "message": "Agent agent GitHub App test failed.",
+              "data": {
+                "ok": false
+              }
             },
             "calls": [
               [
                 "service"
               ],
               [
-                "get",
+                "test",
                 "owner",
                 "agent"
               ]
@@ -87210,6 +87456,127 @@
           "agentId": "agent"
         },
         "error": "fixture failure"
+      },
+      {
+        "op": "sourcereview.agentGithubTools",
+        "module": "agentGithubTools",
+        "input": {
+          "action": "verify",
+          "agentId": "agent"
+        },
+        "error": "fixture verify failed"
+      },
+      {
+        "op": "sourcereview.agentGithubTools",
+        "module": "agentGithubTools",
+        "input": {
+          "action": "verify"
+        }
+      }
+    ],
+    "assertions": [
+      {
+        "path": "",
+        "kind": "eq",
+        "value": [
+          {
+            "result": {
+              "ok": false,
+              "message": "Agent GitHub App test failed: fixture failure"
+            },
+            "calls": [
+              [
+                "service"
+              ],
+              [
+                "test",
+                "owner",
+                "agent"
+              ]
+            ]
+          },
+          {
+            "result": {
+              "ok": false,
+              "message": "Agent GitHub App verification failed: fixture verify failed"
+            },
+            "calls": [
+              [
+                "service"
+              ],
+              [
+                "verify",
+                "owner",
+                "agent"
+              ]
+            ]
+          },
+          {
+            "result": {
+              "ok": false,
+              "message": "Specify agentId (or run inside that agent's thread) to verify its connection."
+            },
+            "calls": [
+              [
+                "service"
+              ]
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "internal.sourcereview.agent-github-token-no-env",
+    "calls": [
+      {
+        "op": "sourcereview.agentGithubTools",
+        "module": "agentGithubTools",
+        "token": true,
+        "input": {
+          "agentId": "agent"
+        }
+      }
+    ],
+    "assertions": [
+      {
+        "path": "",
+        "kind": "eq",
+        "value": [
+          {
+            "result": {
+              "ok": true,
+              "message": "Agent agent authenticates as its App bot with access to 0 repositories.",
+              "data": {
+                "ok": true
+              }
+            },
+            "calls": [
+              [
+                "service"
+              ],
+              [
+                "test",
+                "owner",
+                "agent"
+              ]
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "internal.sourcereview.agent-github-token-error",
+    "calls": [
+      {
+        "op": "sourcereview.agentGithubTools",
+        "module": "agentGithubTools",
+        "token": true,
+        "input": {
+          "agentId": "agent"
+        },
+        "error": "fixture failure"
       }
     ],
     "assertions": [
@@ -87238,99 +87605,6 @@
     ]
   },
   {
-    "id": "internal.sourcereview.agent-github-token-no-env",
-    "calls": [
-      {
-        "op": "sourcereview.agentGithubTools",
-        "module": "agentGithubTools",
-        "token": true,
-        "input": {
-          "agentId": "agent"
-        },
-        "connection": {
-          "status": "connected",
-          "agentId": "agent"
-        }
-      }
-    ],
-    "assertions": [
-      {
-        "path": "",
-        "kind": "eq",
-        "value": [
-          {
-            "result": {
-              "ok": false,
-              "message": "Agent agent GitHub App could not mint a token."
-            },
-            "calls": [
-              [
-                "service"
-              ],
-              [
-                "get",
-                "owner",
-                "agent"
-              ],
-              [
-                "env",
-                "owner",
-                "agent"
-              ]
-            ]
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.agent-github-token-error",
-    "calls": [
-      {
-        "op": "sourcereview.agentGithubTools",
-        "module": "agentGithubTools",
-        "token": true,
-        "input": {
-          "agentId": "agent"
-        },
-        "connection": {
-          "status": "connected",
-          "agentId": "agent"
-        },
-        "error": "fixture failure"
-      }
-    ],
-    "assertions": [
-      {
-        "path": "",
-        "kind": "eq",
-        "value": [
-          {
-            "result": {
-              "ok": false,
-              "message": "Could not mint agent GitHub token: fixture failure"
-            },
-            "calls": [
-              [
-                "service"
-              ],
-              [
-                "get",
-                "owner",
-                "agent"
-              ],
-              [
-                "env",
-                "owner",
-                "agent"
-              ]
-            ]
-          }
-        ]
-      }
-    ]
-  },
-  {
     "id": "internal.sourcereview.agent-github-token-mint",
     "calls": [
       {
@@ -87340,16 +87614,13 @@
         "input": {
           "agentId": " agent "
         },
-        "connection": {
-          "status": "connected",
-          "agentId": "agent"
-        },
-        "env": {
-          "GH_TOKEN": "fixture-token",
-          "GITHUB_APP_BOT_LOGIN": "fixture-bot",
-          "GITHUB_APP_SLUG": "fixture-app",
-          "GITHUB_APP_INSTALLATION_ID": "42",
-          "JAIT_GITHUB_TOKEN_EXPIRES_AT": "2026-10-20T00:00:00Z"
+        "testResult": {
+          "ok": true,
+          "botLogin": "fixture-bot",
+          "repositoryCount": 2,
+          "sampleRepositories": [
+            "fixture/repository"
+          ]
         }
       }
     ],
@@ -87361,22 +87632,14 @@
           {
             "result": {
               "ok": true,
-              "message": "Minted GitHub App token for agent agent as fixture-bot, expiring 2026-10-20T00:00:00Z.",
+              "message": "Agent agent authenticates as fixture-bot with access to 2 repositories.",
               "data": {
-                "token": "fixture-token",
-                "tokenType": "installation",
-                "identity": "fixture-bot",
-                "appSlug": "fixture-app",
-                "installationId": "42",
-                "expiresAt": "2026-10-20T00:00:00Z",
-                "env": {
-                  "GH_TOKEN": "fixture-token",
-                  "GITHUB_APP_BOT_LOGIN": "fixture-bot",
-                  "GITHUB_APP_SLUG": "fixture-app",
-                  "GITHUB_APP_INSTALLATION_ID": "42",
-                  "JAIT_GITHUB_TOKEN_EXPIRES_AT": "2026-10-20T00:00:00Z"
-                },
-                "usage": "Use the token as GH_TOKEN for gh/git commands, e.g.\n  GH_TOKEN=fixture-token gh api /installation/repositories\nIt expires shortly, so mint a fresh one per task instead of storing it."
+                "ok": true,
+                "botLogin": "fixture-bot",
+                "repositoryCount": 2,
+                "sampleRepositories": [
+                  "fixture/repository"
+                ]
               }
             },
             "calls": [
@@ -87384,12 +87647,7 @@
                 "service"
               ],
               [
-                "get",
-                "owner",
-                "agent"
-              ],
-              [
-                "env",
+                "test",
                 "owner",
                 "agent"
               ]
@@ -87407,8 +87665,13 @@
         "module": "agentGithubTools",
         "token": true,
         "currentAgentId": "agent",
-        "connection": {
-          "status": "error"
+        "testResult": {
+          "ok": true,
+          "botLogin": "fixture-bot",
+          "repositoryCount": 2,
+          "sampleRepositories": [
+            "fixture/repository"
+          ]
         }
       }
     ],
@@ -87419,10 +87682,21 @@
         "value": [
           {
             "result": {
-              "ok": false,
-              "message": "Agent agent GitHub App is error: not usable yet."
+              "ok": true,
+              "message": "Agent agent authenticates as fixture-bot with access to 2 repositories.",
+              "data": {
+                "ok": true,
+                "botLogin": "fixture-bot",
+                "repositoryCount": 2,
+                "sampleRepositories": [
+                  "fixture/repository"
+                ]
+              }
             },
             "calls": [
+              [
+                "service"
+              ],
               [
                 "identity",
                 {
@@ -87431,10 +87705,7 @@
                 }
               ],
               [
-                "service"
-              ],
-              [
-                "get",
+                "test",
                 "owner",
                 "agent"
               ]

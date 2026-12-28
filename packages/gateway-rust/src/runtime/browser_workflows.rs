@@ -132,8 +132,12 @@ impl Workflows {
         }));
     }
 
-    fn model_for(&self, ctx: &ToolExecutionContext) -> Option<&crate::services::jait_llm::ResolvedJaitLlmConfig> {
-        self.turn_model.as_deref()
+    fn model_for(
+        &self,
+        ctx: &ToolExecutionContext,
+    ) -> Option<&crate::services::jait_llm::ResolvedJaitLlmConfig> {
+        self.turn_model
+            .as_deref()
             .filter(|turn| turn.user == ctx.user_id && turn.session == ctx.session_id)
             .map(|turn| &turn.model)
     }
@@ -363,7 +367,9 @@ impl Workflows {
                 } else {
                     step.clone()
                 };
-                emit(json!({"type":"tool_start","tool":tool,"args":visible,"call_id":child.action_id}));
+                emit(
+                    json!({"type":"tool_start","tool":tool,"args":visible,"call_id":child.action_id}),
+                );
             }
             // Cancel via the normal child token and wait for cleanup. Dropping
             // a click future alone cannot establish whether the effect happened.

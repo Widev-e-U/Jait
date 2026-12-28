@@ -539,14 +539,10 @@ fn valid_uuid(value: &Value) -> Option<String> {
     if bytes.len() != 36 {
         return None;
     }
-    if !bytes
-        .iter()
-        .enumerate()
-        .all(|(index, byte)| match index {
-            8 | 13 | 18 | 23 => *byte == b'-',
-            _ => byte.is_ascii_hexdigit(),
-        })
-    {
+    if !bytes.iter().enumerate().all(|(index, byte)| match index {
+        8 | 13 | 18 | 23 => *byte == b'-',
+        _ => byte.is_ascii_hexdigit(),
+    }) {
         return None;
     }
     Some(text.to_owned())
@@ -851,10 +847,16 @@ mod tests {
     #[test]
     fn valid_name_uses_js_trim_and_utf16_bound_like_ts_zod() {
         // JS trim strips a BOM edge but keeps NEL; zod max(64) counts UTF-16 units.
-        assert_eq!(valid_name(&json!("\u{feff}Work\u{feff}")).as_deref(), Some("Work"));
+        assert_eq!(
+            valid_name(&json!("\u{feff}Work\u{feff}")).as_deref(),
+            Some("Work")
+        );
         assert_eq!(valid_name(&json!("\u{85}")).as_deref(), Some("\u{85}"));
         assert_eq!(valid_name(&json!("   ")), None);
-        assert_eq!(valid_name(&json!("\u{1F600}".repeat(32))).map(|n| n.chars().count()), Some(32));
+        assert_eq!(
+            valid_name(&json!("\u{1F600}".repeat(32))).map(|n| n.chars().count()),
+            Some(32)
+        );
         assert_eq!(valid_name(&json!("\u{1F600}".repeat(33))), None);
         assert_eq!(valid_name(&json!("a".repeat(65))), None);
     }
@@ -866,13 +868,22 @@ mod tests {
         assert!(valid_uuid(&json!("550E8400-E29B-41D4-A716-446655440000")).is_some());
         // Forms `Uuid::parse_str` accepts but zod `uuid()` rejects.
         assert_eq!(valid_uuid(&json!("550e8400e29b41d4a716446655440000")), None);
-        assert_eq!(valid_uuid(&json!("{550e8400-e29b-41d4-a716-446655440000}")), None);
+        assert_eq!(
+            valid_uuid(&json!("{550e8400-e29b-41d4-a716-446655440000}")),
+            None
+        );
         assert_eq!(
             valid_uuid(&json!("urn:uuid:550e8400-e29b-41d4-a716-446655440000")),
             None
         );
-        assert_eq!(valid_uuid(&json!("550e8400-e29b-41d4-a716-44665544000g")), None);
-        assert_eq!(valid_uuid(&json!("550e8400-e29b-41d4-a716-44665544000")), None);
+        assert_eq!(
+            valid_uuid(&json!("550e8400-e29b-41d4-a716-44665544000g")),
+            None
+        );
+        assert_eq!(
+            valid_uuid(&json!("550e8400-e29b-41d4-a716-44665544000")),
+            None
+        );
         assert_eq!(valid_uuid(&json!(42)), None);
     }
 }

@@ -4214,7 +4214,7 @@ function completedIconBackground(status: string | undefined) {
   return status === 'success' ? 'bg-emerald-500/[0.08]' : 'bg-muted'
 }
 
-function CollapsedToolSummary({ calls, animate }: { calls: ToolCallInfo[]; animate: boolean }) {
+function CompactToolSummary({ calls, animate }: { calls: ToolCallInfo[]; animate: boolean }) {
   const summary = summarizeCollapsedToolCalls(calls)
   return (
     <>
@@ -4318,7 +4318,6 @@ function ToolCallCardInner({
     ? structuredTerminalResult.isBackground
     : normalizedArgs.isBackground === true
   const backgroundWatchedResult = structuredTerminalResult?.watched === true
-  const runningHint = getRunningHint(displayTool, normalizedArgs)
   const resolvedInlineSecretPrompt = inlineSecretPrompt ?? renderInlineSecretPrompt?.(call) ?? null
   const hasInlineSecretPrompt = resolvedInlineSecretPrompt != null
   const isPending = call.status === 'pending'
@@ -4754,11 +4753,6 @@ function ToolCallCardInner({
           isError={!!call.result && !call.result.ok}
           isRunning={call.status === 'running'}
         />
-      ) : call.status === 'running' || call.status === 'pending' ? (
-        <div className="flex items-center gap-2 rounded-md border px-3 py-2 text-xs bg-muted/40 text-foreground">
-          <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-          <span className="break-all">{runningHint}</span>
-        </div>
       ) : null}
     </div>
   ) : bodyKind === 'terminal' ? (
@@ -4884,7 +4878,7 @@ function ToolCallCardInner({
     >
       <div className="flex items-center gap-2">
         <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-        <span className="break-all">{runningHint}</span>
+        <span className="break-all">{getRunningHint(displayTool, normalizedArgs)}</span>
       </div>
       <div className="mt-1 text-xs opacity-75">
         Elapsed: <ElapsedLabel startedAt={call.startedAt} completedAt={call.completedAt} now={now} />
@@ -5321,7 +5315,7 @@ function ToolCallGroupInner({ calls, collapsible, threadControlThreads, onOpenTe
           className="flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-2 text-xs text-muted-foreground transition-colors hover:bg-muted/35"
         >
           <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-          <CollapsedToolSummary calls={completedCalls} animate={groupOpen === false} />
+          <CompactToolSummary calls={completedCalls} animate={groupOpen === false} />
           {totalSuccessCount > 0 && (
             <span className="inline-flex items-center gap-0.5 text-green-500">
               <CheckCircle2 className="h-3 w-3" /> {totalSuccessCount}
@@ -5539,14 +5533,12 @@ function AgentToolCallWrapperInner({ provider: _provider, calls, isStreaming, th
             'h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-200',
             effectiveOpen && 'rotate-90',
           )} />
-          {!effectiveOpen && !isActive ? (
-            <CollapsedToolSummary calls={topLevelCalls} animate={open === false} />
+          {isActive && <Loader2 className="h-4 w-4 shrink-0 text-muted-foreground animate-spin" />}
+          {isActive || !effectiveOpen ? (
+            <CompactToolSummary calls={topLevelCalls} animate={!isActive && open === false} />
           ) : (
             <>
-              {isActive
-                ? <Loader2 className="h-4 w-4 shrink-0 text-muted-foreground animate-spin" />
-                : <SummaryIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
-              }
+              <SummaryIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
               <span className="text-sm font-medium text-foreground truncate">
                 {summarizeCollapsedToolCalls(topLevelCalls)}
               </span>

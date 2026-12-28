@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react'
 import { describe, expect, it } from 'vitest'
 import { getSessionContextMenuPosition, moveSidebarItem, orderSidebarItems, orderSidebarProjects, SessionSelector as SessionSelectorBase, sortSessionsByActivity } from './session-selector'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { updateStreams } from '@/hooks/useSessionStreaming'
 import type { ProjectRecord } from '@/hooks/useProjects'
 
 // The selector relies on the app-level TooltipProvider (see App.tsx); mirror that here.
@@ -45,6 +46,20 @@ function createProject(overrides: Partial<ProjectRecord> = {}): ProjectRecord {
 }
 
 describe('SessionSelector', () => {
+  it('shows a starting chat while another chat is selected before the socket confirms it', () => {
+    const pending = updateStreams(new Map(), { type: 'start', id: 'session-5', request: Symbol() })
+    const streams = updateStreams(pending, { type: 'snapshot', ids: [] })
+    const markup = renderToStaticMarkup(
+      <SessionSelector projects={[createProject()]} activeProjectId="project-1" activeSessionId="session-1"
+        streamingSessionIds={new Set(streams.keys())}
+        onCreateProject={() => {}} onRemoveProject={() => {}} onChangeDirectory={() => {}} />,
+    )
+    const rows = markup.split('data-dnd-key="session:')
+    expect(rows[1]).toMatch(/^session-5"/)
+    expect(rows[1]).toContain('animate-spin')
+    expect(rows[2]).not.toContain('animate-spin')
+  })
+
   it('marks approval on the project and in personal chats', () => {
     const markup = renderToStaticMarkup(
       <SessionSelector projects={[createProject()]} activeProjectId={null}

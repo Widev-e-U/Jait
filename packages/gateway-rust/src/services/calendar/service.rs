@@ -828,14 +828,8 @@ mod teams_calendar_tests {
         let db = Connection::open_in_memory().unwrap();
         crate::db::migrate_database(&db).unwrap();
         let users = UserService::new(&db);
-        let owner = users
-            .create_user_with_hash("owner", "fixture")
-            .unwrap()
-            .id;
-        let other = users
-            .create_user_with_hash("other", "fixture")
-            .unwrap()
-            .id;
+        let owner = users.create_user_with_hash("owner", "fixture").unwrap().id;
+        let other = users.create_user_with_hash("other", "fixture").unwrap().id;
         let requests = Arc::new(AtomicUsize::new(0));
         let http: Transport = {
             let requests = requests.clone();
@@ -844,7 +838,9 @@ mod teams_calendar_tests {
                 Box::pin(async move {
                     assert_eq!(request.method, "GET");
                     assert!(
-                        request.url.starts_with("https://graph.microsoft.com/v1.0/me/calendarView?")
+                        request
+                            .url
+                            .starts_with("https://graph.microsoft.com/v1.0/me/calendarView?")
                     );
                     assert_eq!(request.headers["Authorization"], "Bearer fixture-token");
                     Ok(Response {

@@ -1729,6 +1729,7 @@ async fn a_queued_send_keeps_its_id_and_choices_and_the_drain_replays_them() {
             swarm_mode: false,
             plan_mode: false,
             operator_acp: false,
+            terminal_node: None,
             routed_backend: None,
             routed_label: None,
             persona: persona::Choice::Clear,
@@ -2273,6 +2274,109 @@ async fn full_consumer_channel_detaches_without_cancelling_turn() {
     assert!(!cancellation.is_cancelled());
     fixture.finish().await;
 }
+#[test]
+fn acp_capacity_failures_report_gateway_delivery() {
+    for detail in [
+        "ACP owner event capacity exceeded: timed out waiting for the chat receiver",
+        "ACP transport event byte capacity exceeded",
+    ] {
+        let error = SessionTurnError::Turn(TurnError::Provider(detail.into()));
+        assert_eq!(
+            public_error(&error),
+            "The gateway could not keep up with provider events."
+        );
+    }
+    let at_output_limit = SessionTurnError::Turn(TurnError::Provider(
+        "Partial response exceeds persistence limit".into(),
+    ));
+    assert_eq!(
+        public_error(&at_output_limit),
+        "The reply reached the gateway's output limit."
+    );
+}
+
+#[tokio::test]
+async fn lagging_acp_live_stream_replays_while_batch_persistence_continues() {
+    assert_acp_live_replay(1, ACP_LIVE_QUEUE_BYTES).await;
+    assert_acp_live_replay(8, 100).await;
+}
+
+async fn assert_acp_live_replay(frame_limit: usize, byte_limit: usize) {
+    use futures_util::StreamExt;
+
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    let (sender, receiver) = mpsc::channel(frame_limit);
+    let (terminal, terminal_receiver) = ChatStreamEnd::channel();
+    let cancellation = ProcessCancellation::default();
+    let store =
+        SqliteTurnStore::new(fixture.auth.clone(), "owner".into(), "session".into()).unwrap();
+    let batch = event_batch_sink(
+        sender,
+        cancellation.clone(),
+        ChatLimits::default(),
+        store,
+        Arc::new(tokio::sync::Mutex::new(())),
+        StreamFlags {
+            acp_live: Some(AcpLiveStream {
+                terminal: terminal.clone(),
+                bytes: Arc::new(Semaphore::new(byte_limit)),
+            }),
+            ..StreamFlags::default()
+        },
+        None,
+    );
+    let tokens = |content: &[&str]| {
+        content
+            .iter()
+            .map(|text| json!({"type":"token","content":text}))
+            .collect()
+    };
+    batch(tokens(&["one"])).await.unwrap();
+    // Leaving the live response unread fills the queue. The second batch
+    // must return promptly and close that response without cancelling the turn.
+    tokio::time::timeout(Duration::from_secs(2), batch(tokens(&["two", "three"])))
+        .await
+        .expect("persistence should not wait for a lagging ACP client")
+        .unwrap();
+    let mut stream = ChatStream {
+        receiver,
+        terminal: Some(terminal_receiver),
+        ready_terminal: None,
+    };
+    let first = stream.next().await.unwrap().unwrap();
+    assert_eq!(frames(&first)[0]["content"], "one");
+    let marker = stream.next().await.unwrap().unwrap();
+    assert_eq!(frames(&marker)[0]["type"], "replay_required");
+    assert!(stream.next().await.is_none());
+    assert!(!cancellation.is_cancelled());
+
+    batch(tokens(&["four", "five"])).await.unwrap();
+    let saved = fixture
+        .auth
+        .with_database(|db| {
+            let mut query = db.prepare(
+                "SELECT payload FROM session_events WHERE session_id='session'                  AND type='rust.chat.stream' ORDER BY log_id",
+            )?;
+            Ok(query
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?)
+        })
+        .await
+        .unwrap();
+    let saved: Vec<Value> = saved
+        .iter()
+        .map(|row| serde_json::from_str(row).unwrap())
+        .collect();
+    assert_eq!(
+        saved
+            .iter()
+            .map(|row| row["content"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["one", "two", "three", "four", "five"]
+    );
+    fixture.finish().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn abandoned_sink_keeps_serial_guard_until_started_write_finishes() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
@@ -2774,8 +2878,13 @@ async fn joining_mid_stream_snapshot_carries_partial_turn() {
             .await
             .unwrap();
     }
-    let seq = snapshot["seq"].as_i64().expect("snapshot carries its log cursor");
-    assert!(seq > 0, "snapshot cursor must be a real log position: {snapshot}");
+    let seq = snapshot["seq"]
+        .as_i64()
+        .expect("snapshot carries its log cursor");
+    assert!(
+        seq > 0,
+        "snapshot cursor must be a real log position: {snapshot}"
+    );
 
     let events = fixture
         .get("/api/sessions/session/events")
@@ -3649,6 +3758,7 @@ async fn thread_send_with_new_provider_continues_the_same_thread() {
             swarm_mode: false,
             plan_mode: false,
             operator_acp: false,
+            terminal_node: None,
             routed_backend: None,
             routed_label: None,
             persona: Default::default(),
@@ -4064,7 +4174,9 @@ async fn oversized_tool_frames_are_bounded_and_persist_without_failing_turn() {
             "payload": {"blob": huge}
         }),
     ] {
-        sink(event).await.expect("oversized tool frame should be bounded and persisted");
+        sink(event)
+            .await
+            .expect("oversized tool frame should be bounded and persisted");
     }
     assert!(!flags.stream_failed.load(Ordering::Acquire));
     assert!(!cancellation.is_cancelled());
@@ -4653,7 +4765,8 @@ fn chat_history_import_restarts_keep_supervision_without_granting_access() {
         assert!(selection.ask_mode);
         saved = RestartSelection::encode(&selection).unwrap();
     }
-    let legacy = RestartSelection::decode(r#"{"provider":"codex","runtime_mode":"full-access"}"#).unwrap();
+    let legacy =
+        RestartSelection::decode(r#"{"provider":"codex","runtime_mode":"full-access"}"#).unwrap();
     assert_eq!(legacy.runtime_mode, None);
     assert_eq!(legacy.provider.as_deref(), Some("codex"));
 }

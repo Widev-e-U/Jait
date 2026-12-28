@@ -24,6 +24,14 @@ for (const width of [1280, 390]) {
     await page.getByRole('region', { name: 'Assistant', exact: true }).locator('a[href="/home/jakob/jait/README.md:3"]').click()
     await expect(page.getByLabel('Destination')).toHaveText('/home/jakob/jait/README.md')
     await page.screenshot({ path: path.resolve(__dirname, `../../.jait/shots/message-links-${width}.png`) })
+
+    const projectFile = page.getByRole('region', { name: 'Project file', exact: true })
+    await projectFile.getByRole('link', { name: 'Rueckmeldungen.md', exact: true }).click()
+    await expect(projectFile.getByRole('heading', { name: 'Rückmeldungen', exact: true })).toBeVisible()
+    await expect(page.getByLabel('Destination')).toHaveText('Rueckmeldungen.md')
+    if (width === 390) {
+      await projectFile.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/relative-chat-file-preview.png') })
+    }
   })
 }
 

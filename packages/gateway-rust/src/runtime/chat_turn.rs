@@ -371,6 +371,7 @@ pub enum TurnError {
 }
 #[derive(Debug, PartialEq, Eq)]
 pub struct TurnOutcome {
+    pub usage_summary: Option<Value>,
     pub rounds: usize,
     pub tool_calls: usize,
     pub content: String,
@@ -390,7 +391,15 @@ pub(super) struct TurnInputs<'a> {
     pub todos: &'a [Value],
 }
 
+// Only lightweight replay metadata survives outside the model's working window.
+#[derive(Default)]
+pub(crate) struct ReplayPrefix {
+    pub(crate) tool_ids: HashSet<String>,
+    pub(crate) todos: Vec<Value>,
+}
+
 pub struct TurnHistory<T> {
+    pub(crate) prefix: ReplayPrefix,
     pub(crate) messages: Vec<T>,
     pub(crate) prompts: Vec<(usize, String)>,
     pub(crate) checkpoint: Option<ReplayCheckpoint>,
@@ -400,6 +409,7 @@ pub struct TurnHistory<T> {
 impl<T> TurnHistory<T> {
     pub(crate) fn new(messages: Vec<T>) -> Self {
         Self {
+            prefix: ReplayPrefix::default(),
             messages,
             prompts: Vec::new(),
             checkpoint: None,
@@ -515,7 +525,9 @@ impl std::io::Write for ByteCounter {
     }
 }
 
-pub(super) fn json_encoded_len<T: serde::Serialize + ?Sized>(value: &T) -> Result<usize, serde_json::Error> {
+pub(super) fn json_encoded_len<T: serde::Serialize + ?Sized>(
+    value: &T,
+) -> Result<usize, serde_json::Error> {
     let mut counter = ByteCounter(0);
     serde_json::to_writer(&mut counter, value)?;
     Ok(counter.0)
@@ -639,6 +651,7 @@ impl TurnCoordinator<'_> {
             .or_else(|| self.config.timeout.map(|timeout| Instant::now() + timeout));
         check_cancelled(&context.cancellation)?;
         let TurnHistory {
+            prefix,
             messages: mut history,
             mut prompts,
             checkpoint,
@@ -647,7 +660,12 @@ impl TurnCoordinator<'_> {
         let mut summarized_prompts = summarized_imported_prompts;
         let (mut ids, mut history_bytes) =
             validate_turn_history_with_bytes(&history, self.config.max_history_bytes)?;
-        // Validate the full journal and remember its tool IDs before using a summary for the model.
+        // The SQLite reader validated evicted exchanges. Their IDs must still
+        // reject replay, even when a checkpoint further shortens this request.
+        if !ids.is_disjoint(&prefix.tool_ids) {
+            return Err(TurnError::InvalidHistory);
+        }
+        ids.extend(prefix.tool_ids);
         if self.provider.uses_saved_history_checkpoints()
             && let Some(ReplayCheckpoint {
                 first_retained,
@@ -683,21 +701,21 @@ impl TurnCoordinator<'_> {
         let mut learned_budget = usize::MAX;
         // Preparing immutable schemas can overlap the durable user-message
         // write. Both finish before the first provider request is constructed.
-        let (stored, mut schemas) =
-            tokio::join!(
-                self.persist_tracked(&mut history, &mut history_bytes, user, deadline),
-                async {
-                    self.config
-                        .tools
-                        .iter()
-                        .filter(|tool| self.config.initially_advertises(tool))
-                        .map(wire_tool_schema)
-                        .collect::<Vec<_>>()
-                }
-            );
+        let (stored, mut schemas) = tokio::join!(
+            self.persist_tracked(&mut history, &mut history_bytes, user, deadline),
+            async {
+                self.config
+                    .tools
+                    .iter()
+                    .filter(|tool| self.config.initially_advertises(tool))
+                    .map(wire_tool_schema)
+                    .collect::<Vec<_>>()
+            }
+        );
         stored?;
         let mut schemas_bytes = json_encoded_len(&schemas).map_err(|_| TurnError::HistoryLimit)?;
         let mut unreported_input_budget = f64::INFINITY;
+        let mut usage = crate::providers::openai_stream::ReportedTokens::default();
         let mut total_calls = 0;
         let mut steering_head = None;
         let mut committed_content_length = 0;
@@ -804,7 +822,8 @@ impl TurnCoordinator<'_> {
                     .await?;
                     history = replay;
                     let previous_bytes = history_bytes;
-                    history_bytes = json_encoded_len(&history).map_err(|_| TurnError::HistoryLimit)?;
+                    history_bytes =
+                        json_encoded_len(&history).map_err(|_| TurnError::HistoryLimit)?;
                     compacted_bytes = previous_bytes.saturating_sub(history_bytes);
                 }
             }
@@ -872,7 +891,11 @@ impl TurnCoordinator<'_> {
                 .saturating_add(schemas_bytes)
                 .saturating_add(reminder.map_or(0, |v| v.len().saturating_mul(6) + 64))
                 .saturating_add(self.config.model.len())
-                .saturating_add(live_view.as_ref().map_or(0, |v| v.len().saturating_mul(6) + 64))
+                .saturating_add(
+                    live_view
+                        .as_ref()
+                        .map_or(0, |v| v.len().saturating_mul(6) + 64),
+                )
                 .saturating_add(256);
             if fast_upper > self.config.max_history_bytes
                 && json_encoded_len(&body).map_err(|_| TurnError::HistoryLimit)?
@@ -917,8 +940,12 @@ impl TurnCoordinator<'_> {
                     .collect::<Vec<_>>()
                 });
                 let attempt_id = uuid::Uuid::new_v4().to_string();
-                let (round_sink, partial) =
-                    partial_sink(sink.clone(), snapshot_budget, attempt_id.clone(), std::mem::take(&mut compacted_bytes));
+                let (round_sink, partial) = partial_sink(
+                    sink.clone(),
+                    snapshot_budget,
+                    attempt_id.clone(),
+                    std::mem::take(&mut compacted_bytes),
+                );
                 bounded(
                     self.persistence.check_authority(),
                     &context.cancellation,
@@ -1156,6 +1183,9 @@ impl TurnCoordinator<'_> {
                     continue;
                 }
             }
+            if let Some(counts) = &parsed.usage {
+                usage.add_stream(counts);
+            }
             committed_content_length += parsed.content_text.encode_utf16().count();
             committed_thinking_length += parsed.thinking_text.encode_utf16().count();
             committed_segments += partial.lock().unwrap().display_segments;
@@ -1185,6 +1215,7 @@ impl TurnCoordinator<'_> {
                     }
                 }
                 return Ok(TurnOutcome {
+                    usage_summary: usage.summary(),
                     rounds: round,
                     tool_calls: total_calls,
                     content,
@@ -1277,8 +1308,8 @@ impl TurnCoordinator<'_> {
                     + 2 * self.config.max_tool_result_bytes
                     + 2;
             }
-            let assistant_message_bytes = json_encoded_len(&assistant.to_message())
-                .map_err(|_| TurnError::HistoryLimit)?;
+            let assistant_message_bytes =
+                json_encoded_len(&assistant.to_message()).map_err(|_| TurnError::HistoryLimit)?;
             if history_bytes + assistant_message_bytes + result_messages_bytes + calls.len() + 1
                 > self.config.max_history_bytes
             {
@@ -1307,9 +1338,9 @@ impl TurnCoordinator<'_> {
             > = std::collections::HashMap::new();
             if let Some(host) = &self.config.spawn_host {
                 for (index, (call, tool, input, _)) in calls.iter().enumerate() {
-                    let eligible = tool.is_some_and(|tool| {
-                        matches!(tool.name.as_str(), "agent" | "agent.spawn")
-                    }) && input.is_some();
+                    let eligible = tool
+                        .is_some_and(|tool| matches!(tool.name.as_str(), "agent" | "agent.spawn"))
+                        && input.is_some();
                     if eligible {
                         let mut spawn_context = context.clone();
                         spawn_context.action_id = uuid::Uuid::new_v4().to_string();
@@ -1320,8 +1351,7 @@ impl TurnCoordinator<'_> {
                         spawn_handles.insert(
                             index,
                             tokio::spawn(async move {
-                                host.spawn(call_id, input, spawn_context, spawn_sink)
-                                    .await
+                                host.spawn(call_id, input, spawn_context, spawn_sink).await
                             }),
                         );
                     }
@@ -1709,6 +1739,7 @@ fn partial_batch_sink(
         let batch_sink = batch_sink.clone();
         let attempt_id = attempt_id.clone();
         Box::pin(async move {
+            let mut accepted = 0;
             {
                 let mut partial = capture.lock().unwrap();
                 for event in &mut events {
@@ -1716,7 +1747,7 @@ fn partial_batch_sink(
                         (event["type"].as_str(), event["content"].as_str())
                     {
                         if text.len() > limit.saturating_sub(partial.bytes) {
-                            return Err("Partial response exceeds persistence limit".into());
+                            break;
                         }
                         partial.bytes += text.len();
                         partial.display_segments += 1;
@@ -1739,9 +1770,20 @@ fn partial_batch_sink(
                     ) {
                         event["providerAttemptId"] = json!(attempt_id);
                     }
+                    accepted += 1;
                 }
             }
-            batch_sink(events).await
+            let exceeded = accepted < events.len();
+            // The individual sink forwards earlier deltas before rejecting
+            // the first one over the limit. Preserve that prefix in a batch.
+            if !exceeded || accepted > 0 {
+                events.truncate(accepted);
+                batch_sink(events).await?;
+            }
+            if exceeded {
+                return Err("Partial response exceeds persistence limit".into());
+            }
+            Ok(())
         })
     })
 }
@@ -1766,21 +1808,31 @@ pub(super) fn validate_turn_history_with_bytes(
     Ok((validate_history(history)?, bytes))
 }
 
-fn validate_history(history: &[Value]) -> Result<HashSet<String>, TurnError> {
-    let mut ids = HashSet::new();
-    let mut pending = HashSet::new();
-    for message in history {
+/// The same ordering checks apply to messages read from SQLite in sequence
+/// and to the final request. A cut is safe only after every tool has replied.
+#[derive(Default)]
+pub(super) struct HistoryValidator {
+    ids: HashSet<String>,
+    pending: HashSet<String>,
+}
+
+impl HistoryValidator {
+    pub(super) fn complete(&self) -> bool {
+        self.pending.is_empty()
+    }
+
+    pub(super) fn observe(&mut self, message: &Value) -> Result<(), TurnError> {
         match message.get("role").and_then(Value::as_str) {
             Some("tool") => {
                 let id = message
                     .get("tool_call_id")
                     .and_then(Value::as_str)
                     .ok_or(TurnError::InvalidHistory)?;
-                if !pending.remove(id) {
+                if !self.pending.remove(id) {
                     return Err(TurnError::InvalidHistory);
                 }
             }
-            Some("system" | "developer" | "user" | "assistant") if pending.is_empty() => {
+            Some("system" | "developer" | "user" | "assistant") if self.pending.is_empty() => {
                 if let Some(calls) = message.get("tool_calls") {
                     if message["role"] != "assistant" {
                         return Err(TurnError::InvalidHistory);
@@ -1791,20 +1843,32 @@ fn validate_history(history: &[Value]) -> Result<HashSet<String>, TurnError> {
                             .and_then(Value::as_str)
                             .filter(|id| !id.is_empty())
                             .ok_or(TurnError::InvalidHistory)?;
-                        if !ids.insert(id.to_owned()) {
+                        if !self.ids.insert(id.to_owned()) {
                             return Err(TurnError::InvalidHistory);
                         }
-                        pending.insert(id.to_owned());
+                        self.pending.insert(id.to_owned());
                     }
                 }
             }
             _ => return Err(TurnError::InvalidHistory),
         }
+        Ok(())
     }
-    if !pending.is_empty() {
-        return Err(TurnError::InvalidHistory);
+
+    pub(super) fn finish(self) -> Result<HashSet<String>, TurnError> {
+        if !self.complete() {
+            return Err(TurnError::InvalidHistory);
+        }
+        Ok(self.ids)
     }
-    Ok(ids)
+}
+
+fn validate_history(history: &[Value]) -> Result<HashSet<String>, TurnError> {
+    let mut validator = HistoryValidator::default();
+    for message in history {
+        validator.observe(message)?;
+    }
+    validator.finish()
 }
 
 #[cfg(test)]
@@ -1824,6 +1888,42 @@ mod tests {
             atomic::{AtomicBool, Ordering},
         },
     };
+
+    #[tokio::test]
+    async fn partial_batch_forwards_prefix_before_response_limit() {
+        let captured = Arc::new(Mutex::new(PartialResponse::default()));
+        let forwarded = Arc::new(Mutex::new(Vec::new()));
+        let sink: BatchEventSink = {
+            let forwarded = forwarded.clone();
+            Arc::new(move |events| {
+                let forwarded = forwarded.clone();
+                Box::pin(async move {
+                    forwarded.lock().unwrap().extend(events);
+                    Ok(())
+                })
+            })
+        };
+        let batch = partial_batch_sink(sink, captured.clone(), 4, "attempt".into());
+        let error = batch(vec![
+            json!({"type":"token","content":"ok"}),
+            json!({"type":"thinking","content":"ab"}),
+            json!({"type":"token","content":"over"}),
+            json!({"type":"tool_call_delta","call_id":"ignored"}),
+        ])
+        .await
+        .unwrap_err();
+        assert_eq!(error, "Partial response exceeds persistence limit");
+        assert_eq!(
+            *forwarded.lock().unwrap(),
+            [
+                json!({"type":"token","content":"ok","providerAttemptId":"attempt"}),
+                json!({"type":"thinking","content":"ab","providerAttemptId":"attempt"}),
+            ]
+        );
+        let partial = captured.lock().unwrap();
+        assert_eq!((&*partial.content, &*partial.thinking), ("ok", "ab"));
+        assert!(partial.tool_call_ids.is_empty());
+    }
 
     #[derive(Default)]
     struct Store {
@@ -2119,6 +2219,7 @@ mod tests {
                 .await
                 .unwrap(),
             TurnOutcome {
+                usage_summary: None,
                 rounds: 2,
                 tool_calls: 1,
                 content: "Done".into()
@@ -2482,6 +2583,33 @@ mod tests {
         );
         assert!(tools.calls.lock().unwrap().is_empty());
     }
+    #[tokio::test]
+    async fn omitted_history_keeps_older_tool_ids_reserved() {
+        let provider = Provider::new(vec![reply(vec![call("old", "file_read", "{}")])]);
+        let tools = Tools::new(ToolResult::message(true, "unused"));
+        let store = Store::default();
+        let mut history = TurnHistory::new(Vec::new());
+        history.prefix.tool_ids.insert("old".into());
+        let result = TurnCoordinator {
+            config: config(),
+            provider: &provider,
+            tools: &tools,
+            persistence: &store,
+        }
+        .run_with_skill_card(
+            history,
+            TurnEvent::User {
+                content: "Try again".into(),
+            },
+            &context(),
+            sink(),
+            TurnInputs::default(),
+        )
+        .await;
+        assert_eq!(result.unwrap_err(), TurnError::InvalidToolCalls);
+        assert!(tools.calls.lock().unwrap().is_empty());
+    }
+
     #[tokio::test]
     async fn saved_summary_keeps_older_tool_ids_reserved() {
         let provider = Provider::new(vec![reply(vec![call("old", "file_read", "{}")])]);

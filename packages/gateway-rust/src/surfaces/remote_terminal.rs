@@ -27,7 +27,7 @@ use tokio::sync::oneshot;
 use super::registry::{
     Surface, SurfaceFuture, SurfaceResult, SurfaceSnapshot, SurfaceStartInput, SurfaceState,
 };
-use super::terminal_output::terminal_output_slice;
+use super::terminal_output::{TerminalOutputRedactor, terminal_output_slice};
 use crate::ws::WsControlPlane;
 
 /// Surface `type` reported in snapshots (`terminal`).
@@ -72,6 +72,7 @@ struct State {
     cwd: Option<String>,
     pid: Option<u32>,
     output: Vec<String>,
+    output_redactor: TerminalOutputRedactor,
     output_chunk_count: usize,
     total_bytes: usize,
     retained_bytes: usize,
@@ -102,6 +103,7 @@ impl State {
             cwd: None,
             pid: None,
             output: Vec::new(),
+            output_redactor: TerminalOutputRedactor::default(),
             output_chunk_count: 0,
             total_bytes: 0,
             retained_bytes: 0,
@@ -338,12 +340,20 @@ impl RemoteTerminalSurface {
     /// Append node PTY output, updating shell-integration markers exactly like
     /// the TS `ingestOutput`.
     pub fn ingest_output(&self, data: &str) {
-        if data.is_empty() {
-            return;
+        self.ingest_redacted_output(data);
+    }
+
+    pub(crate) fn ingest_redacted_output(&self, raw: &str) -> String {
+        if raw.is_empty() {
+            return String::new();
         }
-        let (listeners, became_ready) = {
+        let (data, listeners, became_ready) = {
             let mut state = self.state.lock().expect("terminal state");
             state.last_activity = Instant::now();
+            let data = state.output_redactor.push(raw);
+            if data.is_empty() {
+                return data;
+            }
             let became_ready = {
                 let not_ready = !state.shell_integration_ready;
                 not_ready && data.contains(SHELL_INTEGRATION_PROMPT_MARKER)
@@ -363,7 +373,7 @@ impl RemoteTerminalSurface {
                     .expect("command capture")
                     .append(data.as_bytes());
             }
-            state.output.push(data.to_string());
+            state.output.push(data.clone());
             // Pin the lower toolcard boundary at the OSC 633;D marker: shells
             // bundle that marker into the same PTY read as the next prompt
             // redraw, so a later settle-time boundary would leak it.
@@ -405,15 +415,16 @@ impl RemoteTerminalSurface {
                 Vec::new()
             };
             let listeners = state.output_listeners.clone();
-            (listeners, waiters)
+            (data, listeners, waiters)
         };
         self.changed.notify_one();
         for (_, waiter) in became_ready {
             let _ = waiter.send(());
         }
         for (_, listener) in listeners {
-            listener(data);
+            listener(&data);
         }
+        data
     }
 
     /// Record process exit: appends the human-readable banner, marks the

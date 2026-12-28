@@ -84,6 +84,13 @@ async fn offline_node_history_import_resumes_shutdown_once() {
         .await
         .unwrap();
     assert!(history.contains("Finish the notes") && history.contains("Direct answer"));
+    assert!(!history.contains("chat.shutdown"));
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        check_reconnect(&client, &gateway.base, &token, id),
+    )
+    .await
+    .expect("replay and subscription must both complete");
     let reply = client
         .post(format!("{}/api/chat", gateway.base))
         .bearer_auth(&token)
@@ -104,4 +111,65 @@ async fn offline_node_history_import_resumes_shutdown_once() {
     );
     assert!(requests.try_recv().is_err());
     model.abort();
+}
+
+async fn check_reconnect(client: &reqwest::Client, base: &str, token: &str, id: &str) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    // Start before the imported checkpoint. Require a real terminal event so
+    // an empty replay cannot satisfy the privacy assertion.
+    let mut replay = client
+        .get(format!("{base}/api/sessions/{id}/events"))
+        .header("Last-Event-ID", "0")
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let mut bytes = Vec::new();
+    loop {
+        bytes.extend_from_slice(&replay.chunk().await.unwrap().expect("replay ended early"));
+        assert!(bytes.len() <= 256 * 1024);
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains("chat.shutdown"));
+        if text.contains("\"type\":\"done\"") {
+            break;
+        }
+    }
+    drop(replay);
+
+    let ws = base.replacen("http://", "ws://", 1);
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("{ws}/ws?token={token}"))
+        .await
+        .unwrap();
+    socket
+        .send(Message::Text(
+            json!({"type":"subscribe","sessionId":id})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+    let mut subscribed = false;
+    while let Some(message) = socket.next().await {
+        let message = message.unwrap();
+        if !message.is_text() && !message.is_binary() {
+            continue;
+        }
+        let frame: Value = serde_json::from_slice(&message.into_data()).unwrap();
+        assert!(!frame.to_string().contains("chat.shutdown"));
+        if frame["sessionId"] != id {
+            continue;
+        }
+        if frame["type"] == "session.created" && frame["payload"]["subscribed"] == true {
+            subscribed = true;
+        }
+        if frame["type"] == "ui.full-state" {
+            assert!(subscribed);
+            return;
+        }
+    }
+    panic!("socket closed before session hydration");
 }

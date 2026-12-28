@@ -42,7 +42,7 @@
   },
   "traces": {
     "name": "chat.traces",
-    "description": "Retrieve the full execution trace of a chat by its session/chat id: persisted messages (with executed tool calls, context flow, and reasoning), plus any agent threads and their activity logs. Use this to inspect how a past chat actually ran — evaluate provider behaviour, diagnose loops, or audit tool usage.",
+    "description": "Retrieve the full execution trace of a chat session or agent thread by its id: persisted messages (with executed tool calls, context flow, and reasoning), plus agent threads and their activity logs. Not for team rooms (use team.chat action=get for team rooms).",
     "tier": "standard",
     "category": "memory",
     "source": "builtin",

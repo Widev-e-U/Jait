@@ -433,7 +433,10 @@ impl WsHub {
             let Some(data) = payload["data"].as_str().filter(|s| !s.is_empty()) else {
                 return;
             };
-            terminal.ingest_output(data);
+            let data = terminal.ingest_redacted_output(data);
+            if data.is_empty() {
+                return;
+            }
             ("terminal.output", json!({"terminalId":id,"data":data}))
         };
         if let Some(registry) = self.config.surfaces.as_ref()

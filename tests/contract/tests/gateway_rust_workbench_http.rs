@@ -70,6 +70,7 @@ async fn compare(mut call: Value) {
             }
             let value = &step["reply"];
             Ok(MemoryToolResult {
+                change_fields: None,
                 ok: value["ok"].clone(),
                 message: Utf16Text::from(value["message"].as_str().unwrap_or("")),
                 data: value.get("data").cloned(),

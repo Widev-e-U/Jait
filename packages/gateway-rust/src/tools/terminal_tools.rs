@@ -115,9 +115,7 @@ fn is_valid_cpu_limit(value: &str) -> bool {
     match parts.next() {
         None => true,
         Some(frac) => {
-            !frac.is_empty()
-                && frac.bytes().all(|b| b.is_ascii_digit())
-                && parts.next().is_none()
+            !frac.is_empty() && frac.bytes().all(|b| b.is_ascii_digit()) && parts.next().is_none()
         }
     }
 }
@@ -129,9 +127,8 @@ pub fn rewrite_project_path_for_sandbox_command(command: &str, project_root: &st
     if root.is_empty() || !command.contains(root) {
         return command.to_string();
     }
-    let is_prev_disallowed = |ch: char| {
-        ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '~' | '\\' | '/' | '-')
-    };
+    let is_prev_disallowed =
+        |ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '~' | '\\' | '/' | '-');
     let is_next_allowed = |ch: char| {
         js_whitespace(ch)
             || matches!(
@@ -164,10 +161,7 @@ pub fn rewrite_project_path_for_sandbox_command(command: &str, project_root: &st
                 .next_back()
                 .is_none_or(|ch| !is_prev_disallowed(ch));
             let after = index + root.len();
-            let next_ok = command[after..]
-                .chars()
-                .next()
-                .is_none_or(is_next_allowed);
+            let next_ok = command[after..].chars().next().is_none_or(is_next_allowed);
             if prev_ok && next_ok {
                 out.push_str(SANDBOX_PROJECT_PATH);
                 index = after;
@@ -318,11 +312,7 @@ pub fn truncate_terminal_tool_output(output: &str, max_chars: usize) -> String {
 /// a slice through a colour sequence cannot bleed into the rest of the card.
 pub fn truncate_terminal_ansi_echo(output: &str, max_chars: usize) -> String {
     truncate_middle_chars(
-        &collapse_long_terminal_lines(
-            output,
-            MAX_TERMINAL_UI_ECHO_LINE_CHARS,
-            "\u{1b}[0m",
-        ),
+        &collapse_long_terminal_lines(output, MAX_TERMINAL_UI_ECHO_LINE_CHARS, "\u{1b}[0m"),
         max_chars,
     )
 }
@@ -470,8 +460,9 @@ pub fn infer_fallback_exit_code(raw_output: &str) -> i64 {
         Regex::new(r"(?i)command (?:'[^']+'\s+)?not found|not recognized as (?:an internal|the name of a cmdlet)|no such file or directory")
             .expect("not-found pattern")
     });
-    static NOT_ALLOWED: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)permission denied|access is denied").expect("permission pattern"));
+    static NOT_ALLOWED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)permission denied|access is denied").expect("permission pattern")
+    });
     let cleaned = strip_ansi(raw_output).replace('\r', "");
     if NOT_FOUND.is_match(&cleaned) {
         127
@@ -676,10 +667,11 @@ impl<C: Send + Sync> TerminalTools<C> {
         let execution_id = result.get("executionId").cloned().unwrap_or(Value::Null);
         let watched = result.get("watched").map(truthy).unwrap_or(false);
         let startup_timed_out = result.get("startupTimedOut").map(truthy).unwrap_or(false);
-        let host_needs_interaction =
-            result.get("needsInteraction").map(truthy).unwrap_or(false);
-        let interaction_required =
-            result.get("interactionRequired").map(truthy).unwrap_or(false);
+        let host_needs_interaction = result.get("needsInteraction").map(truthy).unwrap_or(false);
+        let interaction_required = result
+            .get("interactionRequired")
+            .map(truthy)
+            .unwrap_or(false);
         let pager_escaped = result.get("pagerEscaped").map(truthy).unwrap_or(false);
 
         let stats = if raw_output.encode_utf16().count() >= TERMINAL_OUTPUT_STATS_MIN_CHARS {
@@ -704,7 +696,12 @@ impl<C: Send + Sync> TerminalTools<C> {
         if let Some(value) = result.get("outputFilter") {
             data.insert("outputFilter".into(), value.clone());
         }
-        for key in ["sandbox", "containerName", "threadSandbox", "hostUnaffected"] {
+        for key in [
+            "sandbox",
+            "containerName",
+            "threadSandbox",
+            "hostUnaffected",
+        ] {
             if let Some(value) = result.get(key) {
                 data.insert(key.into(), value.clone());
             }
@@ -782,12 +779,10 @@ impl<C: Send + Sync> TerminalTools<C> {
         }
         // TS: pager/interaction detection runs only on a timed-out result,
         // over the raw host output; needsInteraction/pagerEscaped are data.
-        let pager_detected =
-            (timed_out && detect_pager_prompt(&raw_output)) || pager_escaped;
+        let pager_detected = (timed_out && detect_pager_prompt(&raw_output)) || pager_escaped;
         let needs_interaction = host_needs_interaction
             || interaction_required
-            || (timed_out
-                && (detect_interactive_prompt(&raw_output) || pager_detected));
+            || (timed_out && (detect_interactive_prompt(&raw_output) || pager_detected));
         data.insert("needsInteraction".into(), json!(needs_interaction));
         data.insert("pagerEscaped".into(), json!(pager_escaped));
         // A settled, non-timed-out result with no host exit code takes the
@@ -909,8 +904,7 @@ mod timing_tests {
         assert_eq!(resolve_command_timeout_ms(Some(&json!("5000"))), 5000);
         assert_eq!(resolve_command_timeout_ms(Some(&json!(true))), 1);
         assert_eq!(resolve_command_timeout_ms(Some(&json!(1500.2))), 1501);
-        let env_default =
-            crate::execution::command_timeout::default_command_timeout_ms() as i64;
+        let env_default = crate::execution::command_timeout::default_command_timeout_ms() as i64;
         assert_eq!(
             resolve_command_timeout_ms(Some(&json!("not-a-number"))),
             env_default
@@ -965,8 +959,7 @@ mod timing_tests {
 
     #[test]
     fn clean_chunk_variants_match_ts_stripping() {
-        let raw =
-            "\u{1b}]633;A\u{7}$ cmd\r\n\u{1b}[31mred\u{1b}[0m\u{7} tail\r\x1b]633;D;0\u{7}";
+        let raw = "\u{1b}]633;A\u{7}$ cmd\r\n\u{1b}[31mred\u{1b}[0m\u{7} tail\r\x1b]633;D;0\u{7}";
         assert_eq!(clean_chunk(raw), "$ cmd\nred tail");
         // The ANSI twin keeps SGR, CR and OSC titles; only OSC 633 + BEL go.
         assert_eq!(
@@ -986,7 +979,9 @@ mod timing_tests {
     #[test]
     fn prompt_detection_matches_ts_patterns() {
         assert!(detect_interactive_prompt("[sudo] password for jakob: "));
-        assert!(detect_interactive_prompt("Enter passphrase for key 'id_rsa':"));
+        assert!(detect_interactive_prompt(
+            "Enter passphrase for key 'id_rsa':"
+        ));
         assert!(detect_interactive_prompt("Press ENTER to continue"));
         assert!(!detect_interactive_prompt("all done\n"));
         assert!(!detect_interactive_prompt(""));
@@ -998,9 +993,15 @@ mod timing_tests {
 
     #[test]
     fn infer_fallback_exit_code_matches_ts_patterns() {
-        assert_eq!(infer_fallback_exit_code("bash: foo: command not found"), 127);
+        assert_eq!(
+            infer_fallback_exit_code("bash: foo: command not found"),
+            127
+        );
         assert_eq!(infer_fallback_exit_code("zsh: command not found: foo"), 127);
-        assert_eq!(infer_fallback_exit_code("-bash: /x/y: No such file or directory"), 127);
+        assert_eq!(
+            infer_fallback_exit_code("-bash: /x/y: No such file or directory"),
+            127
+        );
         assert_eq!(
             infer_fallback_exit_code("'foo' is not recognized as an internal or external command"),
             127
@@ -1009,12 +1010,18 @@ mod timing_tests {
             infer_fallback_exit_code("'foo' is not recognized as the name of a cmdlet"),
             127
         );
-        assert_eq!(infer_fallback_exit_code("mkdir: /root/x: Permission denied"), 126);
+        assert_eq!(
+            infer_fallback_exit_code("mkdir: /root/x: Permission denied"),
+            126
+        );
         assert_eq!(infer_fallback_exit_code("Access is denied."), 126);
         assert_eq!(infer_fallback_exit_code("all done"), 0);
         assert_eq!(infer_fallback_exit_code(""), 0);
         // ANSI and CR are stripped before matching, as in TS.
-        assert_eq!(infer_fallback_exit_code("\u{1b}[31mcommand not found\r"), 127);
+        assert_eq!(
+            infer_fallback_exit_code("\u{1b}[31mcommand not found\r"),
+            127
+        );
     }
 
     #[tokio::test]
@@ -1030,7 +1037,10 @@ mod timing_tests {
         assert_eq!(result["ok"], false);
         assert_eq!(result["data"]["exitCode"], 127);
         assert!(
-            result["message"].as_str().unwrap().contains("exit code 127"),
+            result["message"]
+                .as_str()
+                .unwrap()
+                .contains("exit code 127"),
             "{result}"
         );
 
@@ -1041,7 +1051,9 @@ mod timing_tests {
                 ))
             })
         }));
-        let ok_result = ok_tools.run(&json!({"command": "echo hello"}), &json!({}), &()).await;
+        let ok_result = ok_tools
+            .run(&json!({"command": "echo hello"}), &json!({}), &())
+            .await;
         assert_eq!(ok_result["ok"], true);
         assert_eq!(ok_result["data"]["exitCode"], 0);
     }
@@ -1104,10 +1116,12 @@ mod timing_tests {
             .await;
         assert_eq!(settled["ok"], true);
         assert_eq!(settled["data"]["needsInteraction"], false);
-        assert!(!settled["message"]
-            .as_str()
-            .unwrap()
-            .contains("interaction required"));
+        assert!(
+            !settled["message"]
+                .as_str()
+                .unwrap()
+                .contains("interaction required")
+        );
 
         // A host interactionRequired flag fails the result even at exit 0.
         let host_tools = TerminalTools::<()>::new(Arc::new(|_, _, _| {
@@ -1171,18 +1185,16 @@ mod timing_tests {
             )
             .await;
         assert_eq!(conflict["ok"], false);
-        assert!(conflict["message"]
-            .as_str()
-            .unwrap()
-            .contains("elevated cannot be combined with sandbox"));
+        assert!(
+            conflict["message"]
+                .as_str()
+                .unwrap()
+                .contains("elevated cannot be combined with sandbox")
+        );
         assert_eq!(captured.lock().unwrap().len(), 2);
 
         let explicit_no_sandbox = tools
-            .run(
-                &json!({"command":"pwd","sandbox":false}),
-                &json!({}),
-                &(),
-            )
+            .run(&json!({"command":"pwd","sandbox":false}), &json!({}), &())
             .await;
         assert_eq!(explicit_no_sandbox["ok"], true);
         {

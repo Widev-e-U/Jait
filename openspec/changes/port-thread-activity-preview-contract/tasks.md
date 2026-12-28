@@ -1,0 +1,2 @@
+- [x] 1. Preserve the optional boolean in the Rust thread activity wire type.
+- [x] 2. Verify omission, both boolean values and invalid values with focused Rust tests.

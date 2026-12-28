@@ -182,3 +182,18 @@ it("applies exact custom datetime bounds and reads all-time history", async () =
     expect(all.buckets.reduce((sum, bucket) => sum + bucket.reportedTokens, 0)).toBe(360);
   } finally { sqlite.close(); }
 });
+
+it("handles an empty history and custom ranges outside the current month", async () => {
+  const { db, sqlite } = await openDatabase(":memory:");
+  try {
+    migrateDatabase(sqlite);
+    const now = new Date("2025-05-01T10:00:00Z");
+    const history = (filters: { all?: boolean; start?: string }) =>
+      getChatUsageHistory(db, "owner", "week", now, filters).buckets.map(bucket => bucket.date);
+    expect(history({ all: true })).toEqual(["2025-05-01"]);
+    expect(history({ start: "2026-01-01" })).toEqual([]);
+    expect(history({ start: "2025-01-10" })).toEqual(["2025-01-01", "2025-02-01", "2025-03-01", "2025-04-01", "2025-05-01"]);
+  } finally {
+    sqlite.close();
+  }
+});

@@ -352,9 +352,7 @@ fn bool_field(input: &Value, key: &str) -> Option<bool> {
 /// observable bound; negative/zero limits clamp to 1 (not the default).
 fn search_limit(input: &Value) -> usize {
     match present(input.get("limit")).and_then(Value::as_f64) {
-        Some(value) if value.is_finite() => {
-            value.max(1.0).min(MAX_SEARCH_LIMIT as f64) as usize
-        }
+        Some(value) if value.is_finite() => value.max(1.0).min(MAX_SEARCH_LIMIT as f64) as usize,
         _ => DEFAULT_SEARCH_LIMIT as usize,
     }
 }
@@ -771,7 +769,7 @@ fn describe_browser_snapshot(snapshot: &Value) -> String {
         js_truthy(value).then(|| interpolate(Some(value)))
     }
     // `??` coalescing source: only null/absent fall through.
-    fn nullish<'a>(value: Option<&'a Value>) -> Option<&'a Value> {
+    fn nullish(value: Option<&Value>) -> Option<&Value> {
         value.filter(|v| !v.is_null())
     }
     let active_line = match snapshot.get("activeElement").filter(|v| js_truthy(v)) {
@@ -779,7 +777,8 @@ fn describe_browser_snapshot(snapshot: &Value) -> String {
             // `role ?? tagName ?? "element"`, then `filter(Boolean)`: a
             // present-but-empty role survives `??` and is filtered out
             // without consulting tagName.
-            let first = match nullish(active.get("role")).or_else(|| nullish(active.get("tagName"))) {
+            let first = match nullish(active.get("role")).or_else(|| nullish(active.get("tagName")))
+            {
                 Some(value) => truthy_text(Some(value)),
                 None => Some("element".into()),
             };
@@ -1088,7 +1087,11 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
         // schema validator does not enforce numeric bounds, so apply them here.
         let max_elements = match snapshot_max_elements(input) {
             Ok(value) => value,
-            Err(()) => return Ok(fail("Invalid input: maxElements must be an integer between 1 and 30")),
+            Err(()) => {
+                return Ok(fail(
+                    "Invalid input: maxElements must be an integer between 1 and 30",
+                ));
+            }
         };
 
         let browser_id = resolve_browser_id(input, ctx);
@@ -2268,8 +2271,7 @@ mod tests {
             let (tools, calls) = tools(snapshot_reply());
             let result = tools.navigate(&input, &json!({})).await;
             assert_eq!(
-                result["message"],
-                "A valid HTTP or HTTPS URL is required to open the browser.",
+                result["message"], "A valid HTTP or HTTPS URL is required to open the browser.",
                 "{input} -> {result}"
             );
             assert_eq!(result["ok"], json!(false));
@@ -2352,7 +2354,10 @@ mod tests {
         let ctx = json!({"apiKeys": {"BRAVE_API_KEY": "\u{feff}abc\u{feff}"}});
         assert_eq!(provider_key(&ctx, "BRAVE_API_KEY").as_deref(), Some("abc"));
         let ctx = json!({"apiKeys": {"BRAVE_API_KEY": "\u{85}"}});
-        assert_eq!(provider_key(&ctx, "BRAVE_API_KEY").as_deref(), Some("\u{85}"));
+        assert_eq!(
+            provider_key(&ctx, "BRAVE_API_KEY").as_deref(),
+            Some("\u{85}")
+        );
         let ctx = json!({"apiKeys": {"BRAVE_API_KEY": "  "}});
         assert_eq!(provider_key(&ctx, "BRAVE_API_KEY"), None);
         let ctx = json!({"apiKeys": {"BRAVE_API_KEY": {"apiKey": "\u{feff}xyz"}}});
@@ -2613,7 +2618,9 @@ mod tests {
         assert_eq!(result["data"]["captureSuppressed"], json!(true));
 
         let (tools_b, _) = tools(snapshot_reply());
-        let result = tools_b.inspect(&json!({"selector": "#x"}), &record_ctx).await;
+        let result = tools_b
+            .inspect(&json!({"selector": "#x"}), &record_ctx)
+            .await;
         assert_eq!(
             result["message"],
             "Browser inspection suppressed because the session is marked secret-safe"
@@ -2660,7 +2667,9 @@ mod tests {
         // means driver-chosen default, and success data carries no
         // `secretSafe` key.
         let (tools_a, _) = tools(json!({"ok": true, "data": {"path": "/tmp/shot.png"}}));
-        let result = tools_a.screenshot(&json!({"path": "   "}), &json!({})).await;
+        let result = tools_a
+            .screenshot(&json!({"path": "   "}), &json!({}))
+            .await;
         assert_eq!(result["ok"], json!(true), "{result}");
         assert_eq!(
             result["message"],

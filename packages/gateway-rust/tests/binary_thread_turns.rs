@@ -1346,7 +1346,6 @@ async fn session_wait_snapshot(socket: &mut WsClient) -> Value {
     snapshot["payload"]["waits"].clone()
 }
 
-
 #[tokio::test]
 async fn session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary() {
     let model = Model::default();
@@ -3759,7 +3758,10 @@ async fn question_fork_restricts_native_chat_to_enabled_ask_tools() {
             .unwrap()
             .error_for_status()
             .unwrap();
-        assert_eq!(stream_events(&ask.text().await.unwrap()).last().unwrap()["type"], "done");
+        assert_eq!(
+            stream_events(&ask.text().await.unwrap()).last().unwrap()["type"],
+            "done"
+        );
         let first = model.requests.lock().unwrap().len();
         let (status, events) = tokio::time::timeout(
             WAIT,
@@ -3792,7 +3794,10 @@ async fn question_fork_restricts_native_chat_to_enabled_ask_tools() {
         assert_eq!(request["tools"], requests[ask_index]["tools"]);
         let allowed = jait_gateway::tools::chat_modes::ask_mode_tools();
         for name in &tools {
-            assert!(allowed.iter().any(|tool| tool.replace('.', "_") == *name), "{name}");
+            assert!(
+                allowed.iter().any(|tool| tool.replace('.', "_") == *name),
+                "{name}"
+            );
         }
         assert!(tools.contains(&"file_stat"));
         assert_eq!(tools.contains(&"file_read"), !disable_file_tools);
@@ -4652,7 +4657,11 @@ async fn web_shaped_response_style_reaches_the_provider_system_message() {
     let owner = register(&client, &base).await;
     configure_model(&client, &base, &owner, &model_base).await;
     let session = new_chat_session(&client, &base, &owner, &gateway.directory).await;
-    std::fs::write(gateway.directory.join("SOUL.md"), "Owner fixture instructions").unwrap();
+    std::fs::write(
+        gateway.directory.join("SOUL.md"),
+        "Owner fixture instructions",
+    )
+    .unwrap();
     let style = jait_gateway::prompts::response_style("caveman").unwrap();
 
     let response = client
@@ -4874,7 +4883,10 @@ async fn acp_refreshes_project_and_owner_instructions_without_replaying_them_on_
         .map(|request| request["params"]["prompt"][0]["text"].as_str().unwrap())
         .collect::<Vec<_>>();
     assert_eq!(texts.len(), 5);
-    assert_eq!(texts[0].contains("browser.record"), cfg!(target_os = "linux"));
+    assert_eq!(
+        texts[0].contains("browser.record"),
+        cfg!(target_os = "linux")
+    );
     assert!(!texts[4].contains("browser.record"));
     if cfg!(target_os = "linux") {
         assert!(texts[4].contains("browser.screenshot"));
@@ -6502,7 +6514,11 @@ async fn refused_web_choices_start_no_turn_through_the_binary() {
         .unwrap();
     assert_eq!(full_access.status().as_u16(), 200);
     let full_access_events = stream_events(&full_access.text().await.unwrap());
-    assert_eq!(full_access_events.last().unwrap()["type"], "done", "{full_access_events:?}");
+    assert_eq!(
+        full_access_events.last().unwrap()["type"],
+        "done",
+        "{full_access_events:?}"
+    );
     assert_eq!(model.requests.lock().unwrap().len(), 1);
 
     let (status, events) = chat_send(&client, &base, &owner, &session, "follow up please").await;

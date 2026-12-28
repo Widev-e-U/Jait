@@ -608,7 +608,7 @@ async fn tools_call(
         |tool| &tool.name,
     );
     let tool = match resolved {
-        Ok(Some(tool)) if tool_set.admits(&tool) => tool,
+        Ok(Some(tool)) if tool_set.admits(tool) => tool,
         Ok(_) => return tool_error(id, format!("Unknown tool: {}", mcp_name.replace('_', "."))),
         Err(names) => {
             return tool_error(

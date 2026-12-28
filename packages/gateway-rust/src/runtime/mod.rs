@@ -2,10 +2,10 @@
 pub mod blocking;
 pub mod boot_services;
 pub(crate) mod external_mcp;
-mod utcp;
 #[cfg(target_os = "linux")]
 pub(crate) mod secret_files;
 mod server;
+mod utcp;
 
 pub use server::Gateway;
 
@@ -28,11 +28,10 @@ pub mod tools_mount;
 pub(crate) mod account_tools;
 pub(crate) mod acp_mcp;
 pub(crate) mod auto_provider;
-mod browser_tools;
-mod browser_fast_click;
 mod browser_cursor;
-mod playwright_node_bridge;
+mod browser_fast_click;
 mod browser_sessions;
+mod browser_tools;
 #[cfg(unix)]
 mod browser_workflows;
 pub mod channels_host;
@@ -49,7 +48,6 @@ pub(crate) mod chat_loop_gate;
 pub(crate) mod chat_loop_guard;
 mod chat_recovery;
 pub mod chat_settings;
-pub(crate) mod sub_agent;
 pub mod chat_terminal;
 pub mod chat_tools;
 pub mod consent_mount;
@@ -63,6 +61,7 @@ pub mod node_ws;
 pub mod paired_provider;
 pub(crate) mod plan_integration;
 pub(crate) mod plan_tools;
+mod playwright_node_bridge;
 #[cfg(unix)]
 pub mod preview_authority;
 #[cfg(unix)]
@@ -85,6 +84,7 @@ mod repository_generation;
 /// Per-chat waiting state (`session-wait.updated` / `session-wait.snapshot`).
 mod session_title;
 pub mod session_waits_host;
+pub(crate) mod sub_agent;
 pub mod terminal_ws;
 
 pub mod chat_turn;

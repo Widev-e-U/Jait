@@ -1,0 +1,3 @@
+- [x] 1. Compare live TypeScript ownership behavior offline.
+- [x] 2. Exercise staging and denial cases with isolated storage.
+- [x] 3. Run binary regressions and review matrix and gate evidence.

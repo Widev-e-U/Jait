@@ -635,13 +635,22 @@ async fn thread_routes_through_the_binary() {
     )
     .await;
     assert_eq!(st, 200, "{b}");
-    assert!(b.get("runtimeMode").is_none(), "ThreadInfo omits runtimeMode: {b}");
+    assert!(
+        b.get("runtimeMode").is_none(),
+        "ThreadInfo omits runtimeMode: {b}"
+    );
     {
         let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
-        db.execute("DELETE FROM team_room_deliveries WHERE id = 'del-supervised'", [])
-            .unwrap();
-        db.execute("DELETE FROM team_room_messages WHERE id = 'msg-supervised'", [])
-            .unwrap();
+        db.execute(
+            "DELETE FROM team_room_deliveries WHERE id = 'del-supervised'",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "DELETE FROM team_room_messages WHERE id = 'msg-supervised'",
+            [],
+        )
+        .unwrap();
         db.execute("DELETE FROM team_rooms WHERE id = 'room-supervised'", [])
             .unwrap();
     }
@@ -796,7 +805,10 @@ async fn stored_team_handoff_authority_fences_thread_settings_and_turn_admission
             .bearer_auth(token)
             .json(&json!({"runtimeMode":"full-access"}))
     };
-    assert!(created.get("runtimeMode").is_none(), "ThreadInfo omits runtimeMode: {created}");
+    assert!(
+        created.get("runtimeMode").is_none(),
+        "ThreadInfo omits runtimeMode: {created}"
+    );
     let response = full_access()
         .send()
         .await
@@ -806,7 +818,10 @@ async fn stored_team_handoff_authority_fences_thread_settings_and_turn_admission
         .json::<Value>()
         .await
         .unwrap();
-    assert!(response.get("runtimeMode").is_none(), "ThreadInfo omits runtimeMode: {response}");
+    assert!(
+        response.get("runtimeMode").is_none(),
+        "ThreadInfo omits runtimeMode: {response}"
+    );
     let saved: String = db
         .query_row(
             "SELECT runtime_mode FROM agent_threads WHERE id=?1",
@@ -858,8 +873,7 @@ async fn stored_team_handoff_authority_fences_thread_settings_and_turn_admission
         // provider tool-limit or remote-node availability check.
         assert_eq!(status, 403, "{action}: {body}");
         assert_eq!(
-            body["error"],
-            "Start a new assignment to authorize this legacy chat handoff.",
+            body["error"], "Start a new assignment to authorize this legacy chat handoff.",
             "{action}: {body}"
         );
     }

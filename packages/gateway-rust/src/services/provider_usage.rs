@@ -1,5 +1,6 @@
 //! Subscription snapshots on the shared bounded SQLite worker. Raw payloads never
 //! leave this service; public snapshots project only documented usage fields.
+mod subscription;
 use super::provider_reset_windows::{
     ResetSnapshot, ResetWindowInput, derive_ollama_reset_window, parse_ollama_reset_source,
 };
@@ -321,7 +322,7 @@ impl ProviderUsageService {
  let raw:Value=serde_json::from_str(&raw).unwrap_or_default();
  let models=raw["models"].as_array().map(|a|a.iter().filter(|m|m["name"].is_string()&&m["requestCount"].is_number()).map(|m|fields(m,&["name","requestCount"])).collect::<Vec<_>>()).unwrap_or_default();
  json!({"accountId":id,"rateLimitType":kind,"providerType":provider,"status":state,"utilization":util,"resetsAt":reset,"isUsingOverage":overage,"updatedAt":updated,
- "planType":raw["planType"].as_str(),"windowDurationMins":raw["windowDurationMins"].as_f64(),"resetSource":parse_ollama_reset_source(&raw["resetSource"]).map(|s|s.as_str()),"credits":fields(&raw["credits"],&["hasCredits","unlimited","balance"]),"resetCredits":reset_credits(&raw["resetCredits"]),"models":models,"quotaRefreshMissing":provider=="ollama"&&kind!="request_activity"&&activity.contains(&id),"requestCount":raw["requestCount"].as_f64(),"usagePeriod":fields(&raw["usagePeriod"],&["from","until","range"]),"activityCost":raw["activityCost"].as_str(),"accountLabel":raw["accountLabel"].as_str()})
+ "label":raw["label"].as_str(),"groupName":raw["groupName"].as_str(),"groupDescription":raw["groupDescription"].as_str(),"planType":raw["planType"].as_str(),"windowDurationMins":raw["windowDurationMins"].as_f64(),"resetSource":parse_ollama_reset_source(&raw["resetSource"]).map(|s|s.as_str()),"credits":fields(&raw["credits"],&["hasCredits","unlimited","balance"]),"resetCredits":reset_credits(&raw["resetCredits"]),"models":models,"quotaRefreshMissing":provider=="ollama"&&kind!="request_activity"&&activity.contains(&id),"requestCount":raw["requestCount"].as_f64(),"usagePeriod":fields(&raw["usagePeriod"],&["from","until","range"]),"activityCost":raw["activityCost"].as_str(),"accountLabel":raw["accountLabel"].as_str()})
  }).collect())
  }).await.map_err(|e|e.to_string())
     }

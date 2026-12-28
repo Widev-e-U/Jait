@@ -2613,7 +2613,7 @@ impl<'a> ChatLoopService<'a> {
         let reviewed = reviewed.map(|commit| commit.monitor);
         let monitored = mode != LoopCheckMode::Direct;
         let outcome = input["outcome"].as_str().unwrap_or_default();
-        let mut completion_accepted = outcome == "complete" && !monitored;
+        let completion_accepted = outcome == "complete" && !monitored;
         let summary = crate::text::js_trim(input["summary"].as_str().unwrap_or_default());
         if !summary.is_empty() {
             let progress_id = input["progressId"]
@@ -2703,7 +2703,6 @@ impl<'a> ChatLoopService<'a> {
             let unconfirmed = monitor.status == "unavailable" && outcome == "complete";
             let accepted =
                 outcome == "complete" && matches!(monitor.status.as_str(), "accepted" | "disabled");
-            completion_accepted = accepted;
             if let LoopWrite::Checkpoint { check_results, .. } = &mut write
                 && let Some(gate) = &gate
             {

@@ -229,7 +229,7 @@ impl BackendUsageRefresher {
                     fetch_ollama_usage(transport.as_ref(), key, 10_000)
                         .await
                         .map_err(OllamaSnapshotError::from)
-                } else if account.is_some() {
+                } else if let Some(selected_account) = &account {
                     let host = match UsageHost::from_system(
                         std::env::var("JAIT_OLLAMA_DEVICE_KEY_PATH").ok(),
                     ) {
@@ -246,12 +246,9 @@ impl BackendUsageRefresher {
                         Arc::new(SystemDeviceKeyReader),
                         host,
                     );
-                    auth.fetch_signed_in_ollama_usage(
-                        &base_url,
-                        account.as_ref().expect("account checked above"),
-                    )
-                    .await
-                    .map_err(OllamaSnapshotError::from)
+                    auth.fetch_signed_in_ollama_usage(&base_url, selected_account)
+                        .await
+                        .map_err(OllamaSnapshotError::from)
                 } else {
                     let transport = match native_transport() {
                         Ok(transport) => transport,
@@ -261,7 +258,7 @@ impl BackendUsageRefresher {
                     };
                     fetch_ollama_settings_usage_for_refresh(
                         &transport,
-                        session_cookie.as_deref().unwrap_or(""),
+                        session_cookie.unwrap_or(""),
                     )
                     .await
                     .map_err(OllamaSnapshotError::from)

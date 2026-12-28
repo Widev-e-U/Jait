@@ -1,0 +1,3 @@
+- [x] 1. Compare the live TypeScript consent executor offline with disposable manual storage.
+- [x] 2. Verify individual approval through native consent and the authenticated ownership lease.
+- [x] 3. Run offline binary and inventory regressions. Regenerate and check the matrix and run the two migration audits separately.

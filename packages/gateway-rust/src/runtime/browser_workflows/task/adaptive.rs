@@ -271,16 +271,13 @@ impl Targets {
                 Some("input")
                     if match item["inputType"].as_str() {
                         Some("text" | "url" | "search" | "tel" | "email" | "number") => true,
-                        None => {
-                            item.get("inputType").is_none_or(Value::is_null)
-                        }
+                        None => item.get("inputType").is_none_or(Value::is_null),
                         Some(_) => false,
                     } =>
                 {
                     // Type-action expected carries inputType (default "text").
                     let mut t = t;
-                    t.expected["inputType"] =
-                        json!(item["inputType"].as_str().unwrap_or("text"));
+                    t.expected["inputType"] = json!(item["inputType"].as_str().unwrap_or("text"));
                     if !typed_fields.contains(&(t.selector.clone(), t.expected.to_string())) {
                         out.edit.push(t);
                     }
@@ -377,7 +374,8 @@ fn review_with_decision(
     reason: &str,
     decision: Option<Value>,
 ) -> ToolResult {
-    let mut data = json!({"history":plan.history,"snapshot":snapshot,"status":"needs_review","reason":reason});
+    let mut data =
+        json!({"history":plan.history,"snapshot":snapshot,"status":"needs_review","reason":reason});
     if let Some(decision) = decision {
         data["decision"] = decision;
     }
@@ -722,12 +720,11 @@ mod tests {
         assert!(selected(&t.click, &json!({"choice":"c00"})).is_some());
         // maxActions follows zod int bounds: absent defaults to 30,
         // integral floats pass, fractions/out-of-range are invalid.
+        assert_eq!(Adaptive::parse("t".into(), &json!({})).unwrap().max, 30);
         assert_eq!(
-            Adaptive::parse("t".into(), &json!({})).unwrap().max,
-            30
-        );
-        assert_eq!(
-            Adaptive::parse("t".into(), &json!({"maxActions":30.0})).unwrap().max,
+            Adaptive::parse("t".into(), &json!({"maxActions":30.0}))
+                .unwrap()
+                .max,
             30
         );
         for invalid in [
@@ -743,7 +740,10 @@ mod tests {
         assert_eq!(plan.preset(&t.edit[0]).as_deref(), Some("synthetic value"));
         let mut changed = snapshot();
         changed["documentTimeOrigin"] = json!(345.126);
-        assert!(plan.preset(&Targets::observe(&changed, &empty).edit[0]).is_none());
+        assert!(
+            plan.preset(&Targets::observe(&changed, &empty).edit[0])
+                .is_none()
+        );
         plan.used.insert("#name".to_owned());
         assert!(plan.preset(&t.edit[0]).is_none());
         let duplicate =
@@ -771,9 +771,10 @@ mod tests {
         assert_eq!(selections[0]["description"], "No suitable option");
         assert_eq!(selections[1]["description"], "No option available");
         assert!(
-            selections[2..]
-                .iter()
-                .all(|o| o["description"].as_str().unwrap().starts_with("{\"field\":")),
+            selections[2..].iter().all(|o| o["description"]
+                .as_str()
+                .unwrap()
+                .starts_with("{\"field\":")),
             "{selections:?}"
         );
     }
@@ -808,9 +809,9 @@ mod tests {
         let mut elements: Vec<Value> = (0..5)
             .map(|i| json!({"tagName":"button","name":format!("off{i}"),"selector":format!("#off{i}"),"disabled":true}))
             .collect();
-        elements.extend((0..30).map(|i| {
-            json!({"tagName":"button","name":format!("b{i}"),"selector":format!("#b{i}")})
-        }));
+        elements.extend((0..30).map(
+            |i| json!({"tagName":"button","name":format!("b{i}"),"selector":format!("#b{i}")}),
+        ));
         let snapshot = json!({"documentUrl":"http://localhost:3000/main","documentTimeOrigin":1,"interactiveElements":elements});
         let t = Targets::observe(&snapshot, &HashSet::new());
         assert_eq!(t.click.len(), 30);
@@ -864,7 +865,9 @@ mod tests {
             plan: Adaptive::parse("task".into(), &json!({})).unwrap(),
             visual: false,
             deadline: Instant::now() + std::time::Duration::from_secs(60),
-            target: Targets::observe(&snapshot(), &HashSet::new()).edit.remove(0),
+            target: Targets::observe(&snapshot(), &HashSet::new())
+                .edit
+                .remove(0),
             user: ctx.user_id.clone(),
             chat: ctx.session_id.clone(),
             root: ctx.project_root.clone(),

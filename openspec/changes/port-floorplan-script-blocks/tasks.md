@@ -1,0 +1,3 @@
+- [x] 1. Identify inline script text for the native export policy through HTML tokenization.
+- [x] 2. Verify script hashing, policy compatibility and the offline shared Floorplan comparison.
+- [x] 3. Regenerate and check the migration matrix and run the two migration audits separately.

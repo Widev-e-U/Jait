@@ -80,3 +80,32 @@ test('an unreviewed non-literal request path fails review, and a changed count o
   assert.throws(() => reviewClientRequests([], [{ key: 'apps/web/src/x.tsx|Comp', count: 1, reason: 'x' }]), /reviewed but absent/);
   assert.doesNotThrow(() => reviewClientRequests([{ key: 'apps/web/src/x.tsx|Comp', literal: true }], []));
 });
+
+test('browser pairing keeps the encoded approval path and a single reviewed fetch', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { CLIENT_REQUEST_SITES } = await import('./client-inventory.mjs');
+  const path = 'apps/web/src/components/onboarding/NodePairingApproval.tsx';
+  const source = readFileSync(new URL('../../../' + path, import.meta.url), 'utf8');
+  assert.ok(source.includes("'/api/nodes/pairing/' + encodeURIComponent(requestId)"));
+  const rows = CLIENT_REQUEST_SITES.filter(row => row.key.startsWith(path + '|'));
+  assert.deepEqual(reviewClientRequests(clientRequestSites(path, source), rows).map(row => row.endpoint), ['/api/nodes/pairing/{}']);
+  assert.ok(clientEndpointCandidates(path, source).map(clientRouteShape).includes('/api/nodes/pairing'));
+});
+
+test('terminal approval reviews the relative settings, start and poll paths', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { approvalClient, CLIENT_REQUEST_SITES } = await import('./client-inventory.mjs');
+  const source = readFileSync(new URL('../../../' + approvalClient, import.meta.url), 'utf8');
+  const rows = CLIENT_REQUEST_SITES.filter(row => row.key.startsWith(approvalClient + '|'));
+  const check = text => reviewClientRequests(clientRequestSites(approvalClient, text), rows);
+  assert.match(source, /const route = "api\/nodes\/pairing";/);
+  assert.deepEqual(check(source).flatMap(row => [row.endpoint, row.pollEndpoint]).filter(Boolean),
+    ['/api/terminal-chat/auth/settings', '/api/nodes/pairing', '/api/nodes/pairing/{}/poll']);
+  for (const changed of [
+    source.replace('auth/settings', 'auth/profile'),
+    source.replace('/poll', '/status'),
+    source.replace('base, route, signal, {', 'base, replacement, signal, {'),
+  ]) {
+    assert.throws(() => check(changed), /reviewed endpoint expression/);
+  }
+});

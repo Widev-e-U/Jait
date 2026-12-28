@@ -2596,6 +2596,46 @@
       ]
     },
     {
+      "method": "POST",
+      "path": "/api/nodes/pairing",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "terminal_pairing_requires_browser_approval_and_revokes_both_credentials"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/nodes/pairing/{}",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "terminal_pairing_requires_browser_approval_and_revokes_both_credentials"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/nodes/pairing/{}",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "terminal_pairing_requires_browser_approval_and_revokes_both_credentials"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/nodes/pairing/{}/poll",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "terminal_pairing_requires_browser_approval_and_revokes_both_credentials"
+        }
+      ]
+    },
+    {
       "method": "GET",
       "path": "/api/persona-agents",
       "tests": [
@@ -4628,6 +4668,10 @@
         {
           "file": "tests/binary_session_routes.rs",
           "name": "generate_title_uses_the_owners_provider_through_the_binary"
+        },
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "named_paired_account_titles_project_chats_and_stops_after_an_owner_rename"
         }
       ]
     },
@@ -5103,6 +5147,26 @@
     },
     {
       "method": "GET",
+      "path": "/api/terminal-chat/auth/settings",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "terminal_pairing_requires_browser_approval_and_revokes_both_credentials"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/terminal-chat/sessions",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "terminal_pairing_requires_browser_approval_and_revokes_both_credentials"
+        }
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/terminals",
       "tests": [
         {
@@ -5360,6 +5424,10 @@
         {
           "file": "tests/binary_thread_turns.rs",
           "name": "thread_stop_and_interrupt_match_the_node_contract_through_the_binary"
+        },
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary"
         }
       ]
     },
@@ -5378,12 +5446,20 @@
       "path": "/api/tools/execute",
       "tests": [
         {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_lookup_uses_the_authorized_session_root"
+        },
+        {
           "file": "tests/binary_tool_policy.rs",
           "name": "direct_execution_tracks_live_disabled_tool_settings"
         },
         {
           "file": "tests/binary_thread_routes.rs",
           "name": "team_chat_tool_requires_consent_and_records_only_private_authority"
+        },
+        {
+          "file": "tests/binary_utcp_approval.rs",
+          "name": "utcp_listing_requires_canonical_saved_approval"
         }
       ]
     },
@@ -6772,6 +6848,10 @@
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "terminal_subscribe_replays_buffered_output_in_stream_order"
+        },
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "paired_terminal_redaction_filters_live_output_and_replay_through_the_binary"
         }
       ]
     },
@@ -7042,6 +7122,10 @@
         {
           "file": "tests/binary_ws_remote_ops.rs",
           "name": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary"
+        },
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "paired_terminal_redaction_filters_live_output_and_replay_through_the_binary"
         }
       ]
     },
@@ -7498,6 +7582,28 @@
       ]
     }
   ],
+  "wsExclusions": [
+    {
+      "direction": "server-to-client-candidate",
+      "type": "chat.shutdown",
+      "tests": [
+        {
+          "file": "tests/thread/node_recovery.rs",
+          "name": "offline_node_history_import_resumes_shutdown_once"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "resource.worker-changed",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "desktop_worker_sharing_refresh_preserves_terminal_denial"
+        }
+      ]
+    }
+  ],
   "services": [
     {
       "name": "previewBrowserUrlRefresh",
@@ -7770,6 +7876,19 @@
         {
           "file": "tests/binary_boot_services.rs",
           "name": "boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "utcpConfiguredConnections",
+      "tests": [
+        {
+          "file": "tests/boot/utcp.rs",
+          "name": "utcp_configured_connections_restore_reviewed_tools_for_the_saved_owner"
+        },
+        {
+          "file": "tests/binary_utcp_ownership.rs",
+          "name": "utcp_rejects_repeated_owner_before_discovery"
         }
       ]
     },

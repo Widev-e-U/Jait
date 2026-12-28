@@ -61,7 +61,7 @@ impl RemoteProviderTransport for Peer {
         node: &'a str,
         operation: &'a str,
         params: Value,
-        timeout: Duration,
+        timeout: Option<Duration>,
     ) -> OperationFuture<'a> {
         Box::pin(async move {
             let active = {
@@ -73,7 +73,7 @@ impl RemoteProviderTransport for Peer {
                     state.aliases.insert(id.into(), alias.into());
                     state.sessions.insert(alias.into(), id.into());
                 }
-                state.operations.push(json!({"nodeId":node,"operation":operation,"params":params,"timeoutMs":timeout.as_millis() as u64}));
+                state.operations.push(json!({"nodeId":node,"operation":operation,"params":params,"timeoutMs":timeout.map(|duration|duration.as_millis() as u64)}));
                 active
             };
             let id = params["sessionId"].as_str().unwrap_or("");

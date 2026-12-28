@@ -32,8 +32,7 @@ use std::{
 const DISABLED: &str =
     "Auto requires a System One model. Configure it in Settings or select a provider.";
 const NO_MODELS: &str = "Auto found no available models. Check provider logins and model settings.";
-const QUOTA_EXHAUSTED: &str =
-    "All eligible Auto models have reached their provider usage limits. Check provider usage and reset times in Settings.";
+const QUOTA_EXHAUSTED: &str = "All eligible Auto models have reached their provider usage limits. Check provider usage and reset times in Settings.";
 const STALE_CHOICE: &str =
     "The selected Auto model is no longer available. Retry to pick another model.";
 const ABORTED: &str = "Auto selection was aborted.";
@@ -118,7 +117,11 @@ fn visible_for_node(
     }
 }
 
-fn visible(runtime: &RegistryRuntime, request: &Request<'_>, account: &Arc<dyn ProviderAdapter>) -> bool {
+fn visible(
+    runtime: &RegistryRuntime,
+    request: &Request<'_>,
+    account: &Arc<dyn ProviderAdapter>,
+) -> bool {
     visible_for_node(
         &runtime.registry,
         request.owner,
@@ -141,11 +144,29 @@ async fn paired_models(paired: &Paired<'_>, owner: &str, id: &str) -> Option<Vec
     {
         return None;
     }
-    let auth = request_account(paired.hub, paired.accounts, owner, &account, "auth-status", None).await.ok()?;
+    let auth = request_account(
+        paired.hub,
+        paired.accounts,
+        owner,
+        &account,
+        "auth-status",
+        None,
+    )
+    .await
+    .ok()?;
     if auth["authenticated"] != true {
         return None;
     }
-    let models = request_account(paired.hub, paired.accounts, owner, &account, "list-models", None).await.ok()?;
+    let models = request_account(
+        paired.hub,
+        paired.accounts,
+        owner,
+        &account,
+        "list-models",
+        None,
+    )
+    .await
+    .ok()?;
     let models = if kind == "codex" {
         crate::providers::remote_cli::normalize_codex_models(&models)
     } else {
@@ -172,7 +193,9 @@ fn configured_openai(keys: &HashMap<String, String>, config: &JaitModelsConfig) 
         || !js_trim(&config.openai_api_key).is_empty()
         || (!config.openai_base_url.is_empty()
             && config.openai_base_url != "https://api.openai.com"
-            && !config.openai_base_url.starts_with("https://api.openai.com/"))
+            && !config
+                .openai_base_url
+                .starts_with("https://api.openai.com/"))
 }
 
 fn settings_digest(keys: &HashMap<String, String>) -> String {
@@ -203,10 +226,14 @@ fn parse_ts_date_ms(value: &str) -> Option<i64> {
     if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(trimmed) {
         return Some(parsed.timestamp_millis());
     }
-    if let Ok(epoch) = trimmed.parse::<f64>() {
-        if epoch.is_finite() {
-            return Some(if epoch > 1e12 { epoch as i64 } else { (epoch * 1000.0) as i64 });
-        }
+    if let Ok(epoch) = trimmed.parse::<f64>()
+        && epoch.is_finite()
+    {
+        return Some(if epoch > 1e12 {
+            epoch as i64
+        } else {
+            (epoch * 1000.0) as i64
+        });
     }
     None
 }
@@ -338,7 +365,11 @@ fn catalog_for(
     user: &str,
     scope_key: &str,
 ) -> Arc<CatalogEntry> {
-    let key: CatalogKey = (Arc::as_ptr(&account).cast::<()>() as usize, user.to_owned(), scope_key.to_owned());
+    let key: CatalogKey = (
+        Arc::as_ptr(&account).cast::<()>() as usize,
+        user.to_owned(),
+        scope_key.to_owned(),
+    );
     let mut cache = catalog_cache().lock().unwrap();
     if let Some(entry) = cache.get(&key) {
         if Arc::ptr_eq(&entry.adapter, &account) {
@@ -429,7 +460,9 @@ async fn start_catalogs(
         .registry
         .list()
         .into_iter()
-        .filter(|account| visible_for_node(&runtime.registry, owner, native_only, paired_node, account))
+        .filter(|account| {
+            visible_for_node(&runtime.registry, owner, native_only, paired_node, account)
+        })
         .map(|account| {
             let scope_key = if account.id() == "jait" {
                 digest.clone()
@@ -468,7 +501,6 @@ async fn start_catalogs(
     entries
 }
 
-
 // -- Candidates (TS `readCandidates`) --
 
 struct Candidate {
@@ -495,7 +527,11 @@ impl Candidate {
     /// and the model is still in its (fresh enough) catalog snapshot.
     fn is_current(&self, runtime: &RegistryRuntime, request: &Request<'_>) -> bool {
         visible(runtime, request, &self.adapter)
-            && self.entry.read().iter().any(|m| m["id"].as_str() == Some(self.model.as_str()))
+            && self
+                .entry
+                .read()
+                .iter()
+                .any(|m| m["id"].as_str() == Some(self.model.as_str()))
     }
 }
 
@@ -509,10 +545,15 @@ fn read_candidates(
     entries: &[Arc<CatalogEntry>],
 ) -> Result<Vec<Candidate>, &'static str> {
     let instances: HashMap<String, crate::services::jait_models::JaitBackendInstanceConfig> =
-        parse_jait_backend_instances(request.keys.get("JAIT_BACKEND_INSTANCES").map(|s| s.as_str()))
-            .into_iter()
-            .map(|instance| (instance.id.clone(), instance))
-            .collect();
+        parse_jait_backend_instances(
+            request
+                .keys
+                .get("JAIT_BACKEND_INSTANCES")
+                .map(|s| s.as_str()),
+        )
+        .into_iter()
+        .map(|instance| (instance.id.clone(), instance))
+        .collect();
     let legacy_ollama_url = request
         .keys
         .get("OLLAMA_URL")
@@ -537,8 +578,14 @@ fn read_candidates(
             }) else {
                 continue;
             };
-            let decoded = if native { decode_jait_model_id(full_id) } else { None };
-            let catalog_model_id = decoded.as_ref().map_or_else(|| full_id.to_owned(), |d| d.model.clone());
+            let decoded = if native {
+                decode_jait_model_id(full_id)
+            } else {
+                None
+            };
+            let catalog_model_id = decoded
+                .as_ref()
+                .map_or_else(|| full_id.to_owned(), |d| d.model.clone());
             let backend = if !native {
                 None
             } else if let Some(decoded) = &decoded {
@@ -550,18 +597,26 @@ fn read_candidates(
                 }
                 Some(backend)
             };
-            if decoded.is_none() && backend == Some(JaitBackend::OpenAi) && native && !openai_configured {
+            if decoded.is_none()
+                && backend == Some(JaitBackend::OpenAi)
+                && native
+                && !openai_configured
+            {
                 continue;
             }
             let instance = decoded.as_ref().and_then(|d| instances.get(&d.instance_id));
             let ollama_cloud = backend == Some(JaitBackend::Ollama)
-                && (model["group"].as_str().is_some_and(|g| g.ends_with("Ollama Cloud"))
+                && (model["group"]
+                    .as_str()
+                    .is_some_and(|g| g.ends_with("Ollama Cloud"))
                     || {
                         let lower = catalog_model_id.to_lowercase();
                         lower.ends_with("-cloud") || lower.ends_with(":cloud")
                     }
                     || is_ollama_cloud_url(
-                        instance.map(|i| i.base_url.as_str()).unwrap_or(&legacy_ollama_url),
+                        instance
+                            .map(|i| i.base_url.as_str())
+                            .unwrap_or(&legacy_ollama_url),
                     ));
             let opencode_go = backend.is_some_and(|b| backend_str(b) == "opencode-go");
             let usage_account_id = if !native {
@@ -584,17 +639,23 @@ fn read_candidates(
                 let usage_id = usage_id.clone();
                 if ollama_cloud {
                     let keys = request.keys.clone();
-                    let base_url = instance.map(|i| i.base_url.clone()).unwrap_or_else(|| legacy_ollama_url.clone());
+                    let base_url = instance
+                        .map(|i| i.base_url.clone())
+                        .unwrap_or_else(|| legacy_ollama_url.clone());
                     let backend_key = instance.and_then(|i| i.api_key.clone());
                     tokio::spawn(async move {
-                        refresher.ollama(&usage_id, &base_url, backend_key.as_deref(), &keys, false).await;
+                        refresher
+                            .ollama(&usage_id, &base_url, backend_key.as_deref(), &keys, false)
+                            .await;
                     });
                 } else if opencode_go {
                     let key = instance
                         .and_then(|i| i.api_key.clone())
                         .or_else(|| request.keys.get("OPENCODE_GO_API_KEY").cloned());
                     tokio::spawn(async move {
-                        refresher.open_code_go(&usage_id, key.as_deref(), false).await;
+                        refresher
+                            .open_code_go(&usage_id, key.as_deref(), false)
+                            .await;
                     });
                 }
             }
@@ -627,7 +688,6 @@ fn read_candidates(
     }
     Ok(candidates)
 }
-
 
 // -- Usage quotas (TS `quotaApplies`/`applyUsage`) --
 
@@ -722,15 +782,21 @@ fn apply_usage(pool: Vec<Candidate>, snapshots: &[Value], now_ms: i64) -> Vec<Ca
                 .iter()
                 .filter_map(|s| s["utilization"].as_f64().filter(|v| v.is_finite()))
                 .reduce(f64::max);
-            let using_overage = active.iter().any(|s| s["isUsingOverage"].as_bool() == Some(true));
-            let rejected = active.iter().any(|s| s["status"].as_str() == Some("rejected"));
+            let using_overage = active
+                .iter()
+                .any(|s| s["isUsingOverage"].as_bool() == Some(true));
+            let rejected = active
+                .iter()
+                .any(|s| s["status"].as_str() == Some("rejected"));
             if rejected || (!using_overage && max_usage.is_some_and(|max| max >= 1.0)) {
                 return None;
             }
             candidate.usage = Some(UsageInfo {
                 used_percent: max_usage.map(|max| (max * 100.0).round().clamp(0.0, 100.0) as i64),
                 near_limit: max_usage.is_some_and(|max| max >= 0.9)
-                    || active.iter().any(|s| s["status"].as_str() == Some("allowed_warning")),
+                    || active
+                        .iter()
+                        .any(|s| s["status"].as_str() == Some("allowed_warning")),
                 using_overage,
             });
             Some(candidate)
@@ -738,10 +804,7 @@ fn apply_usage(pool: Vec<Candidate>, snapshots: &[Value], now_ms: i64) -> Vec<Ca
         .collect()
 }
 
-async fn fetch_usage_snapshots(
-    request: &Request<'_>,
-    pool: &[Candidate],
-) -> Vec<Value> {
+async fn fetch_usage_snapshots(request: &Request<'_>, pool: &[Candidate]) -> Vec<Value> {
     let Some(usage) = &request.usage else {
         return Vec::new();
     };
@@ -788,35 +851,58 @@ fn rank_candidates(pool: &[Candidate], index: &benchmarks::Index, task: &str) ->
         regex::Regex::new(r"(?i)\b(summariz\w*|analys\w*|analyz\w*|review|read)\b").unwrap()
     });
     let difficult = task.len() > 1500 || DIFFICULT.is_match(task);
-    let input_weight = if INPUT_HEAVY.is_match(task) { 0.8 } else { 0.65 };
+    let input_weight = if INPUT_HEAVY.is_match(task) {
+        0.8
+    } else {
+        0.65
+    };
     let mut ranked: Vec<Ranked> = pool
         .iter()
         .enumerate()
         .map(|(pool_index, candidate)| {
             let benchmark = index.find(&candidate.catalog_model_id, &candidate.model_name);
             let intelligence = benchmark.and_then(|s| nonnegative(Some(s.intelligence)));
-            let benchmark_cost = benchmark.and_then(|s| s.cost).and_then(|c| nonnegative(Some(c)));
+            let benchmark_cost = benchmark
+                .and_then(|s| s.cost)
+                .and_then(|c| nonnegative(Some(c)));
             let (input, output) = (candidate.prompt_price, candidate.completion_price);
             let price = match (input, output) {
                 (Some(i), Some(o)) => Some(i * input_weight + o * (1.0 - input_weight)),
                 _ => None,
             };
-            Ranked { pool_index, intelligence, benchmark_cost, input, output, price, score: 0.0 }
+            Ranked {
+                pool_index,
+                intelligence,
+                benchmark_cost,
+                input,
+                output,
+                price,
+                score: 0.0,
+            }
         })
         .collect();
-    let baseline = median_upper(ranked.iter().map(|r| r.intelligence)).unwrap_or(1.0).max(1.0);
+    let baseline = median_upper(ranked.iter().map(|r| r.intelligence))
+        .unwrap_or(1.0)
+        .max(1.0);
     let rate = |price: Option<f64>, intelligence: Option<f64>| {
         price.map(|p| p / intelligence.filter(|i| *i > 0.0).unwrap_or(baseline))
     };
     let mut rates: Vec<(Option<f64>, Option<f64>)> = ranked
         .iter()
-        .map(|r| (rate(r.price, r.intelligence), rate(r.benchmark_cost, r.intelligence)))
+        .map(|r| {
+            (
+                rate(r.price, r.intelligence),
+                rate(r.benchmark_cost, r.intelligence),
+            )
+        })
         .collect();
     let token_baseline = median_upper(rates.iter().map(|(r, _)| *r));
     let benchmark_baseline = median_upper(rates.iter().map(|(_, r)| *r));
     for (metric, (token_rate, benchmark_rate)) in ranked.iter_mut().zip(rates.drain(..)) {
         let candidate = &pool[metric.pool_index];
-        let capacity = metric.intelligence.map_or(0.5, |intel| intel / (intel + baseline));
+        let capacity = metric
+            .intelligence
+            .map_or(0.5, |intel| intel / (intel + baseline));
         let (value, reference) = if token_rate.is_some() {
             (token_rate, token_baseline)
         } else {
@@ -838,8 +924,16 @@ fn rank_candidates(pool: &[Candidate], index: &benchmarks::Index, task: &str) ->
             0.30 * capacity + 0.55 * efficiency
         };
         metric.score = base + 0.15 * headroom
-            - if candidate.usage.as_ref().is_some_and(|u| u.near_limit) { 0.15 } else { 0.0 }
-            - if candidate.usage.as_ref().is_some_and(|u| u.using_overage) { 0.2 } else { 0.0 };
+            - if candidate.usage.as_ref().is_some_and(|u| u.near_limit) {
+                0.15
+            } else {
+                0.0
+            }
+            - if candidate.usage.as_ref().is_some_and(|u| u.using_overage) {
+                0.2
+            } else {
+                0.0
+            };
     }
     ranked.sort_by(|a, b| {
         b.score
@@ -871,12 +965,21 @@ fn criteria_for(pool: &[Candidate], shortlist: &[Ranked]) -> Map<String, Value> 
         .map(|(offset, metric)| {
             let candidate = &pool[metric.pool_index];
             let mut entry = Map::new();
-            entry.insert("provider".into(), json!(label_value(&candidate.provider_name, 100)));
+            entry.insert(
+                "provider".into(),
+                json!(label_value(&candidate.provider_name, 100)),
+            );
             if let Some(backend) = candidate.backend {
                 entry.insert("backend".into(), json!(backend_str(backend)));
             }
-            entry.insert("model".into(), json!(label_value(&candidate.catalog_model_id, 160)));
-            entry.insert("name".into(), json!(label_value(&candidate.model_name, 120)));
+            entry.insert(
+                "model".into(),
+                json!(label_value(&candidate.catalog_model_id, 160)),
+            );
+            entry.insert(
+                "name".into(),
+                json!(label_value(&candidate.model_name, 120)),
+            );
             if let Some(intelligence) = metric.intelligence {
                 entry.insert("intelligence".into(), json!(intelligence));
             }
@@ -944,15 +1047,18 @@ async fn select_candidate(
         return best;
     }
     let shortlist: Vec<&Ranked> = ranked.iter().take(SHORTLIST_SIZE).collect();
-    let owned: Vec<Ranked> = shortlist.iter().map(|r| Ranked {
-        pool_index: r.pool_index,
-        intelligence: r.intelligence,
-        benchmark_cost: r.benchmark_cost,
-        input: r.input,
-        output: r.output,
-        price: r.price,
-        score: r.score,
-    }).collect();
+    let owned: Vec<Ranked> = shortlist
+        .iter()
+        .map(|r| Ranked {
+            pool_index: r.pool_index,
+            intelligence: r.intelligence,
+            benchmark_cost: r.benchmark_cost,
+            input: r.input,
+            output: r.output,
+            price: r.price,
+            score: r.score,
+        })
+        .collect();
     let criteria = criteria_for(pool, &owned);
     let bounded_task = utf16_truncate(request.task, 16_000);
     let trimmed = js_trim(&bounded_task);
@@ -1004,11 +1110,7 @@ fn conversation_key(user: &str, conversation_id: &str) -> String {
     serde_json::to_string(&json!([user, conversation_id])).unwrap_or_default()
 }
 
-fn lookup_conversation_choice(
-    key: &str,
-    scope: &str,
-    now: Instant,
-) -> Option<(String, String)> {
+fn lookup_conversation_choice(key: &str, scope: &str, now: Instant) -> Option<(String, String)> {
     let store = conversation_store().lock().unwrap();
     let choice = store.0.get(key)?;
     if choice.scope == scope && choice.expires > now {
@@ -1018,7 +1120,13 @@ fn lookup_conversation_choice(
     }
 }
 
-fn store_conversation_choice(key: &str, scope: &str, provider: &str, model: &str, expires: Instant) {
+fn store_conversation_choice(
+    key: &str,
+    scope: &str,
+    provider: &str,
+    model: &str,
+    expires: Instant,
+) {
     let mut store = conversation_store().lock().unwrap();
     if !store.0.contains_key(key) {
         if store.0.len() >= CONVERSATION_CHOICE_CAP
@@ -1081,7 +1189,10 @@ pub fn warm_auto_routing(
 }
 
 fn aborted(request: &Request<'_>) -> bool {
-    request.signal.as_deref().is_some_and(Cancellation::is_aborted)
+    request
+        .signal
+        .as_deref()
+        .is_some_and(Cancellation::is_aborted)
 }
 
 pub(crate) async fn route(
@@ -1155,20 +1266,19 @@ pub(crate) async fn route(
         && conversation.allow_reuse
         && is_continuation(request.task)
         && let Some((provider, model)) = lookup_conversation_choice(key, &scope, Instant::now())
-    {
-        if let Some(candidate) = pool.iter().find(|candidate| {
+        && let Some(candidate) = pool.iter().find(|candidate| {
             candidate.provider == provider
                 && candidate.model == model
                 && !candidate.usage.as_ref().is_some_and(|u| u.near_limit)
                 && !candidate.usage.as_ref().is_some_and(|u| u.using_overage)
-        }) {
-            return Ok(Choice {
-                provider: candidate.provider.clone(),
-                model: candidate.model.clone(),
-                backend: candidate.backend,
-                provider_label: candidate.provider_label.clone(),
-            });
-        }
+        })
+    {
+        return Ok(Choice {
+            provider: candidate.provider.clone(),
+            model: candidate.model.clone(),
+            backend: candidate.backend,
+            provider_label: candidate.provider_label.clone(),
+        });
     }
     let selected = if pool.len() == 1 {
         0
@@ -1262,8 +1372,10 @@ mod tests {
 
     #[test]
     fn settings_digest_is_order_independent() {
-        let a: HashMap<String, String> = [("b".into(), "2".into()), ("a".into(), "1".into())].into();
-        let b: HashMap<String, String> = [("a".into(), "1".into()), ("b".into(), "2".into())].into();
+        let a: HashMap<String, String> =
+            [("b".into(), "2".into()), ("a".into(), "1".into())].into();
+        let b: HashMap<String, String> =
+            [("a".into(), "1".into()), ("b".into(), "2".into())].into();
         assert_eq!(settings_digest(&a), settings_digest(&b));
         let c: HashMap<String, String> = [("a".into(), "9".into())].into();
         assert_ne!(settings_digest(&a), settings_digest(&c));
@@ -1283,17 +1395,105 @@ mod tests {
         let now = 1_700_000_000_000_i64;
         let future = Some(now + 60_000);
         let fresh = Some(now);
-        assert!(quota_applies_values("seven_day_opus", Some("claude-code"), future, fresh, None, "claude-opus-4", now));
-        assert!(!quota_applies_values("seven_day_opus", Some("claude-code"), future, fresh, None, "claude-sonnet-4", now));
-        assert!(!quota_applies_values("five_hour", Some("claude-code"), Some(now - 60_000), fresh, None, "claude-sonnet-4", now));
-        assert!(!quota_applies_values("request_activity", Some("ollama"), future, fresh, None, "m", now));
-        assert!(!quota_applies_values("five_hour", Some("x"), None, Some(now - 16 * 60_000), None, "m", now));
-        assert!(quota_applies_values("five_hour", Some("x"), None, Some(now - 10 * 60_000), None, "m", now));
-        assert!(quota_applies_values("window", Some("opencode-go"), future, fresh, None, "opencode-go/glm-4", now));
-        assert!(!quota_applies_values("window", Some("opencode-go"), future, fresh, None, "other/glm-4", now));
-        assert!(quota_applies_values("claude-5h", Some("antigravity-acp"), future, fresh, None, "claude-opus-4.5", now));
-        assert!(!quota_applies_values("claude-5h", Some("antigravity-acp"), future, fresh, None, "gpt-5", now));
-        assert!(!quota_applies_values("five_hour", Some("openai"), future, fresh, Some(JaitBackend::Ollama), "m", now));
+        assert!(quota_applies_values(
+            "seven_day_opus",
+            Some("claude-code"),
+            future,
+            fresh,
+            None,
+            "claude-opus-4",
+            now
+        ));
+        assert!(!quota_applies_values(
+            "seven_day_opus",
+            Some("claude-code"),
+            future,
+            fresh,
+            None,
+            "claude-sonnet-4",
+            now
+        ));
+        assert!(!quota_applies_values(
+            "five_hour",
+            Some("claude-code"),
+            Some(now - 60_000),
+            fresh,
+            None,
+            "claude-sonnet-4",
+            now
+        ));
+        assert!(!quota_applies_values(
+            "request_activity",
+            Some("ollama"),
+            future,
+            fresh,
+            None,
+            "m",
+            now
+        ));
+        assert!(!quota_applies_values(
+            "five_hour",
+            Some("x"),
+            None,
+            Some(now - 16 * 60_000),
+            None,
+            "m",
+            now
+        ));
+        assert!(quota_applies_values(
+            "five_hour",
+            Some("x"),
+            None,
+            Some(now - 10 * 60_000),
+            None,
+            "m",
+            now
+        ));
+        assert!(quota_applies_values(
+            "window",
+            Some("opencode-go"),
+            future,
+            fresh,
+            None,
+            "opencode-go/glm-4",
+            now
+        ));
+        assert!(!quota_applies_values(
+            "window",
+            Some("opencode-go"),
+            future,
+            fresh,
+            None,
+            "other/glm-4",
+            now
+        ));
+        assert!(quota_applies_values(
+            "claude-5h",
+            Some("antigravity-acp"),
+            future,
+            fresh,
+            None,
+            "claude-opus-4.5",
+            now
+        ));
+        assert!(!quota_applies_values(
+            "claude-5h",
+            Some("antigravity-acp"),
+            future,
+            fresh,
+            None,
+            "gpt-5",
+            now
+        ));
+        assert!(!quota_applies_values(
+            "five_hour",
+            Some("openai"),
+            future,
+            fresh,
+            Some(JaitBackend::Ollama),
+            "m",
+            now
+        ));
     }
 
     #[test]
@@ -1336,8 +1536,24 @@ mod tests {
             test_candidate("unknown", None, None),
         ];
         let shortlist = vec![
-            Ranked { pool_index: 0, intelligence: Some(50.0), benchmark_cost: Some(0.25), input: Some(0.0), output: Some(10.0), price: Some(10.0), score: 1.0 },
-            Ranked { pool_index: 1, intelligence: None, benchmark_cost: None, input: None, output: None, price: None, score: 0.0 },
+            Ranked {
+                pool_index: 0,
+                intelligence: Some(50.0),
+                benchmark_cost: Some(0.25),
+                input: Some(0.0),
+                output: Some(10.0),
+                price: Some(10.0),
+                score: 1.0,
+            },
+            Ranked {
+                pool_index: 1,
+                intelligence: None,
+                benchmark_cost: None,
+                input: None,
+                output: None,
+                price: None,
+                score: 0.0,
+            },
         ];
         let criteria = criteria_for(&pool, &shortlist);
         assert_eq!(criteria.len(), 2);
@@ -1345,8 +1561,14 @@ mod tests {
         assert_eq!(priced["intelligence"], json!(50.0));
         assert_eq!(priced["usdPerTask"], json!(0.25));
         assert_eq!(priced["intelligencePerDollar"], json!("200.0"));
-        assert_eq!(priced["pricingPerMillionTokens"], json!({"promptPerMTok":0.0,"completionPerMTok":10.0}));
-        assert_eq!(priced["pricingPerMillionTokensPerIntelligencePoint"], json!({"prompt":0.0,"completion":0.2}));
+        assert_eq!(
+            priced["pricingPerMillionTokens"],
+            json!({"promptPerMTok":0.0,"completionPerMTok":10.0})
+        );
+        assert_eq!(
+            priced["pricingPerMillionTokensPerIntelligencePoint"],
+            json!({"prompt":0.0,"completion":0.2})
+        );
         let plain: Value = serde_json::from_str(criteria["m1"].as_str().unwrap()).unwrap();
         assert!(plain.get("usdPerTask").is_none());
         assert!(plain.get("intelligence").is_none());
@@ -1354,10 +1576,21 @@ mod tests {
 
     #[test]
     fn continuation_detection_matches_the_type_script_regex() {
-        for task in ["yes", "Continue.", "go ahead", "Please continue!", "okay, please", "finish it?"] {
+        for task in [
+            "yes",
+            "Continue.",
+            "go ahead",
+            "Please continue!",
+            "okay, please",
+            "finish it?",
+        ] {
             assert!(is_continuation(task), "{task}");
         }
-        for task in ["Explain a different topic", "continue with the refactor please now", ""] {
+        for task in [
+            "Explain a different topic",
+            "continue with the refactor please now",
+            "",
+        ] {
             assert!(!is_continuation(task), "{task}");
         }
     }
@@ -1366,13 +1599,22 @@ mod tests {
     fn conversation_choice_scope_expiry_and_forget() {
         let base = Instant::now();
         let key = conversation_key("t-owner", "t-conversation-choice");
-        store_conversation_choice(&key, "scope-a", "prov", "model", base + Duration::from_secs(600));
+        store_conversation_choice(
+            &key,
+            "scope-a",
+            "prov",
+            "model",
+            base + Duration::from_secs(600),
+        );
         assert_eq!(
             lookup_conversation_choice(&key, "scope-a", base),
             Some(("prov".into(), "model".into()))
         );
         assert_eq!(lookup_conversation_choice(&key, "scope-b", base), None);
-        assert_eq!(lookup_conversation_choice(&key, "scope-a", base + Duration::from_secs(601)), None);
+        assert_eq!(
+            lookup_conversation_choice(&key, "scope-a", base + Duration::from_secs(601)),
+            None
+        );
         forget_auto_conversation("t-owner", "t-conversation-choice");
         assert_eq!(lookup_conversation_choice(&key, "scope-a", base), None);
     }
@@ -1490,15 +1732,65 @@ mod tests {
             registry.register(adapter.clone());
         }
 
-        assert!(visible_for_node(&registry, "alice", false, Some("node-win"), &paired_codex));
-        assert!(!visible_for_node(&registry, "alice", true, Some("node-win"), &paired_codex));
-        assert!(!visible_for_node(&registry, "alice", false, None, &paired_codex));
-        assert!(!visible_for_node(&registry, "alice", false, Some("node-win"), &wrong_node));
-        assert!(!visible_for_node(&registry, "alice", false, Some("node-win"), &wrong_owner));
-        assert!(!visible_for_node(&registry, "alice", false, Some("node-win"), &unavailable));
-        assert!(!visible_for_node(&registry, "alice", false, Some("node-win"), &local_gateway));
-        assert!(visible_for_node(&registry, "alice", false, None, &local_gateway));
-        assert!(!visible_for_node(&registry, "alice", false, None, &auto_meta));
+        assert!(visible_for_node(
+            &registry,
+            "alice",
+            false,
+            Some("node-win"),
+            &paired_codex
+        ));
+        assert!(!visible_for_node(
+            &registry,
+            "alice",
+            true,
+            Some("node-win"),
+            &paired_codex
+        ));
+        assert!(!visible_for_node(
+            &registry,
+            "alice",
+            false,
+            None,
+            &paired_codex
+        ));
+        assert!(!visible_for_node(
+            &registry,
+            "alice",
+            false,
+            Some("node-win"),
+            &wrong_node
+        ));
+        assert!(!visible_for_node(
+            &registry,
+            "alice",
+            false,
+            Some("node-win"),
+            &wrong_owner
+        ));
+        assert!(!visible_for_node(
+            &registry,
+            "alice",
+            false,
+            Some("node-win"),
+            &unavailable
+        ));
+        assert!(!visible_for_node(
+            &registry,
+            "alice",
+            false,
+            Some("node-win"),
+            &local_gateway
+        ));
+        assert!(visible_for_node(
+            &registry,
+            "alice",
+            false,
+            None,
+            &local_gateway
+        ));
+        assert!(!visible_for_node(
+            &registry, "alice", false, None, &auto_meta
+        ));
         assert!(visible_for_node(
             &registry,
             "alice",

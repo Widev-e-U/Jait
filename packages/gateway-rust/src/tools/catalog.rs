@@ -1,7 +1,7 @@
 //! Live capability catalog over an explicit registry port. Search ranking and
 //! MCP exposure belong to the registry; this adapter never activates a tool.
 use super::registry::{SearchOptions, ToolRegistry};
-use crate::text::{js_trim, js_whitespace};
+use crate::text::js_trim;
 use serde_json::{Value, json};
 use std::{collections::HashSet, sync::LazyLock};
 pub fn source_data() -> &'static Value {
@@ -16,8 +16,8 @@ pub fn metadata() -> &'static Value {
 
 const COMMON_WORDS: &[&str] = &[
     "the", "for", "with", "jait", "can", "you", "harness", "want", "would", "please", "zum", "zur",
-    "mit", "den", "das", "der", "die", "dem", "ein", "eine", "einen", "und", "ich", "will", "gerne",
-    "meinem", "meine", "meinen",
+    "mit", "den", "das", "der", "die", "dem", "ein", "eine", "einen", "und", "ich", "will",
+    "gerne", "meinem", "meine", "meinen",
 ];
 fn terms(text: &str) -> HashSet<String> {
     let lowered: String = text.chars().take(1000).collect::<String>().to_lowercase();
@@ -39,7 +39,10 @@ fn terms(text: &str) -> HashSet<String> {
         .collect()
 }
 fn overlap(query: &HashSet<String>, text: &str) -> usize {
-    terms(text).iter().filter(|word| query.contains(*word)).count()
+    terms(text)
+        .iter()
+        .filter(|word| query.contains(*word))
+        .count()
 }
 fn integration_setup(integration: &str) -> Option<Value> {
     let (href, label) = match integration {
@@ -162,9 +165,8 @@ impl<R: CatalogRegistry> CatalogTool<R> {
         let registered = self.registry.list(mcp);
         let registered_names: HashSet<String> =
             registered.iter().map(|t| name(t).to_string()).collect();
-        let handoff_scope: Option<HashSet<String>> = context["handoffToolScope"]
-            .as_array()
-            .map(|values| {
+        let handoff_scope: Option<HashSet<String>> =
+            context["handoffToolScope"].as_array().map(|values| {
                 values
                     .iter()
                     .filter_map(Value::as_str)
@@ -180,8 +182,7 @@ impl<R: CatalogRegistry> CatalogTool<R> {
             })
             .cloned()
             .collect();
-        let available_names: HashSet<String> =
-            tools.iter().map(|t| name(t).to_string()).collect();
+        let available_names: HashSet<String> = tools.iter().map(|t| name(t).to_string()).collect();
         let account = context.get("account");
         let integration_availability = |integration: &str| -> String {
             account
@@ -211,8 +212,7 @@ impl<R: CatalogRegistry> CatalogTool<R> {
                 .filter(|destination| destination["pageId"] == id)
                 .cloned()
                 .collect();
-            let resolved: Vec<&Value> =
-                tools.iter().filter(|t| is_page_tool(t, id)).collect();
+            let resolved: Vec<&Value> = tools.iter().filter(|t| is_page_tool(t, id)).collect();
             let page_integration = page["integration"].as_str();
             let availability = match page_integration {
                 Some(integration) => integration_availability(integration),
@@ -231,28 +231,29 @@ impl<R: CatalogRegistry> CatalogTool<R> {
                     let refs = f["toolRefs"].as_array().unwrap();
                     let restricted = feature_availability == "available"
                         && !refs.is_empty()
-                        && refs.iter().any(|n| {
-                            registered_names.contains(n.as_str().unwrap_or_default())
-                        })
-                        && refs.iter().all(|n| {
-                            !available_names.contains(n.as_str().unwrap_or_default())
-                        });
+                        && refs
+                            .iter()
+                            .any(|n| registered_names.contains(n.as_str().unwrap_or_default()))
+                        && refs
+                            .iter()
+                            .all(|n| !available_names.contains(n.as_str().unwrap_or_default()));
                     let feature_score = f["examples"]
                         .as_array()
                         .map(|examples| {
                             examples
                                 .iter()
-                                .map(|example| {
-                                    overlap(&words, example.as_str().unwrap_or("")) * 4
-                                })
+                                .map(|example| overlap(&words, example.as_str().unwrap_or("")) * 4)
                                 .max()
                                 .unwrap_or(0)
                         })
                         .unwrap_or(0)
                         + overlap(&words, f["description"].as_str().unwrap_or("")).min(2);
                     let mut feature = f.clone();
-                    feature["availability"] =
-                        json!(if restricted { "restricted" } else { &feature_availability });
+                    feature["availability"] = json!(if restricted {
+                        "restricted"
+                    } else {
+                        &feature_availability
+                    });
                     if let Some(integration) = integration
                         && let Some(setup) = integration_setup(integration)
                     {
@@ -272,16 +273,17 @@ impl<R: CatalogRegistry> CatalogTool<R> {
                     feature
                 })
                 .collect();
-            let mut page_score = (overlap(&words, &format!("{id} {}", page["title"].as_str().unwrap_or(""))) * 4)
+            let mut page_score = (overlap(
+                &words,
+                &format!("{id} {}", page["title"].as_str().unwrap_or("")),
+            ) * 4)
                 .max(
                     page["examples"]
                         .as_array()
                         .map(|examples| {
                             examples
                                 .iter()
-                                .map(|example| {
-                                    overlap(&words, example.as_str().unwrap_or("")) * 3
-                                })
+                                .map(|example| overlap(&words, example.as_str().unwrap_or("")) * 3)
                                 .max()
                                 .unwrap_or(0)
                         })
@@ -324,7 +326,11 @@ impl<R: CatalogRegistry> CatalogTool<R> {
         };
         let fallback_tools: Vec<Value> = if !words.is_empty()
             && page_id.is_none()
-            && detailed.first().and_then(|p| p["score"].as_u64()).unwrap_or(0) < 4
+            && detailed
+                .first()
+                .and_then(|p| p["score"].as_u64())
+                .unwrap_or(0)
+                < 4
         {
             let candidates: Vec<Value> = tools
                 .iter()
@@ -339,7 +345,7 @@ impl<R: CatalogRegistry> CatalogTool<R> {
         } else {
             vec![]
         };
-        let mut selected_pages: Vec<Value> = if !words.is_empty() && page_id.is_none() {
+        let selected_pages: Vec<Value> = if !words.is_empty() && page_id.is_none() {
             detailed
                 .iter()
                 .filter(|page| {
@@ -448,8 +454,7 @@ impl<R: CatalogRegistry> CatalogTool<R> {
             .iter()
             .flat_map(|page| page["features"].as_array().unwrap().iter())
             .filter(|feature| {
-                feature.get("integration").is_some()
-                    && feature["availability"] == "needs-setup"
+                feature.get("integration").is_some() && feature["availability"] == "needs-setup"
             })
             .flat_map(|feature| {
                 feature["toolRefs"]
@@ -478,9 +483,7 @@ impl<R: CatalogRegistry> CatalogTool<R> {
         {
             let mut seen: HashSet<String> = HashSet::new();
             for rec in &recommendations {
-                for tool_name in
-                    rec["availableToolRefs"].as_array().unwrap().iter()
-                {
+                for tool_name in rec["availableToolRefs"].as_array().unwrap().iter() {
                     let tool_name = tool_name.as_str().unwrap();
                     if seen.insert(tool_name.to_string())
                         && let Some(tool) = by_name.get(tool_name)

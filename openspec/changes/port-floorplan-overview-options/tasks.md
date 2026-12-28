@@ -1,0 +1,3 @@
+- [x] Recognize supported overview options and reuse bounded native rendering.
+- [x] Compare Node option and fallback cases with focused Rust and isolated binary tests.
+- [x] Update reviewed matrix evidence and run native preflight and contract coverage separately.

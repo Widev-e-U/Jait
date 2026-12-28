@@ -257,8 +257,10 @@ pub fn metadata(has_ui: bool) -> Value {
             params["properties"]["body"]["description"] = json!(format::GUIDANCE);
         }
         if name == "email_view" {
-            params["properties"]["body"]["description"] =
-                json!(format!("For compose: draft body. {}", format::PLAIN_GUIDANCE));
+            params["properties"]["body"]["description"] = json!(format!(
+                "For compose: draft body. {}",
+                format::PLAIN_GUIDANCE
+            ));
         }
         if !required.is_empty() {
             params["required"] = json!(required);
@@ -526,11 +528,8 @@ mod tests {
     #[test]
     fn compose_requires_a_formatted_body() {
         for body in ["Draft for review", "Hello,\\nplease review."] {
-            let error = validate(
-                "email_view",
-                &json!({"action":"compose","body":body}),
-            )
-            .expect_err("single-line compose body must be rejected");
+            let error = validate("email_view", &json!({"action":"compose","body":body}))
+                .expect_err("single-line compose body must be rejected");
             assert!(error.contains("at least two lines"), "{error}");
         }
         for input in [

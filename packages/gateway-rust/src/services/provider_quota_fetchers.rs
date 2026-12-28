@@ -1,6 +1,6 @@
 //! Provider quota parsing and read-only requests. Process and HTTP dependencies are explicit.
 use super::ollama_device_auth::{
-    OllamaAuthError, OllamaAuthRequest, OllamaAuthResponse, OllamaAuthTransport, OllamaCloudAccount,
+    OllamaAuthError, OllamaAuthRequest, OllamaAuthTransport, OllamaCloudAccount,
 };
 use super::subscription_usage_fetchers::js_date_parse;
 use crate::{
@@ -408,6 +408,42 @@ pub(crate) async fn fetch_private_codex_rate_limits(
     Ok(result)
 }
 
+pub(crate) async fn fetch_private_cli_usage(
+    account: &AccountScope,
+    executable: &std::path::Path,
+) -> Result<Value, String> {
+    const FAILED: &str = "Usage probe failed";
+    const LIMIT: u64 = 512_000;
+    let Prepared {
+        mut command, guard, ..
+    } = account.prepare(
+        executable.to_str().ok_or(FAILED)?,
+        &["usage".into(), "--json".into()],
+        &[],
+        AgentIsolationKind::Probe,
+    )?;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| FAILED)?;
+    drop(command);
+    let output = child.stdout.take().ok_or(FAILED)?;
+    let mut child = guard.supervise(child);
+    let mut bytes = Vec::new();
+    output
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|_| FAILED)?;
+    if bytes.len() as u64 > LIMIT || !child.wait().await.map_err(|_| FAILED)?.success() {
+        return Err(FAILED.into());
+    }
+    serde_json::from_slice(&bytes).map_err(|_| FAILED.into())
+}
+
 enum CodexUsageChild {
     Direct(Child),
     Account(AccountChild),
@@ -652,6 +688,7 @@ fn codex_usage_error(error: &Value, fallback: &str, private: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::ollama_device_auth::OllamaAuthResponse;
     use super::*;
     use futures_util::future::BoxFuture;
 

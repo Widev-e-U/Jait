@@ -537,8 +537,15 @@ fn pending_identities(state: &State) -> Result<Vec<PendingIdentity>, &'static st
     }
     Ok(identities)
 }
+enum ConsentAdmission {
+    Standard,
+    Individual,
+    OnceBy(String),
+}
+
 pub(crate) struct Pending {
     individual_only: bool,
+    required_owner: Option<String>,
     approval_key: Option<String>,
     approval_user_id: Option<String>,
     request: SharedRequest,
@@ -867,7 +874,7 @@ impl ConsentManager {
     /// Register immediately, before observers run, like the JS Promise executor.
     /// `Err` means the request could not be constructed (invalid expiry).
     pub fn request_consent(&self, input: RequestConsent) -> Result<ConsentHandle, String> {
-        self.enqueue_consent(input, false, None, None)
+        self.enqueue_consent(input, ConsentAdmission::Standard, None, None)
     }
 
     /// Register a request eligible for permanent per-user approval when backed by a store.
@@ -876,7 +883,7 @@ impl ConsentManager {
         input: RequestConsent,
         approval_user_id: Option<String>,
     ) -> Result<ConsentHandle, String> {
-        self.enqueue_consent(input, false, approval_user_id, None)
+        self.enqueue_consent(input, ConsentAdmission::Standard, approval_user_id, None)
     }
 
     /// Set the approval scope before publishing the request to any observer.
@@ -884,7 +891,21 @@ impl ConsentManager {
         &self,
         input: RequestConsent,
     ) -> Result<ConsentHandle, String> {
-        self.enqueue_consent(input, true, None, None)
+        self.enqueue_consent(input, ConsentAdmission::Individual, None, None)
+    }
+
+    /// Require a one-time decision by the authenticated owner who requested it.
+    /// Only a principal checked under a session ownership lease can decide.
+    #[allow(dead_code, reason = "UTCP manual writes are still unmounted")]
+    pub(crate) fn request_owner_consent_once(
+        &self,
+        input: RequestConsent,
+        owner: String,
+    ) -> Result<ConsentHandle, String> {
+        if owner.trim().is_empty() {
+            return Err("Invalid consent owner".into());
+        }
+        self.enqueue_consent(input, ConsentAdmission::OnceBy(owner), None, None)
     }
 
     pub(crate) fn request_outgoing_consent(
@@ -893,16 +914,26 @@ impl ConsentManager {
         user_id: String,
         key: String,
     ) -> Result<ConsentHandle, String> {
-        self.enqueue_consent(input, true, Some(user_id), Some(key))
+        self.enqueue_consent(
+            input,
+            ConsentAdmission::Individual,
+            Some(user_id),
+            Some(key),
+        )
     }
 
     fn enqueue_consent(
         &self,
         input: RequestConsent,
-        individual_only: bool,
+        admission: ConsentAdmission,
         approval_user_id: Option<String>,
         approval_key: Option<String>,
     ) -> Result<ConsentHandle, String> {
+        let individual_only = !matches!(admission, ConsentAdmission::Standard);
+        let required_owner = match admission {
+            ConsentAdmission::OnceBy(owner) => Some(owner),
+            _ => None,
+        };
         let timeout = input
             .timeout_ms
             .unwrap_or(self.inner.options.default_timeout_ms);
@@ -963,6 +994,7 @@ impl ConsentManager {
             .abort_handle();
             state.pending.insert(Pending {
                 individual_only,
+                required_owner,
                 approval_key,
                 approval_user_id,
                 request: request.clone(),
@@ -1227,7 +1259,7 @@ impl ConsentManager {
     ) -> Result<Option<DecisionClaim>, String> {
         self.claim_for_session_with_scope(
             id,
-            expected_session,
+            (expected_session, None),
             (approved, None),
             via,
             reason,
@@ -1237,7 +1269,7 @@ impl ConsentManager {
     pub(crate) fn claim_for_session_with_scope(
         &self,
         id: &str,
-        expected_session: &str,
+        (expected_session, authenticated_user): (&str, Option<&str>),
         (approved, approval_scope): (bool, Option<ApprovalScope>),
         via: DecisionVia,
         reason: Option<String>,
@@ -1250,17 +1282,26 @@ impl ConsentManager {
         let Some(index) = state.pending.seq(id) else {
             return Ok(None);
         };
-        if state.pending.entries[&index].request.snapshot().session_id != expected_session {
+        let entry = &state.pending.entries[&index];
+        let request = entry.request.snapshot();
+        if request.session_id != expected_session {
             return Ok(None);
         }
         // Timer dispatch can be delayed by runtime or blocking-pool load. Never
         // claim an expired request just because its timeout task has not run yet.
-        if Instant::now() >= state.pending.entries[&index].deadline {
+        if Instant::now() >= entry.deadline {
+            return Ok(None);
+        }
+        if let Some(owner) = &entry.required_owner
+            && (authenticated_user != Some(owner.as_str())
+                || !matches!(via, DecisionVia::Click | DecisionVia::Voice)
+                || (approved && approval_scope != Some(ApprovalScope::Once)))
+        {
             return Ok(None);
         }
         let decision = ConsentDecision {
             request_id: id.into(),
-            action_id: state.pending.entries[&index].request.snapshot().action_id,
+            action_id: request.action_id,
             approved,
             decided_at: prepared.decided_at,
             decided_via: via,
@@ -1546,9 +1587,13 @@ impl ConsentManager {
             let Some(index) = state.pending.seq(id) else {
                 return Ok(false);
             };
+            let entry = &state.pending.entries[&index];
+            if entry.required_owner.is_some() && !timeout && !cancel_cleanup {
+                return Ok(false);
+            }
             // Timeout dispatch may be delayed; an expired request must never
             // become an approval while its timeout task is waiting to run.
-            if approved && Instant::now() >= state.pending.entries[&index].deadline {
+            if approved && Instant::now() >= entry.deadline {
                 return Ok(false);
             }
             let decided_at = match iso((self.inner.options.clock)()) {
@@ -1651,7 +1696,9 @@ impl ConsentManager {
         let mut persisted = true;
         if let Some(store) = &self.inner.options.store {
             persisted = match iso((self.inner.options.clock)()) {
-                Ok(at) => store.persist_session_approve_all(session, enabled, &at).is_ok(),
+                Ok(at) => store
+                    .persist_session_approve_all(session, enabled, &at)
+                    .is_ok(),
                 Err(_) => false,
             };
         }

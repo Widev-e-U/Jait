@@ -39,6 +39,7 @@ struct ToolsState {
 #[derive(Clone)]
 pub(crate) struct PersonalTools {
     pub utcp_dir: PathBuf,
+    pub utcp_review: super::utcp::PendingReview,
     pub account: super::account_tools::AccountTools,
     pub plans: super::plan_tools::PlanTools,
     pub mail: super::mail_tools::MailTools,
@@ -305,7 +306,10 @@ struct CachedToolList {
     body: axum::body::Bytes,
 }
 
-fn static_tool_list(include_management: bool, include_chat_actions: bool) -> Result<&'static CachedToolList, ()> {
+fn static_tool_list(
+    include_management: bool,
+    include_chat_actions: bool,
+) -> Result<&'static CachedToolList, ()> {
     static CACHE: std::sync::LazyLock<Result<[CachedToolList; 4], ()>> =
         std::sync::LazyLock::new(|| {
             let base = chat_tools::project_tool_definitions_cached().map_err(|_| ())?;
@@ -382,16 +386,14 @@ async fn list_tools(State(state): State<Arc<ToolsState>>, request: Request) -> R
     let Ok(cached) = static_tool_list(is_owner, include_chat_actions) else {
         return auth::internal_error();
     };
-    if !is_owner || !state.services.external_mcp.has_servers() {
-        return (
-            StatusCode::OK,
-            [(header::CONTENT_TYPE, "application/json")],
-            cached.body.clone(),
-        )
-            .into_response();
-    }
-    let external = state.services.external_mcp.tools(&user.id).await;
-    if external.is_empty() {
+    let external = if is_owner && state.services.external_mcp.has_servers() {
+        state.services.external_mcp.tools(&user.id).await
+    } else {
+        Vec::new()
+    };
+    let active_utcp =
+        super::utcp::active_for_owner(&state.services.personal_tools.utcp_review, &user.id);
+    if external.is_empty() && active_utcp.is_empty() {
         return (
             StatusCode::OK,
             [(header::CONTENT_TYPE, "application/json")],
@@ -403,7 +405,12 @@ async fn list_tools(State(state): State<Arc<ToolsState>>, request: Request) -> R
     tools.extend(
         external
             .iter()
-            .map(|t| summarize_tool_definition(&t.definition)),
+            .map(|tool| summarize_tool_definition(&tool.definition)),
+    );
+    tools.extend(
+        active_utcp
+            .iter()
+            .map(|tool| summarize_tool_definition(&tool.definition)),
     );
     auth::response(200, json!({ "tools": tools }))
 }
@@ -755,10 +762,7 @@ pub(super) fn device_authority(
                 if !exists {
                     return Ok(false);
                 }
-                let disabled = users
-                    .get_disabled_tools(&owner)?
-                    .into_iter()
-                    .collect();
+                let disabled = users.get_disabled_tools(&owner)?.into_iter().collect();
                 Ok(!crate::tools::remote_executor::disabled(&tool, &disabled))
             })
             .await

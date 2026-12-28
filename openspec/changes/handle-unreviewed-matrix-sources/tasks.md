@@ -1,0 +1,3 @@
+- [x] Render unreviewed entries in both matrix formats.
+- [x] Verify the source count and absence of green credit.
+- [x] Regenerate and check the matrix.

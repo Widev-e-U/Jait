@@ -11,14 +11,15 @@ use crate::{
     execution::process_runner::ProcessCancellation,
     providers::{
         acp_provider::{
-            AcpEvent, AcpOwnerEvent, AcpProviderConfig, AcpSessionOwner, AcpSteeringMessage,
-            AcpSteeringMode, AcpTransport, AcpTurnOptions, ReusableAcpTransport, TransportError,
-            find_reasoning_effort_config, model_config,
+            AcpEvent, AcpOwnedEvent, AcpOwnerEvent, AcpProviderConfig, AcpSessionOwner,
+            AcpSteeringMessage, AcpSteeringMode, AcpTransport, AcpTransportEventReceiver,
+            AcpTurnOptions, ReusableAcpTransport, TransportError, find_reasoning_effort_config,
+            model_config,
         },
-        provider_retry::is_free_usage_limit_message,
         codex_event_mapper::ProviderEvent as MappedEvent,
         contracts::{ProviderEvent, RuntimeMode},
-        openai_stream::{EventSink, ParsedStream, StreamFailure},
+        openai_stream::{ACTIVE_BATCH_SINK, EventSink, ParsedStream, StreamFailure},
+        provider_retry::is_free_usage_limit_message,
         session_idle::{CliSessionIdleTracker, DriverToken},
         session_process::{ESCALATION_DELAY_MS, GroupSignals, OsGroupSignals, SessionProcessTable},
     },
@@ -83,7 +84,7 @@ struct AcpSessionFingerprint {
 
 struct ParkedAcpSession {
     transport: AcpTransport,
-    events: mpsc::Receiver<AcpEvent>,
+    events: AcpTransportEventReceiver,
     acp_session_id: String,
     steering_mode: AcpSteeringMode,
     mcp_lease: Option<super::acp_mcp::Lease>,
@@ -826,7 +827,7 @@ impl AcpModel {
     ) -> Result<
         (
             AcpTransport,
-            mpsc::Receiver<AcpEvent>,
+            AcpTransportEventReceiver,
             String,
             AcpSteeringMode,
             Option<super::acp_mcp::Lease>,
@@ -918,13 +919,11 @@ impl AcpModel {
             // silently running sandboxed.
             if self.runtime_mode == Some(RuntimeMode::FullAccess)
                 && self.config.uses_muse_acp_adapter()
-                && let Some(sandbox) = settings["configOptions"]
-                    .as_array()
-                    .and_then(|options| {
-                        options.iter().find(|option| {
-                            option["id"] == "sandbox" && option["type"] == "select"
-                        })
-                    })
+                && let Some(sandbox) = settings["configOptions"].as_array().and_then(|options| {
+                    options
+                        .iter()
+                        .find(|option| option["id"] == "sandbox" && option["type"] == "select")
+                })
                 && sandbox["currentValue"] != "disabled"
                 && sandbox["options"]
                     .as_array()
@@ -997,6 +996,68 @@ async fn wait_optional_cancel(cancel: Option<&ProcessCancellation>) {
     }
 }
 
+const ACP_STREAM_BATCH_EVENTS: usize = 64;
+const ACP_STREAM_BATCH_TEXT_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AcpDeltaKind {
+    Token,
+    Thinking,
+}
+
+fn acp_stream_delta(update: &AcpEvent) -> Option<(AcpDeltaKind, &str)> {
+    match update {
+        AcpEvent::Provider(MappedEvent::Token { content, .. }) => {
+            Some((AcpDeltaKind::Token, content))
+        }
+        AcpEvent::Thinking { content, .. } => Some((AcpDeltaKind::Thinking, content)),
+        _ => None,
+    }
+}
+
+fn collect_ready_acp_deltas(
+    first: &AcpEvent,
+    owned: &mut mpsc::Receiver<AcpOwnedEvent>,
+    pending: &mut Option<AcpOwnedEvent>,
+    content: &mut String,
+    thinking: &mut String,
+) -> Option<Vec<Value>> {
+    let (kind, first_text) = acp_stream_delta(first)?;
+    let target = match kind {
+        AcpDeltaKind::Token => content,
+        AcpDeltaKind::Thinking => thinking,
+    };
+    let mut bytes = first_text.len();
+    // The caller has already appended this delta. Send the first of each
+    // kind immediately and batch only consecutive deltas already queued.
+    if target.len() == bytes || bytes >= ACP_STREAM_BATCH_TEXT_BYTES {
+        return None;
+    }
+
+    let mut frames = Vec::new();
+    for _ in 1..ACP_STREAM_BATCH_EVENTS {
+        let Ok(next) = owned.try_recv() else { break };
+        if let AcpOwnerEvent::Update(update) = &next.event
+            && let Some((next_kind, text)) = acp_stream_delta(update)
+            && next_kind == kind
+            && text.len() <= ACP_STREAM_BATCH_TEXT_BYTES - bytes
+        {
+            if frames.is_empty() {
+                frames.push(first.to_value());
+            }
+            bytes += text.len();
+            target.push_str(text);
+            frames.push(update.to_value());
+        } else {
+            // Keep approvals, steering receipts, and other events in FIFO order.
+            *pending = Some(next);
+            break;
+        }
+    }
+
+    (!frames.is_empty()).then_some(frames)
+}
+
 impl TurnProvider for AcpModel {
     fn stream<'a>(
         &'a self,
@@ -1022,6 +1083,19 @@ impl AcpModel {
                 .as_ref()
                 .map(|task| &task.authority)
                 .or(generation);
+            // Workflow, generation, and text-only streams enforce their own
+            // per-update limits. The scoped batch sink belongs to ordinary chat.
+            let batch_sink = if approval_authority.is_none() && self.text_only.is_none() {
+                ACTIVE_BATCH_SINK
+                    .try_with(|scoped| {
+                        (scoped.sink_ptr == Arc::as_ptr(&sink) as *const () as usize)
+                            .then(|| scoped.batch.clone())
+                    })
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
             let authority_error = if generation.is_some() {
                 "Repository generation authority changed."
             } else {
@@ -1082,7 +1156,12 @@ impl AcpModel {
                 ) = if !tried_reuse
                     && let (Some(pool), Some(fp)) = (reusable_pool, fingerprint.as_ref())
                 {
-                    match pool.checkout(&self.session_id, fp, allow_live_update, uses_muse_host_access) {
+                    match pool.checkout(
+                        &self.session_id,
+                        fp,
+                        allow_live_update,
+                        uses_muse_host_access,
+                    ) {
                         CheckoutOutcome::Reused {
                             identity,
                             parked,
@@ -1092,7 +1171,7 @@ impl AcpModel {
                             let account_ok = self
                                 .account
                                 .as_ref()
-                                .map_or(true, |scope| scope.verify().is_ok());
+                                .is_none_or(|scope| scope.verify().is_ok());
                             if account_ok {
                                 if let (Some(lease), Some((_, _, scope))) =
                                     (&parked.mcp_lease, &self.mcp)
@@ -1113,11 +1192,13 @@ impl AcpModel {
                             } else {
                                 pool.discard(&self.session_id, &identity);
                                 stop_parked(parked).await;
-                                let (t, ev, s, sm, lease) =
-                                    match self.spawn_fresh_session(&cwd, cancellation, Some(pool)).await {
-                                        Ok(parts) => parts,
-                                        Err(early) => return early,
-                                    };
+                                let (t, ev, s, sm, lease) = match self
+                                    .spawn_fresh_session(&cwd, cancellation, Some(pool))
+                                    .await
+                                {
+                                    Ok(parts) => parts,
+                                    Err(early) => return early,
+                                };
                                 let (id, live_mode, muse_revoke) = pool.register_active(
                                     &self.session_id,
                                     fp.clone(),
@@ -1131,11 +1212,13 @@ impl AcpModel {
                             if let Some(evicted) = evicted {
                                 stop_parked(evicted).await;
                             }
-                            let (t, ev, s, sm, lease) =
-                                match self.spawn_fresh_session(&cwd, cancellation, Some(pool)).await {
-                                    Ok(parts) => parts,
-                                    Err(early) => return early,
-                                };
+                            let (t, ev, s, sm, lease) = match self
+                                .spawn_fresh_session(&cwd, cancellation, Some(pool))
+                                .await
+                            {
+                                Ok(parts) => parts,
+                                Err(early) => return early,
+                            };
                             let (id, live_mode, muse_revoke) = pool.register_active(
                                 &self.session_id,
                                 fp.clone(),
@@ -1146,11 +1229,13 @@ impl AcpModel {
                         }
                     }
                 } else {
-                    let (t, ev, s, sm, lease) =
-                        match self.spawn_fresh_session(&cwd, cancellation, reusable_pool).await {
-                            Ok(parts) => parts,
-                            Err(early) => return early,
-                        };
+                    let (t, ev, s, sm, lease) = match self
+                        .spawn_fresh_session(&cwd, cancellation, reusable_pool)
+                        .await
+                    {
+                        Ok(parts) => parts,
+                        Err(early) => return early,
+                    };
                     let (id, live_mode, muse_revoke) = match (reusable_pool, fingerprint.as_ref()) {
                         (Some(pool), Some(fp)) => {
                             let (id, live_mode, muse_revoke) = pool.register_active(
@@ -1190,16 +1275,12 @@ impl AcpModel {
                 if let Some(messages) = turn_body["messages"].as_array_mut() {
                     let mut guidance = Vec::new();
                     if !reused {
-                        guidance.extend(
-                            mcp_lease
-                                .as_ref()
-                                .and_then(|lease| {
-                                    lease.instructions(
-                                        &self.config.provider_type,
-                                        self.instructions.as_ref()?.workflow_tools,
-                                    )
-                                }),
-                        );
+                        guidance.extend(mcp_lease.as_ref().and_then(|lease| {
+                            lease.instructions(
+                                &self.config.provider_type,
+                                self.instructions.as_ref()?.workflow_tools,
+                            )
+                        }));
                         if let Some(chat) = &self.instructions {
                             guidance.push(chat.session.clone());
                         }
@@ -1227,9 +1308,7 @@ impl AcpModel {
                         (&cwd, &self.session_id),
                     )
                 };
-                if !reused
-                    && let Some(instructions) = &self.persona
-                {
+                if !reused && let Some(instructions) = &self.persona {
                     text = format!("{instructions}\n\n{text}");
                 }
                 let steering = steering_rx.take().map(|input| (steering_mode, input));
@@ -1258,6 +1337,7 @@ impl AcpModel {
                 let mut generation_message = String::new();
                 let mut thinking = String::new();
                 let mut emitted_output = false;
+                let mut pending = None;
                 let mut waiting = FuturesUnordered::new();
                 let mut interrupted = false;
                 loop {
@@ -1299,7 +1379,12 @@ impl AcpModel {
                                 }
                             }
                         }
-                        event = owned.recv() => {
+                        event = async {
+                            match pending.take() {
+                                Some(event) => Some(event),
+                                None => owned.recv().await,
+                            }
+                        } => {
                             let Some(event) = event else { break };
                             match event.event {
                                 AcpOwnerEvent::Update(update) => {
@@ -1346,6 +1431,16 @@ impl AcpModel {
                                             .into_iter().any(|length| length > 512 * 1024)) {
                                         interrupted=true;waiting.clear();owner.cancel();continue;
                                     }
+                                    let delivery = batch_sink.as_ref().and_then(|batch| {
+                                        collect_ready_acp_deltas(
+                                            &update,
+                                            &mut owned,
+                                            &mut pending,
+                                            &mut content,
+                                            &mut thinking,
+                                        )
+                                        .map(|frames| batch(frames))
+                                    }).unwrap_or_else(|| sink(update.to_value()));
                                     tokio::select! {
                                         biased;
                                         _ = cancellation.wait_cancelled() => {
@@ -1353,7 +1448,7 @@ impl AcpModel {
                                             waiting.clear();
                                             owner.cancel();
                                         }
-                                        result = sink(update.to_value()) => result.map_err(failure)?,
+                                        result = delivery => result.map_err(failure)?,
                                     }
                                 }
                                 AcpOwnerEvent::Steering(receipt) => {
@@ -1517,8 +1612,7 @@ impl AcpModel {
                         if let Some(ReusableAcpTransport { mut transport, .. }) = settled.reusable {
                             transport.shutdown().await;
                         }
-                        // An explicit quota denial persists across sessions, so surface it
-                        // before attempting to recover a possibly stale cached session.
+                        // A new session cannot fix a local delivery failure or quota denial.
                         if reused
                             && !emitted_output
                             && !settled.steering_started
@@ -1527,6 +1621,7 @@ impl AcpModel {
                                 .as_ref()
                                 .is_some_and(ProcessCancellation::is_cancelled)
                             && !tried_reuse
+                            && !crate::providers::acp_provider::is_local_delivery_error(&err)
                             && !is_free_usage_limit_message(&err)
                         {
                             tried_reuse = true;
@@ -1569,7 +1664,10 @@ impl AcpModel {
                 } else if let (Some(pool), Some(id)) = (reusable_pool, pool_identity.as_ref()) {
                     pool.discard(&self.session_id, id);
                 }
+                let mut usage = crate::providers::openai_stream::ReportedTokens::default();
+                usage.add_acp(&result["usage"]);
                 return Ok(ParsedStream {
+                    usage: usage.stream_usage(),
                     content_text: content,
                     thinking_text: thinking,
                     finish_reason: Some("stop".into()),
@@ -1584,6 +1682,62 @@ impl AcpModel {
 mod tests {
     use super::*;
     use crate::security::consent_manager::ConsentManagerOptions;
+
+    #[test]
+    fn ready_acp_delta_batch_keeps_first_token_and_control_events_in_order() {
+        let (events, mut owned) = mpsc::channel(8);
+        let token = |text: &str| {
+            AcpEvent::Provider(MappedEvent::Token {
+                session_id: "chat".into(),
+                content: text.into(),
+            })
+        };
+        for event in [
+            AcpOwnerEvent::Update(token("b")),
+            AcpOwnerEvent::Update(token("c")),
+            AcpOwnerEvent::Steering(json!({"type": "steering"})),
+            AcpOwnerEvent::Update(token("d")),
+        ] {
+            events
+                .try_send(AcpOwnedEvent {
+                    turn_id: "turn".into(),
+                    event,
+                })
+                .unwrap();
+        }
+
+        let mut content = "a".into();
+        let mut thinking = String::new();
+        let mut pending = None;
+        assert!(
+            collect_ready_acp_deltas(
+                &token("a"),
+                &mut owned,
+                &mut pending,
+                &mut content,
+                &mut thinking,
+            )
+            .is_none()
+        );
+        assert_eq!(owned.len(), 4);
+
+        let AcpOwnerEvent::Update(second) = owned.try_recv().unwrap().event else {
+            panic!("expected second token");
+        };
+        content.push('b');
+        let frames = collect_ready_acp_deltas(
+            &second,
+            &mut owned,
+            &mut pending,
+            &mut content,
+            &mut thinking,
+        )
+        .unwrap();
+        assert_eq!(frames, [token("b").to_value(), token("c").to_value()]);
+        assert_eq!(content, "abc");
+        assert!(matches!(pending.unwrap().event, AcpOwnerEvent::Steering(_)));
+        assert_eq!(owned.len(), 1);
+    }
 
     fn request(manager: &ConsentManager, action_id: &str) -> ConsentHandle {
         manager
@@ -2231,7 +2385,9 @@ for line in sys.stdin:
             send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":f"acp-{pid}","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":f"steered:{text}"}}}})
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
 '"#;
-        let make_model = |steer_rx: Option<tokio::sync::mpsc::Receiver<crate::providers::acp_provider::AcpSteeringMessage>>| AcpModel {
+        let make_model = |steer_rx: Option<
+            tokio::sync::mpsc::Receiver<crate::providers::acp_provider::AcpSteeringMessage>,
+        >| AcpModel {
             allow_session_approve_all: false,
             text_only: None,
             workflow: None,

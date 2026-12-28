@@ -432,7 +432,7 @@ fn execute(args: &[String], rt: &dyn MatrixRuntime, out: &mut dyn Write) -> Resu
     let owner = owner_args(rt);
 
     if command == "help" {
-        write!(out, "{HELP}\n").ok();
+        writeln!(out, "{HELP}").ok();
         return Ok(0);
     }
 

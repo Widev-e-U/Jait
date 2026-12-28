@@ -1,0 +1,13 @@
+[
+  {
+    "id": "fixture",
+    "name": "plain",
+    "status": "error",
+    "toolCount": 0,
+    "reviewRequired": false,
+    "error": "UTCP tool name collision: utcp.fixture.ping",
+    "variables": [],
+    "allowPrivateNetwork": false,
+    "approved": true
+  }
+]

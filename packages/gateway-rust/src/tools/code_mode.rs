@@ -181,8 +181,7 @@ async fn execute(
                     return Err(WORKER_FAILED);
                 }
                 // Unit tests use the same executable; libtest prints a short preamble.
-                #[cfg(test)]
-                if bytes == b"\n" || bytes == b"running 1 test\n" {
+                if cfg!(test) && (bytes == b"\n" || bytes == b"running 1 test\n") {
                     bytes.clear();
                     continue;
                 }

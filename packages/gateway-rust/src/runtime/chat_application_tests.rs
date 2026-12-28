@@ -557,8 +557,8 @@ async fn configured_http_chat_restarts_with_ui_rows_and_shutdown_preserves_live_
         "CHAT_ADMISSION_UNAVAILABLE"
     );
     assert!(requests.lock().unwrap().is_empty());
-    // Each stored message fits the configured history limit, but the incoming
-    // message pushes the combined provider history over it.
+    // The full journal plus the new request exceeds the provider budget.
+    // The same chat must still accept the request and keep its original rows.
     let large_session: Value = client
         .post(format!("{base}/api/sessions"))
         .bearer_auth(token)
@@ -581,22 +581,44 @@ async fn configured_http_chat_restarts_with_ui_rows_and_shutdown_preserves_live_
                 rusqlite::params![large_id, log_id, payload],
             ).unwrap();
         }
+        tx.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<65536)
+             INSERT INTO session_events(session_id,log_id,type,payload,created_at)
+             SELECT ?1,32+i,'rust.chat.stream',?2,i FROM n",
+            rusqlite::params![large_id, r#"{"type":"context_usage"}"#],
+        )
+        .unwrap();
         super::chat_projection::project_log(&tx, large_id).unwrap();
         tx.commit().unwrap();
     }
-    let rejected = client
+    let continued = client
         .post(format!("{base}/api/chat"))
         .bearer_auth(token)
         .json(&json!({"sessionId":large_id,"content":"y".repeat(25_000)}))
         .send()
         .await
         .unwrap();
-    assert_eq!(rejected.status(), 503);
-    assert_eq!(
-        rejected.json::<Value>().await.unwrap()["error"],
-        "CHAT_ADMISSION_UNAVAILABLE"
+    assert_eq!(continued.status(), 200);
+    assert!(
+        continued
+            .text()
+            .await
+            .unwrap()
+            .contains("\"type\":\"done\"")
     );
-    assert!(requests.lock().unwrap().is_empty());
+    {
+        let seen = requests.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert!(seen[0].to_string().len() < 1024 * 1024);
+        let sent = seen[0]["messages"].as_array().unwrap();
+        assert_eq!(sent.last().unwrap()["content"], "y".repeat(25_000));
+        assert!(sent.iter().any(|message| {
+            message["role"] == "system"
+                && message["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("omitted from model context"))
+        }));
+    }
     let persisted: Value = client
         .get(format!("{base}/api/sessions/{large_id}/messages"))
         .bearer_auth(token)
@@ -606,7 +628,8 @@ async fn configured_http_chat_restarts_with_ui_rows_and_shutdown_preserves_live_
         .json()
         .await
         .unwrap();
-    assert_eq!(persisted["total"], 32);
+    assert_eq!(persisted["total"], 34);
+    assert_eq!(persisted["messages"][0]["content"], "x".repeat(32_000));
     let accepted = client
         .post(format!("{base}/api/chat"))
         .bearer_auth(token)
@@ -616,7 +639,7 @@ async fn configured_http_chat_restarts_with_ui_rows_and_shutdown_preserves_live_
         .unwrap();
     assert_eq!(accepted.status(), 200);
     assert!(accepted.text().await.unwrap().contains("\"type\":\"done\""));
-    assert_eq!(requests.lock().unwrap().len(), 1);
+    assert_eq!(requests.lock().unwrap().len(), 2);
     requests.lock().unwrap().clear();
     let session: Value = client
         .post(format!("{base}/api/sessions"))

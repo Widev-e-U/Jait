@@ -58,11 +58,13 @@ pub(crate) fn matches_guard(element: &Value, guard: &Value) -> bool {
             .or_else(|| string_field(element, "text-content"))
             .unwrap_or(""),
     );
-    let connected = element.get("connected").and_then(Value::as_bool).unwrap_or(false);
+    let connected = element
+        .get("connected")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let href_matches = match string_field(guard, "documentUrl") {
         Some(expected) => {
-            string_field(element, "document-url")
-                .or_else(|| string_field(element, "documentUrl"))
+            string_field(element, "document-url").or_else(|| string_field(element, "documentUrl"))
                 == Some(expected)
         }
         None => true,
@@ -83,8 +85,14 @@ pub(crate) fn matches_guard(element: &Value, guard: &Value) -> bool {
     let tag_matches = string_field(guard, "tagName")
         .is_some_and(|expected| element_tag == expected.to_lowercase());
     let input_type = string_field(element, "type").unwrap_or("");
-    let read_only = element.get("readOnly").and_then(Value::as_bool).unwrap_or(false);
-    let disabled = element.get("disabled").and_then(Value::as_bool).unwrap_or(false);
+    let read_only = element
+        .get("readOnly")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let disabled = element
+        .get("disabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let aria_disabled = string_field(element, "aria-disabled") == Some("true");
     let visible = element.get("display").and_then(Value::as_str) != Some("none")
         && element.get("visibility").and_then(Value::as_str) != Some("hidden")
@@ -107,12 +115,14 @@ pub(crate) fn matches_guard(element: &Value, guard: &Value) -> bool {
                 .map(|options| {
                     options.iter().any(|candidate| {
                         let candidate_value = string_field(candidate, "value");
-                        let candidate_label = normalize_text(
-                            string_field(candidate, "text-content").unwrap_or(""),
-                        );
+                        let candidate_label =
+                            normalize_text(string_field(candidate, "text-content").unwrap_or(""));
                         candidate_value == string_field(option, "value")
                             && Some(candidate_label.as_str()) == string_field(option, "label")
-                            && !candidate.get("disabled").and_then(Value::as_bool).unwrap_or(false)
+                            && !candidate
+                                .get("disabled")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false)
                             && !candidate
                                 .get("parent-disabled")
                                 .and_then(Value::as_bool)
@@ -152,10 +162,7 @@ pub(crate) struct CursorPreparation {
     pub point: Option<(f64, f64)>,
 }
 
-pub(crate) fn prepare_cursor_point(
-    rect: [f64; 4],
-    viewport: [f64; 2],
-) -> CursorPreparation {
+pub(crate) fn prepare_cursor_point(rect: [f64; 4], viewport: [f64; 2]) -> CursorPreparation {
     let [left, top, right, bottom] = rect;
     let [width, height] = viewport;
     let scroll_into_view = bottom < 0.0
@@ -215,7 +222,12 @@ fn take_utf16_units(value: &str, limit: usize) -> String {
     out
 }
 
-pub(crate) fn guarded_field_value(name: &str, kind: &str, autocomplete: &str, value: &str) -> String {
+pub(crate) fn guarded_field_value(
+    name: &str,
+    kind: &str,
+    autocomplete: &str,
+    value: &str,
+) -> String {
     if field_value_is_private(name, kind, autocomplete) {
         return "[protected]".to_string();
     }
@@ -228,8 +240,7 @@ pub(crate) fn opens_new_tab_for_click(
     form_target: Option<&str>,
     frame_names: &[String],
 ) -> bool {
-    opens_new_tab(link_target, frame_names)
-        || opens_new_tab(form_target, frame_names)
+    opens_new_tab(link_target, frame_names) || opens_new_tab(form_target, frame_names)
 }
 
 const MAX_REVIEW_FIELDS: usize = 100;
@@ -252,7 +263,10 @@ pub(crate) fn reviewed_form_fields(fields: &[Value]) -> Vec<ReviewedField> {
             // TS `!field.matches(':disabled')`: native disabled (incl.
             // fieldset-disabled via parent) only — `aria-disabled` does not
             // match `:disabled`, so those fields still appear in the review.
-            let disabled = field.get("disabled").and_then(Value::as_bool).unwrap_or(false)
+            let disabled = field
+                .get("disabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
                 || field
                     .get("parent-disabled")
                     .and_then(Value::as_bool)
@@ -267,15 +281,16 @@ pub(crate) fn reviewed_form_fields(fields: &[Value]) -> Vec<ReviewedField> {
         .map(|field| {
             let full_name = string_field(field, "name").unwrap_or("");
             let name = take_utf16_units(full_name, MAX_FIELD_NAME);
-            let kind = string_field(field, "type")
-                .unwrap_or("text")
-                .to_lowercase();
+            let kind = string_field(field, "type").unwrap_or("text").to_lowercase();
             let autocomplete = string_field(field, "autocomplete").unwrap_or("");
             let raw_value = string_field(field, "value").unwrap_or("");
             // TS tests the full field name before slicing it for display; a
             // sensitive keyword past the 200-char bound must still redact.
             let private_value = field_value_is_private(full_name, &kind, autocomplete);
-            let checked = field.get("checked").and_then(Value::as_bool).unwrap_or(false);
+            let checked = field
+                .get("checked")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let value = if private_value {
                 "[protected]".to_string()
             } else if matches!(kind.as_str(), "checkbox" | "radio") && !checked {
@@ -295,7 +310,10 @@ pub(crate) fn next_history_index(
     skip_ids: &[String],
 ) -> Option<usize> {
     let step: isize = if direction == "back" { -1 } else { 1 };
-    let current_url = entries.get(current_index).map(|(_, url)| url.as_str()).unwrap_or("");
+    let current_url = entries
+        .get(current_index)
+        .map(|(_, url)| url.as_str())
+        .unwrap_or("");
     let mut index = current_index as isize + step;
     while let Some((id, url)) = entries.get(index as usize) {
         if skip_ids.iter().any(|skip| skip == id) || url == current_url {
@@ -322,9 +340,7 @@ pub(crate) fn describe_click(
     let tag_name = string_field(control, "tagName")
         .unwrap_or("")
         .to_uppercase();
-    let control_type = string_field(control, "type")
-        .unwrap_or("")
-        .to_lowercase();
+    let control_type = string_field(control, "type").unwrap_or("").to_lowercase();
     let form = control.get("form").filter(|value| value.is_object());
     let submits = form.is_some() && matches!(control_type.as_str(), "submit" | "image");
     let link = tag_name == "A" && string_field(control, "href").is_some();
@@ -495,9 +511,7 @@ pub(crate) fn collect_page_snapshot(page: &Value, requested_target: Option<&str>
             if !snapshot_element_visible(el) {
                 continue;
             }
-            let tag = string_field(el, "tagName")
-                .unwrap_or("")
-                .to_lowercase();
+            let tag = string_field(el, "tagName").unwrap_or("").to_lowercase();
             let role = snapshot_element_role(el, &tag);
             let disabled = el.get("disabled").and_then(Value::as_bool).unwrap_or(false)
                 || string_field(el, "aria-disabled") == Some("true");
@@ -536,8 +550,7 @@ pub(crate) fn collect_page_snapshot(page: &Value, requested_target: Option<&str>
                     continue;
                 }
                 let normalized_label = normalize_match_label(raw_label);
-                if normalized_label.is_empty()
-                    || !intent.contains(&format!(" {normalized_label} "))
+                if normalized_label.is_empty() || !intent.contains(&format!(" {normalized_label} "))
                 {
                     continue;
                 }
@@ -601,12 +614,12 @@ pub(crate) fn collect_page_snapshot(page: &Value, requested_target: Option<&str>
         snapshot["obstruction"] = obstruction.clone();
     } else if page.get("dialogs").is_some() {
         let shaped_dialogs = snapshot["dialogs"].as_array().cloned().unwrap_or_default();
-        let has_modal = shaped_dialogs.iter().any(|dialog| {
-            dialog.get("ariaModal").and_then(Value::as_bool) == Some(true)
-        });
-        let active_title = shaped_dialogs.first().and_then(|dialog| {
-            string_field(dialog, "title").map(str::to_owned)
-        });
+        let has_modal = shaped_dialogs
+            .iter()
+            .any(|dialog| dialog.get("ariaModal").and_then(Value::as_bool) == Some(true));
+        let active_title = shaped_dialogs
+            .first()
+            .and_then(|dialog| string_field(dialog, "title").map(str::to_owned));
         let dialog_note = if shaped_dialogs.is_empty() {
             "No visible dialogs detected.".to_string()
         } else {
@@ -760,11 +773,25 @@ mod tests {
 
     #[test]
     fn sensitive_fields_are_redacted_and_values_bounded() {
-        assert_eq!(guarded_field_value("password", "password", "", "hunter2"), "[protected]");
-        assert_eq!(guarded_field_value("session", "hidden", "", "abc"), "[protected]");
-        assert_eq!(guarded_field_value("api_token", "text", "", "abc"), "[protected]");
+        assert_eq!(
+            guarded_field_value("password", "password", "", "hunter2"),
+            "[protected]"
+        );
+        assert_eq!(
+            guarded_field_value("session", "hidden", "", "abc"),
+            "[protected]"
+        );
+        assert_eq!(
+            guarded_field_value("api_token", "text", "", "abc"),
+            "[protected]"
+        );
         assert_eq!(guarded_field_value("query", "text", "", "hello"), "hello");
-        assert_eq!(guarded_field_value("query", "text", "", &"x".repeat(1200)).chars().count(), 1000);
+        assert_eq!(
+            guarded_field_value("query", "text", "", &"x".repeat(1200))
+                .chars()
+                .count(),
+            1000
+        );
     }
 
     #[test]
@@ -773,7 +800,11 @@ mod tests {
         assert!(opens_new_tab_for_click(Some("_blank"), None, &frames));
         assert!(opens_new_tab_for_click(None, Some("report"), &frames));
         assert!(!opens_new_tab_for_click(None, Some("results"), &frames));
-        assert!(!opens_new_tab_for_click(Some("_self"), Some("_top"), &frames));
+        assert!(!opens_new_tab_for_click(
+            Some("_self"),
+            Some("_top"),
+            &frames
+        ));
     }
 
     #[test]
@@ -829,7 +860,11 @@ mod tests {
         // `k`, so crafted names cannot evade redaction the way ASCII-only
         // lowering allowed. Multi-char uppercase mappings stay unfolded.
         assert!(field_value_is_private("\u{17f}ecret", "text", ""));
-        assert!(field_value_is_private("plain", "text", "\u{17f}ecret-question"));
+        assert!(field_value_is_private(
+            "plain",
+            "text",
+            "\u{17f}ecret-question"
+        ));
         assert!(field_value_is_private("plain", "text", "current-password"));
         assert!(field_value_is_private("plain", "HIDDEN", ""));
         assert!(!field_value_is_private("username", "text", ""));
@@ -918,7 +953,10 @@ mod tests {
         });
         let link_review = describe_click(&download_link, "https://example.test/page", 123.0);
         assert_eq!(link_review["kind"], "link");
-        assert_eq!(link_review["destination"], "https://other.example/export.csv");
+        assert_eq!(
+            link_review["destination"],
+            "https://other.example/export.csv"
+        );
         assert_eq!(link_review["download"], true);
 
         let reset = json!({
@@ -1069,7 +1107,10 @@ mod tests {
         assert_eq!(full["obstruction"]["hasModal"], json!(true));
         assert_eq!(full["obstruction"]["dialogCount"], json!(1));
         assert_eq!(full["obstruction"]["activeDialogTitle"], json!("Confirm"));
-        assert_eq!(full["obstruction"]["notes"][0], json!("1 dialog(s) visible."));
+        assert_eq!(
+            full["obstruction"]["notes"][0],
+            json!("1 dialog(s) visible.")
+        );
 
         let passthrough = json!({
             "url": "https://example.test/",

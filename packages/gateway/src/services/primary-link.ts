@@ -16,18 +16,19 @@ import { getStateDirectory } from "../state-directory.js";
  */
 
 import { WebSocket } from "ws";
-import { readFile, writeFile, mkdir, readdir, stat as fsStat, access } from "node:fs/promises";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readFile, writeFile, mkdir, readdir, stat as fsStat, access, open } from "node:fs/promises";
+import { constants, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { homedir, hostname, platform } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
-import { exec } from "node:child_process";
+import { exec, execFile, spawn, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
 import { createRequire } from "node:module";
 import { NODE_PROTOCOL_VERSION } from "@jait/shared";
 import { prepareUpdate, discardUpdate, launchSystemdUpdate } from "../../bin/safe-update.mjs";
 import { TerminalSurface } from "../surfaces/terminal.js";
 import { PathGuard } from "../security/path-guard.js";
+import { MAX_COMMAND_TIMEOUT_MS, resolveCommandTimeoutMs } from "../lib/command-timeout.js";
 import type { ToolResult } from "../tools/contracts.js";
 import {
   PROJECT_SEARCH_DEFAULT_RESULTS,
@@ -271,6 +272,114 @@ export async function runPrimarySearchTool(
   }
 }
 
+async function readScopedFile(path: string): Promise<string> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!(await file.stat()).isFile()) throw new Error("Terminal chat can only read regular files.");
+    return await file.readFile("utf8");
+  } finally {
+    await file.close();
+  }
+}
+
+async function writeScopedFile(path: string, content: string, create: boolean): Promise<void> {
+  const flags = constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  const file = await open(path, create ? flags | constants.O_CREAT : flags);
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.nlink !== 1) throw new Error("Terminal chat can only write regular files with one link.");
+    await file.truncate(0);
+    await file.writeFile(content, "utf8");
+  } finally {
+    await file.close();
+  }
+}
+
+function stopTerminalChatCommand(child: ChildProcess): void {
+  if (child.pid === undefined) return;
+  if (process.platform === "win32") {
+    execFile("taskkill", ["/PID", String(child.pid), "/T", "/F"], (error) => {
+      if (error) child.kill("SIGKILL");
+    });
+    return;
+  }
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    child.kill("SIGKILL");
+  }
+}
+
+async function runTerminalChatCommand(args: Record<string, unknown>, signal: AbortSignal): Promise<ToolResult> {
+  const command = args["command"];
+  if (typeof command !== "string" || !command.trim()) throw new Error("Missing command");
+  if (args["isBackground"] === true || args["elevated"] === true) {
+    throw new Error("Terminal chat supports foreground, non-elevated commands.");
+  }
+  signal.throwIfAborted();
+  const rawTimeout = args["timeout"];
+  const timeout = Math.min(MAX_COMMAND_TIMEOUT_MS, resolveCommandTimeoutMs(
+    typeof rawTimeout === "number" || typeof rawTimeout === "string" ? rawTimeout : undefined,
+  ));
+  const cwd = args["cwd"] as string;
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, {
+      cwd,
+      shell: true,
+      // Give the shell and its normal descendants one cancellable process group on POSIX.
+      detached: process.platform !== "win32",
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
+
+    const chunks: string[] = [];
+    let bytes = 0;
+    let stopped: "canceled" | "timeout" | "output" | undefined;
+    const stop = (reason: NonNullable<typeof stopped>) => {
+      if (stopped) return;
+      stopped = reason;
+      stopTerminalChatCommand(child);
+    };
+    const timer = setTimeout(() => stop("timeout"), timeout);
+    const cancel = () => stop("canceled");
+    signal.addEventListener("abort", cancel, { once: true });
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", cancel);
+    };
+    const append = (chunk: string) => {
+      if (stopped) return;
+      bytes += Buffer.byteLength(chunk);
+      if (bytes > BACKGROUND_MAX_BUFFER_BYTES) {
+        stop("output");
+        return;
+      }
+      chunks.push(chunk);
+    };
+    child.stdout.setEncoding("utf8").on("data", append);
+    child.stderr.setEncoding("utf8").on("data", append);
+    child.once("error", (error) => {
+      cleanup();
+      reject(error);
+    });
+    child.once("close", (exitCode) => {
+      cleanup();
+      const ok = exitCode === 0 && !stopped;
+      const message = {
+        canceled: "Command canceled",
+        timeout: `Command timed out after ${timeout}ms`,
+        output: "Command exceeded the output limit",
+      };
+      resolve({
+        ok,
+        message: stopped ? message[stopped] : `Command ${ok ? "completed" : "failed"} (exit code ${exitCode ?? "unknown"})`,
+        data: { output: chunks.join("").trim() || "(no output)", exitCode, timedOut: stopped === "timeout" },
+      });
+    });
+  });
+}
+
 export class PrimaryLink {
   private ws: WebSocket | null = null;
   private stopped = false;
@@ -282,6 +391,7 @@ export class PrimaryLink {
   readonly nodeId: string;
   private bootstrapToken?: string;
   private terminalChatScope?: PathGuard;
+  private readonly terminalChatCommands = new Map<string, AbortController>();
   private startup?: { ready: () => void; fail: (message: string) => void };
 
   private get credentialPath(): string {
@@ -321,9 +431,14 @@ export class PrimaryLink {
   }
 
   setTerminalChatProjectRoot(projectRoot?: string): void {
+    this.cancelTerminalChatCommands();
     this.terminalChatScope = projectRoot === undefined
       ? undefined
       : new PathGuard({ projectRoot, deniedPaths: [getStateDirectory()] });
+  }
+
+  private cancelTerminalChatCommands(): void {
+    for (const command of this.terminalChatCommands.values()) command.abort();
   }
 
   startPaired(token?: string): Promise<void> {
@@ -354,7 +469,7 @@ export class PrimaryLink {
 
   stop(): void {
     this.stopped = true;
-    this.terminalChatScope = undefined;
+    this.setTerminalChatProjectRoot(undefined);
     this.bootstrapToken = undefined;
     this.startup?.fail("Node setup was interrupted.");
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
@@ -526,6 +641,7 @@ export class PrimaryLink {
         this.startup.fail("The connection closed before the gateway registered this node.");
         return;
       }
+      this.cancelTerminalChatCommands();
       this.emitStatus("disconnected", "disconnected from primary — will reconnect");
       this.scheduleReconnect();
     });
@@ -626,14 +742,38 @@ export class PrimaryLink {
         const backgroundId = typeof payload["backgroundId"] === "string"
           ? payload["backgroundId"]
           : undefined;
+        const terminalChat = payload["terminalChat"] === true;
+        const scope = terminalChat ? this.terminalChatScope : undefined;
+        const socket = this.ws;
+        let command: AbortController | undefined;
+        const respond = (response: Record<string, unknown>) => {
+          if (!terminalChat || socket === this.ws) {
+            this.send({ type: "tool.op-response", payload: { requestId, ...response } });
+          }
+        };
         try {
-          const terminalChat = payload["terminalChat"] === true;
-          const checkedArgs = terminalChat ? await this.terminalChatArgs(tool, args, projectRoot) : args;
-          const result = await this.toolOp(tool, checkedArgs, projectRoot, backgroundId, terminalChat);
-          this.send({ type: "tool.op-response", payload: { requestId, result } });
+          if (terminalChat && tool === "terminal.run") {
+            if (!requestId || this.terminalChatCommands.has(requestId)) throw new Error("Invalid terminal chat command request ID.");
+            command = new AbortController();
+            this.terminalChatCommands.set(requestId, command);
+          }
+          const checkedArgs = terminalChat ? await this.terminalChatArgs(tool, args, projectRoot, scope) : args;
+          if (scope && scope !== this.terminalChatScope) throw new Error("Terminal chat has closed or changed trusted folders.");
+          const result = command
+            ? await runTerminalChatCommand(checkedArgs, command.signal)
+            : await this.toolOp(tool, checkedArgs, projectRoot, backgroundId, scope);
+          if (scope && scope !== this.terminalChatScope) throw new Error("Terminal chat has closed or changed trusted folders.");
+          respond({ result });
         } catch (err) {
-          this.send({ type: "tool.op-response", payload: { requestId, error: errMsg(err) } });
+          respond({ error: errMsg(err) });
+        } finally {
+          if (command) this.terminalChatCommands.delete(requestId);
         }
+        break;
+      }
+      case "tool.op-cancel": {
+        const requestId = payload["requestId"];
+        if (typeof requestId === "string") this.terminalChatCommands.get(requestId)?.abort();
         break;
       }
       case "terminal.op-request": {
@@ -752,7 +892,7 @@ export class PrimaryLink {
     };
   }
 
-  private async fsOp(op: string, params: Record<string, unknown>): Promise<unknown> {
+  private async fsOp(op: string, params: Record<string, unknown>, scope?: PathGuard): Promise<unknown> {
     switch (op) {
       case "stat": {
         const info = await fsStat(resolve(params["path"] as string));
@@ -760,14 +900,20 @@ export class PrimaryLink {
       }
       case "read":
       case "git-file-read": {
-        const content = await readFile(resolve(params["path"] as string), "utf-8");
+        const path = resolve(params["path"] as string);
+        const content = scope ? await readScopedFile(path) : await readFile(path, "utf-8");
         return { content, size: content.length };
       }
       case "write": {
         const filePath = resolve(params["path"] as string);
         const content = String(params["content"] ?? "");
         await mkdir(dirname(filePath), { recursive: true });
-        await writeFile(filePath, content, "utf-8");
+        if (scope) {
+          await scope.validateCanonicalPath(filePath, true);
+          await writeScopedFile(filePath, content, true);
+        } else {
+          await writeFile(filePath, content, "utf-8");
+        }
         return { ok: true, size: content.length };
       }
       case "patch": {
@@ -775,11 +921,16 @@ export class PrimaryLink {
         const search = String(params["search"] ?? "");
         const replace = String(params["replace"] ?? "");
         if (!search) throw new Error("Missing search text");
-        const content = await readFile(filePath, "utf-8");
+        const content = scope ? await readScopedFile(filePath) : await readFile(filePath, "utf-8");
         const index = content.indexOf(search);
         if (index === -1) return { matched: false };
         const next = content.slice(0, index) + replace + content.slice(index + search.length);
-        await writeFile(filePath, next, "utf-8");
+        if (scope) {
+          await scope.validateCanonicalPath(filePath);
+          await writeScopedFile(filePath, next, false);
+        } else {
+          await writeFile(filePath, next, "utf-8");
+        }
         return { matched: true };
       }
       case "list": {
@@ -837,8 +988,8 @@ export class PrimaryLink {
     tool: string,
     args: Record<string, unknown>,
     projectRoot?: string,
+    scope?: PathGuard,
   ): Promise<Record<string, unknown>> {
-    const scope = this.terminalChatScope;
     if (!scope || projectRoot !== scope.projectRoot) {
       throw new Error("Open terminal chat in this trusted folder before using its tools.");
     }
@@ -873,9 +1024,6 @@ export class PrimaryLink {
       throw new Error(`Terminal chat requires a valid ${key}.`);
     }
     const path = await scope.validateCanonicalPath(target, tool === "file.write");
-    if (scope !== this.terminalChatScope) {
-      throw new Error("Terminal chat has closed or changed trusted folders.");
-    }
     return { ...args, [key]: path };
   }
 
@@ -884,7 +1032,7 @@ export class PrimaryLink {
     args: Record<string, unknown>,
     projectRoot?: string,
     backgroundId?: string,
-    terminalChat = false,
+    scope?: PathGuard,
   ): Promise<unknown> {
     switch (tool) {
       case "terminal.run":
@@ -895,12 +1043,12 @@ export class PrimaryLink {
       // their canonical dotted counterparts (see REMOTE_EXECUTABLE_TOOLS).
       case "read":
       case "file.read":
-        return { ok: true, message: "File read", data: await this.fsOp("read", args) };
+        return { ok: true, message: "File read", data: await this.fsOp("read", args, scope) };
       case "edit":
       case "file.write":
-        return { ok: true, message: "File written", data: await this.fsOp("write", args) };
+        return { ok: true, message: "File written", data: await this.fsOp("write", args, scope) };
       case "file.patch": {
-        const result = await this.fsOp("patch", args) as { matched?: boolean };
+        const result = await this.fsOp("patch", args, scope) as { matched?: boolean };
         return result.matched
           ? { ok: true, message: "File patched", data: result }
           : { ok: false, message: `Search string not found in ${String(args["path"] ?? "file")}` };
@@ -921,7 +1069,7 @@ export class PrimaryLink {
       }
       case "search":
       case "file.search":
-        return runPrimarySearchTool(args, projectRoot, terminalChat ? this.terminalChatScope : undefined);
+        return runPrimarySearchTool(args, projectRoot, scope);
       case "os.query": {
         const os = await import("node:os");
         return {

@@ -81,7 +81,11 @@ export function refreshUsageSummary(force = false): Promise<void> {
         refreshingProfiles = new Set(profiles.map(profile => profile.id))
         summary = {
           generatedAt: summary?.generatedAt ?? snapshot.generatedAt,
-          profiles: snapshot.profiles.map(profile => refreshingProfiles.has(profile.id) ? previous.get(profile.id) ?? profile : profile),
+          profiles: snapshot.profiles.map(profile => {
+            if (!refreshingProfiles.has(profile.id)) return profile
+            const saved = previous.get(profile.id) ?? profile
+            return saved.error ? { ...saved, error: null } : saved
+          }),
         }
         publish()
 

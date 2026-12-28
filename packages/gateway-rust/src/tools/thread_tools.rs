@@ -54,8 +54,9 @@ fn read_metadata() -> &'static Value {
 pub(crate) fn native_metadata(control_available: bool) -> &'static Value {
     static WITH_CONTROL: LazyLock<Value> = LazyLock::new(|| {
         let mut definition = metadata().clone();
-        definition["description"] =
-            json!("List, create, start or drive your threads; stop or interrupt running turns; publish completed work as a pull request.");
+        definition["description"] = json!(
+            "List, create, start or drive your threads; stop or interrupt running turns; publish completed work as a pull request."
+        );
         definition
     });
     if control_available {
@@ -156,9 +157,7 @@ async fn accessible_thread<C: Send + Sync>(
 /// aliases the tool has always accepted.
 fn normalize_thread_provider_id(value: &Value) -> Option<String> {
     // TS: non-string values normalize to null (absent), never to "null".
-    let Some(value) = value.as_str() else {
-        return None;
-    };
+    let value = value.as_str()?;
     match value.trim().to_lowercase().as_str() {
         "" => None,
         "openai" => Some("codex".into()),
@@ -298,9 +297,8 @@ pub fn with_auto_thread_provider<C: Send + Sync + 'static>(
                 Some(db) => {
                     let owner_id = owner.clone();
                     db.run(move |connection| {
-                        let settings =
-                            crate::services::users::UserService::new(connection)
-                                .get_settings(&owner_id)?;
+                        let settings = crate::services::users::UserService::new(connection)
+                            .get_settings(&owner_id)?;
                         Ok((
                             settings
                                 .api_keys
@@ -361,8 +359,7 @@ pub fn with_auto_thread_provider<C: Send + Sync + 'static>(
             .await;
             match routed {
                 Ok(Ok(choice)) => {
-                    let mut selected =
-                        json!({"providerId": choice.provider, "model": choice.model, "providerLabel": choice.provider_label});
+                    let mut selected = json!({"providerId": choice.provider, "model": choice.model, "providerLabel": choice.provider_label});
                     if let Some(backend) = choice.backend {
                         selected["jaitBackend"] = json!(backend);
                     }
@@ -1700,7 +1697,10 @@ impl<C: Send + Sync> ThreadTools<C> {
                 .filter(|value| !value.is_empty());
             match explicit {
                 Some(value) => value.to_owned(),
-                None => thread["workingDirectory"].as_str().unwrap_or_default().to_owned(),
+                None => thread["workingDirectory"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
             }
         };
         if cwd.is_empty() {
@@ -1737,8 +1737,13 @@ impl<C: Send + Sync> ThreadTools<C> {
             };
             // Only saved-agent threads publish under a GitHub App identity
             // (TS parity); owner threads run the git action directly.
-            if thread["personaAgentId"].as_str().is_some_and(|id| !id.trim().is_empty()) {
-                if input["cwd"].as_str().is_some_and(|value| !value.trim().is_empty())
+            if thread["personaAgentId"]
+                .as_str()
+                .is_some_and(|id| !id.trim().is_empty())
+            {
+                if input["cwd"]
+                    .as_str()
+                    .is_some_and(|value| !value.trim().is_empty())
                     && input["cwd"].as_str() != thread["workingDirectory"].as_str()
                 {
                     return Ok(fail(
@@ -1802,7 +1807,10 @@ impl<C: Send + Sync> ThreadTools<C> {
         let pr_url = {
             let url = result["pr"]["url"].as_str().unwrap_or_default();
             if url.is_empty() {
-                result["push"]["createPrUrl"].as_str().unwrap_or_default().to_owned()
+                result["push"]["createPrUrl"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
             } else {
                 url.to_owned()
             }
@@ -1863,7 +1871,10 @@ impl<C: Send + Sync> ThreadTools<C> {
         }
 
         let message = if !result["pr"]["url"].as_str().unwrap_or_default().is_empty() {
-            format!("Pull request ready: {}", result["pr"]["url"].as_str().unwrap_or_default())
+            format!(
+                "Pull request ready: {}",
+                result["pr"]["url"].as_str().unwrap_or_default()
+            )
         } else if !pr_url.is_empty() {
             format!("Create pull request here: {pr_url}")
         } else {

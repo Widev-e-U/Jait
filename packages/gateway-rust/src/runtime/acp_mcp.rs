@@ -148,9 +148,7 @@ impl Grants {
             .settings_key
             .as_ref()
             .filter(|_| {
-                !question_branch
-                    && !scope.selection.ask_mode
-                    && scope.selection.handoff.is_none()
+                !question_branch && !scope.selection.ask_mode && scope.selection.handoff.is_none()
             })
             .and_then(|key| {
                 crate::security::mcp_settings_access::sign(
@@ -204,10 +202,7 @@ impl Grants {
     ) {
         let mut active = self.0.active.lock().unwrap_or_else(|e| e.into_inner());
         for grant in active.values_mut() {
-            if grant.session == session
-                && grant.active
-                && grant.project_tools()
-            {
+            if grant.session == session && grant.active && grant.project_tools() {
                 grant.scope.selection.runtime_mode = Some(mode);
             }
         }
@@ -508,8 +503,7 @@ mod tests {
             .issue("owner".into(), "sess-1".into(), ask_scope, false)
             .unwrap();
         let mut handoff_scope = base_scope();
-        handoff_scope.selection.handoff =
-            Some(ThreadHandoff::relay(false, None, "origin-1", None));
+        handoff_scope.selection.handoff = Some(ThreadHandoff::relay(false, None, "origin-1", None));
         let handoff = grants
             .issue("owner".into(), "sess-1".into(), handoff_scope, false)
             .unwrap();

@@ -844,8 +844,9 @@ fn command_authority(
                 for (key, value) in &request.environment {
                     if let Some(index) = key.strip_prefix("GIT_CONFIG_KEY_")
                         && let Ok(index) = index.parse::<usize>()
-                        && let Some(config_value) =
-                            request.environment.get(&format!("GIT_CONFIG_VALUE_{index}"))
+                        && let Some(config_value) = request
+                            .environment
+                            .get(&format!("GIT_CONFIG_VALUE_{index}"))
                     {
                         indexed.push((index, value.clone(), config_value.clone()));
                     }

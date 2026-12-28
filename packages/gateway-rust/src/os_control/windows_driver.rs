@@ -354,7 +354,11 @@ pub fn js_round(value: f64) -> f64 {
         return value;
     }
     let floor = value.floor();
-    let rounded = if value - floor < 0.5 { floor } else { floor + 1.0 };
+    let rounded = if value - floor < 0.5 {
+        floor
+    } else {
+        floor + 1.0
+    };
     if rounded == 0.0 { 0.0 } else { rounded }
 }
 
@@ -588,7 +592,7 @@ pub fn looks_like_password_prompt(visible: &str) -> bool {
     // remainder must be JS-whitespace only. Split on JS line terminators
     // (Rust `lines()` misses U+2028/U+2029) and fold like the regex flag.
     visible
-        .split(|c| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
+        .split(['\n', '\r', '\u{2028}', '\u{2029}'])
         .any(|line| {
             let folded = crate::text::js_i_fold(line);
             let mentions = folded.contains("PASSWORD") || folded.contains("PASSPHRASE");
@@ -738,7 +742,7 @@ pub fn decode_screenshot(output: &str) -> Vec<u8> {
     if cleaned.len() % 4 == 1 {
         cleaned.pop();
     }
-    while cleaned.len() % 4 != 0 {
+    while !cleaned.len().is_multiple_of(4) {
         cleaned.push('=');
     }
     base64::engine::general_purpose::STANDARD
@@ -1174,11 +1178,10 @@ impl PtySshTransport {
         use std::io::{Read as _, Write as _};
         use std::sync::mpsc::{self, RecvTimeoutError};
 
-        let size = Size::try_new(PTY_COLS, PTY_ROWS).map_err(|error| {
-            WindowsDriverError::Transport {
+        let size =
+            Size::try_new(PTY_COLS, PTY_ROWS).map_err(|error| WindowsDriverError::Transport {
                 detail: format!("conpty size: {error}"),
-            }
-        })?;
+            })?;
         let mut command = Command::new(&self.program);
         command.args(&invocation.args);
         // Force the PTY password prompt: no askpass helper, no X display.
@@ -1429,8 +1432,7 @@ impl WindowsOsControlDriver {
             .inspector
             .inspect("{{json .Config.Env}}", &self.container_name)
         {
-            Ok(stdout) => {
-                serde_json::from_str::<serde_json::Value>(crate::text::js_trim(&stdout))
+            Ok(stdout) => serde_json::from_str::<serde_json::Value>(crate::text::js_trim(&stdout))
                 .ok()
                 .and_then(|value| value.as_array().cloned())
                 .map(|entries| {
@@ -1439,8 +1441,7 @@ impl WindowsOsControlDriver {
                         .filter_map(|entry| entry.as_str().map(|text| text.to_string()))
                         .collect()
                 })
-                .unwrap_or_default()
-            }
+                .unwrap_or_default(),
             Err(_) => Vec::new(),
         };
         let get = |key: &str| -> Option<String> {
@@ -1802,7 +1803,11 @@ mod tests {
     fn empty_constructor_password_is_missing_like_ts() {
         struct FailingInspector;
         impl DockerInspector for FailingInspector {
-            fn inspect(&mut self, _format: &str, _container: &str) -> Result<String, WindowsDriverError> {
+            fn inspect(
+                &mut self,
+                _format: &str,
+                _container: &str,
+            ) -> Result<String, WindowsDriverError> {
                 Err(WindowsDriverError::Inspect {
                     detail: "no such container".to_string(),
                 })
@@ -1810,7 +1815,10 @@ mod tests {
         }
         struct PanickingTransport;
         impl SshTransport for PanickingTransport {
-            fn run(&mut self, _invocation: &SshInvocation) -> Result<SshOutcome, WindowsDriverError> {
+            fn run(
+                &mut self,
+                _invocation: &SshInvocation,
+            ) -> Result<SshOutcome, WindowsDriverError> {
                 panic!("transport must not run without a password");
             }
         }
@@ -1831,13 +1839,20 @@ mod tests {
     fn env_inspect_json_trimmed_with_js_whitespace_like_ts() {
         struct BomInspector;
         impl DockerInspector for BomInspector {
-            fn inspect(&mut self, _format: &str, _container: &str) -> Result<String, WindowsDriverError> {
+            fn inspect(
+                &mut self,
+                _format: &str,
+                _container: &str,
+            ) -> Result<String, WindowsDriverError> {
                 Ok("\u{feff}[\"SSH_USERNAME=alice\",\"SSH_PASSWORD=secret\"]\u{feff}".to_string())
             }
         }
         struct PanickingTransport;
         impl SshTransport for PanickingTransport {
-            fn run(&mut self, _invocation: &SshInvocation) -> Result<SshOutcome, WindowsDriverError> {
+            fn run(
+                &mut self,
+                _invocation: &SshInvocation,
+            ) -> Result<SshOutcome, WindowsDriverError> {
                 panic!("transport must not run in this test");
             }
         }
@@ -1857,7 +1872,11 @@ mod tests {
     fn ssh_failure_detail_bound_counts_utf16_units_like_ts() {
         struct FailingInspector;
         impl DockerInspector for FailingInspector {
-            fn inspect(&mut self, _format: &str, _container: &str) -> Result<String, WindowsDriverError> {
+            fn inspect(
+                &mut self,
+                _format: &str,
+                _container: &str,
+            ) -> Result<String, WindowsDriverError> {
                 Err(WindowsDriverError::Inspect {
                     detail: "no such container".to_string(),
                 })
@@ -1865,7 +1884,10 @@ mod tests {
         }
         struct FailingTransport;
         impl SshTransport for FailingTransport {
-            fn run(&mut self, _invocation: &SshInvocation) -> Result<SshOutcome, WindowsDriverError> {
+            fn run(
+                &mut self,
+                _invocation: &SshInvocation,
+            ) -> Result<SshOutcome, WindowsDriverError> {
                 Ok(SshOutcome {
                     exit_code: Some(1),
                     output: "\u{1F600}".repeat(300),

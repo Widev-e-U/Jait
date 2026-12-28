@@ -145,11 +145,24 @@ mod tests {
             format!("{good}\""),
             format!("{good}\n"),
             // Only the generated shape admits: 32 base64url chars.
-            format!("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar.example"),
-            format!("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar."),
-            format!("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar.{}", "A".repeat(31)),
-            format!("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar.{}", "A".repeat(33)),
-            format!("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar.{}%2E", "A".repeat(31)),
+            format!(
+                "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar.example"
+            ),
+            format!(
+                "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar."
+            ),
+            format!(
+                "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar.{}",
+                "A".repeat(31)
+            ),
+            format!(
+                "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar.{}",
+                "A".repeat(33)
+            ),
+            format!(
+                "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar.{}%2E",
+                "A".repeat(31)
+            ),
         ] {
             assert!(MicrosoftPage::calendar(&bad).is_err())
         }

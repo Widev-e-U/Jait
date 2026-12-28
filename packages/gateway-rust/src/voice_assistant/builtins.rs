@@ -102,7 +102,7 @@ impl ConnectionTools {
                     .await
                     .unwrap_or(None);
                 let preferred_provider = explicit_tier
-                    .and_then(|_| route.as_ref())
+                    .and(route.as_ref())
                     .and_then(|plan| plan.target.as_ref())
                     .and_then(|target| target.provider_id.as_deref());
                 let mut selection = match super::delegation::resolve_provider_for_handoff(
@@ -119,25 +119,21 @@ impl ConnectionTools {
                     let value = string(args, "reasoningEffort").trim().to_owned();
                     (!value.is_empty()).then_some(value)
                 };
-                if let Some(target) = route.as_ref().and_then(|plan| plan.target.as_ref()) {
-                    if target
+                if let Some(target) = route.as_ref().and_then(|plan| plan.target.as_ref())
+                    && target
                         .provider_id
                         .as_deref()
                         .is_none_or(|id| id == selection.provider)
-                    {
-                        if let Some(model) =
-                            target.model.as_deref().filter(|model| !model.is_empty())
-                        {
-                            selection.model = Some(model.to_owned());
-                            if reasoning_effort.is_none() {
-                                reasoning_effort = target
-                                    .reasoning_effort
-                                    .as_deref()
-                                    .map(str::trim)
-                                    .filter(|effort| !effort.is_empty())
-                                    .map(str::to_owned);
-                            }
-                        }
+                    && let Some(model) = target.model.as_deref().filter(|model| !model.is_empty())
+                {
+                    selection.model = Some(model.to_owned());
+                    if reasoning_effort.is_none() {
+                        reasoning_effort = target
+                            .reasoning_effort
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|effort| !effort.is_empty())
+                            .map(str::to_owned);
                     }
                 }
                 if !explicit_model.is_empty() {

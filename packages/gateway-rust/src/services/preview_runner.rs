@@ -287,7 +287,11 @@ mod tests {
         for workspaces in [Value::Null, Value::Bool(false), json!(0), json!("")] {
             let mut s = snapshot(json!({"workspaces": workspaces}));
             s.applications = vec![app(json!("vite")), app(json!("vite"))];
-            assert_eq!(resolve_preview_project(&s).unwrap().root, s.root, "{workspaces:?}");
+            assert_eq!(
+                resolve_preview_project(&s).unwrap().root,
+                s.root,
+                "{workspaces:?}"
+            );
         }
         // A numeric zero dev script is falsy in JS and does not make
         // the app a frontend candidate; the other app is selected.
@@ -366,13 +370,7 @@ mod tests {
         );
         let s = snapshot(serde_json::json!({}));
         assert_eq!(
-            detect_preview_command(
-                &s,
-                Some("\u{feff}npm run dev\u{feff}"),
-                4000,
-                None
-            )
-            .unwrap(),
+            detect_preview_command(&s, Some("\u{feff}npm run dev\u{feff}"), 4000, None).unwrap(),
             "npm run dev"
         );
     }

@@ -34,7 +34,11 @@ fn js_round(value: f64) -> f64 {
         return value;
     }
     let floor = value.floor();
-    let rounded = if value - floor < 0.5 { floor } else { floor + 1.0 };
+    let rounded = if value - floor < 0.5 {
+        floor
+    } else {
+        floor + 1.0
+    };
     if rounded == 0.0 { 0.0 } else { rounded }
 }
 
@@ -148,7 +152,7 @@ pub fn decode_base64(text: &str) -> Vec<u8> {
     if compact.len() % 4 == 1 {
         compact.pop();
     }
-    while compact.len() % 4 != 0 {
+    while !compact.len().is_multiple_of(4) {
         compact.push('=');
     }
     base64::engine::general_purpose::STANDARD

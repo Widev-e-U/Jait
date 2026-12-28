@@ -54,7 +54,7 @@ export function applyBinaryEvidence(http, ws, services, manifest, readTest) {
   if (!manifest || manifest.version !== 1 || !Array.isArray(manifest.http) || !Array.isArray(manifest.ws) || !Array.isArray(manifest.services)) {
     throw new Error('Invalid binary-test evidence manifest');
   }
-  const assign = (items, evidence, keyOf, eligible) => {
+  const assign = (items, evidence, keyOf, eligible, exclusion = false) => {
     const byKey = new Map(items.map((item) => [keyOf(item), item]));
     const seen = new Set();
     for (const record of evidence) {
@@ -71,14 +71,27 @@ export function applyBinaryEvidence(http, ws, services, manifest, readTest) {
           throw new Error(`Missing or ignored test function ${test.file}::${test.name}`);
         }
       }
-      byKey.get(key).binaryTests = record.tests;
-      byKey.get(key).status = 'native-tested';
+      const item = byKey.get(key);
+      if (exclusion) {
+        if (item.binaryTests.length || item.status === 'native-tested') {
+          throw new Error(`Conflicting WebSocket exclusion and broadcast evidence: ${key}`);
+        }
+        item.exclusionTests = record.tests;
+      } else {
+        item.binaryTests = record.tests;
+        item.status = 'native-tested';
+      }
       seen.add(key);
     }
     for (const item of items) item.binaryTests ??= [];
   };
   assign(http, manifest.http, (entry) => `${entry.method} ${entry.path}`, (entry) => entry.status === 'native-untested');
-  assign(ws, manifest.ws, (entry) => `${entry.direction} ${entry.type}`, (entry) => entry.direction !== 'upgrade' || entry.status === 'native-untested');
+  const wsKey = (entry) => `${entry.direction} ${entry.type}`;
+  assign(ws, manifest.ws, wsKey, (entry) => entry.direction !== 'upgrade' || entry.status === 'native-untested');
+  if (manifest.wsExclusions !== undefined) {
+    if (!Array.isArray(manifest.wsExclusions)) throw new Error('Invalid WebSocket exclusions');
+    assign(ws, manifest.wsExclusions, wsKey, (entry) => entry.direction === 'server-to-client-candidate', true);
+  }
   assign(services, manifest.services, (entry) => entry.name, (entry) => entry.status === 'native-untested');
   const total = http.length + ws.length + services.length;
   const tested = [...http, ...ws, ...services].filter((entry) => entry.status === 'native-tested').length;

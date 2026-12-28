@@ -339,22 +339,27 @@ fn active_stream_loopback_contract() -> Result<()> {
         Some(json!({"sessionId":session,"content":"hold for cancellation","model":"gpt-4o"})),
     )?);
     cancel.until("token")?;
-    assert_eq!(
-        gateway.api.json(
-            "POST",
-            &path("steer"),
-            Some(token),
-            Some(json!({"message":"steering-proof"})),
-            200
-        )?["steered"],
-        true
-    );
+    // A held turn acknowledges the queue entry before the provider consumes it.
+    let receipt = gateway.api.json(
+        "POST",
+        &path("steer"),
+        Some(token),
+        Some(json!({"message":"steering-proof","queuedMessageId":"held-steer"})),
+        200,
+    )?;
+    assert_eq!(receipt["steered"], true);
+    assert_eq!(receipt["deferred"], true);
+    assert_eq!(receipt["queuedMessageId"], "held-steer");
+    assert!(receipt["turnId"].as_str().is_some_and(|id| !id.is_empty()));
     let mut steered = Sse::open(
         gateway
             .api
             .request("GET", &path("stream"), Some(token), None)?,
     );
-    assert!(steered.next()?.1.to_string().contains("steering-proof"));
+    let (_, held) = steered.next()?;
+    assert_eq!(held["type"], "snapshot");
+    assert_eq!(held["streaming"], true);
+    assert!(!held.to_string().contains("steering-proof"));
     drop(steered);
     assert_eq!(
         gateway

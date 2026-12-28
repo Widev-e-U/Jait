@@ -1,0 +1,7 @@
+{
+  "tools": [
+    {"name":"ping","inputs":{},"tool_call_template":{"call_template_type":"http","url":"https://example.org/ping"}},
+    {"name":"second","inputs":{},"tool_call_template":{"call_template_type":"http","url":"https://example.org/ping"},"tags":{"private":"tag-canary"}}
+  ],
+  "digest": "440fc4a6e784656ea8944aa4bfb82248cf7f8d123d90bfa7163dbf9043ec5081"
+}

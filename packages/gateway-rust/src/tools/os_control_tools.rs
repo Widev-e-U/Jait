@@ -1133,9 +1133,7 @@ mod tests {
         // `str::trim` would have rejected it.)
         let nel = tools.call(OS_EXEC, &json!({ "command": "\u{85}" })).await;
         assert_eq!(nel["ok"], true);
-        let nel_combo = tools
-            .call(OS_KEYBOARD, &json!({ "combo": "\u{85}" }))
-            .await;
+        let nel_combo = tools.call(OS_KEYBOARD, &json!({ "combo": "\u{85}" })).await;
         assert_eq!(nel_combo["ok"], true);
     }
 

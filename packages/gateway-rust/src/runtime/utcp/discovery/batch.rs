@@ -1,55 +1,11 @@
 //! Exercise the real registry with an isolated, non-executable tool batch.
-use super::{Attempt, Discovery, Review, digest};
+use super::{Attempt, Discovery, Review, digest, tool_definition};
 use crate::tools::registry::{ExecutePort, RegisteredTool, ToolRegistry};
 use serde_json::{Value, json};
 use std::{collections::HashSet, rc::Rc};
 
 fn inert() -> ExecutePort<()> {
     Rc::new(|_, _, _| panic!("offline UTCP test attempted execution"))
-}
-
-fn tool_definition(config: &Value, descriptor: &Value) -> Option<Value> {
-    let id = config["id"].as_str()?;
-    let manual = config["name"].as_str()?;
-    let raw = descriptor["name"].as_str()?;
-    let local = raw.strip_prefix(&format!("{id}.")).unwrap_or(raw);
-    if local.is_empty() {
-        return None;
-    }
-    let mut parameters = descriptor["inputs"].clone();
-    parameters.as_object()?;
-    parameters["type"] = json!("object");
-    if parameters["properties"].is_null() {
-        parameters["properties"] = json!({});
-    }
-    parameters["properties"].as_object()?;
-    parameters["required"] = Value::Array(
-        parameters["required"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|v| v.is_string())
-            .cloned()
-            .collect(),
-    );
-    let description = match descriptor.get("description") {
-        Some(value) => value.as_str()?,
-        None => "undefined",
-    };
-    let mut capabilities = vec![descriptor["description"].clone()];
-    if !descriptor["tags"].is_null() {
-        for tag in descriptor["tags"].as_array()? {
-            capabilities.push(json!(tag.as_str()?));
-        }
-    }
-    Some(json!({
-        "name":format!("utcp.{id}.{local}"), "displayName":format!("{manual}: {raw}"),
-        "description":format!("[UTCP: {manual}] {description}"), "parameters":parameters,
-        "discovery":{"aliases":[raw,manual],"capabilities":capabilities},
-        "source":"utcp", "tier":"external", "category":"external",
-        "risk":"high", "defaultConsentLevel":"dangerous",
-        "sourceMetadata":{"kind":"utcp","manualId":id,"manualName":manual,"ownerId":config["ownerId"]}
-    }))
 }
 
 #[test]
@@ -129,6 +85,11 @@ fn utcp_intake_batch_collisions() {
     assert!(slot.begin("other").is_none());
     let attempt = slot.begin("owner").unwrap();
     let body = manual.to_string();
+    assert_eq!(
+        slot.finish(attempt, body.as_bytes()),
+        Review::NameCollision("UTCP tool name collision: utcp.fixture.ping".into())
+    );
+    let attempt = slot.begin("owner").unwrap();
     assert_eq!(
         slot.install_offline(attempt, body.as_bytes(), &mut empty),
         None
@@ -410,7 +371,7 @@ fn utcp_intake_openapi_registration() {
     assert_eq!(registry.list_names(), [name]);
     let entry = registry.get(name).unwrap();
     // Compare the wrapper and registry separately, as in verify-utcp-openapi.mjs.
-    let descriptors = super::descriptors(body.as_bytes(), false, "fixture").unwrap();
+    let descriptors = super::descriptors(body.as_bytes(), false, "fixture", None, None).unwrap();
     assert_eq!(descriptors.len(), 1);
     assert_eq!(
         tool_definition(&config, &descriptors[0]).unwrap(),

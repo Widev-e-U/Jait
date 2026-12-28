@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, memo, useDeferredValue, type ComponentProps } from 'react'
-import ReactMarkdown, { type Components } from 'react-markdown'
+import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
   CodeBlock,
@@ -358,7 +358,19 @@ const MarkdownTree = memo(function MarkdownTree({
   components: Components | undefined
 }) {
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
+      components={components}
+      urlTransform={(url, key) => {
+        const safeUrl = defaultUrlTransform(url)
+        // A bare filename with a line suffix looks like a URL scheme to Markdown.
+        if (!safeUrl && key === 'href' && /^[^:/\\?#]+:\d+(?::\d+)?$/.test(url)) {
+          const relativeUrl = `./${url}`
+          if (parseProjectLinkTarget(relativeUrl)) return relativeUrl
+        }
+        return safeUrl
+      }}
+    >
       {content}
     </ReactMarkdown>
   )

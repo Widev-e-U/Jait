@@ -44,6 +44,77 @@ async fn registration_is_owner_scoped_and_token_move_is_atomic() {
     assert_eq!(rows[0].device_id, "watch");
     assert!(service.unregister("watch", "alice").await.unwrap());
 }
+fn fcm_error(code: &str) -> Value {
+    json!({"error":{"details":[{
+        "@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError",
+        "errorCode":code
+    }]}})
+}
+#[test]
+fn response_body_keeps_only_the_confirmed_retirement_signal() {
+    let mut dirty = fcm_error("UNREGISTERED");
+    dirty["error"]["message"] = json!("provider-only diagnostic");
+    dirty["error"]["details"][0]["token"] = json!("stale-token");
+    assert_eq!(
+        decode_response_body(404, &serde_json::to_vec(&dirty).unwrap()).unwrap(),
+        fcm_error("UNREGISTERED")
+    );
+    let mut unrelated = fcm_error("UNREGISTERED");
+    unrelated["error"]["details"][0]["@type"] = json!("not-the-fcm-error-type");
+    for (status, body) in [
+        (404, serde_json::to_vec(&unrelated).unwrap()),
+        (404, b"not-json".to_vec()),
+        (400, serde_json::to_vec(&dirty).unwrap()),
+    ] {
+        assert_eq!(decode_response_body(status, &body).unwrap(), Value::Null);
+    }
+}
+#[tokio::test]
+async fn delivery_retires_only_confirmed_unregistered_tokens() {
+    let service = service(Arc::new(|request| {
+        assert!(matches!(request.endpoint, PushEndpoint::Fcm { .. }));
+        let body: Value = serde_json::from_str(&request.body).unwrap();
+        let response = match body["message"]["token"].as_str().unwrap() {
+            "invalid" => PushResponse {
+                status: 400,
+                body: fcm_error("UNREGISTERED"),
+            },
+            "generic" => PushResponse {
+                status: 404,
+                body: json!({"error":{"message":"Not found"}}),
+            },
+            "other" => PushResponse {
+                status: 404,
+                body: fcm_error("INVALID_ARGUMENT"),
+            },
+            "stale" => PushResponse {
+                status: 404,
+                body: fcm_error("UNREGISTERED"),
+            },
+            token => panic!("unexpected fixture token: {token}"),
+        };
+        Box::pin(async move { Ok(response) })
+    }));
+    cached(&service).await;
+    for token in ["invalid", "generic", "other", "stale"] {
+        let registration = service.register(token, "alice", token).await.unwrap();
+        assert!(
+            service
+                .send_data(&registration, BTreeMap::new(), Some("60s"), false)
+                .await
+                .is_err()
+        );
+    }
+    let mut remaining: Vec<_> = service
+        .list("alice")
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.token)
+        .collect();
+    remaining.sort_unstable();
+    assert_eq!(remaining, ["generic", "invalid", "other"]);
+}
 #[tokio::test]
 async fn stale_delivery_failure_cannot_delete_rotated_registration() {
     let entered = Arc::new(tokio::sync::Notify::new());
@@ -59,7 +130,7 @@ async fn stale_delivery_failure_cannot_delete_rotated_registration() {
             finish.notified().await;
             Ok(PushResponse {
                 status: 404,
-                body: Value::Null,
+                body: fcm_error("UNREGISTERED"),
             })
         })
     });

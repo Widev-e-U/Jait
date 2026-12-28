@@ -294,11 +294,7 @@ fn resolve(
     }))
 }
 
-pub(super) fn apply_resolved(
-    session_id: &str,
-    resolved: Choice,
-    selection: &mut TurnSelection,
-) {
+pub(super) fn apply_resolved(session_id: &str, resolved: Choice, selection: &mut TurnSelection) {
     if let Some(persona) = resolved.details() {
         selection.provider = Some(persona.provider.clone());
         selection.operator_acp = false;

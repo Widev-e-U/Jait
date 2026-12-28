@@ -1,7 +1,18 @@
 // Bun, injected client only. Never fetch or access a real vault.
 import assert from "node:assert/strict";
 import { JaitVaultVariableLoader, utcpEffectiveVariable } from "../../gateway/src/tools/utcp-vault.ts";
-import { UtcpManager, digestUtcpTools, registerUtcpTools } from "../../gateway/src/tools/utcp-bridge.ts";
+import { validateToolInput } from "../../gateway/src/tools/validate.ts";
+import { wrapUtcpTool, UtcpManager, assertUtcpUrlPolicy, digestUtcpTools, registerUtcpTools } from "../../gateway/src/tools/utcp-bridge.ts";
+
+for (const scheme of ["http", "https"]) {
+  const local = scheme + "://Tools.Localhost/manual";
+  assert.doesNotThrow(() => assertUtcpUrlPolicy(local));
+  assert.throws(() => assertUtcpUrlPolicy(local, { allowLoopback: false }), /loopback/);
+}
+for (const host of ["notlocalhost", "localhost.example", "tools.localhost.example"]) {
+  assert.throws(() => assertUtcpUrlPolicy("http://" + host + "/manual"), /HTTPS/);
+}
+console.log("UTCP named loopback policy passed");
 
 const template = { call_template_type: "http", url: "https://example.org/ping" };
 const config = { id: "fixture", name: "fixture", ownerId: "owner", vaultVariables: {},
@@ -17,6 +28,14 @@ const manager = new UtcpManager(registry, {
     async close() {},
   }),
 });
+// Record the TypeScript conversion before Rust applies its stricter consent check.
+const reviewedSchema = wrapUtcpTool(manager, config, {
+  ...tool, inputs: { type: "object", properties: { count: { type: "integer" }, enabled: { type: "boolean" } } },
+}).parameters;
+const converted = { count: "42", enabled: "false" };
+assert.deepEqual(validateToolInput(reviewedSchema, converted), { valid: true, errors: [] });
+assert.deepEqual(converted, { count: 42, enabled: false });
+console.log("UTCP wrapper input conversion verified");
 manager.addManual(config);
 function connect(tools) {
   queue.push(tools);
@@ -31,6 +50,10 @@ const digest = digestUtcpTools([tool]);
 const pending = await connect([tool]);
 assert.equal(pending.pendingToolDigest, digest);
 assert.deepEqual(pending.tools, []);
+assert.deepEqual(manager.getStatus()[0], {
+  id: config.id, name: config.name, status: "connected", toolCount: 0,
+  reviewRequired: true, error: "Tool definitions require review",
+});
 manager.addManual({ ...config, approvedToolDigest: digest });
 let release;
 const stale = connect(new Promise(resolve => { release = resolve; }));
@@ -70,7 +93,8 @@ for (const value of ["synthetic-value-one", "synthetic-value-two"]) {
     }),
   });
   bridge.addManual(fixture.config);
-  const review = await bridge.connect("fixture");
+  const [review] = await bridge.connectAll();
+  assert.equal(bridge.getStatus()[0]?.reviewRequired, true);
   assert.deepEqual(reads, [["owner-canary", "api-key", "mapping-canary"]]);
   assert.equal(JSON.stringify(review).includes(value), false);
   assert.equal(review.pendingToolDigest, headerDigest);
@@ -90,6 +114,10 @@ for (const [descriptors, occupied] of [[collision.tools, null], [distinct, "utcp
   assert.throws(() => registerUtcpTools(target, manager, config, descriptors), /UTCP tool name collision/);
   assert.equal(inserted.length, 0);
 }
+const invalidTags = await Bun.file(new URL("../tests/fixtures/utcp-invalid-tags.json", import.meta.url)).json();
+assert.equal(digestUtcpTools(invalidTags.tools), invalidTags.digest);
+assert.throws(() => registerUtcpTools(batchRegistry, manager, config, invalidTags.tools), TypeError);
+assert.equal(inserted.length, 0);
 assert.equal(registerUtcpTools(batchRegistry, manager, config, distinct), 2);
 assert.deepEqual(inserted.map(t => t.name), ["utcp.fixture.ping", "utcp.fixture.second"]);
 for (const entry of inserted) {
@@ -129,6 +157,86 @@ assert.equal(manager.getConnection(config.id), undefined);
 assert.deepEqual([...names], ["utcp.other.keep"]);
 console.log("UTCP reconnect, owner checks and removal passed");
 
+// A saved approval and a pending review can coexist after startup.
+const { createUtcpListManualsTool } = await import("../../gateway/src/tools/utcp-server-tools.ts");
+const collisionRows = await Bun.file(new URL("../tests/fixtures/utcp-collision-list.json", import.meta.url)).json();
+manager.addManual({ ...config, name: "plain", approvedToolDigest: collision.digest });
+queue.push(collision.tools);
+await manager.connectAll();
+const rejectedListing = createUtcpListManualsTool({ manager });
+assert.deepEqual((await rejectedListing.execute({}, { userId: config.ownerId })).data.manuals, collisionRows);
+assert.deepEqual((await rejectedListing.execute({ ownerId: config.ownerId }, { userId: "other" })).data.manuals, []);
+assert.deepEqual([...names], ["utcp.other.keep"]);
+manager.removeManual(config.id);
+console.log("UTCP owner-only startup collision listing passed");
+
+manager.addManual({ ...config, approvedToolDigest: invalidTags.digest });
+queue.push(invalidTags.tools);
+const [badMetadata] = await manager.connectAll();
+assert.equal(badMetadata.status, "error");
+assert.deepEqual(badMetadata.tools, []);
+assert.deepEqual([...names], ["utcp.other.keep"]);
+manager.removeManual(config.id);
+console.log("UTCP malformed approved metadata rejected");
+
+manager.addManual({ ...config, approvedToolDigest: digest });
+for (const name of ["ping", ""]) {
+  queue.push([tool, { ...tool, name }]);
+  await manager.connectAll();
+  const invalid = (await rejectedListing.execute({}, { userId: config.ownerId })).data.manuals;
+  assert.equal(invalid[0].error, "UTCP manual contains duplicate or empty tool names");
+  assert.equal(invalid[0].approved, true);
+  assert.equal(invalid[0].reviewRequired, false);
+  assert.equal(invalid[0].toolCount, 0);
+  assert.deepEqual((await rejectedListing.execute({}, { userId: "other" })).data.manuals, []);
+  assert.deepEqual([...names], ["utcp.other.keep"]);
+}
+console.log("UTCP duplicate and empty names rejected before review");
+queue.push({ then(_, reject) { reject(new Error("fixture unavailable")); } });
+const [failedStartup] = await manager.connectAll();
+assert.equal(failedStartup.status, "error");
+const failedRows = (await rejectedListing.execute({}, { userId: config.ownerId })).data.manuals;
+assert.equal(failedRows.length, 1);
+assert.equal(failedRows[0].status, "error");
+assert.equal(failedRows[0].toolCount, 0);
+assert.equal(failedRows[0].approved, true);
+assert.equal(failedRows[0].reviewRequired, false);
+assert.deepEqual((await rejectedListing.execute({}, { userId: "other" })).data.manuals, []);
+assert.deepEqual([...names], ["utcp.other.keep"]);
+console.log("UTCP owner-only discovery failure passed");
+queue.push(changed);
+const [changedAtStartup] = await manager.connectAll();
+assert.equal(changedAtStartup.pendingToolDigest, digestUtcpTools(changed));
+const staleApprovalListing = createUtcpListManualsTool({ manager });
+const ownerListing = await staleApprovalListing.execute({}, { userId: config.ownerId });
+assert.deepEqual(ownerListing.data.manuals, [{
+  id: config.id, name: config.name, status: "connected", toolCount: 0,
+  reviewRequired: true, error: "Tool definitions require review", variables: [],
+  allowPrivateNetwork: false, approved: true,
+}]);
+assert.deepEqual((await staleApprovalListing.execute({ ownerId: config.ownerId }, { userId: "other" })).data.manuals, []);
+assert.equal(manager.getConfigs()[0].approvedToolDigest, digest);
+assert.deepEqual([...names], ["utcp.other.keep"]);
+manager.removeManual(config.id);
+console.log("UTCP saved approval with changed startup definitions passed");
+
+manager.addManual({ ...config, approvedToolDigest: digest });
+queue.push([tool]);
+const [matchingStartup] = await manager.connectAll();
+assert.equal(matchingStartup.digest, digest);
+assert.equal(matchingStartup.pendingToolDigest, undefined);
+assert.deepEqual([...names], ["utcp.other.keep", "utcp.fixture.ping"]);
+const matchedListing = await staleApprovalListing.execute({}, { userId: config.ownerId });
+assert.deepEqual(matchedListing.data.manuals, [{
+  id: config.id, name: config.name, status: "connected", toolCount: 1,
+  reviewRequired: false, error: undefined, variables: [],
+  allowPrivateNetwork: false, approved: true,
+}]);
+assert.deepEqual((await staleApprovalListing.execute({}, { userId: "other" })).data.manuals, []);
+manager.removeManual(config.id);
+assert.deepEqual([...names], ["utcp.other.keep"]);
+console.log("UTCP saved approval with unchanged startup definitions passed");
+
 // TypeScript replaces earlier IDs in its Map. Rust rejects ambiguous IDs in either order.
 const disabledConfig = { ...config, ownerId: "other", enabled: false };
 for (const lastDisabled of [true, false]) {
@@ -143,6 +251,21 @@ for (const lastDisabled of [true, false]) {
 }
 assert.equal(queue.length, 0);
 console.log("UTCP startup order and disabled selection passed");
+
+{
+  for (const id of ["failed", "disabled", "plain"]) {
+    manager.addManual({ ...config, id, name: id, enabled: id !== "disabled",
+      callTemplate: { ...config.callTemplate, name: id } });
+  }
+  queue.push({ then(_, reject) { reject(new Error("fixture unavailable")); } }, [tool]);
+  const results = await manager.connectAll();
+  assert.deepEqual(results.map(row => [row.manualId, row.status]), [["failed", "error"], ["plain", "connected"]]);
+  assert.equal(results[1].pendingToolDigest, digest);
+  assert.equal(queue.length, 0);
+  assert.deepEqual([...names], ["utcp.other.keep"]);
+  for (const id of ["failed", "disabled", "plain"]) manager.removeManual(id);
+  console.log("UTCP ordered startup survives first failure");
+}
 
 // Startup has no interactive context. A missing exact key cannot use the short mapping.
 {

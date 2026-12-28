@@ -53,8 +53,7 @@ use crate::services::team_handoff_authority;
 pub const RESTART_ERROR: &str = "Gateway restarted. Resume this thread to continue saved work.";
 pub(crate) const RESTART_ATTEMPTS_EXHAUSTED: &str =
     "Automatic recovery stopped after repeated gateway failures. Resume this thread manually.";
-pub(crate) const BLOCKED_ATTEMPTS_EXHAUSTED: &str =
-    "Automatic continuation stopped after repeated execution blocks. Resume this thread manually; the blocker evidence is in the activity log.";
+pub(crate) const BLOCKED_ATTEMPTS_EXHAUSTED: &str = "Automatic continuation stopped after repeated execution blocks. Resume this thread manually; the blocker evidence is in the activity log.";
 /// Activity summary recorded alongside the interrupted status.
 pub const RESTART_ACTIVITY_SUMMARY: &str = "Gateway restarted. Thread interrupted.";
 /// Activity `kind` used when the restart queue records itself on a thread.
@@ -515,12 +514,16 @@ impl LocalDelivery {
             None,
         )?;
         if settled {
-            crate::routes::chat::team_execution::coordination::review_exhausted(tx, owner, self, guard_reason)?;
+            crate::routes::chat::team_execution::coordination::review_exhausted(
+                tx,
+                owner,
+                self,
+                guard_reason,
+            )?;
         }
         Ok(())
     }
 }
-
 
 pub(crate) enum LocalRecovery {
     Restart,
@@ -1006,7 +1009,8 @@ fn queue_paired_block(
     now: &str,
 ) -> Result<bool> {
     // Team handoffs need their original grant and delivery to resume.
-    if !super::team_handoff_authority::for_thread(tx, owner, id).is_ok_and(|scope| scope.is_none()) {
+    if !super::team_handoff_authority::for_thread(tx, owner, id).is_ok_and(|scope| scope.is_none())
+    {
         return Ok(false);
     }
     let expected_status = if new_error.is_some() {
@@ -1136,15 +1140,16 @@ mod tests {
         assert_eq!(owner_after_pin, "owner-a");
         let queued = queue_restart_recovery(&mut connection, "t1").expect("queue");
         assert!(queued.contains(&"paired".to_string()));
-        let (status, session, recovery_session): (String, Option<String>, Option<String>) = connection
-            .query_row(
-                "select t.status, t.provider_session_id, r.stale_provider_session_id \
+        let (status, session, recovery_session): (String, Option<String>, Option<String>) =
+            connection
+                .query_row(
+                    "select t.status, t.provider_session_id, r.stale_provider_session_id \
                    from agent_threads t join thread_recovery r on r.thread_id = t.id \
                   where t.id = 'paired'",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .expect("paired recovery row");
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .expect("paired recovery row");
         assert_eq!(status, "interrupted");
         assert_eq!(session.as_deref(), Some("provider-a"));
         assert_eq!(recovery_session.as_deref(), Some("provider-a"));
@@ -1156,10 +1161,16 @@ mod tests {
             )
             .expect("owner");
         let candidates = list_restart_candidates(&connection, None).expect("candidates");
-        assert!(candidates.iter().any(|candidate| candidate.thread_id == "paired"));
-        assert!(pending_owned_recovery(&connection, "paired", "someone-else", "paired")
-            .expect("ownership")
-            .is_none());
+        assert!(
+            candidates
+                .iter()
+                .any(|candidate| candidate.thread_id == "paired")
+        );
+        assert!(
+            pending_owned_recovery(&connection, "paired", "someone-else", "paired")
+                .expect("ownership")
+                .is_none()
+        );
         assert_eq!(
             pending_recovery_node(&connection, "paired", &owner)
                 .expect("pinned node")
@@ -1169,7 +1180,10 @@ mod tests {
         let entry = pending_owned_recovery(&connection, "paired", &owner, "paired")
             .expect("owned recovery")
             .expect("recovery entry");
-        assert_eq!(entry.stale_provider_session_id.as_deref(), Some("provider-a"));
+        assert_eq!(
+            entry.stale_provider_session_id.as_deref(),
+            Some("provider-a")
+        );
     }
 
     #[test]
@@ -1334,7 +1348,11 @@ mod tests {
             assert_eq!(thread.provider_session_id, Some(format!("{id}-handle")));
             assert!(get_recovery(&connection, id).unwrap().is_none(), "{id}");
         }
-        assert!(get_recovery(&connection, "gateway-local").unwrap().is_none());
+        assert!(
+            get_recovery(&connection, "gateway-local")
+                .unwrap()
+                .is_none()
+        );
         assert!(get_recovery(&connection, "stopped").unwrap().is_none());
         let exhausted = get_recovery(&connection, "exhausted").unwrap().unwrap();
         assert_eq!(exhausted.attempts, MAX_RESTART_ATTEMPTS);
@@ -1355,7 +1373,11 @@ mod tests {
             Some("retired-handle")
         );
 
-        assert!(queue_restart_recovery(&mut connection, "t2").unwrap().is_empty());
+        assert!(
+            queue_restart_recovery(&mut connection, "t2")
+                .unwrap()
+                .is_empty()
+        );
         let activity_count: i64 = connection
             .query_row(
                 "SELECT count(*) FROM agent_thread_activities WHERE thread_id = 'eligible'

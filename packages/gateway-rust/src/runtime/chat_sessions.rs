@@ -4,9 +4,10 @@ use super::{
     chat_events::SkillCard,
     chat_store::SqliteTurnStore,
     chat_turn::{
-        GeneratedCheckpoint, NativeSteeringMessage, ReplayCheckpoint, TurnConfig, TurnCoordinator,
-        TurnError, TurnEvent, TurnHistory, TurnOutcome, TurnPersistence, TurnProvider, TurnTools,
-        json_encoded_len, validate_turn_history, validate_turn_history_with_bytes,
+        GeneratedCheckpoint, NativeSteeringMessage, ReplayCheckpoint, ReplayPrefix, TurnConfig,
+        TurnCoordinator, TurnError, TurnEvent, TurnHistory, TurnOutcome, TurnPersistence,
+        TurnProvider, TurnTools, json_encoded_len, validate_turn_history,
+        validate_turn_history_with_bytes,
     },
 };
 use crate::{
@@ -45,7 +46,10 @@ pub trait SessionTurnStore: TurnPersistence + Send + Sync + 'static {
     fn owned_handle(&self) -> Arc<dyn SessionTurnStore>;
     fn load(&self) -> BoxFuture<'_, Result<Vec<TurnEvent>, String>>;
 
-    fn load_for_turn(&self) -> BoxFuture<'_, Result<TurnHistory<TurnEvent>, String>> {
+    fn load_for_turn(
+        &self,
+        _max_history_bytes: usize,
+    ) -> BoxFuture<'_, Result<TurnHistory<TurnEvent>, String>> {
         Box::pin(async move { Ok(TurnHistory::new(self.load().await?)) })
     }
 }
@@ -64,8 +68,11 @@ impl SessionTurnStore for SqliteTurnStore {
         Box::pin(SqliteTurnStore::load(self))
     }
 
-    fn load_for_turn(&self) -> BoxFuture<'_, Result<TurnHistory<TurnEvent>, String>> {
-        Box::pin(self.load_history(true))
+    fn load_for_turn(
+        &self,
+        max_history_bytes: usize,
+    ) -> BoxFuture<'_, Result<TurnHistory<TurnEvent>, String>> {
+        Box::pin(self.load_history(Some(max_history_bytes)))
     }
 }
 
@@ -145,10 +152,14 @@ impl SessionTurnManager {
             failed: Arc::new(AtomicBool::new(false)),
         };
         let deadline = config.timeout.map(|timeout| Instant::now() + timeout);
-        let stored_history = super::chat_turn::bounded(store.load(), &context.cancellation, deadline)
-            .await
-            .map_err(SessionTurnError::Turn)?
-            .map_err(SessionTurnError::Storage)?;
+        let stored_history = super::chat_turn::bounded(
+            store.load(config.max_history_bytes),
+            &context.cancellation,
+            deadline,
+        )
+        .await
+        .map_err(SessionTurnError::Turn)?
+        .map_err(SessionTurnError::Storage)?;
         Self::finish_prepare(store, stored_history, config.max_history_bytes, deadline)
     }
 
@@ -186,29 +197,32 @@ impl SessionTurnManager {
         max_history_bytes: usize,
         deadline: Option<Instant>,
     ) -> Result<PreparedSessionTurn, SessionTurnError> {
+        let mut prefix = stored_history.prefix;
         let todos = stored_history
             .messages
             .iter()
             .rev()
             .find_map(|event| match event {
-                TurnEvent::Tool { name, result, .. } if name == "todo" && result.ok => result
-                    .data
-                    .as_ref()?
-                    .get("items")?
-                    .as_array()
-                    .cloned(),
+                TurnEvent::Tool { name, result, .. } if name == "todo" && result.ok => {
+                    result.data.as_ref()?.get("items")?.as_array().cloned()
+                }
                 _ => None,
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| std::mem::take(&mut prefix.todos));
         let history_messages: Vec<_> = stored_history
             .messages
             .iter()
             .map(TurnEvent::to_message)
             .collect();
-        let (_, history_bytes) = validate_turn_history_with_bytes(&history_messages, max_history_bytes)
-            .map_err(SessionTurnError::Turn)?;
+        let (ids, history_bytes) =
+            validate_turn_history_with_bytes(&history_messages, max_history_bytes)
+                .map_err(SessionTurnError::Turn)?;
+        if !ids.is_disjoint(&prefix.tool_ids) {
+            return Err(SessionTurnError::Turn(TurnError::InvalidHistory));
+        }
         Ok(PreparedSessionTurn {
             store,
+            prefix,
             history_messages,
             history_bytes,
             prompts: stored_history.prompts,
@@ -237,6 +251,7 @@ impl SessionTurnManager {
     ) -> Result<TurnOutcome, SessionTurnError> {
         let PreparedSessionTurn {
             store,
+            prefix,
             mut history_messages,
             history_bytes: _,
             prompts,
@@ -280,6 +295,7 @@ impl SessionTurnManager {
             }
             .run_with_skill_card(
                 TurnHistory {
+                    prefix,
                     messages: history_messages,
                     prompts,
                     checkpoint,
@@ -335,6 +351,7 @@ impl SessionTurnManager {
 }
 pub(crate) struct PreparedSessionTurn {
     store: LeasedStore,
+    prefix: ReplayPrefix,
     history_messages: Vec<serde_json::Value>,
     history_bytes: usize,
     prompts: Vec<(usize, String)>,
@@ -449,9 +466,9 @@ impl LeasedStore {
         .await
         .map_err(|_| "Turn storage task failed".to_string())?
     }
-    async fn load(&self) -> Result<TurnHistory<TurnEvent>, String> {
+    async fn load(&self, max_history_bytes: usize) -> Result<TurnHistory<TurnEvent>, String> {
         let store = self.store.clone();
-        self.supervised(async move { store.load_for_turn().await })
+        self.supervised(async move { store.load_for_turn(max_history_bytes).await })
             .await
     }
 }
@@ -648,6 +665,38 @@ mod tests {
         drop(prepared);
         auth.shutdown().await.unwrap();
     }
+    #[tokio::test]
+    async fn long_journal_admits_a_new_request_with_a_bounded_model_context() {
+        let (auth, store, context) = fixture();
+        for index in 0..24 {
+            store
+                .append(TurnEvent::User {
+                    content: format!("{index} {}", "x".repeat(1024)),
+                })
+                .await
+                .unwrap();
+        }
+        let manager = SessionTurnManager::new(NonZeroU16::new(1).unwrap());
+        let turn = request(&store, &context, &FinishProvider);
+        let prepared = manager
+            .prepare(&turn.config, &store, &context)
+            .await
+            .unwrap();
+        assert!(prepared.history_bytes < turn.config.max_history_bytes);
+        assert_eq!(prepared.history_messages[0]["role"], "system");
+        let last = prepared.history_messages.last().unwrap();
+        assert!(last["content"].as_str().unwrap().starts_with("23 "));
+        prepared
+            .validate_user_content("hello", turn.config.max_history_bytes)
+            .unwrap();
+        manager.run_prepared(turn, prepared, None).await.unwrap();
+        let all = store.load().await.unwrap();
+        assert_eq!(all.len(), 26);
+        assert!(matches!(&all[0], TurnEvent::User { content } if content.starts_with("0 ")));
+        assert!(matches!(&all[25], TurnEvent::Assistant { content, .. } if content == "done"));
+        auth.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn prepared_turn_rejects_oversized_history_and_releases_capacity() {
         let (auth, store, context) = fixture();

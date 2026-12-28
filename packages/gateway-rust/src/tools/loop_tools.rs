@@ -148,7 +148,7 @@ pub fn describe_loop(tool: &str, state: Option<&ChatLoop>) -> String {
         };
         lines.push(format!(
             "Gateway checks: {}{suffix}",
-            format!(
+            format_args!(
                 "{}{}",
                 checks.len(),
                 if hidden > 0 {
@@ -188,36 +188,34 @@ pub fn execute(
         }
         let id = &context.session_id;
         match name {
-            "loop.goal" => {
-                service
-                    .goal_with_execution_criteria(
-                        id,
-                        input.get("goal"),
-                        input.get("criteria"),
-                        user,
-                        input.get("checks"),
-                        context.project_root.as_deref(),
-                        context.execution_node_id.as_deref(),
-                        match input.get("maxTurns") {
-                            Some(value) => match value.as_f64() {
-                                Some(turns) => Some(turns),
-                                None => return Err("maxTurns must be a number".into()),
-                            },
-                            None => None,
+            "loop.goal" => service
+                .goal_with_execution_criteria(
+                    id,
+                    input.get("goal"),
+                    input.get("criteria"),
+                    user,
+                    input.get("checks"),
+                    context.project_root.as_deref(),
+                    context.execution_node_id.as_deref(),
+                    match input.get("maxTurns") {
+                        Some(value) => match value.as_f64() {
+                            Some(turns) => Some(turns),
+                            None => return Err("maxTurns must be a number".into()),
                         },
-                        match input.get("steering") {
-                            Some(value) => match value.as_str() {
-                                Some(mode) => Some(mode),
-                                None => return Err("steering must be review or off".into()),
-                            },
-                            None => None,
+                        None => None,
+                    },
+                    match input.get("steering") {
+                        Some(value) => match value.as_str() {
+                            Some(mode) => Some(mode),
+                            None => return Err("steering must be review or off".into()),
                         },
-                        input.get("milestones"),
-                        input.get("progressSource"),
-                        input.get("executionCriteria"),
-                    )
-                    .map(Some)
-            }
+                        None => None,
+                    },
+                    input.get("milestones"),
+                    input.get("progressSource"),
+                    input.get("executionCriteria"),
+                )
+                .map(Some),
             "loop.progress" => {
                 if context
                     .execution_node_id

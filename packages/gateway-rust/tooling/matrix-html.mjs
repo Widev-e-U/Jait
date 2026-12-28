@@ -21,11 +21,16 @@ export function browserMatrix({ sources, read, page, groups, state, verified, li
   };
   const metric = (label, n, total) => `<article>${label}<strong>${n} / ${total}</strong>
     <progress value="${n}" max="${total}"></progress> ${(100*n/total).toFixed(2)}%</article>`;
-  const items = groups.flatMap(([label, entries]) => entries.map(x => [
-    label, [x.method ?? x.direction, x.path ?? x.type ?? x.name].filter(Boolean).join(' '),
-    state(x) === 'native-tested' ? 'Mapped' : state(x) === 'missing' ? 'Incomplete' : 'Reference only',
-    x.rustFile ?? '—', x.binaryTests?.map(t => t.file + ' · ' + t.name).join('\n') || '—',
-  ]));
+  const items = groups.flatMap(([label, entries]) => entries.map(x => {
+    const privateEvent = Boolean(x.exclusionTests?.length);
+    const tests = privateEvent ? x.exclusionTests : x.binaryTests;
+    const status = privateEvent ? 'Private event'
+      : state(x) === 'native-tested' ? 'Mapped' : state(x) === 'missing' ? 'Incomplete' : 'Reference only';
+    return [
+      label, [x.method ?? x.direction, x.path ?? x.type ?? x.name].filter(Boolean).join(' '),
+      status, x.rustFile ?? '—', tests?.map(t => t.file + ' · ' + t.name).join('\n') || '—',
+    ];
+  }));
   const log = page[page.indexOf('## Improvement log and refresh') + 2];
   const map = translationMap({sources,items,read,escape});
   const html = `<!doctype html>

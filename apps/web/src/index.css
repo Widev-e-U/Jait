@@ -691,7 +691,7 @@
 /* Keep the compact action icons centered 35px apart with a 1px gap.
    Preserve the full touch height and leave Send and Stop unchanged. */
 .composer-mobile-actions .queue-action-icon,
-.composer-mobile-actions button:has(.lucide-paperclip, .lucide-mic, .lucide-ellipsis) {
+.composer-mobile-actions button:has(.lucide-paperclip, .lucide-mic, .lucide-mic-off, .lucide-ellipsis) {
   min-width: 34px;
   max-width: 34px;
 }

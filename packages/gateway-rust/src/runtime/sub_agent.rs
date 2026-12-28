@@ -8,17 +8,13 @@
 //! payload itself, which the parent session's message persistence extracts
 //! into `sub_agent_history` (see `services::sub_agent_history`).
 use super::chat_turn::{
-    SpawnHost, TurnConfig, TurnCoordinator, TurnEvent, TurnPersistence, TurnProvider,
-    TurnRounds, TurnTool, TurnTools,
+    SpawnHost, TurnConfig, TurnCoordinator, TurnEvent, TurnPersistence, TurnProvider, TurnRounds,
+    TurnTool, TurnTools,
 };
 use crate::providers::openai_stream::EventSink;
 use crate::{
     security::consent_executor::{ToolExecutionContext, ToolResult},
-    tools::{
-        agent_tools,
-        runtime_tools,
-        swarm_mailbox::SwarmMailbox,
-    },
+    tools::{agent_tools, runtime_tools, swarm_mailbox::SwarmMailbox},
 };
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
@@ -30,7 +26,6 @@ use std::{
     },
     time::Instant,
 };
-
 
 /// Builds the child provider for one spawn: sub-agent system prompt plus the
 /// sub-agent's own cache-route session id.
@@ -66,8 +61,7 @@ impl NativeSpawnHost {
     }
 
     fn known_tool(&self, name: &str) -> bool {
-        name == "agent.message"
-            || self.tool_definitions.iter().any(|tool| tool.name == name)
+        name == "agent.message" || self.tool_definitions.iter().any(|tool| tool.name == name)
     }
 }
 
@@ -153,11 +147,7 @@ impl NativeSpawnHost {
         }
         if let Some(definition) = runtime_tools::metadata()
             .as_array()
-            .and_then(|items| {
-                items
-                    .iter()
-                    .find(|item| item["name"] == "agent.message")
-            })
+            .and_then(|items| items.iter().find(|item| item["name"] == "agent.message"))
         {
             child_tools.push(super::chat_tools::turn_tool(definition, "agent.message"));
         }
@@ -245,8 +235,8 @@ impl NativeSpawnHost {
                     content = text.clone();
                 }
                 for call in tool_calls {
-                    let args = serde_json::from_str(&call.function.arguments)
-                        .unwrap_or(Value::Null);
+                    let args =
+                        serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
                     args_by_id.insert(call.id.clone(), args);
                 }
             }
@@ -398,15 +388,10 @@ impl SpawnHost for NativeSpawnHost {
                 .await
             {
                 Ok(run) => {
-                    let shaped = agent_tools::shape_spawn_result(
-                        &run,
-                        context.cancellation.is_cancelled(),
-                    );
+                    let shaped =
+                        agent_tools::shape_spawn_result(&run, context.cancellation.is_cancelled());
                     let ok = shaped["ok"].as_bool().unwrap_or(false);
-                    let message = shaped["message"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_owned();
+                    let message = shaped["message"].as_str().unwrap_or_default().to_owned();
                     Ok(ToolResult {
                         ok,
                         message,
@@ -421,4 +406,3 @@ impl SpawnHost for NativeSpawnHost {
         })
     }
 }
-

@@ -46,8 +46,7 @@ pub type ConsentBatchClaim =
 /// `(user, session)`; switches an owned chat session to full-access mode (persisting
 /// `chat.providerRuntimeMode = "full-access"`, syncing clients, and updating active ACP/MCP
 /// sessions) before pending consents are resolved.
-pub type ConsentSwitchToFullAccess =
-    Arc<dyn Fn(&str, &str) -> Result<(), String> + Send + Sync>;
+pub type ConsentSwitchToFullAccess = Arc<dyn Fn(&str, &str) -> Result<(), String> + Send + Sync>;
 pub type ConsentAudit = Arc<dyn Fn(Value) -> Result<(), String> + Send + Sync>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -525,9 +524,7 @@ impl ConsentRoutes {
                     return Ok((409, json!({"error":"INDIVIDUAL_APPROVAL_REQUIRED"})));
                 }
                 let switch_to_full_access = body["switchToFullAccess"] == Value::Bool(true);
-                if switch_to_full_access
-                    && let Some(switch) = &self.on_switch_to_full_access
-                {
+                if switch_to_full_access && let Some(switch) = &self.on_switch_to_full_access {
                     switch(&user, &req.session_id)?;
                 }
                 let approval_reason = if switch_to_full_access {
@@ -535,11 +532,8 @@ impl ConsentRoutes {
                 } else {
                     "notification.approve-all"
                 };
-                let ids = self.approve_pending(
-                    &user,
-                    &req.session_id,
-                    Some(approval_reason.into()),
-                )?;
+                let ids =
+                    self.approve_pending(&user, &req.session_id, Some(approval_reason.into()))?;
                 json!({"ok":true,"sessionId":req.session_id,"approvedCount":ids.len(),"requestIds":ids})
             }
             ["api", "consent", "pending", session, "approve-all"] => {

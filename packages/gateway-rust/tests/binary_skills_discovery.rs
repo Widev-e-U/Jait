@@ -153,7 +153,10 @@ async fn check_discovery(layout: &str) {
     assert_eq!(dependency_review["source"], "bundled");
     assert_eq!(dependency_review["enabled"], true);
 
-    let skill = skills.iter().find(|skill| skill["id"] == "example").unwrap();
+    let skill = skills
+        .iter()
+        .find(|skill| skill["id"] == "example")
+        .unwrap();
     if layout == "directory" {
         assert_eq!(skill["name"], "OpenClaw skill");
         assert_eq!(skill["source"], "bundled");

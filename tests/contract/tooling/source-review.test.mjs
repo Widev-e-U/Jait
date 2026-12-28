@@ -130,3 +130,31 @@ test('requires fresh hashes for runtime dependencies and restricts them to their
   delete f.report.source_sha256[dependency];
   assert.throws(() => check(f), /stale or absent evidence/);
 });
+
+test('unchanged-only binds fresh evidence without changing drifted rows or skipping their controls', () => {
+  const f = fixture();
+  const driftPath = 'packages/gateway/src/drifted.ts';
+  const drifted = { path: driftPath, fingerprint: 'old', status: 'pending', rust_cases: [] };
+  f.manifest.source_files.push(drifted);
+  f.registry.sources.push({
+    path: driftPath, review: 'Reviewed separately.', case_ids: ['drift-case'],
+    mutation: { case_id: 'drift-case' },
+  });
+  f.report.cases.push({ id: 'drift-case', status: 'passed' });
+  f.report.mutations.push({ ...f.report.mutations[0], path: driftPath, case: 'drift-case' });
+  f.report.source_sha256[driftPath] = f.report.source_sha256['packages/gateway/src/check.ts'];
+
+  assert.throws(() => check(f), /source inventory drift/);
+  const reportPath = '.jait/artifacts/contracts/fresh/report.json';
+  const scoped = () => reviewedInventory(f.manifest, f.registry, f.report, f.read, { unchangedOnly: true, reportPath });
+  const result = scoped();
+  assert.equal(result.source_files[0].status, 'verified');
+  assert.equal(result.source_files[0].rust_cases[0].report, reportPath);
+  assert.deepEqual(result.source_files[1], drifted);
+
+  f.report.mutations[1].restored = 'failed';
+  assert.throws(scoped, /mutation requires pass\/fail\/restore/);
+  f.report.mutations[1].restored = 'passed';
+  f.report.source_sha256[driftPath] = 'stale';
+  assert.throws(scoped, /stale or absent evidence/);
+});

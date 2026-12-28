@@ -2,6 +2,7 @@
 mod internal_driver;
 #[path = "../../../packages/gateway-rust/src/services/notification_delivery.rs"]
 mod notification_delivery;
+use jait_gateway::db;
 use jait_gateway::services::{attention::*, json_state};
 use serde_json::{Value, json};
 use std::{

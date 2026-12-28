@@ -373,8 +373,7 @@ fn validate_handoff_scope(
         && !recipients.is_empty()
         && let (Some(bound), Some(room_project)) = (bound_project, room_project_path)
         && !source_in_room
-        && normalize_project_path_for_scope(bound)
-            != normalize_project_path_for_scope(room_project)
+        && normalize_project_path_for_scope(bound) != normalize_project_path_for_scope(room_project)
     {
         return Err(
             "This handoff is scoped to the source project. Ask the user to start work in the other project directly.",
@@ -589,7 +588,7 @@ impl Host<'_> {
                 bound_project.as_deref(),
                 source_in_room,
             )
-            .map_err(|message| error(message))?;
+            .map_err(error)?;
             if sender.kind != "user"
                 && let Some(target_id) = target.as_deref()
             {
@@ -830,24 +829,26 @@ mod tests {
             ..Default::default()
         };
         let slot = OnceLock::new();
-        let first =
-            execute_in_transaction(&db, &send(), &ctx, scope.clone(), &slot).unwrap();
+        let first = execute_in_transaction(&db, &send(), &ctx, scope.clone(), &slot).unwrap();
         assert_eq!(first["ok"], true, "{first}");
         let thread: String = db
-            .query_row("SELECT session_id FROM team_room_deliveries LIMIT 1", [], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT session_id FROM team_room_deliveries LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         let mut follow = send();
         follow["targetSessionId"] = json!(thread);
         follow["content"] = json!("Follow up in the existing external-provider thread.");
         ctx.action_id = "follow-up".into();
         let slot = OnceLock::new();
-        let second =
-            execute_in_transaction(&db, &follow, &ctx, scope, &slot).unwrap();
+        let second = execute_in_transaction(&db, &follow, &ctx, scope, &slot).unwrap();
         assert_eq!(second["ok"], false, "{second}");
         assert!(
-            second.to_string().contains("target provider cannot enforce"),
+            second
+                .to_string()
+                .contains("target provider cannot enforce"),
             "{second}"
         );
         assert_eq!(
@@ -872,8 +873,7 @@ mod tests {
             ..Default::default()
         };
         let slot = OnceLock::new();
-        let result =
-            execute_in_transaction(&db, &input, &ctx, scope, &slot).unwrap();
+        let result = execute_in_transaction(&db, &input, &ctx, scope, &slot).unwrap();
         assert_eq!(result["ok"], true, "{result}");
         let relay = slot.into_inner().unwrap();
         assert!(relay.valid(&db).unwrap());
@@ -1075,63 +1075,73 @@ mod tests {
     #[test]
     fn handoff_scope_rejects_self_assignment_and_cross_project_handoffs() {
         let recipients = vec!["worker".to_owned()];
-        assert!(validate_handoff_scope(
-            Some("/repo"),
-            "agent",
-            "worker",
-            &recipients,
-            None,
-            true,
-            Some("/repo"),
-            false,
-        )
-        .unwrap_err()
-        .contains("cannot assign a new work thread to yourself"));
-        assert!(validate_handoff_scope(
-            Some("/repo"),
-            "agent",
-            "worker",
-            &recipients,
-            None,
-            false,
-            Some("/elsewhere"),
-            false,
-        )
-        .is_ok());
-        assert!(validate_handoff_scope(
-            Some("/repo"),
-            "agent",
-            "other",
-            &recipients,
-            None,
-            true,
-            Some("/elsewhere"),
-            false,
-        )
-        .unwrap_err()
-        .contains("scoped to the source project"));
-        assert!(validate_handoff_scope(
-            Some("/repo"),
-            "agent",
-            "other",
-            &recipients,
-            None,
-            true,
-            Some("/elsewhere"),
-            true,
-        )
-        .is_ok());
-        assert!(validate_handoff_scope(
-            Some("/repo"),
-            "agent",
-            "other",
-            &recipients,
-            Some("thread"),
-            true,
-            Some("/elsewhere"),
-            false,
-        )
-        .is_ok());
+        assert!(
+            validate_handoff_scope(
+                Some("/repo"),
+                "agent",
+                "worker",
+                &recipients,
+                None,
+                true,
+                Some("/repo"),
+                false,
+            )
+            .unwrap_err()
+            .contains("cannot assign a new work thread to yourself")
+        );
+        assert!(
+            validate_handoff_scope(
+                Some("/repo"),
+                "agent",
+                "worker",
+                &recipients,
+                None,
+                false,
+                Some("/elsewhere"),
+                false,
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_handoff_scope(
+                Some("/repo"),
+                "agent",
+                "other",
+                &recipients,
+                None,
+                true,
+                Some("/elsewhere"),
+                false,
+            )
+            .unwrap_err()
+            .contains("scoped to the source project")
+        );
+        assert!(
+            validate_handoff_scope(
+                Some("/repo"),
+                "agent",
+                "other",
+                &recipients,
+                None,
+                true,
+                Some("/elsewhere"),
+                true,
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_handoff_scope(
+                Some("/repo"),
+                "agent",
+                "other",
+                &recipients,
+                Some("thread"),
+                true,
+                Some("/elsewhere"),
+                false,
+            )
+            .is_ok()
+        );
     }
 
     #[test]

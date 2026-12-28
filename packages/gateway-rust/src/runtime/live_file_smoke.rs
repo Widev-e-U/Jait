@@ -179,7 +179,9 @@ impl ChatFactory for SmokeFactory {
                         name: "file.write".into(),
                         description: "Write the approved disposable hello.txt file".into(),
                         compatibility_only: false,
-                        parameters: std::borrow::Cow::Owned(json!({"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false})),
+                        parameters: std::borrow::Cow::Owned(
+                            json!({"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}),
+                        ),
                     }],
                     rounds: TurnRounds::Bounded(4),
                     max_tool_calls: 4,

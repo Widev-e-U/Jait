@@ -16,16 +16,13 @@ use std::{
 use agent_client_protocol::{schema::ProtocolVersion, v1::schema as acp};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
-use tokio::{
-    process::Command,
-    sync::{mpsc, watch},
-};
+use tokio::{process::Command, sync::watch};
 
 use super::{
     acp_provider::{
-        AUTH_STATUS_TTL_MS, AcpEvent, AcpProvider, AcpProviderConfig, AcpTransport,
-        STRIPPED_ENV_VARS, acp_probe_timeout_ms, build_child_env, probe_timeout_message,
-        with_timeout,
+        AUTH_STATUS_TTL_MS, AcpProvider, AcpProviderConfig, AcpTransport,
+        AcpTransportEventReceiver, STRIPPED_ENV_VARS, acp_probe_timeout_ms, build_child_env,
+        probe_timeout_message, with_timeout,
     },
     contracts::{ProviderAuthStatus, ProviderFuture},
     login_terminal::{LoginSpec, LoginTerminals},
@@ -484,7 +481,7 @@ impl AcpAdapter {
     /// Spawns the agent and completes `initialize`, keeping the transport for further requests.
     async fn spawn_initialized(
         &self,
-    ) -> Result<(AcpTransport, mpsc::Receiver<AcpEvent>, Value), String> {
+    ) -> Result<(AcpTransport, AcpTransportEventReceiver, Value), String> {
         self.provider.ensure_local()?;
         let (mut transport, events, _) = AcpTransport::spawn_configured(
             &self.provider.config,

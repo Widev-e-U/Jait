@@ -54,23 +54,23 @@ page.push('', 'Each [inventory entry](../packages/gateway-rust/docs/api-inventor
 for (const x of pending) {
   page.push(line([x.method ?? x.direction ?? 'Service', '`' + (x.path ?? x.type ?? x.name) + '`',
     x.type === 'resource.worker-changed' && x.clientOnly
-      ? 'Windows desktop IPC triggers node.hello. No TypeScript gateway broadcast found. Review the event boundary.'
+      ? 'Windows desktop IPC triggers node.hello. The binary verified node.updated and terminal denial on all three sharing changes while the notification stayed off both sockets.'
       : x.type === 'chat.shutdown'
-        ? 'TypeScript persists this recovery checkpoint and filters it from replay. The Rust import test covers recovery only. Verify the socket boundary.'
+        ? 'Internal recovery checkpoint. Binary tests verified recovery and exclusion from replay and socket hydration. No TypeScript broadcast found.'
         : x.name === 'utcpConfiguredConnections'
-        ? 'Verify startup discovery for enabled manuals, owner vault access and tool approval before registration.'
+        ? 'Rust reviews up to sixteen approved and sixteen unapproved saved public HTTPS manuals in file order. The isolated binary tests cover vault-backed JSON and OpenAPI GETs with a Bearer prefix. TypeScript also visits enabled rows past those limits. The service still needs a Rust integration test for the inventory mapping.'
         : state(x) === 'missing' ? 'Review TS behavior and implement gaps' : 'Verify with a black-box test']));
 }
 page.push('', '## Source coverage', '',
-  'Live TypeScript files grouped by directory. “Verified” is a [ledger label](../packages/gateway-rust/native-coverage.json) with an unchanged TS fingerprint. Changed entries need fresh review. Unmapped files lack a ledger row.', '',
-  line(['Area', 'Live', 'Verified', 'Changed', 'Implemented', 'Partial', 'Absent', 'Unmapped']), '|---|---:|---:|---:|---:|---:|---:|---:|');
+  'Live TypeScript files grouped by directory. “Verified” is a [ledger label](../packages/gateway-rust/native-coverage.json) with an unchanged TS fingerprint. Changed entries need fresh review. Unreviewed entries have a ledger row awaiting review. Unmapped files lack a ledger row.', '',
+  line(['Area', 'Live', 'Verified', 'Changed', 'Implemented', 'Partial', 'Absent', 'Unreviewed', 'Unmapped']), '|---|---:|---:|---:|---:|---:|---:|---:|---:|');
 for (const [label, values] of [...Array.from(areas).sort(), ['**Total**', live]]) {
-  page.push(line([label, values.length, ...counts(values, ['verified', 'changed', 'implemented', 'partial', 'absent', 'unmapped'])]));
+  page.push(line([label, values.length, ...counts(values, ['verified', 'changed', 'implemented', 'partial', 'absent', 'unreviewed', 'unmapped'])]));
 }
 page.push('', '## Where Rust improves on TypeScript', '',
   '| Behavior | TypeScript | Rust | Evidence |', '|---|---|---|---|',
   '| Archived projects | [Listing](../packages/gateway/src/services/projects.ts#L126) accepts membership at the requested status. | [Listing](../packages/gateway-rust/src/services/projects.rs#L327) limits member access to active projects while preserving owner access. This agrees with the active membership rule. | [Archived list assertion](../packages/gateway-rust/tests/binary_project_membership.rs#L704) |',
-  '| Activity recipients | [Member IDs](../packages/gateway/src/services/projects.ts#L273) concatenate owner and member IDs. | [SQL UNION](../packages/gateway-rust/src/services/projects.rs#L523) deduplicates overlapping IDs in one query. | Source comparison only. No delivery or speed claim. |',
+  '| Activity recipients | [Member IDs](../packages/gateway/src/services/projects.ts#L273) concatenate owner and member IDs. | [SQL UNION](../packages/gateway-rust/src/services/projects.rs#L537) deduplicates overlapping IDs. | [Binary activity test](../packages/gateway-rust/tests/binary_ws_messages.rs#L2539) confirms one message per authorized client for an owner with a stored membership. |',
   '', 'Performance remains unranked until [matched workloads](gateway-rust-capacity.md) establish a difference.', '',
   '## Improvement log and refresh', '', read('packages/gateway-rust/docs/improvement-log.md').trim(), '',
   'The [all-green counter](../packages/gateway-rust/docs/matrix-green.json) tracks tested advantages. The [mapping counter](../packages/gateway-rust/docs/matrix-progress.json) tracks interface test mappings. Run from the repository root. Regenerate after reviewed changes and use `--check` to detect a stale page. Keep failed gates visible in the log. Follow the [replacement gates](gateway-rust-replacement-board.md#coverage-claim-gate) before claiming coverage.', '',

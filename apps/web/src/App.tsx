@@ -83,6 +83,7 @@ import { useTerminalInteractionHandlers } from '@/hooks/useTerminalInteractionHa
 import { FloatingScreenShareWindow } from '@/components/screen-share/floating-screen-share-window'
 import { MobileBottomNav } from '@/components/mobile/mobile-bottom-nav'
 import { MobileNavDrawer } from '@/components/mobile/mobile-nav-drawer'
+import { useSessionStreaming } from '@/hooks/useSessionStreaming'
 import { createSteerQueuedMessageId, useChat, type ChatMode } from '@/hooks/useChat'
 import { useSkills } from '@/hooks/useSkills'
 import { useProjects, type ProjectSession } from '@/hooks/useProjects'
@@ -790,23 +791,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const handleSessionWaitEvent = useCallback((event: { type: string; payload: unknown }) => {
     setSessionWaits((prev) => applySessionWaitEvent(prev, event))
   }, [])
-  const [streamingSessionIds, setStreamingSessionIds] = useState<Set<string>>(() => new Set())
-  useEffect(() => {
-    setStreamingSessionIds(new Set())
-  }, [token])
-  const handleSessionStreamingSnapshot = useCallback((sessionIds: string[]) => {
-    setStreamingSessionIds(new Set(sessionIds))
-  }, [])
-  const handleSessionStreamingChange = useCallback((sessionId: string, streaming: boolean) => {
-    setStreamingSessionIds((prev) => {
-      const isStreaming = prev.has(sessionId)
-      if (isStreaming === streaming) return prev
-      const next = new Set(prev)
-      if (streaming) next.add(sessionId)
-      else next.delete(sessionId)
-      return next
-    })
-  }, [])
+  const {
+    streamingSessionIds, handleSessionStreamingSnapshot, handleSessionStreamingChange,
+    startSessionSend, cancelStartingSession,
+  } = useSessionStreaming(token)
 
   const secretInput = useSecretInputPrompt({ token, sessionId: activeSessionId, })
 
@@ -1438,8 +1426,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
   const handleCancelRequest = useCallback(() => {
     suppressNextChatNotificationRef.current = true
+    if (activeSessionId) cancelStartingSession(activeSessionId)
     cancelRequest()
-  }, [cancelRequest])
+  }, [activeSessionId, cancelRequest, cancelStartingSession])
 
   // ── Unified project UI state (single DB row) ─────────────────────
   const [projectUI, setProjectUI, loadingProjectUI] = useBackendState<ProjectUIState>('projects',
@@ -4441,6 +4430,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       token,
       personaAgentId: chatPersonaAgentId,
       sessionId: sid,
+      onSendStart: startSessionSend,
       createSession: sid ? undefined : async (beforeActivate) => {
         const session = await createSession(undefined, undefined, { beforeActivate, runtimeMode: chatProviderRuntimeMode, nodeId: draftChatNodeId })
         if (session) {
@@ -5044,6 +5034,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       sendMessage('Scan this project with the floorplan.scan tool, then write floorplan/architecture.json describing its modules, subsystems and main flows, and call floorplan.build so the floor plan is ready to explore.', {
         token,
         sessionId: sid,
+        onSendStart: startSessionSend,
         mode: outboundMode,
         provider: chatProvider,
         runtimeMode: chatProviderRuntimeMode,
@@ -5056,6 +5047,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     sendMessage(message, {
       token,
       sessionId: sid,
+      onSendStart: startSessionSend,
       mode: outboundMode,
       provider: chatProvider,
       runtimeMode: chatProviderRuntimeMode,

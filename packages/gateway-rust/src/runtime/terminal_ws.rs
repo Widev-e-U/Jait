@@ -347,9 +347,10 @@ fn replay_text(handle: &dyn TerminalHandle, sent: usize, range: TerminalReplayRa
             .iter()
             .rposition(|byte| matches!(byte, b'\n' | b'\r'))
             // With the whole history in view, a line without a break starts the stream.
-            .map_or(if retained_start == 0 { before } else { &[][..] }, |index| {
-                &before[index + 1..]
-            })
+            .map_or(
+                if retained_start == 0 { before } else { &[][..] },
+                |index| &before[index + 1..],
+            )
     } else {
         &[][..]
     };
@@ -444,7 +445,8 @@ mod tests {
         fn output_since(&self, from: usize) -> TerminalOutput {
             TerminalOutput {
                 next: self.1 + self.0.len(),
-                bytes: self.0
+                bytes: self
+                    .0
                     .get(from.saturating_sub(self.1)..)
                     .unwrap_or_default()
                     .to_vec(),
@@ -503,7 +505,10 @@ mod tests {
         let handle = Recorded(b"first\nsecond\nfuture".to_vec(), 50);
         assert_eq!(replay_text(&handle, 63, range(Some(12), Some(30))), "");
         assert_eq!(replay_text(&handle, 63, range(Some(45), Some(55))), "first");
-        assert_eq!(replay_text(&handle, 63, range(Some(58), Some(62))), "second");
+        assert_eq!(
+            replay_text(&handle, 63, range(Some(58), Some(62))),
+            "second"
+        );
         assert_eq!(replay_text(&handle, 60, range(None, None)), "first\nseco");
     }
 

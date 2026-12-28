@@ -337,9 +337,9 @@ impl SchedulerRepository<'_> {
                 let Ok(profile) = serde_json::from_str::<Value>(&data) else {
                     continue;
                 };
-                let Some(next) =
-                    crate::services::persona_task_schedules::detach_task_schedules(&profile, &removed)
-                else {
+                let Some(next) = crate::services::persona_task_schedules::detach_task_schedules(
+                    &profile, &removed,
+                ) else {
                     continue;
                 };
                 let mut next = next;

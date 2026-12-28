@@ -33,8 +33,8 @@ pub use jait_gateway_db::{db, identifiers};
 use jait_gateway_core::text;
 
 // Preserve the public API used by the existing native acceptance suite.
-pub use runtime::Gateway;
 pub use jait_gateway_core::VERSION;
+pub use runtime::Gateway;
 pub mod plugins;
 
 pub mod context_overhead;

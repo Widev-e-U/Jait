@@ -153,7 +153,11 @@ mod tests {
                     && advice.contains("search({ query:")
                     && advice.contains("Do not nest tools_execute inside it")
             );
-            assert!(!instructions(name, false, false).unwrap().contains("terminal_run"));
+            assert!(
+                !instructions(name, false, false)
+                    .unwrap()
+                    .contains("terminal_run")
+            );
         }
         for name in ["opencode-go", "opencodex", "custom", ""] {
             assert_eq!(surface(name), Surface::Unknown);
@@ -174,7 +178,11 @@ mod tests {
                     && !direct.contains("providerToolCalling")
             );
             assert!(overlay(name, None).is_none());
-            assert!(instructions(name, false, true).unwrap().contains("jait.terminal"));
+            assert!(
+                instructions(name, false, true)
+                    .unwrap()
+                    .contains("jait.terminal")
+            );
         }
     }
 

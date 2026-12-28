@@ -75,3 +75,28 @@ it('keeps the saved snapshot and backs off when a provider refresh fails', async
   await expect(store.refreshUsageSummary()).rejects.toThrow('503')
   expect(fetch).toHaveBeenCalledTimes(3)
 })
+
+it('clears stale errors during a retry and reports only current failures', async () => {
+  const snapshot = { generatedAt: new Date().toISOString(), profiles: [
+    { id: 'a', error: 'Old warning', quotas: [{ utilization: 0.3 }] },
+    { id: 'b', error: 'Old warning', quotas: [] },
+  ] }
+  let finish!: (response: Response) => void
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const query = new URL(url).searchParams
+    if (query.get('profileId') === 'a') return new Promise<Response>(resolve => { finish = resolve })
+    if (query.get('profileId') === 'b') return new Response(null, { status: 503 })
+    return Response.json(snapshot)
+  }))
+  const store = await import('./usage-summary-store')
+  await store.refreshUsageSummary()
+  const retry = store.refreshUsageSummary(true)
+  await vi.advanceTimersByTimeAsync(0)
+  expect([...store.getRefreshingUsageProfiles()]).toEqual(['a'])
+  expect(store.getUsageSummary()?.profiles[0]).toEqual({ ...snapshot.profiles[0], error: null })
+  expect(store.getUsageSummary()?.profiles[1].error).toContain('503')
+  finish(Response.json({ ...snapshot, profiles: [{ id: 'a', error: null, quotas: [{ utilization: 0.6 }] }] }))
+  await retry
+  expect(store.getUsageSummary()?.profiles[0].quotas[0].utilization).toBe(0.6)
+  expect(store.getRefreshingUsageProfiles().size).toBe(0)
+})

@@ -51,11 +51,11 @@ impl SessionSupervisor {
     /// Spawn a session in a new process group. All three pipes are created here.
     /// The delay should be the reference's five seconds in production.
     pub fn spawn(command: &mut Command, escalation_delay: Duration) -> io::Result<(Self, SessionPipes)> {
-        tokio::runtime::Handle::try_current().map_err(|_| io::Error::new(io::ErrorKind::Other, "session supervisor requires a Tokio runtime"))?;
+        tokio::runtime::Handle::try_current().map_err(|_| io::Error::other("session supervisor requires a Tokio runtime"))?;
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         command.process_group(0).kill_on_drop(true);
         let mut child = command.spawn()?;
-        let pid = child.id().ok_or_else(|| io::Error::new(io::ErrorKind::Other, "spawned session has no process ID"))?;
+        let pid = child.id().ok_or_else(|| io::Error::other("spawned session has no process ID"))?;
         let pipes = SessionPipes { stdin: child.stdin.take(), stdout: child.stdout.take(), stderr: child.stderr.take() };
         let (stop, mut stop_rx) = mpsc::unbounded_channel();
         let (result_tx, result) = watch::channel(None);
@@ -137,11 +137,10 @@ async fn bounded_reap(
     direct_kill: io::Result<()>,
     timeout: Duration,
 ) -> io::Result<ExitStatus> {
-    if let Err(error) = direct_kill {
-        if error.raw_os_error() != Some(libc::ESRCH) {
+    if let Err(error) = direct_kill
+        && error.raw_os_error() != Some(libc::ESRCH) {
             return Err(error);
         }
-    }
     tokio::time::timeout(timeout, child.wait()).await.map_err(|_| {
         io::Error::new(io::ErrorKind::TimedOut, "session leader did not exit after kill")
     })?

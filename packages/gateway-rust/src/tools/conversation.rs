@@ -51,8 +51,13 @@ pub(crate) fn restrict_to_session(
         "chat.traces" => "chatId",
         _ => return Err("Unknown conversation tool"),
     };
-    let args = input.as_object_mut().ok_or("Expected conversation tool arguments")?;
-    if args.get(field).is_some_and(|target| target.as_str() != Some(session)) {
+    let args = input
+        .as_object_mut()
+        .ok_or("Expected conversation tool arguments")?;
+    if args
+        .get(field)
+        .is_some_and(|target| target.as_str() != Some(session))
+    {
         return Err("This worker can only inspect its current conversation");
     }
     args.insert(field.into(), Value::String(session.into()));
@@ -67,14 +72,19 @@ pub(crate) async fn execute_mounted(
     restricted_session: Option<String>,
 ) -> Result<MemoryToolResult, HostError> {
     if owner.is_empty() {
-        return Err(HostError::Error("Conversation tools require an authenticated owner".into()));
+        return Err(HostError::Error(
+            "Conversation tools require an authenticated owner".into(),
+        ));
     }
+    let session_only = restricted_session.is_some();
     if let Some(session) = restricted_session {
         restrict_to_session(&name, &mut input, &session)
             .map_err(|message| HostError::Error(message.into()))?;
     }
     db.run(move |conn| {
-        let context = ToolContext { user_id: Some(owner) };
+        let context = ToolContext {
+            user_id: Some(owner),
+        };
         match name.as_str() {
             "session.search" => {
                 let mut result = session_search(conn, serde_json::from_value(input)?, &context)?;
@@ -85,7 +95,12 @@ pub(crate) async fn execute_mounted(
                 }
                 mounted_result(result)
             }
-            "chat.traces" => mounted_result(chat_traces(conn, serde_json::from_value(input)?, &context)?),
+            "chat.traces" => mounted_result(scoped_traces(
+                conn,
+                serde_json::from_value(input)?,
+                &context,
+                session_only,
+            )?),
             _ => Err("Unknown conversation tool".into()),
         }
     })
@@ -164,11 +179,20 @@ pub fn session_search(
 }
 pub fn chat_traces(
     db: &Connection,
-    mut input: ChatTracesOptions,
+    input: ChatTracesOptions,
     context: &ToolContext,
 ) -> rusqlite::Result<ToolResult<Value>> {
+    scoped_traces(db, input, context, false)
+}
+
+fn scoped_traces(
+    db: &Connection,
+    mut input: ChatTracesOptions,
+    context: &ToolContext,
+    session_only: bool,
+) -> rusqlite::Result<ToolResult<Value>> {
     input.user_id = context.user_id.clone();
-    let result = ChatTracesService::new(db).traces(&input)?;
+    let result = ChatTracesService::new(db).scoped_traces(&input, session_only)?;
     if result["found"] != true {
         let suffix = if context.user_id.as_deref().is_some_and(|s| !s.is_empty()) {
             " accessible to this user"
@@ -177,10 +201,15 @@ pub fn chat_traces(
         };
         return Ok(ToolResult {
             ok: false,
-            message: units(&format!(
-                "No chat found for id '{}'{}.",
-                input.chat_id, suffix
-            )),
+            message: result["notFoundHint"]
+                .as_str()
+                .map(units)
+                .unwrap_or_else(|| {
+                    units(&format!(
+                        "No chat or thread found for id '{}'{}.",
+                        input.chat_id, suffix
+                    ))
+                }),
             data: json!({"chatId":input.chat_id,"found":false}),
         });
     }
@@ -204,10 +233,17 @@ pub fn chat_traces(
         })
         .collect::<Vec<_>>();
     let counts = &result["counts"];
-    let mut message = units(&format!(
-        "Chat {}: {} message(s), {} thread(s), {} thread activit(ies).",
-        input.chat_id, counts["messages"], counts["threads"], counts["threadActivities"]
-    ));
+    let mut message = if result["session"].is_null() && counts["threads"] == 1 {
+        units(&format!(
+            "Thread {}: {} thread activit(ies).",
+            input.chat_id, counts["threadActivities"]
+        ))
+    } else {
+        units(&format!(
+            "Chat {}: {} message(s), {} thread(s), {} thread activit(ies).",
+            input.chat_id, counts["messages"], counts["threads"], counts["threadActivities"]
+        ))
+    };
     if !lines.is_empty() {
         message.0.extend("\nThreads:\n".encode_utf16());
         message.0.extend(format_ellipsed_list(&lines, None).0);

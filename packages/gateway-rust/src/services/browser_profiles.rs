@@ -74,14 +74,10 @@ fn valid_hyphenated_uuid(value: &serde_json::Value) -> Option<String> {
     if bytes.len() != 36 {
         return None;
     }
-    if !bytes
-        .iter()
-        .enumerate()
-        .all(|(index, byte)| match index {
-            8 | 13 | 18 | 23 => *byte == b'-',
-            _ => byte.is_ascii_hexdigit(),
-        })
-    {
+    if !bytes.iter().enumerate().all(|(index, byte)| match index {
+        8 | 13 | 18 | 23 => *byte == b'-',
+        _ => byte.is_ascii_hexdigit(),
+    }) {
         return None;
     }
     Some(text.to_owned())
@@ -213,7 +209,11 @@ impl BrowserProfiles {
             }
             ProfileChange::Create { name } => {
                 // TS compares `toLowerCase()` (full Unicode), not ASCII-only.
-                if state.profiles.iter().any(|p| p.name.to_lowercase() == name.to_lowercase()) {
+                if state
+                    .profiles
+                    .iter()
+                    .any(|p| p.name.to_lowercase() == name.to_lowercase())
+                {
                     return Err(ProfileError::Conflict(
                         "Choose a different profile name.".into(),
                     ));
@@ -356,14 +356,18 @@ mod tests {
         assert_eq!(profiles.busy("alice", &id), None);
         // TS falsy-id rule: empty requested id yields no lease for
         // agents/teams, but a not-found conflict for the private path.
-        assert!(profiles
-            .acquire("alice", ProfileUse::Agents, Some(""))
-            .unwrap()
-            .is_none());
-        assert!(profiles
-            .acquire("alice", ProfileUse::Teams, Some(""))
-            .unwrap()
-            .is_none());
+        assert!(
+            profiles
+                .acquire("alice", ProfileUse::Agents, Some(""))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            profiles
+                .acquire("alice", ProfileUse::Teams, Some(""))
+                .unwrap()
+                .is_none()
+        );
         assert!(matches!(
             profiles.acquire("alice", ProfileUse::Private, Some("")),
             Err(ProfileError::Conflict(_))

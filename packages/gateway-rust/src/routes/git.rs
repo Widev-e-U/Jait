@@ -931,11 +931,7 @@ fn git_exec(cwd: &str, args: &[&str]) -> Result<String, String> {
 
 /// Git subprocess with extra environment (used to pass a minted App token
 /// to network commands without touching the user's git configuration).
-fn git_exec_env(
-    cwd: &str,
-    args: &[&str],
-    env: &[(String, String)],
-) -> Result<String, String> {
+fn git_exec_env(cwd: &str, args: &[&str], env: &[(String, String)]) -> Result<String, String> {
     let mut command = Command::new("git");
     command
         .current_dir(cwd)
@@ -944,8 +940,7 @@ fn git_exec_env(
     for (key, value) in env {
         command.env(key, value);
     }
-    let output = command.output()
-        .map_err(|err| err.to_string())?;
+    let output = command.output().map_err(|err| err.to_string())?;
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).to_string());
     }
@@ -971,8 +966,7 @@ fn git_exec_env(
 fn git_token_env(cwd: &str, remote: &str, token: &str) -> Vec<(String, String)> {
     use base64::Engine;
     let url = remote_url(cwd, remote).unwrap_or_default();
-    let basic = base64::engine::general_purpose::STANDARD
-        .encode(format!("x-access-token:{token}"));
+    let basic = base64::engine::general_purpose::STANDARD.encode(format!("x-access-token:{token}"));
     let pair = |index: usize, key: String, value: &str| {
         vec![
             (format!("GIT_CONFIG_KEY_{index}"), key),
@@ -2437,9 +2431,16 @@ async fn finish_stacked_pr(
         let base_body = resolved_base.clone();
         let head_body = branch.clone();
         let title_body = pr_title.clone();
-        git_task(move || Ok(generate_pr_body(&cwd_body, &base_body, &head_body, &title_body)))
-            .await
-            .map_err(|_| (500, "Failed to generate pull request body".to_owned()))?
+        git_task(move || {
+            Ok(generate_pr_body(
+                &cwd_body,
+                &base_body,
+                &head_body,
+                &title_body,
+            ))
+        })
+        .await
+        .map_err(|_| (500, "Failed to generate pull request body".to_owned()))?
     };
     let create_args = vec![
         "pr".into(),
@@ -3760,14 +3761,28 @@ mod pr_body_tests {
         run_git(&dir, &["add", "."]);
         run_git(
             &dir,
-            &["-c", "commit.gpgsign=false", "commit", "-q", "-m", "base commit"],
+            &[
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                "base commit",
+            ],
         );
         run_git(&dir, &["checkout", "-q", "-b", "feature"]);
         std::fs::write(dir.join("file.txt"), "base\nfeature\n").unwrap();
         run_git(&dir, &["add", "."]);
         run_git(
             &dir,
-            &["-c", "commit.gpgsign=false", "commit", "-q", "-m", "add feature"],
+            &[
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                "add feature",
+            ],
         );
 
         let body = generate_pr_body(&cwd, "main", "feature", "Add feature");

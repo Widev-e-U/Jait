@@ -7,7 +7,10 @@ use std::{
     path::Path,
 };
 
+mod config_json;
+
 const LIMIT: u64 = 1024 * 1024;
+const MAX_URL_BYTES: usize = 4096;
 
 fn read(dir: &Path) -> Result<Option<Value>, ()> {
     let root = ScopedFileRoot::open(dir).map_err(|_| ())?;
@@ -35,7 +38,7 @@ fn read(dir: &Path) -> Result<Option<Value>, ()> {
     if bytes.len() as u64 > LIMIT {
         return Err(());
     }
-    serde_json::from_slice(&bytes).map(Some).map_err(|_| ())
+    config_json::parse(&bytes).map(Some).map_err(|_| ())
 }
 
 // Mirror JaitVaultVariableLoader's constructor without accessing the owner's vault.
@@ -72,18 +75,22 @@ fn http_only(template: &Value) -> bool {
 
 // Deliberately narrow subset of normalizeCallTemplate. No auth or substitutions.
 fn plain_get(row: &Value) -> bool {
-    let template = &row["callTemplate"];
-    if row.get("enabled").is_some_and(|v| v != true)
-        || !row["vaultVariables"]
+    reviewable_manual(row)
+        && row["vaultVariables"]
             .as_object()
             .is_some_and(|v| v.is_empty())
-        || ["tools", "manual", "pendingToolDigest", "digest"]
+        && plain_template(&row["callTemplate"], true)
+}
+
+fn reviewable_manual(row: &Value) -> bool {
+    row.get("enabled").is_none_or(|v| v == true)
+        && ["tools", "manual", "pendingToolDigest", "digest"]
             .iter()
-            .any(|key| row.get(*key).is_some())
-    {
-        return false;
-    }
-    plain_template(template, true)
+            .all(|key| row.get(*key).is_none())
+}
+
+fn local_hostname(host: &str) -> bool {
+    host == "localhost" || host.ends_with(".localhost")
 }
 
 fn plain_template(template: &Value, allow_loopback: bool) -> bool {
@@ -107,7 +114,7 @@ fn plain_template(template: &Value, allow_loopback: bool) -> bool {
     let Some(raw) = template["url"].as_str() else {
         return false;
     };
-    if raw.len() > 4096 || raw.contains(['$', '{', '}', '\r', '\n', '\0']) {
+    if raw.len() > MAX_URL_BYTES || raw.contains(['$', '{', '}', '\r', '\n', '\0']) {
         return false;
     }
     let Ok(url) = url::Url::parse(raw) else {
@@ -123,7 +130,7 @@ fn plain_template(template: &Value, allow_loopback: bool) -> bool {
     let local = match url.host() {
         Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
         Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-        Some(url::Host::Domain("localhost")) => true,
+        Some(url::Host::Domain(host)) => local_hostname(host),
         _ => false,
     };
     if local {
@@ -219,7 +226,62 @@ pub(super) fn definition() -> &'static Value {
     &DEF
 }
 
-pub(super) fn list(dir: &Path, owner: &str) -> Value {
+// Metadata only. A matching placeholder grants no vault or network access.
+fn listable_template(row: &Value) -> bool {
+    plain_template(&row["callTemplate"], true) || vault_header(row, true).is_some()
+}
+
+struct VaultHeader<'a> {
+    name: &'a str,
+    prefix: &'a str,
+}
+
+fn vault_header(row: &Value, allow_loopback: bool) -> Option<VaultHeader<'_>> {
+    let template = &row["callTemplate"];
+    let auth = &template["auth"];
+    let name = auth["var_name"].as_str()?;
+    let api_key = auth["api_key"].as_str()?;
+    let prefix = api_key.strip_suffix("${JAIT_API_KEY}")?;
+    if name.len() > 64
+        || !name.as_bytes().first()?.is_ascii_alphabetic()
+        || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    {
+        return None;
+    }
+    let lower = name.to_ascii_lowercase();
+    if !lower.ends_with("-key")
+        || ["sec-", "proxy-", "x-forwarded-", "x-original-"]
+            .into_iter()
+            .any(|prefix| lower.starts_with(prefix))
+    {
+        return None;
+    }
+    if !matches!(prefix, "" | "Bearer ")
+        || row["applyApiKeyToTools"] != true
+        || !(row["vaultVariables"]["JAIT_API_KEY"].is_string()
+            || row["id"].as_str().is_some_and(|id| {
+                let key = format!("{}_JAIT_API_KEY", id.replace('_', "__"));
+                row["vaultVariables"][key].is_string()
+            }))
+        || auth != &template["auth_tools"]
+        || auth
+            != &json!({"auth_type":"api_key","api_key":api_key,
+                           "var_name":name,"location":"header"})
+    {
+        return None;
+    }
+    let mut source = template.clone();
+    let fields = source.as_object_mut()?;
+    fields.remove("auth");
+    fields.remove("auth_tools");
+    plain_template(
+        &source,
+        allow_loopback && name == "X-API-Key" && prefix.is_empty(),
+    )
+    .then_some(VaultHeader { name, prefix })
+}
+
+pub(super) fn list(dir: &Path, owner: &str, review: &PendingReview) -> Value {
     if owner.is_empty() {
         return json!({"ok":false,"message":"An authenticated Jait chat is required."});
     }
@@ -239,17 +301,57 @@ pub(super) fn list(dir: &Path, owner: &str) -> Value {
             if row["ownerId"] != owner
                 || ids.get(id) != Some(&1)
                 || !valid_loader(row)
-                || !plain_template(&row["callTemplate"], true)
+                || !listable_template(row)
             {
                 return None;
             }
             let variables: Vec<_> = row["vaultVariables"].as_object()?.keys().collect();
-            Some(
-                json!({"id":id,"name":row["name"].as_str()?,"status":"disconnected",
-            "toolCount":0,"reviewRequired":false,"variables":variables,
-            "allowPrivateNetwork":row["allowPrivateNetwork"] == true,
-            "approved":row["approvedToolDigest"].as_str().is_some_and(|s| !s.is_empty())}),
-            )
+            let mut item = json!({
+                "id":id, "name":row["name"].as_str()?, "status":"disconnected",
+                "toolCount":0, "reviewRequired":false, "variables":variables,
+                "allowPrivateNetwork":row["allowPrivateNetwork"] == true,
+                "approved":row["approvedToolDigest"].as_str().is_some_and(startup::valid_digest)
+            });
+            if let Some((_, outcome)) = review
+                .iter()
+                .filter_map(|slot| slot.get())
+                .find(|(reviewed, _)| reviewed == row)
+            {
+                match outcome {
+                    startup::ListingOutcome::Active { manual, tools } => {
+                        if manual.review_required() {
+                            item["status"] = json!("connected");
+                            item["reviewRequired"] = json!(true);
+                            item["error"] = json!("Tool definitions require review");
+                        } else if !manual.is_revoked() {
+                            item["status"] = json!("connected");
+                            item["toolCount"] = json!(tools.len());
+                        }
+                    }
+                    startup::ListingOutcome::NeedsReview => {
+                        item["status"] = json!("connected");
+                        item["reviewRequired"] = json!(true);
+                        item["error"] = json!("Tool definitions require review");
+                    }
+                    startup::ListingOutcome::InvalidNames => {
+                        item["status"] = json!("error");
+                        item["error"] = json!("UTCP manual contains duplicate or empty tool names");
+                    }
+                    startup::ListingOutcome::DiscoveryFailed => {
+                        item["status"] = json!("error");
+                        item["error"] = json!("UTCP discovery failed");
+                    }
+                    startup::ListingOutcome::CredentialUnavailable => {
+                        item["status"] = json!("error");
+                        item["error"] = json!("UTCP credential unavailable");
+                    }
+                    startup::ListingOutcome::Collision(message) => {
+                        item["status"] = json!("error");
+                        item["error"] = json!(message);
+                    }
+                }
+            }
+            Some(item)
         })
         .collect();
     json!({"ok":true,"message":format!("Found {} UTCP manual(s)",manuals.len()),"data":{"manuals":manuals}})
@@ -313,6 +415,91 @@ pub(super) fn inspect(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn utcp_intake_named_loopback_policy() {
+        let mut template =
+            json!({"call_template_type":"http","url":"https://Tools.Localhost/manual"});
+        assert!(plain_template(&template, true));
+        assert!(!plain_template(&template, false));
+        for host in [
+            "notlocalhost",
+            "localhost.example",
+            "tools.localhost.example",
+        ] {
+            template["url"] = json!(format!("http://{host}/manual"));
+            assert!(!plain_template(&template, true));
+        }
+    }
+
+    #[test]
+    fn utcp_intake_saved_vault_header() {
+        let config: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/utcp-header.json")).unwrap();
+        let mut row = config["config"].clone();
+        let set_header = |row: &mut Value, name: &str| {
+            row["callTemplate"]["auth_tools"]["var_name"] = json!(name);
+            row["callTemplate"]["auth"] = row["callTemplate"]["auth_tools"].clone();
+        };
+        let set_key = |row: &mut Value, key: &str| {
+            row["callTemplate"]["auth_tools"]["api_key"] = json!(key);
+            row["callTemplate"]["auth"] = row["callTemplate"]["auth_tools"].clone();
+        };
+        let longest = format!("{}-Key", "a".repeat(60));
+        for name in ["X-API-Key", "X-Service-Key", &longest] {
+            set_header(&mut row, name);
+            assert_eq!(
+                vault_header(&row, false).map(|header| (header.name, header.prefix)),
+                Some((name, ""))
+            );
+        }
+        let too_long = format!("a{longest}");
+        for name in [
+            "",
+            "-Key",
+            "X Service-Key",
+            "Host",
+            "Sec-WebSocket-Key",
+            "Proxy-API-Key",
+            "X-Forwarded-API-Key",
+            "X-Original-API-Key",
+            &too_long,
+        ] {
+            set_header(&mut row, name);
+            assert!(vault_header(&row, false).is_none(), "{name}");
+        }
+        set_header(&mut row, "X-Service-Key");
+        row["callTemplate"]["auth_tools"]["var_name"] = json!("X-Other-Key");
+        assert!(vault_header(&row, false).is_none());
+
+        set_header(&mut row, "X-Service-Key");
+        set_key(&mut row, "Bearer ${JAIT_API_KEY}");
+        assert_eq!(
+            vault_header(&row, false).map(|header| (header.name, header.prefix)),
+            Some(("X-Service-Key", "Bearer "))
+        );
+        row["callTemplate"]["auth_tools"]["api_key"] = json!("${JAIT_API_KEY}");
+        assert!(vault_header(&row, false).is_none());
+        for key in [
+            "Token ${JAIT_API_KEY}",
+            "Bearer\n${JAIT_API_KEY}",
+            "Bearer ${OTHER_KEY}",
+        ] {
+            set_key(&mut row, key);
+            assert!(vault_header(&row, false).is_none());
+        }
+
+        set_key(&mut row, "${JAIT_API_KEY}");
+        row["callTemplate"]["url"] = json!("http://127.0.0.1:19876/manual");
+        assert!(vault_header(&row, true).is_none());
+        set_header(&mut row, "X-API-Key");
+        assert_eq!(
+            vault_header(&row, true).map(|header| header.name),
+            Some("X-API-Key")
+        );
+        set_key(&mut row, "Bearer ${JAIT_API_KEY}");
+        assert!(vault_header(&row, true).is_none());
+    }
+
     #[test]
     fn utcp_intake_loader_inputs() {
         let mut row = json!({"id":"a_2","ownerId":"owner","callTemplate":{"name":"a_2"},
@@ -433,8 +620,47 @@ mod tests {
     }
 }
 
-// Only injected clients until the guarded transport is integrated.
-#[cfg(test)]
 mod digest;
-#[cfg(test)]
 mod discovery;
+mod startup;
+pub(super) use startup::{ActiveTool, PendingReview, start_review};
+
+pub(super) fn active_for_owner(
+    review: &PendingReview,
+    owner: &str,
+) -> Vec<std::sync::Arc<ActiveTool>> {
+    review
+        .iter()
+        .filter_map(|slot| slot.get())
+        .filter_map(|(_, outcome)| match outcome {
+            startup::ListingOutcome::Active { manual, tools }
+                if manual.owner() == owner && manual.current() =>
+            {
+                Some(tools)
+            }
+            _ => None,
+        })
+        .flatten()
+        .cloned()
+        .collect()
+}
+
+pub(super) fn discovery_policy<'a>(
+    disabled: &'a std::collections::HashSet<String>,
+    tools: &[std::sync::Arc<ActiveTool>],
+    context: &crate::security::consent_executor::ToolExecutionContext,
+) -> std::borrow::Cow<'a, std::collections::HashSet<String>> {
+    let mut disabled = std::borrow::Cow::Borrowed(disabled);
+    let mut current = std::collections::HashMap::new();
+    for tool in tools {
+        let manual = &tool.manual;
+        if !tool.allows(context)
+            || !*current
+                .entry(std::sync::Arc::as_ptr(manual))
+                .or_insert_with(|| manual.current())
+        {
+            disabled.to_mut().insert(tool.name().into());
+        }
+    }
+    disabled
+}

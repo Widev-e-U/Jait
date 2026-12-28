@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -148,6 +148,96 @@ describe("PrimaryLink node pairing", () => {
     await restarted.startPaired();
     expect(primary.connections[2]?.authorization).toBe(`Bearer ${nodeCredential}`);
     expect(primary.connections[2]?.frames[0]?.payload.id).toBe(nodeId);
+  });
+
+  it("limits marked terminal chat tools to the folder trusted for the current chat", async () => {
+    const primary = await startPrimary();
+    const link = primary.createLink();
+    await link.startPaired(bootstrapToken);
+    const connection = primary.connections[0]!;
+    const temp = await mkdtemp(join(tmpdir(), "jait-terminal-chat-"));
+    stateDirectories.push(temp);
+    const sandbox = await realpath(temp);
+    const project = join(sandbox, "workspace");
+    const sibling = join(sandbox, "workspace-other");
+    await mkdir(project);
+    await mkdir(sibling);
+    const outsideFile = join(sibling, "example.txt");
+    await writeFile(outsideFile, "outside content");
+    await symlink(sibling, join(project, "linked"), "junction");
+    let id = 0;
+    async function tool(
+      name: string,
+      args: Record<string, unknown>,
+      { root = project, terminalChat = true } = {},
+    ) {
+      const requestId = `chat-scope-${++id}`;
+      send(connection.socket, "tool.op-request", { requestId, tool: name, projectRoot: root, args, terminalChat });
+      let result: Frame | undefined;
+      await vi.waitFor(() => {
+        result = connection.frames.find((frame) => frame.type === "tool.op-response" && frame.payload.requestId === requestId);
+        expect(result).toBeDefined();
+      });
+      return result!.payload;
+    }
+
+    expect(await tool("file.stat", { path: "." })).toMatchObject({ error: expect.stringContaining("trusted folder") });
+    link.setTerminalChatProjectRoot(project);
+    expect(await tool("file.stat", { path: "." }, { root: sibling })).toMatchObject({ error: expect.stringContaining("trusted folder") });
+    expect(await tool("file.write", { path: "created/nested.txt", content: "fixture content" })).toMatchObject({ result: { ok: true } });
+    expect(await tool("file.patch", { path: "created/nested.txt", search: "fixture", replace: "trusted" })).toMatchObject({ result: { ok: true } });
+    expect(await tool("file.read", { path: join(project, "created/nested.txt") })).toMatchObject({ result: { data: { content: "trusted content" } } });
+    expect(await tool("search", { pattern: "trusted content" })).toMatchObject({
+      result: { data: { matches: [{ file: join(project, "created/nested.txt"), line: 1, content: "trusted content" }] } },
+    });
+    expect(await tool("file.read", { path: outsideFile })).toMatchObject({ error: expect.stringContaining("escapes project boundary") });
+    expect(await tool("file.list", { path: "../workspace-other" })).toMatchObject({ error: expect.stringContaining("escapes project boundary") });
+    expect(await tool("file.read", { path: "linked/example.txt" })).toMatchObject({ error: expect.stringContaining("Symbolic links") });
+    expect(await tool("file.write", { path: "linked/new/escaped.txt", content: "blocked" })).toMatchObject({ error: expect.stringContaining("Symbolic links") });
+    expect(await tool("terminal.run", { command: "node --print process.cwd()", cwd: "linked" })).toMatchObject({ error: expect.stringContaining("Symbolic links") });
+    expect(await tool("os.query", {})).toMatchObject({ error: expect.stringContaining("Unsupported tool") });
+    expect(await readdir(sibling)).toEqual(["example.txt"]);
+
+    link.setTerminalChatProjectRoot(undefined);
+    expect(await tool("file.read", { path: "created/nested.txt" })).toMatchObject({ error: expect.stringContaining("trusted folder") });
+    expect(await tool("file.read", { path: outsideFile }, { terminalChat: false })).toMatchObject({ result: { data: { content: "outside content" } } });
+  });
+
+  it("cancels the marked command by request ID and applies a finite timeout", async () => {
+    const primary = await startPrimary();
+    const link = primary.createLink();
+    await link.startPaired(bootstrapToken);
+    const connection = primary.connections[0]!;
+    const temp = await mkdtemp(join(tmpdir(), "jait-terminal-command-"));
+    stateDirectories.push(temp);
+    const projectRoot = await realpath(temp);
+    link.setTerminalChatProjectRoot(projectRoot);
+
+    const command = "node -e \"require('node:fs').writeFileSync('started.txt','ready');setTimeout(() => require('node:fs').writeFileSync('finished.txt','done'), 5000)\"";
+    send(connection.socket, "tool.op-request", {
+      requestId: "scoped-cancel", tool: "terminal.run", terminalChat: true, projectRoot, args: { command, timeout: 10000 },
+    });
+    await vi.waitFor(() => access(join(projectRoot, "started.txt")));
+    send(connection.socket, "tool.op-cancel", { requestId: "other-command" });
+    send(connection.socket, "tool.op-cancel", { requestId: "scoped-cancel" });
+    await vi.waitFor(() => {
+      expect(connection.frames.find((frame) => frame.payload.requestId === "scoped-cancel")).toMatchObject({
+        type: "tool.op-response",
+        payload: { result: { ok: false, message: "Command canceled", data: { timedOut: false } } },
+      });
+    });
+    await expect(access(join(projectRoot, "finished.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+
+    send(connection.socket, "tool.op-request", {
+      requestId: "scoped-timeout", tool: "terminal.run", terminalChat: true, projectRoot,
+      args: { command: "node -e \"setTimeout(() => {}, 5000)\"", timeout: "50" },
+    });
+    await vi.waitFor(() => {
+      expect(connection.frames.find((frame) => frame.payload.requestId === "scoped-timeout")).toMatchObject({
+        type: "tool.op-response",
+        payload: { result: { ok: false, message: "Command timed out after 50ms", data: { timedOut: true } } },
+      });
+    });
   });
 
   it("saves the scoped credential only after registration succeeds", async () => {

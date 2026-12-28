@@ -334,7 +334,10 @@ mod session_turn_selection_tests {
             provider_id: None,
             ..stored()
         };
-        assert!(session_turn_selection_differs(&missing_provider, &pick_jait));
+        assert!(session_turn_selection_differs(
+            &missing_provider,
+            &pick_jait
+        ));
         assert!(turn_provider_changed(None, &pick_jait));
         assert_eq!(effective_model(Some("gpt-5-codex"), true, &pick_jait), None);
         assert_eq!(

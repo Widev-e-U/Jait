@@ -701,7 +701,7 @@ async fn real_database_restart_preserves_runs_and_minute_deduplication_through_c
     let service = SchedulerService::new(options);
     let created=service.with_repository(|repository|{
         Ok(cron::execute(repository,"add",&json!({"name":"restart","cron":"* * * * *","toolName":"fixture_execute","input":{"version":1}}),
-            CronContext{user_id:Some("alice"),project_root:repository.project_root})?)
+            CronContext{user_id:Some("alice"),session_id:None,project_root:repository.project_root})?)
     }).await.unwrap();
     let id = created["data"]["id"].as_str().unwrap().to_owned();
     service

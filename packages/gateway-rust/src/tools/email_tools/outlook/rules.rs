@@ -122,9 +122,7 @@ pub(super) fn validate(rule: &Value) -> Result<(), String> {
     for section in ["conditions", "exceptions", "actions"] {
         let block = &rule[section];
         let bounds = &block["withinSizeRange"];
-        if bounds.is_object()
-            && bounds["minimumSize"].is_null()
-            && bounds["maximumSize"].is_null()
+        if bounds.is_object() && bounds["minimumSize"].is_null() && bounds["maximumSize"].is_null()
         {
             return Err("Provide valid message-size bounds in kilobytes.".into());
         }
@@ -179,7 +177,13 @@ mod tests {
         assert_eq!(full["minProperties"], 1);
         assert_eq!(
             full["required"],
-            json!(["displayName", "sequence", "isEnabled", "conditions", "actions"])
+            json!([
+                "displayName",
+                "sequence",
+                "isEnabled",
+                "conditions",
+                "actions"
+            ])
         );
         assert_eq!(full["properties"]["displayName"]["maxLength"], 255);
         assert_eq!(full["properties"]["displayName"]["minLength"], 1);
@@ -195,11 +199,13 @@ mod tests {
             predicates["sensitivity"]["enum"],
             json!(["normal", "personal", "private", "confidential"])
         );
-        assert!(predicates["messageActionFlag"]["enum"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v == "replyToAll"));
+        assert!(
+            predicates["messageActionFlag"]["enum"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "replyToAll")
+        );
         let keywords = &predicates["subjectContains"];
         assert_eq!(keywords["maxItems"], 25);
         assert_eq!(keywords["items"]["minLength"], 1);

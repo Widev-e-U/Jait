@@ -1,0 +1,110 @@
+[
+  {
+    "id": "internal.control-access-reference.anonymous-terminal-write",
+    "calls": [
+      {
+        "op": "sourcereview.reused",
+        "source": "packages/gateway/src/security/control-access.ts",
+        "source_test": "packages/gateway/src/security/control-access.test.ts",
+        "fixture": "gateway-src-security-control-access-test-3c763010",
+        "test": "tailstatic_packages_gateway_src_security_control_access_test_ts_33_3"
+      }
+    ],
+    "assertions": [
+      {
+        "path": "",
+        "kind": "reused-tail"
+      }
+    ]
+  },
+  {
+    "id": "internal.control-access-reference.foreign-terminal-access",
+    "calls": [
+      {
+        "op": "sourcereview.reused",
+        "source": "packages/gateway/src/security/control-access.ts",
+        "source_test": "packages/gateway/src/security/control-access.test.ts",
+        "fixture": "gateway-src-security-control-access-test-3c763010",
+        "test": "tailstatic_packages_gateway_src_security_control_access_test_ts_39_3"
+      }
+    ],
+    "assertions": [
+      {
+        "path": "",
+        "kind": "reused-tail"
+      }
+    ]
+  },
+  {
+    "id": "internal.control-access-reference.owner-terminal-input",
+    "calls": [
+      {
+        "op": "sourcereview.reused",
+        "source": "packages/gateway/src/security/control-access.ts",
+        "source_test": "packages/gateway/src/security/control-access.test.ts",
+        "fixture": "gateway-src-security-control-access-test-3c763010",
+        "test": "tailstatic_packages_gateway_src_security_control_access_test_ts_47_3"
+      }
+    ],
+    "assertions": [
+      {
+        "path": "",
+        "kind": "reused-tail"
+      }
+    ]
+  },
+  {
+    "id": "internal.control-access-reference.socket-control-ownership",
+    "calls": [
+      {
+        "op": "sourcereview.reused",
+        "source": "packages/gateway/src/security/control-access.ts",
+        "source_test": "packages/gateway/src/security/control-access.test.ts",
+        "fixture": "gateway-src-security-control-access-test-3c763010",
+        "test": "tailstatic_packages_gateway_src_security_control_access_test_ts_66_3"
+      }
+    ],
+    "assertions": [
+      {
+        "path": "",
+        "kind": "reused-tail"
+      }
+    ]
+  },
+  {
+    "id": "internal.control-access-reference.anonymous-preview-and-filesystem-access",
+    "calls": [
+      {
+        "op": "sourcereview.reused",
+        "source": "packages/gateway/src/security/control-access.ts",
+        "source_test": "packages/gateway/src/security/control-access.test.ts",
+        "fixture": "gateway-src-security-control-access-test-3c763010",
+        "test": "tailstatic_packages_gateway_src_security_control_access_test_ts_81_1"
+      }
+    ],
+    "assertions": [
+      {
+        "path": "",
+        "kind": "reused-tail"
+      }
+    ]
+  },
+  {
+    "id": "internal.control-access-reference.mobile-consent-ownership",
+    "calls": [
+      {
+        "op": "sourcereview.reused",
+        "source": "packages/gateway/src/security/control-access.ts",
+        "source_test": "packages/gateway/src/security/control-access.test.ts",
+        "fixture": "gateway-src-security-control-access-test-3c763010",
+        "test": "tailstatic_packages_gateway_src_security_control_access_test_ts_90_1"
+      }
+    ],
+    "assertions": [
+      {
+        "path": "",
+        "kind": "reused-tail"
+      }
+    ]
+  }
+]

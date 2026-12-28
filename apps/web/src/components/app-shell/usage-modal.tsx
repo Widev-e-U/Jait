@@ -339,7 +339,7 @@ function ProfileUsage({ profile, retry, busy, refreshing }: {
         </div>
       ) : (
         <div className="rounded-lg border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
-          {codexUnavailable ? 'Couldn’t reach Codex. Try refreshing in a moment.' : profile.error ?? (
+          {refreshing ? 'Checking usage…' : codexUnavailable ? 'Couldn’t reach Codex. Try refreshing in a moment.' : profile.error ?? (
             profile.usageSupported === false
               ? `${profile.providerLabel} does not report subscription usage to Jait, so there are no limits to show for this profile.`
               : profile.providerType === 'openrouter'

@@ -1798,9 +1798,13 @@ sys.stdin.readline()
             .env("JAIT_ACP_COMMAND", "/usr/bin/python3")
             .env("JAIT_ACP_ARGS", json!([script]).to_string());
         if project_tools {
-            command.env("JAIT_ACP_PROVIDERS", json!([{
-                "id":"project-acp", "auth":false, "command":"/usr/bin/python3", "args":[script]
-            }]).to_string());
+            command.env(
+                "JAIT_ACP_PROVIDERS",
+                json!([{
+                    "id":"project-acp", "auth":false, "command":"/usr/bin/python3", "args":[script]
+                }])
+                .to_string(),
+            );
         }
         // No terminal opt-in env anywhere: every provider (operator ACP
         // included) gets the same catalog and terminal as TS. The Moved
@@ -1875,7 +1879,8 @@ sys.stdin.readline()
     }
     let sibling = create_session(json!({})).await;
     let chat_request = |content: &str| {
-        let mut body = json!({"sessionId":session["id"], "content":content, "model":"original-model"});
+        let mut body =
+            json!({"sessionId":session["id"], "content":content, "model":"original-model"});
         if project_tools {
             body["provider"] = json!("project-acp");
         }
@@ -2153,16 +2158,13 @@ sys.stdin.readline()
     );
     // Settings tools stay signature-gated: the core endpoint (no settings
     // signature header) must refuse them even though the catalog is full.
-    let forbidden: Value = call(
-        "tools/call",
-        json!({"name":"settings_get","arguments":{}}),
-    )
-    .send()
-    .await
-    .unwrap()
-    .json()
-    .await
-    .unwrap();
+    let forbidden: Value = call("tools/call", json!({"name":"settings_get","arguments":{}}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
     assert!(forbidden.get("error").is_some() || forbidden["result"]["isError"] == true);
 
     let ask = call(
@@ -4416,8 +4418,25 @@ async fn utcp_intake_lists_only_authenticated_manuals() {
     let session_id = session["id"].as_str().unwrap();
     let mut fixture: Value = serde_json::from_str(include_str!("fixtures/utcp-list.json")).unwrap();
     let rows = fixture["manuals"].as_array_mut().unwrap();
-    for row in &mut rows[..2] {
+    for row in rows.iter_mut().filter(|row| row["ownerId"] == "owner") {
         row["ownerId"] = registered["user"]["id"].clone();
+    }
+    for id in ["conflict", "literal", "unmapped", "wrong", "foreign_header"] {
+        let mut row = rows[2].clone();
+        row["id"] = json!(id);
+        row["callTemplate"]["name"] = json!(id);
+        match id {
+            "conflict" => row["callTemplate"]["auth_tools"]["location"] = json!("query"),
+            "literal" => {
+                for key in ["auth", "auth_tools"] {
+                    row["callTemplate"][key]["api_key"] = json!("literal-canary");
+                }
+            }
+            "unmapped" => row["vaultVariables"] = json!({}),
+            "wrong" => row["vaultVariables"] = json!({"team__api_JAIT_API_KEY":"vault-canary"}),
+            _ => row["ownerId"] = json!("another"),
+        }
+        rows.push(row);
     }
     let mut ambiguous = rows[0].clone();
     ambiguous["id"] = json!("duplicate");
@@ -4453,7 +4472,7 @@ async fn utcp_intake_lists_only_authenticated_manuals() {
     }
     let result = execute().await;
     assert_eq!(result["ok"], true, "{result}");
-    assert_eq!(result["message"], "Found 2 UTCP manual(s)");
+    assert_eq!(result["message"], "Found 4 UTCP manual(s)");
     assert_eq!(
         result["data"],
         json!({"manuals":fixture["expected"],

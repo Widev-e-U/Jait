@@ -18,9 +18,7 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::cli_doctor::{
-    parse_cli, CliCommand, CliFlags, CliParseError, DaemonCommand,
-};
+use crate::cli_doctor::{CliCommand, CliFlags, CliParseError, DaemonCommand, parse_cli};
 
 /// Service name used for the systemd user unit.
 pub const SERVICE_NAME: &str = "jait-gateway";
@@ -52,7 +50,8 @@ pub fn banner() -> String {
 }
 
 /// Exact `jait --help` body (printed after the banner).
-pub const CLI_HELP: &str = "Usage: jait                         Open terminal chat in an interactive shell
+pub const CLI_HELP: &str =
+    "Usage: jait                         Open terminal chat in an interactive shell
        jait [options]
        jait <command> [options]
 
@@ -125,7 +124,11 @@ impl HostEnv {
     }
 
     /// Explicit environment, primarily for unit tests.
-    pub fn new(home: impl Into<PathBuf>, cwd: impl Into<PathBuf>, vars: BTreeMap<String, String>) -> Self {
+    pub fn new(
+        home: impl Into<PathBuf>,
+        cwd: impl Into<PathBuf>,
+        vars: BTreeMap<String, String>,
+    ) -> Self {
         Self {
             home: home.into(),
             cwd: cwd.into(),
@@ -140,7 +143,9 @@ impl HostEnv {
 
     /// All values currently visible to the host, including loaded `.env` keys.
     pub fn env_vars(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.vars.iter().map(|(key, value)| (key.as_str(), value.as_str()))
+        self.vars
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
     }
 
     pub fn is_linux(&self) -> bool {
@@ -176,7 +181,8 @@ impl HostEnv {
     }
 
     pub fn systemd_unit_path(&self) -> PathBuf {
-        self.systemd_unit_dir().join(format!("{SERVICE_NAME}.service"))
+        self.systemd_unit_dir()
+            .join(format!("{SERVICE_NAME}.service"))
     }
 
     /// `.env` candidates in precedence order: explicit flag, cwd, home.
@@ -298,7 +304,13 @@ pub trait CliRuntime: Send + Sync {
 
     fn is_tty(&self) -> bool;
 
-    fn http_get(&self, host: &str, port: u16, path: &str, timeout: Duration) -> Option<HttpResponse>;
+    fn http_get(
+        &self,
+        host: &str,
+        port: u16,
+        path: &str,
+        timeout: Duration,
+    ) -> Option<HttpResponse>;
 
     fn port_open(&self, host: &str, port: u16, timeout: Duration) -> bool;
 
@@ -411,7 +423,13 @@ impl CliRuntime for NativeRuntime {
         io::stdin().is_terminal() && io::stdout().is_terminal()
     }
 
-    fn http_get(&self, host: &str, port: u16, path: &str, timeout: Duration) -> Option<HttpResponse> {
+    fn http_get(
+        &self,
+        host: &str,
+        port: u16,
+        path: &str,
+        timeout: Duration,
+    ) -> Option<HttpResponse> {
         let address = format!("{host}:{port}").to_socket_addrs().ok()?.next()?;
         let mut stream = TcpStream::connect_timeout(&address, timeout).ok()?;
         let _ = stream.set_read_timeout(Some(timeout));
@@ -446,7 +464,9 @@ impl CliRuntime for NativeRuntime {
 
 fn parse_http_response(raw: &[u8]) -> Option<HttpResponse> {
     let text = String::from_utf8_lossy(raw);
-    let (head, body) = text.split_once("\r\n\r\n").or_else(|| text.split_once("\n\n"))?;
+    let (head, body) = text
+        .split_once("\r\n\r\n")
+        .or_else(|| text.split_once("\n\n"))?;
     let status_line = head.lines().next()?;
     let status = status_line.split_whitespace().nth(1)?.parse().ok()?;
     Some(HttpResponse {
@@ -528,7 +548,8 @@ pub fn render_parse_error(error: &CliParseError) -> (String, i32) {
 }
 
 /// Start-specific help exactly as printed by `jait start --help`.
-pub const START_HELP: &str = "Usage: jait start [--port <number>] [--host <address>] [--env <path>] [--foreground]
+pub const START_HELP: &str =
+    "Usage: jait start [--port <number>] [--host <address>] [--env <path>] [--foreground]
 Starts the systemd user daemon on Linux, installing it if needed.
 Use --foreground for development, containers, or platforms without systemd.";
 
@@ -560,11 +581,7 @@ pub fn local_probe_host(host: &str) -> &str {
 }
 
 fn js_bool(value: bool) -> &'static str {
-    if value {
-        "true"
-    } else {
-        "false"
-    }
+    if value { "true" } else { "false" }
 }
 
 fn js_field<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
@@ -647,16 +664,20 @@ pub fn command_status(
             out,
             &format!("  Version:  {}", js_display_field(&value, "version")),
         );
-        let healthy = matches!(js_field(&value, "healthy"), Some(serde_json::Value::Bool(true)))
-            || matches!(
-                js_field(&value, "healthy"),
-                Some(serde_json::Value::Number(number)) if number.as_f64().is_some_and(|n| n != 0.0)
-            )
-            || matches!(
-                js_field(&value, "healthy"),
-                Some(serde_json::Value::String(text)) if !text.is_empty()
-            );
-        write_line(out, &format!("  Healthy:  {}", if healthy { "yes" } else { "no" }));
+        let healthy = matches!(
+            js_field(&value, "healthy"),
+            Some(serde_json::Value::Bool(true))
+        ) || matches!(
+            js_field(&value, "healthy"),
+            Some(serde_json::Value::Number(number)) if number.as_f64().is_some_and(|n| n != 0.0)
+        ) || matches!(
+            js_field(&value, "healthy"),
+            Some(serde_json::Value::String(text)) if !text.is_empty()
+        );
+        write_line(
+            out,
+            &format!("  Healthy:  {}", if healthy { "yes" } else { "no" }),
+        );
         write_line(
             out,
             &format!("  Uptime:   {}s", js_display_field(&value, "uptime")),
@@ -683,11 +704,7 @@ pub fn command_status(
 }
 
 /// Render `jait reset` prompt/wipe and return exit code.
-pub fn command_reset(
-    env: &HostEnv,
-    rt: &dyn CliRuntime,
-    out: &mut dyn Write,
-) -> i32 {
+pub fn command_reset(env: &HostEnv, rt: &dyn CliRuntime, out: &mut dyn Write) -> i32 {
     write!(out, "{}", banner()).ok();
     let dir = env.jait_dir();
     if !dir.exists() {
@@ -707,7 +724,10 @@ pub fn command_reset(
     );
     write_line(out, "");
     write_line(out, "  This includes:");
-    write_line(out, "    • Database (accounts, sessions, threads, messages)");
+    write_line(
+        out,
+        "    • Database (accounts, sessions, threads, messages)",
+    );
     write_line(out, "    • Configuration (.env, settings)");
     write_line(out, "    • Logs");
     write_line(out, "    • PID files");
@@ -741,10 +761,7 @@ pub fn command_reset(
                 .ok()
                 .is_some_and(|number| rt.process_alive(number))
         {
-            write_line(
-                out,
-                &format!("  Stopping running instance (PID {pid})..."),
-            );
+            write_line(out, &format!("  Stopping running instance (PID {pid})..."));
             if env.platform == "windows" {
                 let _ = rt.run(
                     "taskkill",
@@ -829,9 +846,8 @@ pub fn build_unit(
     }
     let exec_start = exec_args.join(" ");
     let home = env.home.display();
-    let extra_paths = format!(
-        "{home}/.local/bin:{home}/.npm-global/bin:/usr/local/bin:/usr/bin:/bin"
-    );
+    let extra_paths =
+        format!("{home}/.local/bin:{home}/.npm-global/bin:/usr/local/bin:/usr/bin:/bin");
     let uv_threadpool_size = env.var("UV_THREADPOOL_SIZE").unwrap_or("16");
     format!(
         "[Unit]\nDescription=Jait AI Gateway\nAfter=network-online.target\nWants=network-online.target\nStartLimitIntervalSec=0\n\n[Service]\nExecStart={exec_start}\nEnvironment=PATH={extra_paths}\nEnvironment=JAIT_UNIT={SERVICE_NAME}\n# Node ships a 4-thread libuv pool for all async filesystem work. One heavy\n# recursive scan (large project, generated build tree, watch retry loop) can\n# occupy every thread, which stalls unrelated file-backed responses — the UI\n# then hangs while /health still answers. Give the pool headroom.\nEnvironment=UV_THREADPOOL_SIZE={uv_threadpool_size}\nRestart=always\nRestartSec=5\nKillMode=mixed\nTimeoutStopSec=15\nSendSIGKILL=yes\nMemoryHigh=2G\nMemoryMax=4G\nStandardOutput=journal\nStandardError=journal\n\n[Install]\nWantedBy=default.target\n"
@@ -932,10 +948,9 @@ pub fn run_cli(
         CliCommand::Daemon { command, flags } => {
             CliOutcome::Exit(command_daemon(command, &flags, env, rt, out, err))
         }
-        CliCommand::Help
-        | CliCommand::Version
-        | CliCommand::StartHelp
-        | CliCommand::UpdateHelp => unreachable!("handled above"),
+        CliCommand::Help | CliCommand::Version | CliCommand::StartHelp | CliCommand::UpdateHelp => {
+            unreachable!("handled above")
+        }
     }
 }
 
@@ -1125,9 +1140,7 @@ fn command_stop(
             );
             write_line(
                 out,
-                &format!(
-                    "  Another process may be listening. Run 'lsof -i :{port}' to inspect."
-                ),
+                &format!("  Another process may be listening. Run 'lsof -i :{port}' to inspect."),
             );
         } else {
             write_line(out, "  Jait is not running (no PID file found).");
@@ -1207,7 +1220,10 @@ fn command_start_managed(
         return 1;
     }
     if !systemctl(rt, &["--user", "start", SERVICE_NAME]).is_ok_and(|result| result.success()) {
-        write_line(err, "Start failed: Failed to start jait-gateway via systemd");
+        write_line(
+            err,
+            "Start failed: Failed to start jait-gateway via systemd",
+        );
         return 1;
     }
     write_line(out, &format!("  {SERVICE_NAME} started"));
@@ -1262,7 +1278,10 @@ fn install_unit(
 
     let _ = systemctl(rt, &["--user", "daemon-reload"]);
     let _ = systemctl(rt, &["--user", "enable", SERVICE_NAME]);
-    write_line(out, &format!("  Service {SERVICE_NAME} installed and enabled"));
+    write_line(
+        out,
+        &format!("  Service {SERVICE_NAME} installed and enabled"),
+    );
     write_line(out, "");
     write_line(out, "  Run 'jait daemon start' to start the gateway.");
     Ok(())
@@ -1371,10 +1390,7 @@ fn command_daemon(
                 .get("SubState")
                 .map(String::as_str)
                 .unwrap_or("unknown");
-            let pid = fields
-                .get("MainPID")
-                .map(String::as_str)
-                .unwrap_or("0");
+            let pid = fields.get("MainPID").map(String::as_str).unwrap_or("0");
             write_line(out, &format!("  Service:  {SERVICE_NAME}"));
             write_line(out, &format!("  State:    {active} ({sub})"));
             write_line(
@@ -1446,10 +1462,8 @@ mod tests {
     impl TempRoot {
         fn new(label: &str) -> Self {
             let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "jait-cli-host-{label}-{}-{id}",
-                std::process::id()
-            ));
+            let path = std::env::temp_dir()
+                .join(format!("jait-cli-host-{label}-{}-{id}", std::process::id()));
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(&path).unwrap();
             Self(path)
@@ -1478,13 +1492,7 @@ mod tests {
             }
         }
 
-        fn respond(
-            &self,
-            program: &str,
-            code: Option<i32>,
-            stdout: &str,
-            stderr: &str,
-        ) {
+        fn respond(&self, program: &str, code: Option<i32>, stdout: &str, stderr: &str) {
             self.responses
                 .lock()
                 .unwrap()
@@ -1558,10 +1566,14 @@ mod tests {
             _path: &str,
             _timeout: Duration,
         ) -> Option<HttpResponse> {
-            self.health.lock().unwrap().as_ref().map(|body| HttpResponse {
-                status: 200,
-                body: body.clone(),
-            })
+            self.health
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|body| HttpResponse {
+                    status: 200,
+                    body: body.clone(),
+                })
         }
 
         fn port_open(&self, _host: &str, _port: u16, _timeout: Duration) -> bool {
@@ -1648,9 +1660,7 @@ mod tests {
     fn status_reads_live_pid_and_health() {
         let root = TempRoot::new("healthy");
         let mut env = host(&root, &[("PORT", "8123")]);
-        let rt = MockRuntime::with_health(
-            r#"{"healthy":true,"version":"1.2.3","uptime":42}"#,
-        );
+        let rt = MockRuntime::with_health(r#"{"healthy":true,"version":"1.2.3","uptime":42}"#);
         rt.alive.lock().unwrap().push(99);
         fs::write(env.pid_path(), "99\n").unwrap();
         let (outcome, out, _) = run(&["status"], &mut env, &rt);
@@ -1678,7 +1688,11 @@ mod tests {
     fn dotenv_does_not_override_existing_values() {
         let root = TempRoot::new("dotenv");
         let mut env = host(&root, &[("PORT", "9000")]);
-        fs::write(env.env_path(), "# comment\nexport PORT=7000\nHOST=127.0.0.1\n").unwrap();
+        fs::write(
+            env.env_path(),
+            "# comment\nexport PORT=7000\nHOST=127.0.0.1\n",
+        )
+        .unwrap();
         let file = load_env(&mut env, None);
         assert_eq!(file.as_deref(), Some(env.env_path().as_path()));
         assert_eq!(resolve_port(&env, None), "9000");
@@ -1698,10 +1712,10 @@ mod tests {
         assert!(out.contains("  Are you sure? Type 'yes' to continue: "));
         assert!(out.contains("  Aborted.\n"));
         assert!(env.jait_dir().exists());
-        rt.stdin.lock().unwrap().extend([
-            "yes".to_owned(),
-            "delete everything".to_owned(),
-        ]);
+        rt.stdin
+            .lock()
+            .unwrap()
+            .extend(["yes".to_owned(), "delete everything".to_owned()]);
         let (outcome, out, _) = run(&["reset"], &mut env, &rt);
         assert_eq!(outcome_code(outcome), 0);
         assert!(out.contains("  This cannot be undone. Type 'delete everything' to confirm: "));

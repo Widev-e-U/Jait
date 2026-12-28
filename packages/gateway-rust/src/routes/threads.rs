@@ -147,7 +147,10 @@ pub struct ThreadRoutes {
 
 mod responsibilities;
 impl ThreadRoutes {
-    pub(crate) fn with_self_check(mut self, runner: Arc<crate::services::persona_self_check::PersonaSelfCheck>) -> Self {
+    pub(crate) fn with_self_check(
+        mut self,
+        runner: Arc<crate::services::persona_self_check::PersonaSelfCheck>,
+    ) -> Self {
         self.self_check = Some(runner);
         self
     }
@@ -255,7 +258,7 @@ impl ThreadRoutes {
     pub(crate) fn provider_visible(&self, owner: &str, provider: &str) -> bool {
         self.provider_check
             .as_ref()
-            .map_or(true, |check| check(owner, provider))
+            .is_none_or(|check| check(owner, provider))
     }
 
     /// Resolve the provider a new thread turn runs on: an explicit visible
@@ -279,10 +282,11 @@ impl ThreadRoutes {
         let defaults = self
             .auth
             .with_database(move |db| {
-                thread_defaults_json(db, &owner_db, session.as_deref())
-                    .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> {
+                thread_defaults_json(db, &owner_db, session.as_deref()).map_err(
+                    |error| -> Box<dyn std::error::Error + Send + Sync> {
                         error.to_string().into()
-                    })
+                    },
+                )
             })
             .await
             .map_err(|error| error.to_string())?;
@@ -339,9 +343,11 @@ impl ThreadRoutes {
             let (owner, thread_id) = (owner.to_owned(), thread_id.to_owned());
             let thread = self
                 .auth
-                .with_database(move |db| -> Result<Option<Value>, Box<dyn std::error::Error + Send + Sync>> {
-                    Ok(select_owned_thread(db, &thread_id, &owner)?)
-                })
+                .with_database(
+                    move |db| -> Result<Option<Value>, Box<dyn std::error::Error + Send + Sync>> {
+                        Ok(select_owned_thread(db, &thread_id, &owner)?)
+                    },
+                )
                 .await
                 .map_err(|error| error.to_string())?
                 .ok_or_else(|| "Thread not found.".to_owned())?;
@@ -371,14 +377,22 @@ impl ThreadRoutes {
         let (owner_lookup, id_lookup) = (owner.to_owned(), thread_id.to_owned());
         let thread = self
             .auth
-            .with_database(move |db| -> Result<Option<Value>, Box<dyn std::error::Error + Send + Sync>> {
-                Ok(select_owned_thread(db, &id_lookup, &owner_lookup)?)
-            })
+            .with_database(
+                move |db| -> Result<Option<Value>, Box<dyn std::error::Error + Send + Sync>> {
+                    Ok(select_owned_thread(db, &id_lookup, &owner_lookup)?)
+                },
+            )
             .await
             .map_err(|_| ApprovalRespondError::Failed)?
             .ok_or(ApprovalRespondError::NotFound)?;
         let session = thread["sessionId"].as_str().unwrap_or_default().trim();
-        if session.is_empty() && thread["providerSessionId"].as_str().unwrap_or_default().trim().is_empty() {
+        if session.is_empty()
+            && thread["providerSessionId"]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .is_empty()
+        {
             return Err(ApprovalRespondError::NoSession);
         }
         let Some(consent) = self.consent.clone() else {
@@ -438,11 +452,21 @@ impl ThreadRoutes {
             .route(
                 "/api/persona-agents/self-check",
                 post(check_all_personas)
-                    .put(|state, request| save_persona_agent(Path("self-check".into()), state, request))
-                    .delete(|state, request| delete_persona_agent(Path("self-check".into()), state, request)),
+                    .put(|state, request| {
+                        save_persona_agent(Path("self-check".into()), state, request)
+                    })
+                    .delete(|state, request| {
+                        delete_persona_agent(Path("self-check".into()), state, request)
+                    }),
             )
-            .route("/api/persona-agents/{id}/self-check", post(check_one_persona))
-            .route("/api/persona-agents/{id}/subscriptions", get(responsibilities::subscriptions).post(responsibilities::subscriptions))
+            .route(
+                "/api/persona-agents/{id}/self-check",
+                post(check_one_persona),
+            )
+            .route(
+                "/api/persona-agents/{id}/subscriptions",
+                get(responsibilities::subscriptions).post(responsibilities::subscriptions),
+            )
             .route("/hooks/responsibilities/{id}", post(responsibilities::hook))
             .route(
                 "/api/persona-agents/{id}",
@@ -670,8 +694,9 @@ fn string_list(value: &Value) -> Option<SqlValue> {
 fn normalize_reasoning_effort(value: &Value) -> Option<SqlValue> {
     match value {
         Value::Null => Some(SqlValue::Null),
-        _ => crate::services::thread_defaults::normalize_reasoning_effort(value)
-            .map(SqlValue::Text),
+        _ => {
+            crate::services::thread_defaults::normalize_reasoning_effort(value).map(SqlValue::Text)
+        }
     }
 }
 
@@ -958,7 +983,11 @@ pub(crate) fn insert_owned_thread(
             spec["providerId"].as_str().unwrap_or_default(),
             opt(text("model")),
             opt(text("reasoningEffort")),
-            if text("kind") == Some("delivery") { "delivery" } else { "delegation" },
+            if text("kind") == Some("delivery") {
+                "delivery"
+            } else {
+                "delegation"
+            },
             skill_ids,
             opt(text("workingDirectory")),
             opt(text("branch")),
@@ -967,8 +996,7 @@ pub(crate) fn insert_owned_thread(
             now,
         ],
     )?;
-    select_owned_thread(conn, &id, owner)?
-        .ok_or(rusqlite::Error::InvalidQuery)
+    select_owned_thread(conn, &id, owner)?.ok_or(rusqlite::Error::InvalidQuery)
 }
 
 /// Applies a camelCase patch to one owned thread and returns the stored row.
@@ -985,8 +1013,14 @@ pub(crate) fn update_owned_thread(
     // null means "leave unchanged" — except the session fields a send or
     // selection switch clears deliberately (`providerSessionId`, `error`,
     // `completedAt`).
-    let string_field = |key: &str, column: &'static str, clearable: bool, assignments: &mut Vec<(&'static str, SqlValue)>| {
-        if !patch.as_object().is_some_and(|object| object.contains_key(key)) {
+    let string_field = |key: &str,
+                        column: &'static str,
+                        clearable: bool,
+                        assignments: &mut Vec<(&'static str, SqlValue)>| {
+        if !patch
+            .as_object()
+            .is_some_and(|object| object.contains_key(key))
+        {
             return;
         }
         match &patch[key] {
@@ -1000,11 +1034,26 @@ pub(crate) fn update_owned_thread(
     string_field("title", "title", false, &mut assignments);
     string_field("model", "model", false, &mut assignments);
     string_field("kind", "kind", false, &mut assignments);
-    string_field("workingDirectory", "working_directory", false, &mut assignments);
+    string_field(
+        "workingDirectory",
+        "working_directory",
+        false,
+        &mut assignments,
+    );
     string_field("branch", "branch", false, &mut assignments);
     string_field("providerId", "provider_id", false, &mut assignments);
-    string_field("providerSessionId", "provider_session_id", true, &mut assignments);
-    string_field("personaAgentId", "persona_agent_id", false, &mut assignments);
+    string_field(
+        "providerSessionId",
+        "provider_session_id",
+        true,
+        &mut assignments,
+    );
+    string_field(
+        "personaAgentId",
+        "persona_agent_id",
+        false,
+        &mut assignments,
+    );
     string_field("status", "status", false, &mut assignments);
     string_field("error", "error", true, &mut assignments);
     string_field("completedAt", "completed_at", true, &mut assignments);
@@ -1013,7 +1062,9 @@ pub(crate) fn update_owned_thread(
     string_field("prTitle", "pr_title", false, &mut assignments);
     string_field("prBaseBranch", "pr_base_branch", false, &mut assignments);
     string_field("prState", "pr_state", false, &mut assignments);
-    if patch.as_object().is_some_and(|o| o.contains_key("reasoningEffort"))
+    if patch
+        .as_object()
+        .is_some_and(|o| o.contains_key("reasoningEffort"))
         && let Some(effort) = normalize_reasoning_effort(&patch["reasoningEffort"])
     {
         assignments.push(("reasoning_effort", effort));
@@ -1314,11 +1365,19 @@ async fn check_all_personas(State(state): State<ThreadRoutes>, request: Request)
     manual_persona_check(state, request, None).await
 }
 
-async fn check_one_persona(Path(id): Path<String>, State(state): State<ThreadRoutes>, request: Request) -> Response {
+async fn check_one_persona(
+    Path(id): Path<String>,
+    State(state): State<ThreadRoutes>,
+    request: Request,
+) -> Response {
     manual_persona_check(state, request, Some(id)).await
 }
 
-async fn manual_persona_check(state: ThreadRoutes, request: Request, id: Option<String>) -> Response {
+async fn manual_persona_check(
+    state: ThreadRoutes,
+    request: Request,
+    id: Option<String>,
+) -> Response {
     let headers = request.headers().clone();
     drop(request);
     let user = match auth::require_user(&state.auth, &headers).await {
@@ -1332,11 +1391,16 @@ async fn manual_persona_check(state: ThreadRoutes, request: Request, id: Option<
             let control = run(routes, move |conn| {
                 crate::services::agent_control::AgentControlService::new(conn, &String::new)
                     .get_state(&owner)
-            }).await?;
+            })
+            .await?;
             if control.halted {
-                return Err(Box::new(json_response(409, json!(crate::services::agent_control::agent_halted_body(
-                    &control, Some("agent-self-check")
-                )))));
+                return Err(Box::new(json_response(
+                    409,
+                    json!(crate::services::agent_control::agent_halted_body(
+                        &control,
+                        Some("agent-self-check")
+                    )),
+                )));
             }
             Ok(())
         }
@@ -2092,7 +2156,12 @@ async fn halt_paired_thread(
             {
                 return Ok(None);
             }
-            crate::services::thread_recovery::mark_interrupted(&tx, &target.id, &lookup, &now_iso())?;
+            crate::services::thread_recovery::mark_interrupted(
+                &tx,
+                &target.id,
+                &lookup,
+                &now_iso(),
+            )?;
             let payload = thread_status_event(&tx, &target.id, "interrupted", None)?;
             tx.commit()?;
             Ok(Some(payload))
@@ -2103,6 +2172,32 @@ async fn halt_paired_thread(
         lifecycle(owner, "thread.status", payload);
     }
     Ok(())
+}
+
+fn stop_provider_sessions<'a>(
+    thread: &'a Value,
+    recovery: Option<&'a RecoveryEntry>,
+) -> (Option<&'a str>, Option<&'a str>) {
+    let provider_session = thread["providerSessionId"]
+        .as_str()
+        .filter(|id| !id.is_empty());
+    let stale_session = recovery
+        .and_then(|entry| entry.stale_provider_session_id.as_deref())
+        .filter(|id| !id.is_empty());
+    // Restart recovery keeps the paired handle for the supervisor. When both
+    // records name that handle, Stop must cancel recovery even if the device
+    // has disconnected or no longer tracks the session.
+    if thread["status"] == "interrupted"
+        && thread["executionNodeId"]
+            .as_str()
+            .is_some_and(|node| !node.is_empty() && node != "gateway")
+        && provider_session.is_some()
+        && provider_session == stale_session
+    {
+        (None, stale_session)
+    } else {
+        (provider_session, stale_session)
+    }
 }
 
 fn stop_binding_is_current(
@@ -2118,7 +2213,8 @@ fn stop_binding_is_current(
     Ok(["sessionId", "providerSessionId", "executionNodeId"]
         .iter()
         .all(|&field| current[field] == snapshot[field])
-        && get_recovery(db, thread_id)?.as_ref() == recovery)
+        && get_recovery(db, thread_id)?.as_ref() == recovery
+        && stop_provider_sessions(&current, recovery) == stop_provider_sessions(snapshot, recovery))
 }
 
 fn paired_handle_is_unique(
@@ -2203,13 +2299,7 @@ impl ThreadRoutes {
         .map_err(|_| StopThreadError::Internal)?
         .ok_or(StopThreadError::NotFound)?;
         let chat_session = thread["sessionId"].as_str().map(str::to_owned);
-        let provider_session = thread["providerSessionId"]
-            .as_str()
-            .filter(|id| !id.is_empty());
-        let stale_session = recovery
-            .as_ref()
-            .and_then(|entry| entry.stale_provider_session_id.as_deref())
-            .filter(|id| !id.is_empty());
+        let (provider_session, stale_session) = stop_provider_sessions(&thread, recovery.as_ref());
         let node = thread["executionNodeId"]
             .as_str()
             .filter(|node| *node != "gateway" && !node.is_empty());
@@ -2237,13 +2327,23 @@ impl ThreadRoutes {
                     let (node, session) = (node.clone(), session.clone());
                     let cancellation = cancellation.clone();
                     Box::pin(async move {
-                        let allowed = auth.with_database(move |db| {
-                            let tx = Transaction::new_unchecked(db, TransactionBehavior::Deferred)?;
-                            if !stop_binding_is_current(&tx, &owner, &id, &thread, recovery.as_ref())? {
-                                return Ok(false);
-                            }
-                            Ok(paired_handle_is_unique(&tx, &owner, &id, &node, &session)?)
-                        }).await.unwrap_or(false);
+                        let allowed = auth
+                            .with_database(move |db| {
+                                let tx =
+                                    Transaction::new_unchecked(db, TransactionBehavior::Deferred)?;
+                                if !stop_binding_is_current(
+                                    &tx,
+                                    &owner,
+                                    &id,
+                                    &thread,
+                                    recovery.as_ref(),
+                                )? {
+                                    return Ok(false);
+                                }
+                                Ok(paired_handle_is_unique(&tx, &owner, &id, &node, &session)?)
+                            })
+                            .await
+                            .unwrap_or(false);
                         allowed
                             && !cancellation
                                 .as_ref()
@@ -2280,7 +2380,12 @@ impl ThreadRoutes {
             if !stop_binding_is_current(&tx, &owner_lookup, &lookup, &thread, recovery.as_ref())? {
                 return Ok(Err(StopThreadError::Rebound));
             }
-            crate::services::thread_recovery::mark_interrupted(&tx, &lookup, &owner_lookup, &now_iso())?;
+            crate::services::thread_recovery::mark_interrupted(
+                &tx,
+                &lookup,
+                &owner_lookup,
+                &now_iso(),
+            )?;
             // The interrupted status fences off a late team answer before we release its claim.
             tx.execute(
                 "UPDATE team_room_deliveries SET status='cancelled', error='Thread stopped.'
@@ -2471,7 +2576,6 @@ impl PairedInterruptTarget {
     }
 }
 
-
 impl ThreadRoutes {
     fn paired_hub(&self) -> Option<Arc<WsHub>> {
         self.ws_hub
@@ -2493,7 +2597,7 @@ impl ThreadRoutes {
         {
             let (lookup, owner_lookup) = (id.to_owned(), owner.to_owned());
             let thread = run(self, move |db| {
-                Ok(select_owned_thread(db, &lookup, &owner_lookup)?)
+                select_owned_thread(db, &lookup, &owner_lookup)
             })
             .await
             .map_err(|_| InterruptThreadError::Internal)?;
@@ -2696,7 +2800,6 @@ async fn interrupt_remote_thread(state: ThreadRoutes, id: String, owner: String)
     }
 }
 
-
 impl ThreadRoutes {
     pub(crate) async fn persona_profile_tool(
         &self,
@@ -2712,13 +2815,17 @@ impl ThreadRoutes {
         }
         impl PersonaPort for DbPersonaPort<'_> {
             fn list(&mut self, user: &str) -> Result<Value, HostError> {
-                Ok(json!(crate::services::persona_profiles::list(self.conn, user)
-                    .map_err(|error| HostError::Error(error.to_string()))?))
+                Ok(json!(
+                    crate::services::persona_profiles::list(self.conn, user)
+                        .map_err(|error| HostError::Error(error.to_string()))?
+                ))
             }
             fn get(&mut self, id: &str, user: &str) -> Result<Value, HostError> {
-                Ok(crate::services::persona_profiles::select(self.conn, id, user)
-                    .map_err(|error| HostError::Error(error.to_string()))?
-                    .unwrap_or(Value::Null))
+                Ok(
+                    crate::services::persona_profiles::select(self.conn, id, user)
+                        .map_err(|error| HostError::Error(error.to_string()))?
+                        .unwrap_or(Value::Null),
+                )
             }
             fn delete(&mut self, id: &str, user: &str) -> Result<(), HostError> {
                 crate::services::persona_profiles::delete(self.conn, user, id, now_iso())
@@ -2727,8 +2834,15 @@ impl ThreadRoutes {
             }
             fn save(&mut self, user: &str, profile: Value) -> Result<Value, HostError> {
                 let id = profile["id"].as_str().unwrap_or_default().to_owned();
-                match crate::services::persona_profiles::save(self.conn, user, &id, profile, now_iso())
-                    .map_err(|error| HostError::Error(error.to_string()))? {
+                match crate::services::persona_profiles::save(
+                    self.conn,
+                    user,
+                    &id,
+                    profile,
+                    now_iso(),
+                )
+                .map_err(|error| HostError::Error(error.to_string()))?
+                {
                     crate::services::persona_profiles::SaveOutcome::Saved(v) => Ok(v),
                     crate::services::persona_profiles::SaveOutcome::NotFound => {
                         Err(HostError::Error("Agent profile not found.".into()))
@@ -2738,10 +2852,14 @@ impl ThreadRoutes {
                     }
                 }
             }
-            fn provider_available(&mut self, provider: &str, user: &str) -> Result<bool, HostError> {
+            fn provider_available(
+                &mut self,
+                provider: &str,
+                user: &str,
+            ) -> Result<bool, HostError> {
                 Ok(self
                     .provider_check
-                    .map_or(true, |check| check(user, provider)))
+                    .is_none_or(|check| check(user, provider)))
             }
         }
         let provider_check = self.provider_check.clone();
@@ -2792,13 +2910,7 @@ async fn stop_thread(
         Err(response) => return *response,
     };
     let chat_session = thread["sessionId"].as_str().map(str::to_owned);
-    let provider_session = thread["providerSessionId"]
-        .as_str()
-        .filter(|id| !id.is_empty());
-    let stale_session = recovery
-        .as_ref()
-        .and_then(|entry| entry.stale_provider_session_id.as_deref())
-        .filter(|id| !id.is_empty());
+    let (provider_session, stale_session) = stop_provider_sessions(&thread, recovery.as_ref());
     let node = thread["executionNodeId"]
         .as_str()
         .filter(|node| *node != "gateway" && !node.is_empty());
@@ -2837,15 +2949,10 @@ async fn stop_thread(
                         if !stop_binding_is_current(&tx, &owner, &id, &thread, recovery.as_ref())? {
                             return Ok(false);
                         }
-                        Ok(!tx.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM agent_threads AS other
-                             LEFT JOIN thread_recovery AS recovery ON recovery.thread_id = other.id
-                             WHERE other.user_id = ?1 AND other.execution_node_id = ?2 AND other.id <> ?4
-                               AND (other.provider_session_id = ?3 OR recovery.stale_provider_session_id = ?3))",
-                            params![owner, node, session, id],
-                            |row| row.get::<_, bool>(0),
-                        )?)
-                    }).await.unwrap_or(false)
+                        Ok(paired_handle_is_unique(&tx, &owner, &id, &node, &session)?)
+                    })
+                    .await
+                    .unwrap_or(false)
                 })
             }
         });
@@ -2867,7 +2974,12 @@ async fn stop_thread(
         if !stop_binding_is_current(&tx, &owner_lookup, &lookup, &thread, recovery.as_ref())? {
             return Ok(None);
         }
-        crate::services::thread_recovery::mark_interrupted(&tx, &lookup, &owner_lookup, &now_iso())?;
+        crate::services::thread_recovery::mark_interrupted(
+            &tx,
+            &lookup,
+            &owner_lookup,
+            &now_iso(),
+        )?;
         // A stopped team thread cannot publish a late answer. Its normal finish
         // write is fenced by this same status change, so release the claim here.
         tx.execute(
@@ -3130,12 +3242,10 @@ async fn patch_thread(
         if select_owned_thread(&tx, &id, &user_id)?.is_none() {
             return Ok(Ok(None));
         }
-        if let Some(handoff) = team_handoff_authority::for_thread(&tx, &user_id, &id)? {
-            if provider_switch && handoff.allowed_tools.is_some() {
+        if let Some(handoff) = team_handoff_authority::for_thread(&tx, &user_id, &id)?
+            && provider_switch && handoff.allowed_tools.is_some() {
                 return Ok(Err("This thread is limited by the team handoff that started it. Start new work to use broader permissions."));
             }
-
-        }
         let updated = update_thread(&tx, &id, &assignments)?;
         if let Some(pr_state) = pr_state_change {
             // Port of the PR-state branch: activity + provider session reset.

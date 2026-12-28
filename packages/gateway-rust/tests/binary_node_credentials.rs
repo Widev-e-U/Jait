@@ -2256,6 +2256,50 @@ async fn assert_terminal_device_chat(
         .await
         .unwrap();
     assert_eq!(session["projectId"], next["projectId"]);
+    let mut elsewhere = session_body("terminal-device");
+    elsewhere["projectPath"] = json!("/home/approved/other");
+    let other = scoped(Method::POST, "sessions")
+        .json(&elsewhere)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_ne!(other["projectId"], session["projectId"]);
+    for (folder, limit, expected) in [("notes", 50, 2), ("notes", 1, 1), ("other", 50, 1)] {
+        let path = format!("/home/approved/{folder}");
+        let result = scoped(Method::GET, "sessions")
+            .query(&[
+                ("status", "active"),
+                ("limit", &limit.to_string()),
+                ("projectPath", path.as_str()),
+            ])
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let rows = result["sessions"].as_array().unwrap();
+        assert_eq!(rows.len(), expected);
+        for row in rows {
+            assert_eq!(row["projectPath"], path);
+            assert_ne!(row["id"], private["id"]);
+            if folder == "notes" {
+                assert!(row["id"] == session["id"] || row["id"] == next["id"]);
+            } else {
+                assert_eq!(row["id"], other["id"]);
+            }
+        }
+        if expected == 2 {
+            assert_ne!(rows[0]["id"], rows[1]["id"]);
+        }
+    }
     let other_project = format!("projects/{}", private["projectId"].as_str().unwrap());
     let response = scoped(Method::GET, &other_project).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);

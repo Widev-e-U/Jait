@@ -309,7 +309,9 @@ fn parse_port(value: &str) -> Option<u16> {
             break;
         }
         seen_digit = true;
-        port = port.saturating_mul(10).saturating_add(u32::from(byte - b'0'));
+        port = port
+            .saturating_mul(10)
+            .saturating_add(u32::from(byte - b'0'));
         if port > 65535 {
             return None;
         }

@@ -93,9 +93,8 @@ pub fn save(
     if stored_owner.is_some_and(|owner| owner != user_id) {
         return Ok(SaveOutcome::NotFound);
     }
-    profile = crate::services::persona_task_schedules::reconcile_task_schedules(
-        &tx, user_id, &profile,
-    )?;
+    profile =
+        crate::services::persona_task_schedules::reconcile_task_schedules(&tx, user_id, &profile)?;
     for runtime_field in ["activeTasks", "liveState"] {
         if let Some(fields) = profile.as_object_mut() {
             fields.remove(runtime_field);
@@ -117,12 +116,7 @@ pub fn save(
 
 /// Delete one owner-scoped profile and detach reports and thread references in
 /// the same transaction. Returns false when no owned row matched.
-pub fn delete(
-    conn: &Connection,
-    user_id: &str,
-    id: &str,
-    now: String,
-) -> rusqlite::Result<bool> {
+pub fn delete(conn: &Connection, user_id: &str, id: &str, now: String) -> rusqlite::Result<bool> {
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
     let changed = tx.execute(
         "DELETE FROM persona_agents WHERE id = ?1 AND user_id = ?2",

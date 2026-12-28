@@ -1,0 +1,4 @@
+- [ ] Guard the full existing saved-flow update with a per-project lock.
+- [ ] Compare save, replacement, deletion, and persistence with the bundled Node viewer.
+- [ ] Verify concurrent flow saves and existing authentication with the isolated Rust binary.
+- [ ] Refresh the matrix and run native preflight and contract coverage separately.

@@ -1776,7 +1776,8 @@ impl<'a> TeamChatService<'a> {
             let mut lines = Vec::from(identity);
             lines.push("This is your direct chat with the user: a one-to-one conversation, not a team chat. Talking here never creates a team chat.".into());
             lines.push(format!(
-                "Reply directly in this chat. {}", thread_notification_rule()
+                "Reply directly in this chat. {}",
+                thread_notification_rule()
             ));
             if member_values.len() > 1 {
                 lines.push(format!("Your team: {}", Value::Array(member_values)));

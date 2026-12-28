@@ -66,16 +66,13 @@ fn nullish_default(value: &Value) -> Value {
 fn with_job_destination(data: Value, label: &str) -> Value {
     // TS `withJaitDestination` leaves data unchanged when the destination
     // parameter is not a valid destination string (see jait-destinations.ts).
-    let valid_id = data
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|id| {
-            id.encode_utf16().count() <= 512
-                && !js_trim(id).is_empty()
-                && *id != "."
-                && *id != ".."
-                && !id.chars().any(char::is_control)
-        });
+    let valid_id = data.get("id").and_then(Value::as_str).filter(|id| {
+        id.encode_utf16().count() <= 512
+            && !js_trim(id).is_empty()
+            && *id != "."
+            && *id != ".."
+            && !id.chars().any(char::is_control)
+    });
     let Some(job_id) = valid_id else {
         return data;
     };
@@ -111,14 +108,18 @@ pub fn execute(
     match operation {
         "add" => {
             if context.user_id.is_none_or(|user| user.is_empty()) {
-                return Ok(json!({"ok":false,"message":"A scheduled job requires an owning account."}));
+                return Ok(
+                    json!({"ok":false,"message":"A scheduled job requires an owning account."}),
+                );
             }
             let session_id = string(&input["sessionId"], "default");
             let project_root = string(&input["projectRoot"], context.project_root);
             if (session_id != "default" && Some(session_id.as_str()) != context.session_id)
                 || project_root != context.project_root
             {
-                return Ok(json!({"ok":false,"message":"Schedule the job from the chat and project where it will run."}));
+                return Ok(
+                    json!({"ok":false,"message":"Schedule the job from the chat and project where it will run."}),
+                );
             }
             let raw = string(&input["toolName"], "");
             let raw = js_trim(&raw);
@@ -133,7 +134,9 @@ pub fn execute(
                 request["userId"] = json!(user_id);
             }
             let job = scheduler.call("create", vec![request])?;
-            Ok(json!({"ok":true,"message":"Cron job created","changeFields":["schedule","toolName","input"],"data":with_job_destination(job,"View scheduled job")}))
+            Ok(
+                json!({"ok":true,"message":"Cron job created","changeFields":["schedule","toolName","input"],"data":with_job_destination(job,"View scheduled job")}),
+            )
         }
         "list" => {
             let jobs = scheduler.call("list", vec![json!(context.user_id)])?;
@@ -212,7 +215,9 @@ pub fn execute(
                     })
                     .map(|name| json!(name))
                     .collect();
-                Ok(json!({"ok":true,"message":"Cron job updated","changeFields":change_fields,"data":with_job_destination(updated,"View updated job")}))
+                Ok(
+                    json!({"ok":true,"message":"Cron job updated","changeFields":change_fields,"data":with_job_destination(updated,"View updated job")}),
+                )
             } else {
                 Ok(json!({"ok":false,"message":"Cron job not found","data":{"id":id}}))
             }

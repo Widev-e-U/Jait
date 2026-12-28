@@ -865,11 +865,20 @@ async fn session_creation_persists_runtime_preference_atomically() {
             (json!({"runtimeMode":"full-access"}), json!("full-access")),
             (json!({"runtimeMode":"unknown"}), Value::Null),
             (json!({"runtimeMode":{"name":"supervised"}}), Value::Null),
-            (json!({"chat":{"runtimeMode":"supervised"}}), json!("supervised")),
-            (json!({"chat":{"runtimeMode":"full-access"}}), json!("full-access")),
+            (
+                json!({"chat":{"runtimeMode":"supervised"}}),
+                json!("supervised"),
+            ),
+            (
+                json!({"chat":{"runtimeMode":"full-access"}}),
+                json!("full-access"),
+            ),
             (json!({"chat":{"runtimeMode":"unknown"}}), Value::Null),
             (json!({"chat":{"runtimeMode":123}}), Value::Null),
-            (json!({"chat":{"runtimeMode":{"name":"supervised"}}}), Value::Null),
+            (
+                json!({"chat":{"runtimeMode":{"name":"supervised"}}}),
+                Value::Null,
+            ),
             (json!({}), Value::Null),
         ] {
             let response = client

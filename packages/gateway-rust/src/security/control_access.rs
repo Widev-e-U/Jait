@@ -292,7 +292,7 @@ pub(crate) fn claim_owned_consent_with_scope<A: ConsentOwnershipLease>(
     };
     let claim = manager.claim_for_session_with_scope(
         request_id,
-        &request.session_id,
+        (&request.session_id, Some(user)),
         (approved, approval_scope),
         DecisionVia::Click,
         reason,

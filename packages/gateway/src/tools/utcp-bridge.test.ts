@@ -373,6 +373,21 @@ describe("UTCP HTTP/OpenAPI integration", () => {
     expect(discoveryCalls).toBe(before);
   });
 
+  it.each([false, true])("blocks mixed public and loopback answers (local first: %s)", async localFirst => {
+    const answers = [{ address: "1.1.1.1", family: 4 }, { address: "::1", family: 6 }];
+    const resolveAddresses = vi.fn(async () => localFirst ? answers.slice().reverse() : answers);
+    const utcp = manager(new ToolRegistry(), undefined, resolveAddresses);
+    const before = discoveryCalls;
+    const result = await addTool(utcp).execute({
+      name: "Mixed answers",
+      url: "https://public.example/openapi.json",
+    }, context());
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("resolved to a local address");
+    expect(resolveAddresses).toHaveBeenCalledWith("public.example");
+    expect(discoveryCalls).toBe(before);
+  });
+
   it("rejects OAuth2 client-credentials before discovery", async () => {
     const utcp = manager(new ToolRegistry());
     const before = discoveryCalls;

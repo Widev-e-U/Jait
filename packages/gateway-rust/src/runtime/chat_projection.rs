@@ -2,7 +2,7 @@
 //! Rebuilds bounded records atomically with append; never overwrites foreign history.
 use super::{
     chat_events::EventBus,
-    chat_store::{MAX_STREAM_BYTES, MAX_STREAM_EVENT_BYTES, MAX_STREAM_EVENTS, STREAM_EVENT_TYPE},
+    chat_store::{MAX_STREAM_EVENT_BYTES, STREAM_EVENT_TYPE},
     chat_turn::TurnEvent,
 };
 use crate::{
@@ -25,7 +25,6 @@ use std::{
 const EVENT_TYPE: &str = "rust.chat.message";
 const INLINE_RECEIPT: &str = "\"inline-terminal-receipt\"";
 const TERMINAL_RECEIPT_EVENT: &str = "rust.chat.terminal_receipt";
-const MAX_TERMINAL_RECEIPTS: usize = 512;
 const MAX_TERMINAL_RECEIPT_BYTES: usize = 4096;
 const MAX_TERMINAL_OUTPUTS: i64 = 100;
 const TERMINAL_OUTPUT_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS rust_chat_terminal_outputs (
@@ -41,8 +40,6 @@ const TERMINAL_OUTPUT_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS rust_chat_termi
     PRIMARY KEY (session_id, log_id),
     UNIQUE (session_id, terminal_id, execution_id)
 )";
-const MAX_EVENTS: usize = 16_384;
-const MAX_HISTORY_BYTES: usize = 64 * 1024 * 1024;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const SUMMARY_PAGE_BYTES: usize = 1024 * 1024 - 1024;
 const HISTORY_ACCESS: &str = "SELECT s.last_active_at, s.user_id=?2 FROM sessions s
@@ -56,6 +53,10 @@ const HISTORY_ACCESS: &str = "SELECT s.last_active_at, s.user_id=?2 FROM session
      )";
 fn prefix(session: &str) -> String {
     format!("rust-chat:{session}:")
+}
+
+pub(super) fn projected_assistant_id(session: &str, log: i64) -> String {
+    format!("{}{log}:assistant", prefix(session))
 }
 
 pub(super) fn projected_user_id(session: &str, log: i64) -> String {
@@ -215,9 +216,9 @@ pub(super) fn recompute_stream_stats(db: &Connection, session: &str) -> Result<S
     let current_max = max_session_log(db, session)?;
     let mut stmt = db.prepare_cached(
         "SELECT log_id,payload,length(CAST(payload AS BLOB)) FROM session_events
-         WHERE session_id=?1 AND type=?2 ORDER BY log_id LIMIT ?3",
+         WHERE session_id=?1 AND type=?2 ORDER BY log_id",
     )?;
-    let mut rows = stmt.query(params![session, STREAM_EVENT_TYPE, MAX_STREAM_EVENTS + 1])?;
+    let mut rows = stmt.query(params![session, STREAM_EVENT_TYPE])?;
     let mut stats = StreamStats {
         max_log_id: current_max,
         stream_count: 0,
@@ -235,9 +236,6 @@ pub(super) fn recompute_stream_stats(db: &Connection, session: &str) -> Result<S
         stats.stream_bytes = stats.stream_bytes.saturating_add(size);
         if !(0..=MAX_STREAM_EVENT_BYTES as i64).contains(&size) {
             return Err("Stream frame exceeds limits".into());
-        }
-        if stats.stream_count > MAX_STREAM_EVENTS || stats.stream_bytes > MAX_STREAM_BYTES {
-            return Err("Stream history exceeds limits".into());
         }
         stats.max_frame_bytes = stats.max_frame_bytes.max(size);
         if let Ok(raw) = row.get_ref(1).and_then(|v| Ok(v.as_str()?))
@@ -850,12 +848,10 @@ pub(crate) async fn record_terminal_receipt(
                 params![session, owner], |row| row.get(0),
             ).optional()?
         } else { None };
-        let frame = if let Some(turn_id) = turn_id {
+        let frame = turn_id.map(|turn_id| {
             let data = json!({"type":"terminal_notice","content":content}).to_string();
-            let fits = stats.stream_count < MAX_STREAM_EVENTS - 1
-                && stats.stream_bytes <= MAX_STREAM_BYTES - MAX_STREAM_EVENT_BYTES as i64 - data.len() as i64;
-            fits.then_some((turn_id, data))
-        } else { None };
+            (turn_id, data)
+        });
         if frame.is_some() {
             payload["inline"] = Value::Bool(true);
         }
@@ -931,7 +927,10 @@ pub(crate) fn read_terminal_output(
                 execution_id: execution.to_owned(),
                 status: row.get(0)?,
                 output: Utf16Text(
-                    output.chunks_exact(2)
+                    output
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
                         .collect(),
                 ),
@@ -978,6 +977,277 @@ struct ProjectedTurnStart {
     segment_boundaries: Vec<(i64, usize)>,
 }
 
+// Only one turn's display payloads need to be resident during a full rebuild.
+#[derive(Default)]
+struct ProjectionBatch {
+    turn: Option<ProjectedTurnStart>,
+    rows: Vec<Projected>,
+    native_receipts: HashSet<i64>,
+    persona: Option<String>,
+}
+
+fn discarded_provider_attempts(db: &Connection, session: &str) -> Result<HashSet<String>, Error> {
+    let mut query = db.prepare_cached(
+        "SELECT json_extract(payload,'$.providerAttemptId') FROM session_events
+         WHERE session_id=?1 AND type='rust.chat.stream'
+           AND json_extract(payload,'$.type')='content_rollback'",
+    )?;
+    let mut rows = query.query([session])?;
+    let mut discarded = HashSet::new();
+    while let Some(row) = rows.next()? {
+        if let Some(id) = row.get::<_, Option<String>>(0)? {
+            discarded.insert(id);
+        }
+    }
+    Ok(discarded)
+}
+
+// Project provider tools and the trailing display-only frames of completed turns.
+// The latest turn's uncommitted tail is handled separately by stream_tail.
+fn project_turn_stream(
+    db: &Connection,
+    session: &str,
+    batch: &mut ProjectionBatch,
+    next_user: Option<i64>,
+    discarded_attempts: &HashSet<String>,
+) -> Result<(), Error> {
+    let Some(start) = &batch.turn else {
+        return Ok(());
+    };
+    let projected = &mut batch.rows;
+    let native_receipts = &batch.native_receipts;
+    let turn = start.log_id;
+    let assistant_id = projected_assistant_id(session, turn);
+    let assistant_index = projected.iter().position(|row| row.id == assistant_id);
+    let last_model = start
+        .last_model_log_id
+        .ok_or("Missing model record for turn")?;
+    let stream_end = next_user.unwrap_or(last_model);
+    let mut stmt = db.prepare_cached(
+        "SELECT payload,length(CAST(payload AS BLOB)),created_at,log_id FROM session_events WHERE session_id=?1 AND type='rust.chat.stream' AND log_id>?2 AND log_id<?3 ORDER BY log_id",
+    )?;
+    let mut rows = stmt.query(params![session, turn, stream_end])?;
+    let (mut content, mut thinking, mut segments) = (String::new(), String::new(), Vec::new());
+    let mut calls = assistant_index
+        .map(|index| projected[index].calls.clone())
+        .unwrap_or_default();
+    let uses_durable_segments = !calls.is_empty()
+        || assistant_index.is_some_and(|index| {
+            projected[index]
+                .segments
+                .iter()
+                .any(|segment| segment["type"] == "steering")
+        });
+    let mut retry_placements: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
+    let mut calls_changed = false;
+    let mut slots = std::collections::HashMap::new();
+    let (mut provider_content, mut provider_thinking, mut provider_segments) =
+        (String::new(), String::new(), Vec::new());
+    let mut provider_calls = Vec::new();
+    let mut earlier_notices = Vec::new();
+    let (mut skill_calls, mut skill_segments) = (Vec::new(), Vec::new());
+    while let Some(row) = rows.next()? {
+        let size: i64 = row.get(1)?;
+        if !(0..=MAX_STREAM_EVENT_BYTES as i64).contains(&size) {
+            return Err("Stream frame exceeds limits".into());
+        }
+        let frame: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
+        if is_discarded_provider_delta(&frame, discarded_attempts) {
+            continue;
+        }
+        // Skills are announced before the first provider response, regardless of
+        // how many later model records the turn writes.
+        if matches!(frame["type"].as_str(), Some("skill.start" | "skill.result"))
+            && frame["sessionId"] == session
+        {
+            apply_display_tool_frame(&mut skill_calls, &mut skill_segments, &frame, row.get(2)?);
+            continue;
+        }
+        let log_id = row.get::<_, i64>(3)?;
+        if frame["type"] == "steering" && native_receipts.contains(&log_id) {
+            continue;
+        }
+        if log_id < last_model {
+            if frame["type"] == "terminal_notice" {
+                let notice = terminal_notice(&frame)?;
+                earlier_notices.push(notice.clone());
+                provider_segments.push(notice);
+            }
+            if frame["sessionId"] == session {
+                match frame["type"].as_str() {
+                    Some(kind @ ("token" | "thinking")) => {
+                        append_display_text(
+                            &mut provider_content,
+                            &mut provider_thinking,
+                            &mut provider_segments,
+                            kind,
+                            &frame,
+                        )?;
+                    }
+                    Some("provider_retry") if uses_durable_segments => {
+                        // Insert after the last committed response or steering event.
+                        // This keeps retry notices between local tool groups and replies.
+                        let boundary = start
+                            .segment_boundaries
+                            .partition_point(|(id, _)| *id < log_id);
+                        let position = start.segment_boundaries[..boundary]
+                            .last()
+                            .map_or(0, |(_, len)| *len);
+                        append_provider_retry(
+                            retry_placements.entry(position).or_default(),
+                            &frame,
+                        )?;
+                    }
+                    Some("provider_retry") => {
+                        append_provider_retry(&mut earlier_notices, &frame)?;
+                        append_provider_retry(&mut provider_segments, &frame)?;
+                    }
+                    Some("steering") => {
+                        let segment = steering_segment(&frame)?;
+                        earlier_notices.push(segment.clone());
+                        provider_segments.push(segment);
+                    }
+                    Some("tool.start" | "tool.output" | "tool.result") => {
+                        apply_display_tool_frame(
+                            &mut provider_calls,
+                            &mut provider_segments,
+                            &frame,
+                            row.get(2)?,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            continue;
+        }
+        match frame["type"].as_str() {
+            Some("terminal_notice") => segments.push(terminal_notice(&frame)?),
+            Some("provider_retry") if frame["sessionId"] == session => {
+                append_provider_retry(&mut segments, &frame)?;
+            }
+            Some("steering") if frame["hidden"] != true && frame["sessionId"] == session => {
+                segments.push(steering_segment(&frame)?);
+            }
+
+            Some(kind @ ("token" | "thinking")) => {
+                append_display_text(&mut content, &mut thinking, &mut segments, kind, &frame)?;
+            }
+            Some("error") => {
+                let message = frame["message"].as_str().ok_or("Invalid error frame")?;
+                let segment = json!({"type":"error","content":message});
+                if !segments.contains(&segment) {
+                    segments.push(segment);
+                }
+            }
+            Some("tool_call_delta") => {
+                apply_call_delta(&mut calls, &mut segments, &mut slots, &frame, row.get(2)?)?;
+                calls_changed = true;
+            }
+            Some("tool_start" | "tool_result") => {
+                calls_changed |= apply_tool_frame(&mut calls, &frame)?;
+            }
+            Some("tool.start" | "tool.output" | "tool.result") if frame["sessionId"] == session => {
+                calls_changed |= apply_display_tool_frame(
+                    &mut provider_calls,
+                    &mut segments,
+                    &frame,
+                    row.get(2)?,
+                );
+            }
+            Some("tool.approval-required") => {}
+            _ if is_non_message_frame(&frame, session) => {}
+            _ => return Err("Unprojected stream frame".into()),
+        }
+    }
+    if !provider_calls.is_empty()
+        || (assistant_index.is_some()
+            && !uses_durable_segments
+            && provider_segments.iter().any(|segment| {
+                matches!(
+                    segment["type"].as_str(),
+                    Some("steering" | "provider_retry")
+                )
+            }))
+    {
+        if !provider_calls.is_empty() && !calls.is_empty() {
+            return Err("Provider and local tool calls share a turn".into());
+        }
+        if !provider_segments.is_empty() {
+            let index = assistant_index.ok_or("Provider tool calls have no assistant")?;
+            let assistant = &mut projected[index];
+            // The durable model message remains the source of the text. Reuse its
+            // streamed segmentation when those frames describe the same response.
+            if provider_content != assistant.content || provider_thinking != assistant.thinking {
+                provider_segments.retain(|segment| {
+                    matches!(
+                        segment["type"].as_str(),
+                        Some("toolGroup" | "terminal_notice" | "steering" | "provider_retry")
+                    )
+                });
+                provider_segments.append(&mut assistant.segments);
+            }
+            assistant.segments = provider_segments;
+        }
+        if !provider_calls.is_empty() {
+            calls = provider_calls;
+            calls_changed = true;
+        }
+    } else if !earlier_notices.is_empty() {
+        earlier_notices.append(&mut segments);
+        segments = earlier_notices;
+    }
+    if !retry_placements.is_empty() {
+        let index = assistant_index.ok_or("Provider retry has no assistant")?;
+        let row = &mut projected[index];
+        let durable = std::mem::take(&mut row.segments);
+        let end = durable.len();
+        for (position, segment) in durable.into_iter().enumerate() {
+            if let Some(notices) = retry_placements.remove(&position) {
+                row.segments.extend(notices);
+            }
+            row.segments.push(segment);
+        }
+        if let Some(notices) = retry_placements.remove(&end) {
+            row.segments.extend(notices);
+        }
+    }
+    if !skill_calls.is_empty() {
+        skill_calls.append(&mut calls);
+        calls = skill_calls;
+        if let Some(index) = assistant_index {
+            skill_segments.append(&mut projected[index].segments);
+            projected[index].segments = skill_segments;
+        } else {
+            skill_segments.append(&mut segments);
+            segments = skill_segments;
+        }
+        calls_changed = true;
+    }
+    if !segments.is_empty() || calls_changed {
+        // Hidden turns can have a display-only assistant without a user bubble.
+        let index = if let Some(index) = assistant_index {
+            index
+        } else {
+            let created_at = next_stamp(start.created_at, &mut None)?;
+            projected.insert(
+                start.assistant_index,
+                Projected::new(assistant_id, "assistant", created_at),
+            );
+            start.assistant_index
+        };
+        let row = &mut projected[index];
+        row.content.push_str(&content);
+        row.thinking.push_str(&thinking);
+        row.calls = calls;
+        for segment in segments {
+            if segment["type"] != "error" || !row.segments.contains(&segment) {
+                row.segments.push(segment);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Caller holds a transaction and has checked owner/active status. No independent commit.
 pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     let tables = runtime_tables(db)?;
@@ -986,13 +1256,10 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     }
     let client_ids = tables.client_ids;
     let user_segments = tables.user_segments;
-    let mut projected: Vec<Projected> = vec![];
-    let mut personas = std::collections::HashMap::new();
-    let mut turns = Vec::new();
-    let mut native_receipts = HashSet::new();
+    let mut batch = ProjectionBatch::default();
+    let mut has_persona = false;
     let mut assistant: Option<usize> = None;
     let mut user_log: Option<i64> = None;
-    let mut bytes = 0;
     let mut last_visible_stamp: Option<i64> = None;
     let mut max_event_log_id: i64 = 0;
     let mut projected_event_count: i64 = 0;
@@ -1002,24 +1269,155 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     } else {
         0
     };
+    // Keep display order even when turn events share the same millisecond.
+    let mut last_stamp = if tables.fork_messages {
+        let last: Option<String> = db
+            .prepare_cached(
+                "SELECT MAX(m.created_at) FROM rust_chat_fork_messages f
+                 JOIN messages m ON m.id=f.message_id AND m.session_id=f.session_id
+                 WHERE f.session_id=?",
+            )?
+            .query_row([session], |row| row.get(0))?;
+        last.map(|stamp| {
+            chrono::DateTime::parse_from_rfc3339(&stamp).map(|date| date.timestamp_millis())
+        })
+        .transpose()?
+    } else {
+        None
+    };
+    if tables.imports
+        && let Some(imported) = super::chat_history_import::last_stamp(db, session)?
+    {
+        last_stamp = Some(last_stamp.map_or(imported, |last| last.max(imported)));
+    }
+    let mut existing_sql =
+        String::from("SELECT id FROM messages WHERE session_id=?1 AND (substr(id,1,length(?2))=?2");
+    if client_ids {
+        existing_sql
+            .push_str(" OR id IN (SELECT client_id FROM rust_chat_client_ids WHERE session_id=?1)");
+    }
+    existing_sql.push(')');
+    if through > 0 {
+        existing_sql.push_str(
+            " AND id NOT IN (SELECT message_id FROM rust_chat_imports WHERE session_id=?1)",
+        );
+    }
+    let mut stale = db
+        .prepare_cached(&existing_sql)?
+        .query_map(params![session, prefix(session)], |row| {
+            row.get::<_, String>(0)
+        })?
+        .collect::<Result<HashSet<_>, _>>()?;
+
+    // Keep unchanged rows in place so checkpoint foreign keys survive appends.
+    // The reference migration invalidates the checkpoint when covered rows change.
+    let mut insert = db.prepare_cached(
+        "INSERT INTO messages(id,session_id,role,content,tool_calls,created_at,segments,thinking)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+    )?;
+    let mut update_message = db.prepare_cached(
+        "UPDATE messages SET role=?3,content=?4,tool_calls=?5,created_at=?6
+         WHERE id=?1 AND session_id=?2
+           AND (role,content,tool_calls,created_at) IS NOT (?3,?4,?5,?6)",
+    )?;
+    let mut update_metadata = db.prepare_cached(
+        "UPDATE messages SET segments=?3,thinking=?4 WHERE id=?1 AND session_id=?2
+           AND (segments,thinking) IS NOT (?3,?4)",
+    )?;
+    let discarded =
+        if read_fresh_stream_stats(db, session)?.is_some_and(|(stats, _)| !stats.has_rollback) {
+            HashSet::new()
+        } else {
+            discarded_provider_attempts(db, session)?
+        };
+    let mut flush = |batch: &mut ProjectionBatch, next_user| -> Result<(), Error> {
+        project_turn_stream(db, session, batch, next_user, &discarded)?;
+        for mut row in batch.rows.drain(..) {
+            let millis = chrono::DateTime::parse_from_rfc3339(&row.created_at)?.timestamp_millis();
+            row.created_at = next_stamp(millis, &mut last_stamp)?;
+            let id = row.client_id.clone().unwrap_or_else(|| row.id.clone());
+            let segments = if let Some(log) = row.segment_log {
+                db.query_row(
+                    "SELECT segments FROM rust_chat_user_segments WHERE session_id=? AND log_id=?",
+                    params![session, log],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+            } else if row.inline_receipt {
+                Some(INLINE_RECEIPT.to_owned())
+            } else if row.segments.is_empty() {
+                None
+            } else {
+                Some(serde_json::to_string(&row.segments)?)
+            };
+            let tool_calls = (!row.calls.is_empty())
+                .then(|| serde_json::to_string(&row.calls))
+                .transpose()?;
+            let thinking = (!row.thinking.is_empty()).then_some(row.thinking.as_str());
+            let persist_calls = tool_calls.clone();
+            if stale.remove(&id) {
+                update_message.execute(params![
+                    id,
+                    session,
+                    row.role,
+                    row.content,
+                    tool_calls,
+                    row.created_at
+                ])?;
+                update_metadata.execute(params![id, session, segments, thinking])?;
+            } else {
+                insert.execute(params![
+                    id,
+                    session,
+                    row.role,
+                    row.content,
+                    tool_calls,
+                    row.created_at,
+                    segments,
+                    thinking
+                ])?;
+            }
+            // Spawn results carry full nested transcripts; retain them keyed by
+            // sub-agent id so they survive message stubbing and restarts.
+            if let Some(calls) = &persist_calls {
+                let _ = crate::services::sub_agent_history::persist_sub_agent_histories(
+                    db,
+                    session,
+                    &id,
+                    Some(calls.as_str()),
+                );
+            }
+            if row.role == "assistant"
+                && let Some(persona) = &batch.persona
+            {
+                db.execute(
+                    "UPDATE messages SET persona=?1 WHERE session_id=?2 AND id=?3 AND role='assistant'",
+                    params![persona, session, id],
+                )?;
+            }
+        }
+        batch.turn = None;
+        batch.persona = None;
+        batch.native_receipts.clear();
+        Ok(())
+    };
+
+    // Merge two ordered index scans. Sorting all payloads would defeat the
+    // per-turn memory savings when a long transcript needs repair.
     let mut statement = db.prepare_cached(
         "SELECT log_id,payload,created_at,length(CAST(payload AS BLOB)),type
-         FROM session_events WHERE session_id=?1 AND type=?2 AND log_id>?6
+         FROM session_events WHERE session_id=?1 AND type=?2 AND log_id>?4
          UNION ALL
-         SELECT log_id,payload,created_at,length(CAST(payload AS BLOB)),type FROM (
-           SELECT log_id,payload,created_at,type FROM session_events
-           WHERE session_id=?1 AND type=?3 AND log_id>?6 ORDER BY log_id DESC LIMIT ?4
-         ) ORDER BY log_id LIMIT ?5",
+         SELECT log_id,payload,created_at,length(CAST(payload AS BLOB)),type
+         FROM session_events WHERE session_id=?1 AND type=?3 AND log_id>?4
+         ORDER BY log_id",
     )?;
     let mut records = statement.query(params![
         session,
         EVENT_TYPE,
         TERMINAL_RECEIPT_EVENT,
-        MAX_TERMINAL_RECEIPTS as i64,
-        (MAX_EVENTS + MAX_TERMINAL_RECEIPTS + 1) as i64,
-        through,
+        through
     ])?;
-    let mut count = 0;
     while let Some(record) = records.next()? {
         let size: i64 = record.get(3)?;
         let kind: String = record.get(4)?;
@@ -1045,16 +1443,11 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
             );
             row.content = content.to_owned();
             row.inline_receipt = receipt["inline"] == true;
-            projected.push(row);
+            batch.rows.push(row);
             continue;
         }
-        count += 1;
         if !(0..=1024 * 1024).contains(&size) {
             return Err("Turn projection event exceeds limits".into());
-        }
-        bytes += size as usize;
-        if count > MAX_EVENTS || bytes > MAX_HISTORY_BYTES {
-            return Err("Turn projection history exceeds limits".into());
         }
         let log: i64 = record.get(0)?;
         let payload = record.get_ref(1)?.as_str()?;
@@ -1067,12 +1460,12 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
         if matches!(
             event,
             TurnEvent::User { .. } | TurnEvent::SyntheticUser { .. }
-        ) && value["persona"].is_object()
-        {
-            personas.insert(
-                format!("{}{log}:assistant", prefix(session)),
-                value["persona"].to_string(),
-            );
+        ) {
+            flush(&mut batch, Some(log))?;
+            if value["persona"].is_object() {
+                batch.persona = Some(value["persona"].to_string());
+                has_persona = true;
+            }
         }
         match event {
             TurnEvent::HistoryCheckpoint { .. } | TurnEvent::UploadedUser { .. } => {
@@ -1091,12 +1484,12 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                         next_stamp(now, &mut last_visible_stamp)?,
                     );
                     row.content = notice;
-                    projected.push(row);
+                    batch.rows.push(row);
                 }
-                turns.push(ProjectedTurnStart {
+                batch.turn = Some(ProjectedTurnStart {
                     log_id: log,
                     last_model_log_id: None,
-                    assistant_index: projected.len(),
+                    assistant_index: batch.rows.len(),
                     created_at: now,
                     segment_boundaries: Vec::new(),
                 });
@@ -1122,11 +1515,11 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                         )
                         .optional()?;
                 }
-                projected.push(row);
-                turns.push(ProjectedTurnStart {
+                batch.rows.push(row);
+                batch.turn = Some(ProjectedTurnStart {
                     log_id: log,
                     last_model_log_id: None,
-                    assistant_index: projected.len(),
+                    assistant_index: batch.rows.len(),
                     created_at: now,
                     segment_boundaries: Vec::new(),
                 });
@@ -1139,22 +1532,23 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 let index = if let Some(index) = assistant {
                     index
                 } else {
-                    projected.push(Projected::new(
+                    batch.rows.push(Projected::new(
                         format!("{}{turn}:assistant", prefix(session)),
                         "assistant",
                         next_stamp(now, &mut last_visible_stamp)?,
                     ));
-                    let index = projected.len() - 1;
+                    let index = batch.rows.len() - 1;
                     assistant = Some(index);
                     index
                 };
-                projected[index].segments.push(steering_segment(&receipt)?);
-                turns
-                    .last_mut()
+                batch.rows[index].segments.push(steering_segment(&receipt)?);
+                batch
+                    .turn
+                    .as_mut()
                     .ok_or("Missing projected turn")?
                     .segment_boundaries
-                    .push((log, projected[index].segments.len()));
-                native_receipts.insert(log - 1);
+                    .push((log, batch.rows[index].segments.len()));
+                batch.native_receipts.insert(log - 1);
             }
             TurnEvent::Assistant {
                 content,
@@ -1165,16 +1559,16 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 let index = if let Some(index) = assistant {
                     index
                 } else {
-                    projected.push(Projected::new(
+                    batch.rows.push(Projected::new(
                         format!("{}{turn}:assistant", prefix(session)),
                         "assistant",
                         next_stamp(now, &mut last_visible_stamp)?,
                     ));
-                    let index = projected.len() - 1;
+                    let index = batch.rows.len() - 1;
                     assistant = Some(index);
                     index
                 };
-                let row = &mut projected[index];
+                let row = &mut batch.rows[index];
                 row.content.push_str(&content);
                 row.thinking.push_str(&thinking);
                 if !thinking.is_empty() {
@@ -1199,8 +1593,9 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 if !ids.is_empty() {
                     row.segments.push(json!({"type":"toolGroup","callIds":ids}));
                 }
-                turns
-                    .last_mut()
+                batch
+                    .turn
+                    .as_mut()
                     .ok_or("Missing projected turn")?
                     .segment_boundaries
                     .push((log, row.segments.len()));
@@ -1210,7 +1605,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 name,
                 result,
             } => {
-                let row = &mut projected[assistant.ok_or("Tool result has no assistant")?];
+                let row = &mut batch.rows[assistant.ok_or("Tool result has no assistant")?];
                 let call = row
                     .calls
                     .iter_mut()
@@ -1231,395 +1626,21 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
         }
         // Stream replay only needs the latest model record in each turn. The
         // previous SQL lookup excluded i64::MAX for the final turn.
-        if log < i64::MAX && let Some(turn) = turns.last_mut() {
+        if log < i64::MAX
+            && let Some(turn) = batch.turn.as_mut()
+        {
             turn.last_model_log_id = Some(log);
         }
     }
     drop(records);
     drop(statement);
-    // A provider-owned tool call remains a stream record even after its model
-    // response commits. Project those summaries and preserve the display tail
-    // of earlier turns, which stream_tail can no longer reach.
-    let mut rollbacks = db.prepare_cached(
-        "SELECT json_extract(payload,'$.providerAttemptId') FROM session_events
-         WHERE session_id=?1 AND type='rust.chat.stream'
-           AND json_extract(payload,'$.type')='content_rollback' LIMIT ?2",
-    )?;
-    let discarded_attempts: HashSet<String> = rollbacks
-        .query_map(params![session, MAX_STREAM_EVENTS + 1], |row| {
-            row.get::<_, Option<String>>(0)
-        })?
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .flatten()
-        .collect();
-    let mut historical = Vec::new();
-    let mut stream_count = 0usize;
-    let mut stream_bytes = 0usize;
-    for (index, start) in turns.iter().enumerate() {
-        let turn = start.log_id;
-        let next_user = turns.get(index + 1).map(|start| start.log_id);
-        let assistant_id = format!("{}{turn}:assistant", prefix(session));
-        let assistant_index = projected.iter().position(|row| row.id == assistant_id);
-        let last_model = start.last_model_log_id.ok_or("Missing model record for turn")?;
-        let stream_end = next_user.unwrap_or(last_model);
-        let mut stmt = db.prepare_cached(
-            "SELECT payload,length(CAST(payload AS BLOB)),created_at,log_id FROM session_events WHERE session_id=?1 AND type='rust.chat.stream' AND log_id>?2 AND log_id<?3 ORDER BY log_id LIMIT ?4",
-        )?;
-        let mut rows = stmt.query(params![session, turn, stream_end, MAX_STREAM_EVENTS + 1])?;
-        let (mut content, mut thinking, mut segments) = (String::new(), String::new(), Vec::new());
-        let mut calls = assistant_index
-            .map(|index| projected[index].calls.clone())
-            .unwrap_or_default();
-        let uses_durable_segments = !calls.is_empty()
-            || assistant_index.is_some_and(|index| {
-                projected[index]
-                    .segments
-                    .iter()
-                    .any(|segment| segment["type"] == "steering")
-            });
-        let mut retry_placements: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
-        let mut calls_changed = false;
-        let mut slots = std::collections::HashMap::new();
-        let (mut provider_content, mut provider_thinking, mut provider_segments) =
-            (String::new(), String::new(), Vec::new());
-        let mut provider_calls = Vec::new();
-        let mut earlier_notices = Vec::new();
-        let (mut skill_calls, mut skill_segments) = (Vec::new(), Vec::new());
-        while let Some(row) = rows.next()? {
-            let size: i64 = row.get(1)?;
-            if !(0..=MAX_STREAM_EVENT_BYTES as i64).contains(&size) {
-                return Err("Stream frame exceeds limits".into());
-            }
-            stream_count += 1;
-            stream_bytes += size as usize;
-            if stream_count > MAX_STREAM_EVENTS as usize || stream_bytes > MAX_STREAM_BYTES as usize {
-                return Err("Stream history exceeds limits".into());
-            }
-            let frame: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
-            if is_discarded_provider_delta(&frame, &discarded_attempts) {
-                continue;
-            }
-            // Skills are announced before the first provider response, regardless of
-            // how many later model records the turn writes.
-            if matches!(frame["type"].as_str(), Some("skill.start" | "skill.result"))
-                && frame["sessionId"] == session
-            {
-                apply_display_tool_frame(
-                    &mut skill_calls,
-                    &mut skill_segments,
-                    &frame,
-                    row.get(2)?,
-                );
-                continue;
-            }
-            let log_id = row.get::<_, i64>(3)?;
-            if frame["type"] == "steering" && native_receipts.contains(&log_id) {
-                continue;
-            }
-            if log_id < last_model {
-                if frame["type"] == "terminal_notice" {
-                    let notice = terminal_notice(&frame)?;
-                    earlier_notices.push(notice.clone());
-                    provider_segments.push(notice);
-                }
-                if frame["sessionId"] == session {
-                    match frame["type"].as_str() {
-                        Some(kind @ ("token" | "thinking")) => {
-                            append_display_text(
-                                &mut provider_content,
-                                &mut provider_thinking,
-                                &mut provider_segments,
-                                kind,
-                                &frame,
-                            )?;
-                        }
-                        Some("provider_retry") if uses_durable_segments => {
-                            // Insert after the last committed response or steering event.
-                            // This keeps retry notices between local tool groups and replies.
-                            let boundary = start
-                                .segment_boundaries
-                                .partition_point(|(id, _)| *id < log_id);
-                            let position = start.segment_boundaries[..boundary]
-                                .last()
-                                .map_or(0, |(_, len)| *len);
-                            append_provider_retry(
-                                retry_placements.entry(position).or_default(),
-                                &frame,
-                            )?;
-                        }
-                        Some("provider_retry") => {
-                            append_provider_retry(&mut earlier_notices, &frame)?;
-                            append_provider_retry(&mut provider_segments, &frame)?;
-                        }
-                        Some("steering") => {
-                            let segment = steering_segment(&frame)?;
-                            earlier_notices.push(segment.clone());
-                            provider_segments.push(segment);
-                        }
-                        Some("tool.start" | "tool.output" | "tool.result") => {
-                            apply_display_tool_frame(
-                                &mut provider_calls,
-                                &mut provider_segments,
-                                &frame,
-                                row.get(2)?,
-                            );
-                        }
-                        _ => {}
-                    }
-                }
-                continue;
-            }
-            match frame["type"].as_str() {
-                Some("terminal_notice") => segments.push(terminal_notice(&frame)?),
-                Some("provider_retry") if frame["sessionId"] == session => {
-                    append_provider_retry(&mut segments, &frame)?;
-                }
-                Some("steering") if frame["hidden"] != true && frame["sessionId"] == session => {
-                    segments.push(steering_segment(&frame)?);
-                }
-
-                Some(kind @ ("token" | "thinking")) => {
-                    append_display_text(&mut content, &mut thinking, &mut segments, kind, &frame)?;
-                }
-                Some("error") => {
-                    let message = frame["message"].as_str().ok_or("Invalid error frame")?;
-                    let segment = json!({"type":"error","content":message});
-                    if !segments.contains(&segment) {
-                        segments.push(segment);
-                    }
-                }
-                Some("tool_call_delta") => {
-                    apply_call_delta(&mut calls, &mut segments, &mut slots, &frame, row.get(2)?)?;
-                    calls_changed = true;
-                }
-                Some("tool_start" | "tool_result") => {
-                    calls_changed |= apply_tool_frame(&mut calls, &frame)?;
-                }
-                Some("tool.start" | "tool.output" | "tool.result")
-                    if frame["sessionId"] == session =>
-                {
-                    calls_changed |= apply_display_tool_frame(
-                        &mut provider_calls,
-                        &mut segments,
-                        &frame,
-                        row.get(2)?,
-                    );
-                }
-                Some("tool.approval-required") => {}
-                _ if is_non_message_frame(&frame, session) => {}
-                _ => return Err("Unprojected stream frame".into()),
-            }
-        }
-        if !provider_calls.is_empty()
-            || (assistant_index.is_some()
-                && !uses_durable_segments
-                && provider_segments.iter().any(|segment| {
-                    matches!(
-                        segment["type"].as_str(),
-                        Some("steering" | "provider_retry")
-                    )
-                }))
-        {
-            if !provider_calls.is_empty() && !calls.is_empty() {
-                return Err("Provider and local tool calls share a turn".into());
-            }
-            if !provider_segments.is_empty() {
-                let index = assistant_index.ok_or("Provider tool calls have no assistant")?;
-                let assistant = &mut projected[index];
-                // The durable model message remains the source of the text. Reuse its
-                // streamed segmentation when those frames describe the same response.
-                if provider_content != assistant.content || provider_thinking != assistant.thinking
-                {
-                    provider_segments.retain(|segment| {
-                        matches!(
-                            segment["type"].as_str(),
-                            Some("toolGroup" | "terminal_notice" | "steering" | "provider_retry")
-                        )
-                    });
-                    provider_segments.append(&mut assistant.segments);
-                }
-                assistant.segments = provider_segments;
-            }
-            if !provider_calls.is_empty() {
-                calls = provider_calls;
-                calls_changed = true;
-            }
-        } else if !earlier_notices.is_empty() {
-            earlier_notices.append(&mut segments);
-            segments = earlier_notices;
-        }
-        if !retry_placements.is_empty() {
-            let index = assistant_index.ok_or("Provider retry has no assistant")?;
-            let row = &mut projected[index];
-            let durable = std::mem::take(&mut row.segments);
-            let end = durable.len();
-            for (position, segment) in durable.into_iter().enumerate() {
-                if let Some(notices) = retry_placements.remove(&position) {
-                    row.segments.extend(notices);
-                }
-                row.segments.push(segment);
-            }
-            if let Some(notices) = retry_placements.remove(&end) {
-                row.segments.extend(notices);
-            }
-        }
-        if !skill_calls.is_empty() {
-            skill_calls.append(&mut calls);
-            calls = skill_calls;
-            if let Some(index) = assistant_index {
-                skill_segments.append(&mut projected[index].segments);
-                projected[index].segments = skill_segments;
-            } else {
-                skill_segments.append(&mut segments);
-                segments = skill_segments;
-            }
-            calls_changed = true;
-        }
-        if !segments.is_empty() || calls_changed {
-            historical.push((start, content, thinking, segments, calls));
-        }
-    }
-    // Insert from the end so earlier insertion positions stay valid. A hidden
-    // turn can have a display-only assistant without a preceding user bubble.
-    for (start, content, thinking, segments, calls) in historical.into_iter().rev() {
-        let id = format!("{}{}:assistant", prefix(session), start.log_id);
-        let index = if let Some(index) = projected.iter().position(|row| row.id == id) {
-            index
-        } else {
-            let created_at = next_stamp(start.created_at, &mut None)?;
-            projected.insert(
-                start.assistant_index,
-                Projected::new(id, "assistant", created_at),
-            );
-            start.assistant_index
-        };
-        let row = &mut projected[index];
-        row.content.push_str(&content);
-        row.thinking.push_str(&thinking);
-        row.calls = calls;
-        for segment in segments {
-            if segment["type"] != "error" || !row.segments.contains(&segment) {
-                row.segments.push(segment);
-            }
-        }
-    }
-    // Keep display order even when turn events share the same millisecond.
-    let mut last_stamp = if tables.fork_messages {
-        let last: Option<String> = db
-            .prepare_cached(
-                "SELECT MAX(m.created_at) FROM rust_chat_fork_messages f
-                 JOIN messages m ON m.id=f.message_id AND m.session_id=f.session_id
-                 WHERE f.session_id=?",
-            )?
-            .query_row([session], |row| row.get(0))?;
-        last.map(|stamp| {
-            chrono::DateTime::parse_from_rfc3339(&stamp).map(|date| date.timestamp_millis())
-        })
-        .transpose()?
-    } else {
-        None
-    };
-    if tables.imports
-        && let Some(imported) = super::chat_history_import::last_stamp(db, session)?
-    {
-        last_stamp = Some(last_stamp.map_or(imported, |last| last.max(imported)));
-    }
-    for row in &mut projected {
-        let millis = chrono::DateTime::parse_from_rfc3339(&row.created_at)?.timestamp_millis();
-        row.created_at = next_stamp(millis, &mut last_stamp)?;
-    }
-    let prefix = prefix(session);
-    let mut existing_sql =
-        String::from("SELECT id FROM messages WHERE session_id=?1 AND (substr(id,1,length(?2))=?2");
-    if client_ids {
-        existing_sql
-            .push_str(" OR id IN (SELECT client_id FROM rust_chat_client_ids WHERE session_id=?1)");
-    }
-    existing_sql.push(')');
-    if through > 0 {
-        existing_sql.push_str(" AND id NOT IN (SELECT message_id FROM rust_chat_imports WHERE session_id=?1)");
-    }
-    let mut stale = db
-        .prepare_cached(&existing_sql)?
-        .query_map(params![session, prefix], |row| row.get::<_, String>(0))?
-        .collect::<Result<HashSet<_>, _>>()?;
-
-    // Keep unchanged rows in place so checkpoint foreign keys survive appends.
-    // The reference migration invalidates the checkpoint when covered rows change.
-    let mut insert = db.prepare_cached(
-        "INSERT INTO messages(id,session_id,role,content,tool_calls,created_at,segments,thinking)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-    )?;
-    let mut update_message = db.prepare_cached(
-        "UPDATE messages SET role=?3,content=?4,tool_calls=?5,created_at=?6
-         WHERE id=?1 AND session_id=?2
-           AND (role,content,tool_calls,created_at) IS NOT (?3,?4,?5,?6)",
-    )?;
-    let mut update_metadata = db.prepare_cached(
-        "UPDATE messages SET segments=?3,thinking=?4 WHERE id=?1 AND session_id=?2
-           AND (segments,thinking) IS NOT (?3,?4)",
-    )?;
-    for row in projected {
-        let id = row.client_id.clone().unwrap_or_else(|| row.id.clone());
-        let segments = if let Some(log) = row.segment_log {
-            db.query_row(
-                "SELECT segments FROM rust_chat_user_segments WHERE session_id=? AND log_id=?",
-                params![session, log],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()?
-        } else if row.inline_receipt {
-            Some(INLINE_RECEIPT.to_owned())
-        } else if row.segments.is_empty() {
-            None
-        } else {
-            Some(serde_json::to_string(&row.segments)?)
-        };
-        let tool_calls = (!row.calls.is_empty())
-            .then(|| serde_json::to_string(&row.calls))
-            .transpose()?;
-        let thinking = (!row.thinking.is_empty()).then_some(row.thinking.as_str());
-        let persist_calls = tool_calls.clone();
-        if stale.remove(&id) {
-            update_message.execute(params![
-                id,
-                session,
-                row.role,
-                row.content,
-                tool_calls,
-                row.created_at
-            ])?;
-            update_metadata.execute(params![id, session, segments, thinking])?;
-        } else {
-            insert.execute(params![
-                id,
-                session,
-                row.role,
-                row.content,
-                tool_calls,
-                row.created_at,
-                segments,
-                thinking
-            ])?;
-        }
-        // Spawn results carry full nested transcripts; retain them keyed by
-        // sub-agent id so they survive message stubbing and restarts.
-        if let Some(calls) = &persist_calls {
-            let _ = crate::services::sub_agent_history::persist_sub_agent_histories(
-                db,
-                session,
-                &id,
-                Some(calls.as_str()),
-            );
-        }
-        if let Some(persona) = personas.get(&id) {
-            db.execute(
-                "UPDATE messages SET persona=?1 WHERE session_id=?2 AND id=?3 AND role='assistant'",
-                params![persona, session, id],
-            )?;
-        }
-    }
+    let last_turn_log_id = batch.turn.as_ref().map_or(0, |t| t.log_id);
+    let last_model_log_id = batch
+        .turn
+        .as_ref()
+        .and_then(|t| t.last_model_log_id)
+        .unwrap_or(0);
+    flush(&mut batch, None)?;
     let mut delete = db.prepare_cached("DELETE FROM messages WHERE id=?1 AND session_id=?2")?;
     for id in stale {
         delete.execute(params![id, session])?;
@@ -1627,8 +1648,6 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     let projected_message_count: i64 = db
         .prepare_cached("SELECT count(*) FROM messages WHERE session_id=?1")?
         .query_row([session], |row| row.get(0))?;
-    let last_turn_log_id = turns.last().map(|t| t.log_id).unwrap_or(0);
-    let last_model_log_id = turns.last().and_then(|t| t.last_model_log_id).unwrap_or(0);
     let last_created_at_ms = last_stamp.unwrap_or(0);
     let has_complex = i64::from(
         through > 0
@@ -1636,7 +1655,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
             || tables.briefings
             || tables.imports
             || has_terminal_receipt
-            || !personas.is_empty(),
+            || has_persona,
     );
     let save_state = |db: &Connection| -> rusqlite::Result<()> {
         db.prepare_cached(
@@ -1749,8 +1768,6 @@ pub(super) fn try_project_incremental_user(
         if stats.last_special_stream_log_id > last_model_log_id
             || stats.has_rollback
             || !stats.all_valid_type
-            || stats.stream_count > MAX_STREAM_EVENTS
-            || stats.stream_bytes > MAX_STREAM_BYTES
             || stats.max_frame_bytes > MAX_STREAM_EVENT_BYTES as i64
         {
             return Ok(false);
@@ -1863,8 +1880,6 @@ pub(super) fn try_project_incremental_assistant(
     if stats.last_special_stream_log_id > last_turn_log_id
         || stats.has_rollback
         || !stats.all_valid_type
-        || stats.stream_count > MAX_STREAM_EVENTS
-        || stats.stream_bytes > MAX_STREAM_BYTES
         || stats.max_frame_bytes > MAX_STREAM_EVENT_BYTES as i64
     {
         return Ok(false);
@@ -1888,7 +1903,7 @@ pub(super) fn try_project_incremental_assistant(
     }
     let mut last_stamp = Some(last_created_at_ms);
     let created_at = next_stamp(now_ms, &mut last_stamp)?;
-    let id = format!("{}{last_turn_log_id}:assistant", prefix(session));
+    let id = projected_assistant_id(session, last_turn_log_id);
     let mut segments_vec = Vec::with_capacity(2);
     if !thinking.is_empty() {
         segments_vec.push(json!({"type":"thinking","content":thinking}));
@@ -2009,12 +2024,8 @@ fn stream_tail_with_stats(
              )",
         )?
         .query_row(params![session, EVENT_TYPE], |r| r.get(0))?;
-    let mut discarded_attempts = HashSet::new();
     if !(0..=MAX_STREAM_EVENT_BYTES as i64).contains(&stats.max_frame_bytes) {
         return Err("Stream frame exceeds limits".into());
-    }
-    if stats.stream_count > MAX_STREAM_EVENTS || stats.stream_bytes > MAX_STREAM_BYTES {
-        return Err("Stream history exceeds limits".into());
     }
     if !stats.all_valid_type {
         return Err("Invalid stream frame".into());
@@ -2022,19 +2033,11 @@ fn stream_tail_with_stats(
     if stats.max_log_id <= last_turn_boundary {
         return Ok((String::new(), String::new(), Vec::new(), None));
     }
-    if stats.has_rollback {
-        let mut rollbacks = db.prepare_cached(
-            "SELECT json_extract(payload,'$.providerAttemptId') FROM session_events
-             WHERE session_id=?1 AND type='rust.chat.stream'
-               AND json_extract(payload,'$.type')='content_rollback' LIMIT ?2",
-        )?;
-        let mut rows = rollbacks.query(params![session, MAX_STREAM_EVENTS + 1])?;
-        while let Some(row) = rows.next()? {
-            if let Some(id) = row.get::<_, Option<String>>(0)? {
-                discarded_attempts.insert(id);
-            }
-        }
-    }
+    let discarded_attempts = if stats.has_rollback {
+        discarded_provider_attempts(db, session)?
+    } else {
+        HashSet::new()
+    };
     let mut statement = db.prepare_cached("SELECT payload,created_at FROM session_events WHERE session_id=? AND type='rust.chat.stream' AND log_id>? ORDER BY log_id")?;
     let mut rows = statement.query(params![session, last_turn_boundary])?;
     let (mut content, mut thinking, mut segments) = (String::new(), String::new(), Vec::new());
@@ -2045,7 +2048,10 @@ fn stream_tail_with_stats(
     let mut pending: Option<HashSet<String>> = None;
     let mut slots = std::collections::HashMap::new();
     let mut skill_calls = Vec::new();
-    let load_calls = |db: &Connection, calls_loaded: &mut bool, calls: &mut Vec<Value>| -> Result<(), Error> {
+    let load_calls = |db: &Connection,
+                      calls_loaded: &mut bool,
+                      calls: &mut Vec<Value>|
+     -> Result<(), Error> {
         if *calls_loaded {
             return Ok(());
         }
@@ -2569,7 +2575,11 @@ fn read_projected_message_window(
         // cannot be advertised as deferred details belonging to the row.
         let overridden = include_tail && index + 1 == total && partial_calls.is_some();
         let message = display_history_row(row, session, index, summarize && !overridden, compact)?;
-        let projected_cap = if from_tail { SUMMARY_PAGE_BYTES } else { MAX_BYTES };
+        let projected_cap = if from_tail {
+            SUMMARY_PAGE_BYTES
+        } else {
+            MAX_BYTES
+        };
         if summarize {
             let mut encoded_size = JsonBudget(0);
             let measured = serde_json::to_writer(&mut encoded_size, &message);
@@ -2595,13 +2605,19 @@ fn read_projected_message_window(
     };
     // A page cut short by the byte budget ends at the first index not yet
     // returned; callers compare this against their requested window.
-    let returned_end = if from_tail { end } else { db_start + messages.len() };
+    let returned_end = if from_tail {
+        end
+    } else {
+        db_start + messages.len()
+    };
     if from_tail {
         messages.reverse();
     }
     if (has_partial || live_empty) && include_tail {
         if synthetic {
-            messages.push(json!({"id":format!("{session}-{}",total-1),"role":"assistant","content":""}));
+            messages.push(
+                json!({"id":format!("{session}-{}",total-1),"role":"assistant","content":""}),
+            );
         }
         if has_partial && let Some(last) = messages.last_mut() {
             let existing = last["content"].as_str().unwrap_or("").to_owned();
@@ -2697,7 +2713,8 @@ pub(crate) async fn project_message_window_for_http(
                 .map_err(|_| "Invalid message cursor".to_owned())
         })
         .transpose()?;
-    const HTTP_HISTORY_ACCESS: &str = "SELECT s.user_id, s.last_active_at, s.user_id=?2 FROM sessions s
+    const HTTP_HISTORY_ACCESS: &str =
+        "SELECT s.user_id, s.last_active_at, s.user_id=?2 FROM sessions s
          WHERE s.id=?1 AND s.status='active' AND (s.user_id=?2 OR
             (?3 AND s.shared_with_project=1 AND EXISTS (
                 SELECT 1 FROM projects p WHERE p.id=s.project_id AND p.status='active' AND
@@ -2814,7 +2831,10 @@ struct FreshProjection {
     visible_message_count: Option<usize>,
 }
 
-fn check_projection_fresh(db: &Connection, session: &str) -> Result<Option<FreshProjection>, Error> {
+fn check_projection_fresh(
+    db: &Connection,
+    session: &str,
+) -> Result<Option<FreshProjection>, Error> {
     let cur_max_event: i64 = db
         .prepare_cached(
             "SELECT MAX(
@@ -2826,7 +2846,9 @@ fn check_projection_fresh(db: &Connection, session: &str) -> Result<Option<Fresh
             row.get(0)
         })?;
     if cur_max_event == 0 {
-        return Ok(Some(FreshProjection { visible_message_count: None }));
+        return Ok(Some(FreshProjection {
+            visible_message_count: None,
+        }));
     }
     let state: Option<(i64, i64)> = match db.prepare_cached(
         "SELECT projected_log_id,projected_message_count
@@ -2863,7 +2885,9 @@ fn check_projection_fresh(db: &Connection, session: &str) -> Result<Option<Fresh
         return Ok(None);
     }
     let visible = usize::try_from(visible_msgs).map_err(|_| "Invalid message count")?;
-    Ok(Some(FreshProjection { visible_message_count: Some(visible) }))
+    Ok(Some(FreshProjection {
+        visible_message_count: Some(visible),
+    }))
 }
 
 fn is_projection_fresh(db: &Connection, session: &str) -> Result<bool, Error> {
@@ -2926,7 +2950,11 @@ fn try_read_projected_message_window_bytes(
     let db_end = end.min(db_total);
     let db_start = start.min(db_end);
     let mut statement = tx.prepare_cached(MESSAGES_WINDOW_ASC_SQL)?;
-    let mut rows = statement.query(params![session, (db_end - db_start) as i64, db_start as i64])?;
+    let mut rows = statement.query(params![
+        session,
+        (db_end - db_start) as i64,
+        db_start as i64
+    ])?;
     #[derive(serde::Serialize)]
     #[serde(rename_all = "camelCase")]
     struct FastHistoryMessage {
@@ -3043,11 +3071,11 @@ fn try_read_projected_message_window_bytes(
             compact_raw
         } else {
             match row.get_ref(3)? {
-                rusqlite::types::ValueRef::Text(bytes) => std::str::from_utf8(bytes)
-                    .ok()
-                    .and_then(|raw| {
+                rusqlite::types::ValueRef::Text(bytes) => {
+                    std::str::from_utf8(bytes).ok().and_then(|raw| {
                         serde_json::from_str::<Box<serde_json::value::RawValue>>(raw).ok()
-                    }),
+                    })
+                }
                 _ => None,
             }
         };
@@ -3094,7 +3122,9 @@ fn try_read_projected_message_window_bytes(
         start: from.map(|_| start),
         end: from.map(|_| end),
     };
-    let mut out = BoundedJsonBuf(Vec::with_capacity(raw_bytes.saturating_add(512).min(MAX_BYTES)));
+    let mut out = BoundedJsonBuf(Vec::with_capacity(
+        raw_bytes.saturating_add(512).min(MAX_BYTES),
+    ));
     if serde_json::to_writer(&mut out, &response).is_err() {
         // Defer to the slow projected window, which returns a partial page.
         return Ok(None);
@@ -3566,6 +3596,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rebuilding_preserves_early_terminal_notices_after_many_commands() {
+        let (auth, store) = setup();
+        auth.with_database(|db| {
+            db.execute(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<513)
+                 INSERT INTO session_events(session_id,log_id,type,payload,created_at)
+                 SELECT 's',i,?1,json_object('content',printf('command %d',i),'inline',0),i FROM n",
+                [TERMINAL_RECEIPT_EVENT],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        store
+            .append(TurnEvent::User {
+                content: "later".into(),
+            })
+            .await
+            .unwrap();
+        let oldest = page(&auth, 1, Some("1")).await;
+        assert_eq!(oldest["total"], 514);
+        assert_eq!(oldest["messages"][0]["content"], "command 1");
+        assert_eq!(
+            page(&auth, 1, None).await["messages"][0]["content"],
+            "later"
+        );
+        auth.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn chat_window_repairs_stale_and_missing_stream_stats_once() {
         let (auth, store) = setup();
         auth.with_database(|db| {
@@ -3598,7 +3658,8 @@ mod tests {
         let expected = page(&auth, 5, None).await;
         assert_eq!(expected["messages"].as_array().unwrap().len(), 5);
         let stats = checked_stream_stats(&auth).await;
-        assert_eq!(stats.stream_count, 8192);
+        // Each user append also records one request frame.
+        assert_eq!(stats.stream_count, 8192 + 6);
         auth.with_database(|db| {
             db.execute("UPDATE rust_chat_stream_stats SET max_log_id=max_log_id-1,stream_count=0 WHERE session_id='s'", [])?;
             Ok(())
@@ -3652,7 +3713,9 @@ mod tests {
                 [],
             )?;
             Ok(())
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         assert_eq!(page(&auth, 5, None).await, expected);
         assert_eq!(checked_stream_stats(&auth).await, stats);
         auth.shutdown().await.unwrap();
@@ -4304,15 +4367,26 @@ mod tests {
             .await
             .unwrap();
         let snapshot = page(&auth, 10, None).await;
-        assert_eq!(snapshot["messages"][1]["segments"][0]["content"], "rust failure");
+        assert_eq!(
+            snapshot["messages"][1]["segments"][0]["content"],
+            "rust failure"
+        );
 
         auth.with_database(|db| {
-            db.execute("INSERT INTO session_events(session_id,log_id,type,payload,created_at)
-                SELECT 's',MAX(log_id)+1,'request',?,0 FROM session_events WHERE session_id='s'", [json!({"type":"request"}).to_string()])?;
-            db.execute("INSERT INTO messages(id,session_id,role,content,created_at)
-                VALUES('ts-assistant','s','assistant','typescript answer','2099-01-01T00:00:00Z')", [])?;
+            db.execute(
+                "INSERT INTO session_events(session_id,log_id,type,payload,created_at)
+                SELECT 's',MAX(log_id)+1,'request',?,0 FROM session_events WHERE session_id='s'",
+                [json!({"type":"request"}).to_string()],
+            )?;
+            db.execute(
+                "INSERT INTO messages(id,session_id,role,content,created_at)
+                VALUES('ts-assistant','s','assistant','typescript answer','2099-01-01T00:00:00Z')",
+                [],
+            )?;
             Ok(())
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
 
         let snapshot = page(&auth, 10, None).await;
         let answer = snapshot["messages"].as_array().unwrap().last().unwrap();
@@ -4890,7 +4964,10 @@ mod tests {
         assert_eq!(summarized["total"], 6);
         assert_eq!(summarized["end"], 6);
         assert_eq!(summarized["messages"].as_array().unwrap().len(), 6);
-        assert_eq!(summarized["messages"][0]["toolCalls"][0]["detailsDeferred"], true);
+        assert_eq!(
+            summarized["messages"][0]["toolCalls"][0]["detailsDeferred"],
+            true
+        );
         // Without summarization the stored bytes are the output bytes: return a
         // partial page whose end is the first index not yet returned, not an error.
         let plain = project_message_window(

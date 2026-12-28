@@ -580,15 +580,15 @@ pub fn remove_path_lenient(path: &Path) -> Result<(), String> {
 }
 
 fn dechunk(headers: &str, body: &[u8]) -> Vec<u8> {
-    if !headers.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+    if !headers
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked")
+    {
         return body.to_vec();
     }
     let mut out = Vec::with_capacity(body.len());
     let mut rest = body;
-    loop {
-        let Some(newline) = rest.windows(2).position(|w| w == b"\r\n") else {
-            break;
-        };
+    while let Some(newline) = rest.windows(2).position(|w| w == b"\r\n") {
         let size_str = String::from_utf8_lossy(&rest[..newline]);
         let Ok(size) = usize::from_str_radix(size_str.trim().split(';').next().unwrap_or("0"), 16)
         else {
@@ -622,7 +622,11 @@ fn http_health_once(port: u16) -> (bool, Option<serde_json::Value>) {
     let _ = stream.set_read_timeout(Some(HEALTH_PROBE_TIMEOUT));
     let _ = stream.set_write_timeout(Some(HEALTH_PROBE_TIMEOUT));
     if stream
-        .write_all(format!("GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").as_bytes())
+        .write_all(
+            "GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+                .to_string()
+                .as_bytes(),
+        )
         .is_err()
     {
         return (false, None);
@@ -634,10 +638,14 @@ fn http_health_once(port: u16) -> (bool, Option<serde_json::Value>) {
         return (false, None);
     };
     let headers = &text[..header_end];
-    let status_ok = headers.lines().next().is_some_and(|line| {
-        line.split_whitespace().nth(1) == Some("200")
-    });
-    (status_ok, parse_health_body(headers, &text[header_end + 4..].as_bytes()))
+    let status_ok = headers
+        .lines()
+        .next()
+        .is_some_and(|line| line.split_whitespace().nth(1) == Some("200"));
+    (
+        status_ok,
+        parse_health_body(headers, text[header_end + 4..].as_bytes()),
+    )
 }
 
 fn wait_for_version(port: u16, version: &str) -> Result<(), String> {
@@ -663,7 +671,9 @@ fn systemctl_step(systemctl: &str, verb: &str, unit: &str) -> Result<(), String>
     if status.success() {
         Ok(())
     } else {
-        Err(format!("{systemctl} {verb} {unit} exited with status {status}"))
+        Err(format!(
+            "{systemctl} {verb} {unit} exited with status {status}"
+        ))
     }
 }
 
@@ -677,10 +687,9 @@ fn run_activation_step(
         ActivationStep::Stop => systemctl_step(systemctl, "stop", unit),
         ActivationStep::Restart => systemctl_step(systemctl, "start", unit),
         ActivationStep::AwaitHealth { version, port } => wait_for_version(*port, version),
-        ActivationStep::MoveLiveToBackup { from, to } | ActivationStep::MoveCandidateToLive { from, to } => {
-            std::fs::rename(from, to)
-                .map_err(|e| format!("{} -> {}: {e}", from.display(), to.display()))
-        }
+        ActivationStep::MoveLiveToBackup { from, to }
+        | ActivationStep::MoveCandidateToLive { from, to } => std::fs::rename(from, to)
+            .map_err(|e| format!("{} -> {}: {e}", from.display(), to.display())),
         ActivationStep::WriteResult(text) => {
             std::fs::write(plan.stage.join("result.json"), text).map_err(|e| e.to_string())
         }
@@ -1100,7 +1109,10 @@ mod staged_update_focused_tests {
             "jait-gateway",
             8787,
         );
-        let rendered: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        let rendered: Vec<String> = args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
         assert_eq!(
             rendered,
             vec![
@@ -1120,8 +1132,8 @@ mod staged_update_focused_tests {
     #[test]
     fn parse_health_body_handles_plain_and_chunked_bodies() {
         let plain_headers = "HTTP/1.0 200 OK";
-        let plain = parse_health_body(plain_headers, br#"  {"healthy":true,"version":"1.4.0"}  "#)
-            .unwrap();
+        let plain =
+            parse_health_body(plain_headers, br#"  {"healthy":true,"version":"1.4.0"}  "#).unwrap();
         assert_eq!(plain["version"], "1.4.0");
         assert_eq!(plain["healthy"], true);
 
@@ -1195,9 +1207,8 @@ mod activation_controller_focused_tests {
                     }
                     ActivationStep::MoveLiveToBackup { from, to }
                     | ActivationStep::MoveCandidateToLive { from, to } => {
-                        fs::rename(from, to).map_err(|e| {
-                            format!("{} -> {}: {e}", from.display(), to.display())
-                        })?;
+                        fs::rename(from, to)
+                            .map_err(|e| format!("{} -> {}: {e}", from.display(), to.display()))?;
                         self.events.push("move".into());
                     }
                     ActivationStep::WriteResult(text) => {
@@ -1274,7 +1285,15 @@ mod activation_controller_focused_tests {
             .unwrap();
         assert_eq!(
             controller.events,
-            vec!["stop", "move", "move", "restart", "health:8787:1.4.0", "result", "remove-lock"]
+            vec![
+                "stop",
+                "move",
+                "move",
+                "restart",
+                "health:8787:1.4.0",
+                "result",
+                "remove-lock"
+            ]
         );
         assert_eq!(live_version(&plan.live).unwrap(), "1.4.0");
         assert_eq!(live_version(&plan.backup).unwrap(), "1.3.0");
@@ -1289,10 +1308,7 @@ mod activation_controller_focused_tests {
         let fixture = fixture();
         let plan = &fixture.plan;
         let mut controller = FakeController::new(&["1.4.0"]);
-        let failed = controller.run(
-            &activation_sequence(plan, 8787, true, true),
-            &plan.stage,
-        );
+        let failed = controller.run(&activation_sequence(plan, 8787, true, true), &plan.stage);
         assert!(failed.is_err());
         assert_eq!(live_version(&plan.live).unwrap(), "1.4.0");
         assert_eq!(live_version(&plan.backup).unwrap(), "1.3.0");

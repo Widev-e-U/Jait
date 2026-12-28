@@ -11,6 +11,8 @@ use std::time::Duration;
 
 #[cfg(any(target_os = "linux", windows))]
 mod desktop_host;
+#[cfg(target_os = "linux")]
+mod server_slot;
 
 /// Concurrent websocket upgrades the hub serves before refusing new ones.
 const WS_MAX_CONNECTIONS: usize = 512;
@@ -291,6 +293,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         return Ok(());
     }
     if command.is_some_and(|arg| arg == "--desktop-host") {
+        #[cfg(target_os = "linux")]
+        let _server_slot = server_slot::acquire()?;
         #[cfg(any(target_os = "linux", windows))]
         return desktop_host::run(args, shutdown).await;
         #[cfg(not(any(target_os = "linux", windows)))]
@@ -380,6 +384,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let link = link.expect("node-only config requires a primary link");
         tokio::select! { _ = shutdown => {}, _ = link.run() => {} }
     } else {
+        #[cfg(target_os = "linux")]
+        let _server_slot = server_slot::acquire()?;
         let gateway = serve_gateway(shutdown);
         if let Some(link) = link {
             tokio::select! { result = gateway => result?, _ = link.run() => {} }

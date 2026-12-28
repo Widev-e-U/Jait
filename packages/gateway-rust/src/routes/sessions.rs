@@ -7,6 +7,7 @@ use crate::{
         audit::{AuditEntry, AuditWriter},
         chat_traces::ChatTracesService,
         json_state::{CONSUMED_QUEUE_IDS_KEY, SessionStateService},
+        node_credentials::NodeCredentialsService,
         projects::{CreateProject, ProjectRecord, ProjectService},
         sessions::{
             CreateSession, SessionFilter, SessionRecord, SessionService, read_session_chat_provider,
@@ -310,20 +311,20 @@ async fn handle(State(state): State<Arc<SessionRoutes>>, request: Request) -> Re
     } else {
         let headers = request.headers().clone();
         match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
-        Ok(v) => v,
-        Err(r) => {
-            // Preserve 401-before-400 precedence for deleted accounts on malformed bodies.
-            let owner = user.id.clone();
-            match state
-                .auth
-                .with_read_database(move |db| Ok(UserService::new(db).exists(&owner)?))
-                .await
-            {
-                Ok(true) => return parser_error(*r),
-                Ok(false) => return auth::denied(),
-                Err(e) => return auth::database_failure(&e),
+            Ok(v) => v,
+            Err(r) => {
+                // Preserve 401-before-400 precedence for deleted accounts on malformed bodies.
+                let owner = user.id.clone();
+                match state
+                    .auth
+                    .with_read_database(move |db| Ok(UserService::new(db).exists(&owner)?))
+                    .await
+                {
+                    Ok(true) => return parser_error(*r),
+                    Ok(false) => return auth::denied(),
+                    Err(e) => return auth::database_failure(&e),
+                }
             }
-        }
         }
     };
     if path.ends_with("/generate-title") {
@@ -402,10 +403,10 @@ async fn handle(State(state): State<Arc<SessionRoutes>>, request: Request) -> Re
         .await
     {
         Ok(r) => {
-            if r.status().is_success() {
-                if let Some(session) = queued {
-                    state.runtime.drain_queued_chat(&owner, &session);
-                }
+            if r.status().is_success()
+                && let Some(session) = queued
+            {
+                state.runtime.drain_queued_chat(&owner, &session);
             }
             r
         }
@@ -673,6 +674,13 @@ pub(super) fn create_session(
     let projects = ProjectService::with_time(&tx, &now);
     let mut project_id = value_string(&body, "projectId");
     if let Some((node, root)) = terminal_project {
+        if NodeCredentialsService::new(Some(&tx))
+            .owner(node)?
+            .as_deref()
+            != owner
+        {
+            return Ok(response(403, json!({"error":"TERMINAL_NODE_FORBIDDEN"})));
+        }
         let project = match projects.find_exact_active_root(root, node, Some(&user.id))? {
             Some(project) => project,
             None => projects.create(CreateProject {
@@ -717,7 +725,8 @@ pub(super) fn create_session(
     tx.commit()?;
     state.runtime.hook("session.start",json!({"sessionId":s.id,"projectRoot":s.project_path.as_deref().unwrap_or(&state.project_root)}));
     if let Some(id) = truthy_id(s.project_id.as_deref()).filter(|_| state.projects) {
-        ProjectService::with_time(db, &now).touch_and_publish(id, state.project_activity.as_ref())?;
+        ProjectService::with_time(db, &now)
+            .touch_and_publish(id, state.project_activity.as_ref())?;
     }
     state.event(
         &user.id,

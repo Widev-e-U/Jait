@@ -17,8 +17,8 @@ pub use super::contracts::{
 pub use super::linux_desktop::LinuxDesktopOsControlDriver;
 
 // `export { WindowsOsControlDriver } from "./windows-driver.js"`
-pub use crate::os_control::windows_driver::WindowsOsControlDriver;
 pub use super::windows_desktop::{WindowsDriverFactory, WindowsOsControlAdapter};
+pub use crate::os_control::windows_driver::WindowsOsControlDriver;
 
 // `export { createOsControlResolver } from "./resolver.js"` + resolver types.
 //

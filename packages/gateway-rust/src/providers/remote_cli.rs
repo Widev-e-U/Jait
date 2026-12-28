@@ -48,18 +48,12 @@ pub struct HubRemoteProviderTransport {
     node_id: String,
     snapshot: Value,
     dispatch_check: Arc<Mutex<crate::ws::ProviderDispatchCheck>>,
+    turn_authority: Option<crate::ws::ProviderDispatchCheck>,
 }
 
 impl HubRemoteProviderTransport {
-    pub(crate) fn with_turn_authority(
-        self,
-        check: crate::ws::ProviderDispatchCheck,
-    ) -> Self {
-        let previous = self.dispatch_check.lock().unwrap().clone();
-        *self.dispatch_check.lock().unwrap() = Arc::new(move || {
-            let (previous, check) = (previous.clone(), check.clone());
-            Box::pin(async move { check().await && previous().await })
-        });
+    pub(crate) fn with_turn_authority(mut self, check: crate::ws::ProviderDispatchCheck) -> Self {
+        self.turn_authority = Some(check);
         self
     }
 
@@ -83,6 +77,7 @@ impl HubRemoteProviderTransport {
             node_id,
             snapshot,
             dispatch_check: Arc::new(Mutex::new(check)),
+            turn_authority: None,
         }
     }
 
@@ -112,7 +107,12 @@ impl HubRemoteProviderTransport {
 impl RemoteProviderTransport for HubRemoteProviderTransport {
     fn providers(&self, node_id: &str) -> Option<Vec<String>> {
         (node_id == self.node_id).then(|| {
-            vec![self.snapshot["providerType"].as_str().unwrap_or("codex").to_owned()]
+            vec![
+                self.snapshot["providerType"]
+                    .as_str()
+                    .unwrap_or("codex")
+                    .to_owned(),
+            ]
         })
     }
 
@@ -128,6 +128,7 @@ impl RemoteProviderTransport for HubRemoteProviderTransport {
         let node = self.node_id.clone();
         let expected_node = node.clone();
         let dispatch_check = self.dispatch_check.clone();
+        let turn_authority = self.turn_authority.clone();
         let op = operation.to_owned();
         Box::pin(async move {
             if node_id != expected_node {
@@ -146,6 +147,18 @@ impl RemoteProviderTransport for HubRemoteProviderTransport {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone();
+            // A rename can invalidate the title turn while the temporary
+            // session still needs cleanup on the original authorized socket.
+            let turn_check: crate::ws::ProviderDispatchCheck = match turn_authority {
+                Some(authority) => {
+                    let check = check.clone();
+                    Arc::new(move || {
+                        let (authority, check) = (authority.clone(), check.clone());
+                        Box::pin(async move { authority().await && check().await })
+                    })
+                }
+                None => check.clone(),
+            };
             let failed = |error: crate::ws::FilesystemRequestError| {
                 format!("Remote provider request failed: {error:?}")
             };
@@ -158,7 +171,7 @@ impl RemoteProviderTransport for HubRemoteProviderTransport {
                                 &node,
                                 &session_id,
                                 body,
-                                check.clone(),
+                                turn_check,
                             )
                             .await
                             .map_err(failed)?;
@@ -169,7 +182,7 @@ impl RemoteProviderTransport for HubRemoteProviderTransport {
                         Ok(json!({"ok": true}))
                     }
                     "send-turn" => hub
-                        .request_bound_provider_turn(&owner, &node, &session_id, body, check)
+                        .request_bound_provider_turn(&owner, &node, &session_id, body, turn_check)
                         .await
                         .map_err(failed),
                     "stop-session" => hub
@@ -428,43 +441,14 @@ impl RemoteCliProvider {
                 model,
                 reasoning_effort: None,
                 env: None,
-                mcp_servers: None,
+                mcp_servers: Some(Vec::new()),
             })
             .await?;
-        let session_id = session.id.clone();
-        let output = Arc::new(Mutex::new(String::new()));
-        let captured = output.clone();
-        let sid = session_id.clone();
-        let unsubscribe = self.on_event(Arc::new(move |event| {
-            if event.get("sessionId").and_then(Value::as_str) != Some(sid.as_str()) {
-                return;
-            }
-            let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
-            if matches!(
-                kind,
-                "text.delta" | "content.delta" | "message.delta" | "turn.delta" | "text"
-            ) {
-                let delta = event
-                    .get("delta")
-                    .or_else(|| event.get("text"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                if !delta.is_empty() {
-                    captured.lock().unwrap().push_str(delta);
-                }
-            } else if matches!(kind, "turn.completed" | "session.completed")
-                && let Some(text) = event
-                    .get("content")
-                    .or_else(|| event.get("text"))
-                    .and_then(Value::as_str)
-                    .filter(|text| !text.is_empty())
-            {
-                let mut captured = captured.lock().unwrap();
-                if captured.is_empty() {
-                    captured.push_str(text);
-                }
-            }
-        }));
+        let output = Arc::new(Mutex::new(GenerationTurnText::default()));
+        let captured = Arc::clone(&output);
+        let cleanup = TemporarySessionCleanup::new(self, session.id, move |event| {
+            captured.lock().unwrap().collect(&event);
+        });
         let body = format!(
             "{}\n\n{}",
             crate::services::thread_title::THREAD_TITLE_PROMPT,
@@ -472,22 +456,25 @@ impl RemoteCliProvider {
         );
         let turn = tokio::time::timeout(
             crate::services::thread_title::TITLE_TURN_TIMEOUT,
-            self.send_turn(&session_id, &body, None),
+            self.send_turn(&cleanup.session_id, &body, None),
         )
         .await;
-        unsubscribe();
-        let stopped = self.stop_session(&session_id).await;
+        let stopped = cleanup.stop().await;
         turn.map_err(|_| "Title turn timed out".to_string())??;
         if let Err(error) = stopped {
             return Err(format!("Failed to stop title session: {error}"));
         }
-        let text = output.lock().unwrap().clone();
+        let mut output = output.lock().unwrap();
+        if let Some(error) = output.error.take() {
+            return Err(error);
+        }
+        let text = output.text();
         if text.trim().is_empty() {
             return Err("Title turn produced no text".into());
         }
-        Ok(text)
+        Ok(text.to_owned())
     }
-        pub(crate) async fn generation_turn(
+    pub(crate) async fn generation_turn(
         &self,
         options: StartSessionOptions,
         prompt: &str,
@@ -1178,12 +1165,8 @@ mod title_tests {
     #[tokio::test]
     async fn title_turn_starts_supervised_session_collects_text_and_stops() {
         let transport = Arc::new(TitleTransport::new("Compose title", false, false));
-        let provider = RemoteCliProvider::new(
-            transport.clone(),
-            "node".into(),
-            "codex".into(),
-            None,
-        );
+        let provider =
+            RemoteCliProvider::new(transport.clone(), "node".into(), "codex".into(), None);
         let title = provider
             .title_turn("Original prompt", "/repo", Some("gpt-5".into()))
             .await
@@ -1191,10 +1174,7 @@ mod title_tests {
         assert_eq!(title, "Compose title");
         let calls = transport.calls.lock().unwrap();
         let operations: Vec<&str> = calls.iter().map(|(op, _)| op.as_str()).collect();
-        assert_eq!(
-            operations,
-            ["start-session", "send-turn", "stop-session"]
-        );
+        assert_eq!(operations, ["start-session", "send-turn", "stop-session"]);
         let start = &calls[0].1;
         let session_id = start["sessionId"].as_str().unwrap();
         assert_eq!(start["workingDirectory"], "/repo");
@@ -1212,12 +1192,8 @@ mod title_tests {
     #[tokio::test]
     async fn title_turn_stops_session_when_send_fails() {
         let transport = Arc::new(TitleTransport::new("unused", true, false));
-        let provider = RemoteCliProvider::new(
-            transport.clone(),
-            "node".into(),
-            "codex".into(),
-            None,
-        );
+        let provider =
+            RemoteCliProvider::new(transport.clone(), "node".into(), "codex".into(), None);
         let error = provider
             .title_turn("Original prompt", "/repo", None)
             .await
@@ -1232,20 +1208,13 @@ mod title_tests {
     #[tokio::test]
     async fn title_turn_surfaces_stop_failure_after_successful_turn() {
         let transport = Arc::new(TitleTransport::new("Compose title", false, true));
-        let provider = RemoteCliProvider::new(
-            transport.clone(),
-            "node".into(),
-            "codex".into(),
-            None,
-        );
+        let provider =
+            RemoteCliProvider::new(transport.clone(), "node".into(), "codex".into(), None);
         let error = provider
             .title_turn("Original prompt", "/repo", None)
             .await
             .unwrap_err();
-        assert_eq!(
-            error,
-            "Failed to stop title session: remote stop failed"
-        );
+        assert_eq!(error, "Failed to stop title session: remote stop failed");
         assert_eq!(
             transport.operations(),
             ["start-session", "send-turn", "stop-session"]
