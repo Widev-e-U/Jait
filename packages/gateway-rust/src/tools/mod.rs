@@ -26,6 +26,7 @@ pub mod links;
 
 pub mod model_result;
 
+pub mod camera;
 pub mod decision;
 
 pub(crate) mod project_skill_proposals;
