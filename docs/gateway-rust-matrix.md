@@ -2,7 +2,7 @@
 
 **754 of 756 interfaces have mapped Rust tests.** 2 remain open.
 
-**All-green goal · 3/1297 squares.** Each green square requires a completed, tested advantage over TypeScript. Source files, interfaces and comparisons overlap.
+**All-green goal · 9/1297 squares.** Each green square requires a completed, tested advantage over TypeScript. Source files, interfaces and comparisons overlap.
 
 **316 of 539 live TypeScript files (58.63%) have a verified ledger entry and an unchanged fingerprint.** The ledger covers 539 files and marks 316 verified. Review 0 changed references before counting them again.
 
@@ -51,12 +51,12 @@ Live TypeScript files grouped by directory. “Verified” is a [ledger label](.
 | security | 25 | 20 | 0 | 0 | 5 | 0 | 0 | 0 |
 | services | 159 | 93 | 0 | 2 | 60 | 1 | 3 | 0 |
 | sessions | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
-| skills | 40 | 10 | 0 | 0 | 7 | 23 | 0 | 0 |
+| skills | 40 | 10 | 0 | 0 | 8 | 22 | 0 | 0 |
 | surfaces | 15 | 8 | 0 | 0 | 5 | 2 | 0 | 0 |
 | tools | 125 | 76 | 0 | 0 | 45 | 0 | 4 | 0 |
 | voice | 2 | 0 | 0 | 0 | 2 | 0 | 0 | 0 |
 | voice-assistant | 4 | 2 | 0 | 0 | 2 | 0 | 0 | 0 |
-| **Total** | 539 | 316 | 0 | 8 | 171 | 29 | 15 | 0 |
+| **Total** | 539 | 316 | 0 | 8 | 172 | 28 | 15 | 0 |
 
 ## Where Rust improves on TypeScript
 
@@ -1035,6 +1035,13 @@ Cycle 6 coverage result — Exit 1. The contract audit found 1,043 verified decl
 - The bundled viewer source moved to partial. Its standalone server and other viewer routes still need separate review. All nine isolated Rust cases passed. The Floorplan save route earned green credit, and fresh TypeScript references and Rust reruns restored the scoped Floorplan lookup and ambiguous UTCP owner reviews (`00571ea9`, `6a6dc5b0`, `6072dcbd`). Five other historical reviews need fresh comparisons after their Rust inputs changed. The matrix retains all 1,297 squares with three green, 29 absent sources and 15 awaiting review.
 - All 98 inventory tests passed. The checked inventory preserves all 754 public mappings and both private exclusions. `chat.shutdown` and `resource.worker-changed` passed their existing offline checks without broadcast credit. The POST flow regression was added to its existing mapping, and four meeting-recording path hints were refreshed (`5d013046`, `6072dcbd`).
 - Native preflight passed for 539 sources (`e7aa8ce3`). The separate contract inventory audit passed with 1,035 verified declarations (`28da74d9`). Strict contract parity still fails with 3,727 pending requirements (`38427e5a`). The managed gateway stayed active, and UTCP manual writes remain disabled.
+
+### Cycle 123 · Serialize Floorplan refresh subprocesses
+
+- The Rust gateway now queues scan and build subprocesses by normalized project root inside the shared subprocess initializer. The offline TypeScript fixture reproduced a second scan replacing cache generation one with generation two while a refresh build was active (`ce4b5ae9`). The isolated Rust build kept generation one through completion, then ran the queued scan. A scan on a different project finished while the build was waiting, and an unauthenticated scan was rejected. Standalone refresh orchestration still uses Node. The refresh script source moved from absent to partial.
+- All 15 isolated Rust cases passed (`c7c35646`). The new POST refresh test extends its existing mapping. The refresh row earned green credit. Fresh comparisons restored five stale ownership, activity, and paired-node reviews and refreshed both Floorplan reviews from the prior cycle (`68d6e79e`). The matrix retains all 1,297 squares with nine green, 28 untranslated sources and 15 awaiting review.
+- All 98 inventory tests passed (`e80513c4`). The inventory retains 754 public mappings and both private exclusions. Both private events passed their isolated checks without broadcast credit. An independent team-message change subsequently edited two unrelated assertions in the thread fixture file.
+- Native preflight passed for 539 sources (`696200d0`). The separate contract inventory audit passed with 1,035 verified declarations. Strict contract parity still fails with 3,727 pending requirements (`339b6723`). The managed gateway stayed active, and UTCP manual writes remain disabled.
 
 The [all-green counter](../packages/gateway-rust/docs/matrix-green.json) tracks tested advantages. The [mapping counter](../packages/gateway-rust/docs/matrix-progress.json) tracks interface test mappings. Run from the repository root. Regenerate after reviewed changes and use `--check` to detect a stale page. Keep failed gates visible in the log. Follow the [replacement gates](gateway-rust-replacement-board.md#coverage-claim-gate) before claiming coverage.
 

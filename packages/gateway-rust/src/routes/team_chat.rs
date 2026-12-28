@@ -201,6 +201,21 @@ pub fn create_room(
     }
     let agent_id = str_field(body, "agentId").filter(|value| !value.is_empty());
     if let Some(agent_id) = agent_id {
+        if source_session_id
+            .as_deref()
+            .is_some_and(|id| service.is_direct_profile_chat(&user.id, id))
+        {
+            return RouteResponse::error(400, "Direct chats never create team chats.");
+        }
+        let agents = service.agents(&user.id);
+        if let Ok(root) = crate::services::team_chat::team_root(agent_id, &agents)
+            && service.members(&user.id, &root).len() < 2
+        {
+            return RouteResponse::error(
+                400,
+                "This agent has no team. Open the agent's direct chat.",
+            );
+        }
         return match service.ensure_room(&user.id, agent_id, source_session_id.as_deref()) {
             Ok(room) => RouteResponse::ok(json!({ "room": room })),
             Err(error) => RouteResponse::error(400, &format!("Error: {error}")),

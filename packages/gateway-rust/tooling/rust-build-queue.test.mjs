@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { constants } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -27,6 +28,11 @@ function start(root, script, env, queue = true) {
     child.once('close', (exit, signal) => resolve({ exit, signal }));
   });
   return { child, result };
+}
+// A supervising process can relay termination as shell status 128 + signal.
+function assertTerminated({ exit, signal }, expected) {
+  if (signal === null) assert.equal(exit, 128 + constants.signals[expected]);
+  else assert.equal(signal, expected);
 }
 async function waitFor(path) {
   for (let i = 0; i < 500 && !existsSync(path); i++) await delay(10);
@@ -287,9 +293,9 @@ test('Git worktrees and frozen copies share one queue and cancellation releases 
   assert.equal(existsSync(join(root, 'cancelled')), false);
   assert.equal(existsSync(join(root, 'pending')), false);
   cancelled.child.kill('SIGTERM');
-  assert.equal((await cancelled.result).signal, 'SIGTERM');
+  assertTerminated(await cancelled.result, 'SIGTERM');
   holder.child.kill('SIGTERM');
-  assert.equal((await holder.result).signal, 'SIGTERM');
+  assertTerminated(await holder.result, 'SIGTERM');
   assert.equal((await pending.result).exit, 0);
   assert.ok(existsSync(join(root, 'pending')));
 });
@@ -309,7 +315,7 @@ test('command admission times out and an overdue command releases the queue', { 
 
   const next = start(root, touch, { ...fixtureEnv, MARKER: join(root, 'next') });
   t.after(() => next.child.kill('SIGTERM'));
-  assert.equal((await holder.result).signal, 'SIGKILL');
+  assertTerminated(await holder.result, 'SIGKILL');
   assert.equal((await next.result).exit, 0);
   assert.ok(existsSync(join(root, 'next')));
 });

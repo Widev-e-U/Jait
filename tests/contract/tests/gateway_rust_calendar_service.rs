@@ -293,6 +293,52 @@ async fn compare(mut call: Value) -> Value {
         }
     }
     service.shutdown().await.unwrap();
+    // Pin intentional differences from legacy non-atomic writes and parallel requests.
+    match call["nativePolicy"].as_str() {
+        Some("atomicCredentials") => {
+            let client = expected["secrets"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|row| row["key"] == "google-client-id")
+                .unwrap();
+            assert_eq!(client["value"], "replacement");
+            client["value"] = json!(" own ");
+        }
+        Some("atomicAccount") => {
+            let expected = expected.as_object_mut().unwrap();
+            let list = expected
+                .get_mut("results")
+                .unwrap()
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .rev()
+                .nth(1)
+                .unwrap();
+            let check_partial = |rows: &mut Value| {
+                assert_eq!(rows.as_array().unwrap().len(), 1);
+                assert_eq!(rows[0]["email"], "partial@example.test");
+                *rows = json!([]);
+            };
+            check_partial(list);
+            check_partial(expected.get_mut("accounts").unwrap());
+        }
+        Some("stopOnProviderError") => {
+            let requests = expected["requests"].as_array_mut().unwrap();
+            assert_eq!(requests.len(), 9);
+            assert_eq!(requests[7], requests[4]);
+            assert!(
+                requests[7]["url"]
+                    .as_str()
+                    .unwrap()
+                    .contains("/calendars/b/events?")
+            );
+            requests.remove(7);
+        }
+        None => (),
+        Some(other) => panic!("unknown calendar policy {other}"),
+    }
     assert_eq!(actual, expected, "calendar service differential: {call}");
     actual
 }
@@ -323,7 +369,7 @@ async fn credentials_precedence_owner_isolation_used_timestamps_and_partial_save
         ),
     ]);
     steps.extend([json!({"op":"credentials","user":"owner"}),json!({"op":"credentials","user":"other"}),json!({"op":"saveApp","user":"owner","credentials":{"clientId":" own ","clientSecret":"own-secret"}}),json!({"op":"credentials","user":"owner"}),json!({"op":"sql","sql":"CREATE TRIGGER fail_secret BEFORE UPDATE ON user_secrets WHEN NEW.key='google-client-secret' BEGIN SELECT RAISE(ABORT,'secret failure');END;"}),json!({"op":"saveApp","user":"owner","credentials":{"clientId":"replacement","clientSecret":"failed"},"sqlError":true}),json!({"op":"credentials","user":"owner"})]);
-    compare(json!({"now":1700000000000i64,"env":{"GOOGLE_CALENDAR_OAUTH_CLIENT_ID":"env","GOOGLE_CALENDAR_OAUTH_CLIENT_SECRET":"env-secret"},"steps":steps})).await;
+    compare(json!({"nativePolicy":"atomicCredentials","now":1700000000000i64,"env":{"GOOGLE_CALENDAR_OAUTH_CLIENT_ID":"env","GOOGLE_CALENDAR_OAUTH_CLIENT_SECRET":"env-secret"},"steps":steps})).await;
 }
 #[tokio::test]
 async fn device_snapshots_scope_upserts_filter_sort_limits_corrupt_storage_and_restart() {
@@ -411,11 +457,11 @@ async fn remote_events_selected_calendars_order_cancellation_and_provider_error(
         {"op":"events","user":"owner","id":"remote","fetches":[{"data":calendar_data},{"error":"provider offline"},{"data":{"items":[]}}]},
         {"op":"events","user":"owner","id":"remote","fetches":[{"data":{"items":[]}}]}
     ]);
-    compare(json!({"now":1700000000000i64,"seed":seed,"steps":steps})).await;
+    compare(json!({"nativePolicy":"stopOnProviderError","now":1700000000000i64,"seed":seed,"steps":steps})).await;
 }
 
 #[tokio::test]
-async fn oauth_errors_consume_state_and_failed_token_save_retains_account() {
+async fn oauth_errors_consume_state_and_failed_token_save_rolls_back_native_account() {
     let steps = json!([
         {"op":"saveApp","user":"owner","credentials":{"clientId":"id","clientSecret":"secret"}},
         {"op":"start","user":"owner","alias":"denied","redirect":"http://localhost/cb"},
@@ -434,7 +480,7 @@ async fn oauth_errors_consume_state_and_failed_token_save_retains_account() {
         {"op":"list","user":"owner"},
         {"op":"complete","start":"partial","code":"code"}
     ]);
-    compare(json!({"now":1700000000000i64,"steps":steps})).await;
+    compare(json!({"nativePolicy":"atomicAccount","now":1700000000000i64,"steps":steps})).await;
 }
 
 #[tokio::test]

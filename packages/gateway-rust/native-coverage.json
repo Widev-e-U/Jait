@@ -856,14 +856,25 @@
     {
       "reference": "packages/gateway/skills/floorplan/scripts/refresh.mjs",
       "reference_sha256": "c66ba674064e16a0f9ec344cdb92a68094f318c73c70b9cdb4a08b9504a28d28",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a command in the shared Floorplan Node skill. Keep the skill directory intact for its relative imports and assets.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "The authenticated Rust gateway runs the scan and build phases of a refresh and serializes active subprocesses by normalized project root.",
+      "remaining": "Keep the standalone Node refresh command and its diff, blueprint and reconciliation stages. This review covers the gateway subprocesses and does not cover the standalone CLI or reserve both refresh phases as one operation.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline TypeScript reference, Jait terminal ce4b5ae9-0f0e-4168-aa44-981f4bc20eab",
+        "Isolated Rust binary, Jait terminal c7c35646-c842-4a0e-bcff-49613b374254",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/scan.mjs",

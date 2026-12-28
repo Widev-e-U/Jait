@@ -1,0 +1,1 @@
+Use the existing private relay and its permission checks when only an agent is addressed. Keep room IDs, team recipients and work deliveries on the team path. Match the TypeScript hierarchy endpoint safeguards in Rust. Never retry a failed private delivery in a room.

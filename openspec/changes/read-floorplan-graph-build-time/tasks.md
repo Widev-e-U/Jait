@@ -1,0 +1,4 @@
+- [x] Compare actual TypeScript status output with the bundled status script using offline graph and HTML fixtures.
+- [x] Read the standard graph timestamp while preserving legacy and fallback precedence.
+- [ ] Verify native timestamp selection and authenticated status with the isolated Rust binary.
+- [ ] Regenerate and check the matrix, native preflight, and separate contract audit.

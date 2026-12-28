@@ -4,3 +4,7 @@ Use the existing owner and activity filters for direct thread reads. Only show r
 Use the bound chat kind and pause flag to require the assertions for the selected branch. Preserve comparisons for every observed site.
 
 Review migration 100 against the canonical schema and exercise every prefix, including recovery after an interrupted migration.
+
+Isolate the contract binary from the installed Linux gateway using a process-specific socket reserved only in the contract package. Keep production ownership unchanged. Accept the exact shell exit status for a relayed signal and verify that the queued successor runs.
+
+Compare full snapshots after checking the legacy partial writes, extra calendar request and title payload. Require native writes to roll back on failure, calendar requests to stop on provider error and generated titles to carry the automatic title marker.

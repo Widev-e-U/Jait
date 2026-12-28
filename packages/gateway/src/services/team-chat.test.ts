@@ -890,7 +890,7 @@ describe("persistent team coordination", () => {
     const session = sessions.create({ userId: owner, name: "Developer Chat", projectPath: "/tmp/repo" });
     const tool = createTeamChatTool(service, sessions);
     const context = { sessionId: session.id, userId: owner, actionId: "relay", projectRoot: "/tmp/repo", requestedBy: "agent" };
-    const input = { action: "send" as const, agentId: "Developer", content: "Use the Scrum board first.", clientKey: "same-relay" };
+    const input = { action: "send" as const, roomId: room.id, content: "Use the Scrum board first.", clientKey: "same-relay" };
     expect((await tool.execute(input, context)).ok).toBe(true);
     expect((await tool.execute(input, context)).ok).toBe(true);
     const reloaded = new TeamChatService(opened.db, sessions, profiles);

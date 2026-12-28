@@ -1,7 +1,7 @@
 //! A direct relay carries its private permissions only into the admitted turn.
 //! It cannot create a team room or enter the ordinary, unscoped chat queue.
 use super::super::{profile_chat_in_transaction, with_service};
-use super::{Host, ResultValue, Scope, denied, error, invalid, team_root};
+use super::{Host, ResultValue, Scope, error, invalid};
 use crate::{
     execution::process_runner::ProcessCancellation,
     security::{consent_executor::RuntimeMode, http_auth::AuthUser},
@@ -103,7 +103,7 @@ impl DirectRelay {
             return Ok(false);
         }
         with_service(db, |s| {
-            s.members(owner, &self.agent.id).as_slice() == std::slice::from_ref(&self.agent)
+            s.profile_by_id(owner, &self.agent.id).as_ref() == Some(&self.agent)
                 && s.profile_for_session(owner, &self.source).is_none()
         })
     }
@@ -124,10 +124,6 @@ impl Host<'_> {
         content: &str,
     ) -> ResultValue {
         let owner = &self.ctx.user_id;
-        let root = team_root(id, &service.agents(owner)).map_err(denied)?;
-        if service.members(owner, &root).len() != 1 {
-            return Ok(Value::Null);
-        }
         if self.persona.is_some() || self.work.is_some() || self.thread.is_some() {
             return Err(error(
                 "A saved agent or work thread cannot relay into another direct chat.",
@@ -138,7 +134,7 @@ impl Host<'_> {
         }
         let agent = service
             .profile_by_id(owner, id)
-            .filter(|a| !a.paused && !a.provider_id.is_empty() && a.id == root)
+            .filter(|a| !a.paused && !a.provider_id.is_empty())
             .ok_or_else(|| error(UNAVAILABLE))?;
         let source = SessionService::new(self.db)
             .get(&self.ctx.session_id, Some(owner))

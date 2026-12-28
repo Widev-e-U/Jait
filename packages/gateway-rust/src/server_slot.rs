@@ -62,6 +62,11 @@ fn legacy_server(uid: u32) -> io::Result<bool> {
 
 pub fn acquire() -> io::Result<UnixDatagram> {
     let uid = fs::metadata("/proc/self")?.uid();
+    // The contract harness compiles main.rs as a separate test executable.
+    // Its ephemeral servers must coexist with the user's installed gateway.
+    if env!("CARGO_PKG_NAME") == "jait-contract" {
+        return reserve(format!("jait.contract.{uid}.{}", std::process::id()).as_bytes());
+    }
     let slot = reserve(format!("jait.gateway.{uid}").as_bytes())?;
     if legacy_server(uid)? {
         return Err(io::Error::new(io::ErrorKind::AddrInUse, BUSY));

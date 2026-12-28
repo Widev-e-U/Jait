@@ -1207,7 +1207,37 @@ async fn team_rooms_enforce_thread_ownership_and_persist_messages() {
         })
         .unwrap();
     db.execute("INSERT INTO agent_threads (id,user_id,title,provider_id,status,created_at,updated_at) VALUES ('owned-thread',?1,'Owner','test','idle','now','now')", [&owner_id]).unwrap();
+    db.execute(
+        "INSERT INTO persona_agents SELECT 'report', user_id, json_set(data,'$.id','report','$.reportsToId','pa1'), 'now' FROM persona_agents WHERE id='pa1'",
+        [],
+    ).unwrap();
     let collection = format!("{base}/api/team-rooms");
+    let direct: Value = client
+        .post(format!("{base}/api/persona-agents/pa1/chat"))
+        .bearer_auth(owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let rejected = client
+        .post(&collection)
+        .bearer_auth(owner)
+        .json(&json!({"agentId":"pa1", "sourceSessionId":direct["sessionId"].as_str().unwrap()}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), 400);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM team_rooms", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
     let response = client
         .post(&collection)
         .bearer_auth(owner)

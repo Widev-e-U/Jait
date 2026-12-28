@@ -5232,10 +5232,18 @@ async fn team_rooms_are_stored_per_user_and_authenticated() {
         .await
         .unwrap();
     let agent_id = agent["id"].as_str().unwrap_or("lead").to_owned();
-    let created = client
+    let rejected = client
         .post(format!("{base}/api/team-rooms"))
         .bearer_auth(&token)
         .json(&serde_json::json!({"agentId": agent_id}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), 400);
+    let created = client
+        .post(format!("{base}/api/team-rooms"))
+        .bearer_auth(&token)
+        .json(&serde_json::json!({"name":"Work", "memberIds":[agent_id]}))
         .send()
         .await
         .unwrap();

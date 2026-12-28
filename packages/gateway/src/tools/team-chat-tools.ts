@@ -29,11 +29,11 @@ export function createTeamChatTool(service: TeamChatService, _sessions: SessionS
   return {
     name: "team.chat", displayName: "Team group chat", page: "agents", tier: "standard", category: "agent", source: "builtin",
     risk: "medium", defaultConsentLevel: "once",
-    description: "Read persistent hierarchy team rooms, relay the user's instructions from this chat, and coordinate with named agents. Normal chats speak as a neutral gray-circle chat persona with their source chat name. Agent work chats speak as their saved agent identity. Team questions stay with the team by default. If the user asks for an answer in the current chat, set replyInSourceChat=true on a question with the existing targetSessionId and its owner in recipientIds. Address recipientIds for handoffs; Jait runs assignments, questions and reviews in persona-linked Threads. Agent discussion, result, verification and blocked messages are passive updates even when addressed. Use kind=assignment, question or review only for new work; avoid acknowledgement handoffs. Do not start agents yourself. The user is the root parent: set the goal with criteria before delegating, then update each criterion's milestone with action=milestone (owner, evidence, blocked reason) so every manager follows the goal inherited from above. Close the goal only with evidence and independent verification. Talking to a single agent never creates a team chat: from a direct agent chat, reply there instead of posting to a new room, and a relay addressed only to a solo agent (an agent with no team) is delivered into that agent's direct chat.",
+    description: "Read persistent hierarchy team rooms, relay the user's instructions from this chat, and coordinate with named agents. Normal chats speak as a neutral gray-circle chat persona with their source chat name. Agent work chats speak as their saved agent identity. Team questions stay with the team by default. If the user asks for an answer in the current chat, set replyInSourceChat=true on a question with the existing targetSessionId and its owner in recipientIds. Address recipientIds for handoffs; Jait runs assignments, questions and reviews in persona-linked Threads. Agent discussion, result, verification and blocked messages are passive updates even when addressed. Use kind=assignment, question or review only for new work; avoid acknowledgement handoffs. Do not start agents yourself. The user is the root parent: set the goal with criteria before delegating, then update each criterion's milestone with action=milestone (owner, evidence, blocked reason) so every manager follows the goal inherited from above. Close the goal only with evidence and independent verification. Talking to a single agent never creates a team chat: from a direct agent chat, reply there instead of posting to a new room, and a relay addressed only by agentId is delivered into that agent's direct chat.",
     discovery: { aliases: ["team room", "group chat", "handoff", "tell the team", "relay to agents"], examples: ["Tell the developer team what Jakob asked", "Ask QA to review my implementation"] },
     parameters: { type: "object", properties: {
       action: { type: "string", enum: ["list", "get", "send", "goal", "milestone", "complete"], description: "Action to perform: list (rooms), get (room details and recent messages), send (post a message), goal, milestone, or complete." },
-      roomId: { type: "string" }, agentId: { type: "string", description: "A member of a multi-agent hierarchy, used to find or create its persistent room. For a solo agent with no team, relays go to the agent's direct chat and no room is created." },
+      roomId: { type: "string" }, agentId: { type: "string", description: "Send with agentId alone for a private message, even if the agent has teammates. Use roomId or explicit recipientIds for team work." },
       limit: { type: "integer", description: "Optional for action=get: max recent messages to return (1–100, default 50)." },
       beforeId: { type: "string", description: "Optional for action=get: return messages strictly older than this message id for pagination." },
       content: { type: "string", description: "Message body in your own words. Sender and source attribution are stored separately; no username or chat-title prefix is added." }, recipientIds: { type: "array", items: { type: "string" }, description: "Addressed members to wake. Omit on user relays to choose the best member automatically; use [] for a passive update." },
@@ -87,34 +87,28 @@ export function createTeamChatTool(service: TeamChatService, _sessions: SessionS
         const work = service.workForSession(userId, context.sessionId);
         const directSender = typeof service.isDirectProfileChat === "function"
           ? service.isDirectProfileChat(userId, context.sessionId) : false;
-        // Talking to a single agent never creates a team chat. A relay to a
-        // solo agent from an ordinary chat is delivered into that agent's
-        // direct chat instead of auto-creating a one-member "team" room.
-        if (input.action === "send" && !input.roomId && !work && input.agentId && !input.targetSessionId) {
-          const hierarchySize = typeof service.hierarchyMemberCount === "function"
-            ? service.hierarchyMemberCount(userId, input.agentId) : undefined;
-          if (hierarchySize !== undefined && hierarchySize <= 1) {
-            const agent = typeof service.profileById === "function" ? service.profileById(userId, input.agentId) : undefined;
-            const label = agent?.name ?? input.agentId;
-            if (directSender) {
-              return { ok: false, message: `This is a direct chat with ${label}; direct chats never create team chats. Reply here directly, or use user.notify from a work thread to post an update into this chat.` };
-            }
-            const senderProfile = typeof service.profileForSession === "function"
-              ? service.profileForSession(userId, context.sessionId) : undefined;
-            if (senderProfile) {
-              return { ok: false, message: `${label} is a single saved agent without a team, so there is no team chat to create. To update the user, use user.notify from your thread — it appears in your direct chat with them. To task ${label}, ask the user to write in ${label}'s direct chat.` };
-            }
-            if (!input.content?.trim()) return { ok: false, message: "Message content is required." };
-            const delivered = typeof service.deliverDirectChat === "function"
-              ? await service.deliverDirectChat(userId, input.agentId, input.content, {
-                  runtimeMode: context.runtimeMode === "full-access" ? "full-access" : "supervised",
-                  allowedTools: context.handoffToolScope ?? null,
-                  consentSessionId: context.consentSessionId ?? context.sessionId,
-                }) : undefined;
-            if (!delivered) return { ok: false, message: `Could not deliver to ${label}'s direct chat. The agent may be paused; ask the user to open ${label}'s direct chat.` };
-            const link = `/chat?sessionId=${encodeURIComponent(delivered.sessionId)}`;
-            return { ok: true, message: `Delivered to ${label}'s direct chat — no team chat was created.`, data: { agentId: input.agentId, sessionId: delivered.sessionId, destinationLinks: [{ href: link, label: `Open ${label}'s chat` }] } };
+        // A reporting relationship does not change the audience of a private message.
+        if (input.action === "send" && !input.roomId && !work && input.agentId && !input.targetSessionId && !input.recipientIds?.length) {
+          const agent = typeof service.profileById === "function" ? service.profileById(userId, input.agentId) : undefined;
+          const label = agent?.name ?? input.agentId;
+          if (directSender) {
+            return { ok: false, message: `This is a direct chat with ${label}; direct chats never create team chats. Reply here directly, or use user.notify from a work thread to post an update into this chat.` };
           }
+          const senderProfile = typeof service.profileForSession === "function"
+            ? service.profileForSession(userId, context.sessionId) : undefined;
+          if (senderProfile) {
+            return { ok: false, message: `An agent or work thread cannot relay into ${label}'s direct chat. To update the user, use user.notify from your thread — it appears in your direct chat with them. To task ${label}, ask the user to write in ${label}'s direct chat.` };
+          }
+          if (!input.content?.trim()) return { ok: false, message: "Message content is required." };
+          const delivered = typeof service.deliverDirectChat === "function"
+            ? await service.deliverDirectChat(userId, input.agentId, input.content, {
+                runtimeMode: context.runtimeMode === "full-access" ? "full-access" : "supervised",
+                allowedTools: context.handoffToolScope ?? null,
+                consentSessionId: context.consentSessionId ?? context.sessionId,
+              }) : undefined;
+          if (!delivered) return { ok: false, message: `Could not deliver to ${label}'s direct chat. The agent may be paused; ask the user to open ${label}'s direct chat.` };
+          const link = `/chat?sessionId=${encodeURIComponent(delivered.sessionId)}`;
+          return { ok: true, message: `Delivered to ${label}'s direct chat — no team chat was created.`, data: { agentId: input.agentId, sessionId: delivered.sessionId, destinationLinks: [{ href: link, label: `Open ${label}'s chat` }] } };
         }
         let roomId = input.roomId ?? work?.roomId;
         if (!roomId && input.agentId) {
@@ -122,6 +116,8 @@ export function createTeamChatTool(service: TeamChatService, _sessions: SessionS
           if (existing) roomId = existing.id;
           else if (directSender) {
             return { ok: false, message: "Direct chats never create team chats. Reply here directly, or use user.notify from a work thread to post an update into this chat. For team work, ask the user to open or create a team chat in the Team Chats panel." };
+          } else if (service.hierarchyMemberCount(userId, input.agentId) < 2) {
+            return { ok: false, message: "This agent has no team. Open the agent's direct chat." };
           } else roomId = service.ensureRoom(userId, input.agentId, context.sessionId).id;
         }
         if (!roomId) return { ok: false, message: "Choose a roomId from action=list or provide agentId." };

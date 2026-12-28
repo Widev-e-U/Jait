@@ -770,6 +770,30 @@ mod tests {
     }
 
     #[test]
+    fn agent_only_message_stays_private_when_the_agent_has_reports() {
+        let (db, ctx) = fixture();
+        let input = solo(&db);
+        db.execute(
+            "UPDATE persona_agents SET data=json_set(data,'$.reportsToId','solo') WHERE id='worker'",
+            [],
+        )
+        .unwrap();
+        let slot = OnceLock::new();
+        let result = execute_in_transaction(&db, &input, &ctx, Scope::default(), &slot).unwrap();
+        assert_eq!(result["ok"], true, "{result}");
+        assert!(slot.into_inner().unwrap().valid(&db).unwrap());
+        assert_eq!(
+            db.query_row(
+                "SELECT COUNT(*) FROM team_rooms WHERE root_agent_id='solo'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+    }
+
+    #[test]
     fn solo_recipient_reuses_a_private_chat_and_inherits_the_narrower_grant() {
         let (db, ctx) = fixture();
         let input = solo(&db);

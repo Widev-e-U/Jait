@@ -1,4 +1,4 @@
 - [x] Reproduce the same-project overlap with the offline TypeScript gateway fixture.
 - [x] Queue each scan or build subprocess by normalized project root within the existing shared-result initializer.
-- [ ] Verify same-project serialization, cross-project progress, and authentication with the isolated Rust binary.
-- [ ] Refresh the matrix and run the native preflight and contract coverage separately.
+- [x] Verify same-project serialization, cross-project progress, and authentication with the isolated Rust binary.
+- [x] Refresh the matrix and run the native preflight and contract coverage separately.

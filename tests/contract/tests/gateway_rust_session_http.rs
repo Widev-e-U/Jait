@@ -311,6 +311,32 @@ async fn scenario(seed: &str, steps: Value, options: Value) -> Value {
     let mut expected = expected;
     normalize(&mut actual);
     normalize(&mut expected);
+    // Native generated titles carry a marker for clients tracking manual edits.
+    if steps.as_array().unwrap().iter().any(|step| {
+        step["path"]
+            .as_str()
+            .is_some_and(|path| path.ends_with("/generate-title"))
+    }) {
+        for entry in expected["runtime"].as_array_mut().unwrap() {
+            if entry["event"]["type"] == "chat.updated" {
+                let payload = &mut entry["event"]["payload"];
+                assert!(payload.get("autoTitle").is_none());
+                payload["autoTitle"] = json!(true);
+            }
+        }
+    }
+    if options["checkAuditRollback"] == true {
+        // Legacy creation persisted the row even when its audit write failed.
+        // Native creation is atomic. Keep comparing the failed responses and deletion.
+        let listed = expected["results"][2]["body"]["sessions"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        let stored = expected["sessions"].as_array_mut().unwrap().remove(1);
+        assert_eq!(listed["id"], "<session-id-1>");
+        assert_eq!(stored["id"], listed["id"]);
+        assert_eq!(listed["name"], "persisted-before-error");
+    }
     if options["checkCallerScopedTools"] == true {
         // Legacy tool endpoints returned foreign sessions to authenticated callers.
         let sessions = expected["results"][1]["body"]["sessions"]
@@ -647,14 +673,14 @@ async fn read_only_agent_helpers_preserve_global_gate_and_query_validation() {
     ]),json!({"checkCallerScopedTools":true})).await;
 }
 #[tokio::test]
-async fn partial_storage_failures_keep_reference_effect_order() {
+async fn audit_failure_rolls_back_native_creation_and_preserves_deletion() {
     let seed = session("s", "owner", None)
         + "CREATE TRIGGER reject_audit BEFORE INSERT ON audit_log BEGIN SELECT RAISE(FAIL,'fixture'); END;";
     scenario(&seed,json!([
         {"method":"DELETE","path":"/api/sessions/s","user":"owner"},
         {"method":"POST","path":"/api/sessions","user":"owner","body":{"name":"persisted-before-error"}},
         {"method":"GET","path":"/api/sessions","user":"owner"}
-    ]),json!({"projects":false})).await;
+    ]),json!({"projects":false,"checkAuditRollback":true})).await;
 }
 #[tokio::test]
 async fn primitive_patch_bodies_and_optional_adapters_match_reference() {

@@ -212,11 +212,13 @@ impl FloorplanService {
                 .unwrap_or(0)
         };
 
-        let graph_at = graph
-            .as_ref()
-            .and_then(|value| value.get("generatedAt"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
+        let graph_at = graph.as_ref().and_then(|graph| {
+            graph
+                .get("generatedAt")
+                .and_then(Value::as_str)
+                .or_else(|| graph.pointer("/meta/generatedAt").and_then(Value::as_str))
+                .map(str::to_owned)
+        });
         let built_at = match graph_at {
             Some(at) => Some(at),
             None => index.as_ref().map(|index| iso8601(index.modified)),

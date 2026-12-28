@@ -113,11 +113,11 @@ describe("team.chat", () => {
     expect((await f.tool.execute({ action: "complete", roomId: "room-1", evidence: ["Browser checks passed"] }, context)).ok).toBe(true);
     expect(f.service.completeGoal).toHaveBeenCalledWith("owner-1", "room-1", ["Browser checks passed"], f.sender);
   });
-  it("delivers a relay to a solo agent into its direct chat without creating a room", async () => {
+  it.each([1, 3])("keeps agent-only messages private with a hierarchy of %i", async (size) => {
     const f = fixture();
     const deliverDirectChat = vi.fn().mockResolvedValue({ sessionId: "chat-1", agent: { id: "solo-1", name: "James" } });
     Object.assign(f.service, {
-      hierarchyMemberCount: vi.fn().mockReturnValue(1),
+      hierarchyMemberCount: vi.fn().mockReturnValue(size),
       profileById: vi.fn().mockReturnValue({ id: "solo-1", name: "James" }),
       profileForSession: vi.fn().mockReturnValue(undefined),
       isDirectProfileChat: vi.fn().mockReturnValue(false),
@@ -129,6 +129,17 @@ describe("team.chat", () => {
     expect(f.service.ensureRoom).not.toHaveBeenCalled();
     expect(f.service.postRouted).not.toHaveBeenCalled();
     expect(deliverDirectChat).toHaveBeenCalledWith("owner-1", "solo-1", "Check the notes", expect.objectContaining({ consentSessionId: "team-tests" }));
+  });
+  it("never falls back to the team when private delivery fails", async () => {
+    const f = fixture();
+    Object.assign(f.service, {
+      hierarchyMemberCount: vi.fn().mockReturnValue(3),
+      deliverDirectChat: vi.fn().mockResolvedValue(undefined),
+    });
+    const result = await f.tool.execute({ action: "send", agentId: "manager-1", content: "Private" }, context);
+    expect(result.ok).toBe(false);
+    expect(f.service.ensureRoom).not.toHaveBeenCalled();
+    expect(f.service.postRouted).not.toHaveBeenCalled();
   });
   it("never creates a team room from a direct agent chat", async () => {
     const f = fixture();
@@ -150,7 +161,7 @@ describe("team.chat", () => {
       findRoom: vi.fn().mockReturnValue(undefined),
       isDirectProfileChat: vi.fn().mockReturnValue(false),
     });
-    const result = await f.tool.execute({ action: "send", agentId: "manager-1", content: "Coordinate the release" }, context);
+    const result = await f.tool.execute({ action: "send", agentId: "manager-1", recipientIds: ["reviewer-1"], content: "Coordinate the release" }, context);
     expect(result.ok).toBe(true);
     expect(f.service.ensureRoom).toHaveBeenCalledWith("owner-1", "manager-1", "team-tests");
     expect(f.service.postRouted).toHaveBeenCalled();

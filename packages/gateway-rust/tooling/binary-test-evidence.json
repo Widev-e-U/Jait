@@ -1394,6 +1394,10 @@
         {
           "file": "tests/binary_floorplan.rs",
           "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_refresh_build_excludes_same_project_scan"
         }
       ]
     },

@@ -92,7 +92,7 @@ impl<C> TeamChat<C> {
         let work = self
             .call("workForSession", vec![owner.clone(), session.clone()], host)
             .await?;
-        // A solo profile has a direct chat and no hierarchy room. Only the
+        // An agent-only message stays private even when the agent has teammates. Only the
         // production host can admit a turn there with a private tool grant.
         if context["directRelay"] == true
             && input["action"] == "send"
@@ -100,8 +100,10 @@ impl<C> TeamChat<C> {
             && work.is_null()
             && truthy(&input["agentId"])
             && !truthy(&input["targetSessionId"])
+            && (input["recipientIds"].is_null()
+                || input["recipientIds"].as_array().is_some_and(Vec::is_empty))
         {
-            let result = self
+            return self
                 .call(
                     "directRelay",
                     vec![
@@ -111,10 +113,7 @@ impl<C> TeamChat<C> {
                     ],
                     host,
                 )
-                .await?;
-            if !result.is_null() {
-                return Ok(result);
-            }
+                .await;
         }
         let room_id = if let Some(id) =
             nullish(input.get("roomId")).or_else(|| nullish(work.get("roomId")))

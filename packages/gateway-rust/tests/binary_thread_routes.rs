@@ -1662,7 +1662,7 @@ done"#,
     .unwrap();
     let room: Value = post(
         "team-rooms",
-        json!({"agentId":"worker","sourceSessionId":session["id"]}),
+        json!({"name":"Work","memberIds":["worker"],"sourceSessionId":session["id"]}),
     )
     .send()
     .await
@@ -1848,7 +1848,7 @@ async fn team_chat_tool_requires_consent_and_records_only_private_authority() {
     let get = |path: &str| client.get(url(path)).bearer_auth(token);
     let room: Value = post(
         "team-rooms",
-        json!({"agentId":"worker","sourceSessionId":session["id"]}),
+        json!({"name":"Work","memberIds":["worker"],"sourceSessionId":session["id"]}),
     )
     .send()
     .await

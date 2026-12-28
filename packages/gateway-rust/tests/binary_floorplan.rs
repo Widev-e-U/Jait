@@ -2005,3 +2005,73 @@ async fn real_skill_scan_and_build_embed_every_ui_asset_in_the_viewer_page() {
         );
     }
 }
+
+#[tokio::test]
+async fn floorplan_status_uses_recorded_graph_build_time() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(45))
+        .build()
+        .unwrap();
+    let token = login(&client, &gateway).await;
+    let project = gateway.directory.join("status-project");
+    let map = project.join("floorplan");
+    std::fs::create_dir_all(&map).unwrap();
+    let graph = map.join("graph.json");
+    let index = map.join("index.html");
+    std::fs::File::create(&index)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000))
+        .unwrap();
+    let status_url = format!("{}/api/floorplan?{}", gateway.base, encode(&project));
+    let graph_time = "2026-01-02T03:04:05.000Z";
+    let legacy_time = "2026-02-02T02:02:02.000Z";
+    let index_time = "2027-01-15T08:00:00.000Z";
+
+    let denied = client.get(&status_url).send().await.unwrap();
+    assert_eq!(denied.status(), 401);
+
+    let cases = [
+        (
+            json!({"meta": {"generatedAt": graph_time}}),
+            Some(graph_time),
+            true,
+        ),
+        (
+            json!({"generatedAt": legacy_time, "meta": {"generatedAt": graph_time}}),
+            Some(legacy_time),
+            true,
+        ),
+        (
+            json!({"generatedAt": 17, "meta": {"generatedAt": graph_time}}),
+            Some(graph_time),
+            true,
+        ),
+        (
+            json!({"meta": {"generatedAt": 17}}),
+            Some(index_time),
+            true,
+        ),
+        (json!({}), None, false),
+    ];
+
+    for (contents, expected_time, has_map) in cases {
+        std::fs::write(&graph, serde_json::to_vec(&contents).unwrap()).unwrap();
+        if !has_map {
+            std::fs::remove_file(&index).unwrap();
+        }
+        let status: Value = client
+            .get(&status_url)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(status["builtAt"], json!(expected_time), "{contents}");
+        assert_eq!(status["hasMap"], json!(has_map), "{contents}");
+    }
+}
