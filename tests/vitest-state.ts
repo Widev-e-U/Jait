@@ -18,6 +18,8 @@ if (!process.env["NODE_COMPILE_CACHE"]) process.env["NODE_COMPILE_CACHE"] = comp
 
 const stateDirectory = mkdtempSync(join(artifacts, "suite-"));
 process.env["JAIT_STATE_DIR"] = stateDirectory;
+// Tests that exercise autonomous agents opt in explicitly with vi.stubEnv.
+delete process.env["JAIT_AGENT_AUTONOMY"];
 const temporaryDirectory = join(stateDirectory, "tmp");
 mkdirSync(temporaryDirectory);
 for (const key of ["TMPDIR", "TEMP", "TMP"]) process.env[key] = temporaryDirectory;
