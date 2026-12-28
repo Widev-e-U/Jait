@@ -48,20 +48,29 @@ export function observeProgress(loop: ChatLoop, projectPath?: string | null): Ch
 
 // Stat only the selected file. Node shares the watcher across listeners and handles atomic replacements.
 export class ProgressTracker {
-  private subscriptions = new Map<string, () => void>();
-  stop(id: string) { this.subscriptions.get(id)?.(); this.subscriptions.delete(id); }
+  private subscriptions = new Map<string, { path?: string; cancel: () => void }>();
+  stop(id: string) { this.subscriptions.get(id)?.cancel(); this.subscriptions.delete(id); }
   close() { for (const id of this.subscriptions.keys()) this.stop(id); }
   track(id: string, loop: ChatLoop, projectPath: string | null | undefined, refresh: () => void) {
-    this.stop(id);
-    if (!loop.progressSource || loop.status !== "running") return;
+    if (!loop.progressSource || loop.status !== "running") return this.stop(id);
     let path: string;
     try { path = progressPath(loop, projectPath); } catch {
+      this.stop(id);
       const retry = setTimeout(refresh, 5000);
       retry.unref();
-      this.subscriptions.set(id, () => clearTimeout(retry));
+      this.subscriptions.set(id, { cancel: () => clearTimeout(retry) });
       return;
     }
+    if (this.subscriptions.get(id)?.path === path) return;
+    this.stop(id);
     watchFile(path, { persistent: false, interval: 500 }, refresh);
-    this.subscriptions.set(id, () => unwatchFile(path, refresh));
+    // A write before watchFile takes its initial sample becomes its baseline.
+    // Reconcile once, keeping the watcher alive across subsequent loop saves.
+    const initial = setTimeout(refresh, 500);
+    initial.unref();
+    this.subscriptions.set(id, { path, cancel: () => {
+      clearTimeout(initial);
+      unwatchFile(path, refresh);
+    } });
   }
 }
