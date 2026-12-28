@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   activateRustLocal,
+  restartForRustCheck,
   detectLiveRustGateway,
   frontendSourcesChanged,
   overrideUnitForRust,
@@ -419,4 +420,19 @@ test('legacy activation evidence rejects an old plan before changing the service
     command: async () => writes.push('restart'),
   }), /downgrade/);
   assert.deepEqual(writes, []);
+});
+
+test('direct restart releases the slot before checking and publishing', async () => {
+  const calls = [];
+  const result = await restartForRustCheck('test', () => calls.push('check'),
+    () => calls.push('activate'), action => calls.push(action));
+  assert.deepEqual(calls, ['stop', 'check', 'activate']);
+  assert.equal(result, 3);
+});
+
+test('failed Rust check restores service without publishing', async () => {
+  const calls = [];
+  await assert.rejects(restartForRustCheck('test', () => { throw new Error('unhealthy'); },
+    () => calls.push('activate'), action => calls.push(action)), /unhealthy/);
+  assert.deepEqual(calls, ['stop', 'start']);
 });

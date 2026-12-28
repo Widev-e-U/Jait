@@ -870,6 +870,19 @@ export async function publishStagedRustRelease(releasesRoot, { buildId, version,
   }
 }
 
+export async function restartForRustCheck(unit, check, activate,
+  control = action => execFileSync('systemctl', ['--user', action, unit], { timeout: 90000 })) {
+  try {
+    await control('stop');
+    await check();
+    return await activate();
+  } catch (error) {
+    // Start is idempotent if activation recovery already restored the service.
+    await control('start');
+    throw error;
+  }
+}
+
 export async function main(argv = process.argv.slice(2)) {
   if (argv.includes('--rollback') || argv.includes('--restore')) {
     throw new Error('Rust downgrades are disabled. Switch to TypeScript or deploy a newer Rust build.');
@@ -880,6 +893,10 @@ export async function main(argv = process.argv.slice(2)) {
   const skipTests = !argv.includes('--tests');
   const keepActive = argv.includes('--keep-active') || argv.includes('--no-switch');
   const stageRust = argv.includes('--stage-rust');
+  const restartRust = argv.includes('--restart-rust');
+  if (restartRust && (stageRust || keepActive || argv.includes('--prepare') || argv.includes('--activate'))) {
+    throw new Error('--restart-rust requires a full Rust deployment');
+  }
   if (stageRust && (keepActive || argv.some((arg) => ['--prepare', '--activate', '--rebuild-web'].includes(arg)))) {
     throw new Error('--stage-rust publishes only the Rust backend. Use it alone or with --plan or --tests.');
   }
@@ -892,6 +909,7 @@ export async function main(argv = process.argv.slice(2)) {
         '--fresh',
         '--keep-active',
         '--stage-rust',
+        '--restart-rust',
         '--no-switch',
         '--rebuild-web',
         '--skip-e2e',
@@ -956,10 +974,25 @@ export async function main(argv = process.argv.slice(2)) {
       if ((await runtimeTreeDigestExcludingBinary(plan.runtime, plan.rustBinary)) !== plan.runtimeHash) {
         throw new Error('Staged runtime changed after verification');
       }
-      verifiedGateway = await activateRustLocal(plan, {
+      const activate = () => activateRustLocal(plan, {
         backup: async (previous) =>
           fs.writeFile(join(runDir, 'rollback.json'), JSON.stringify(previous, null, 2), { mode: 0o600 }),
       });
+      if (plan.restartRustPid !== undefined) {
+        if (plan.restartRustPid !== current.pid || plan.activationTarget !== 'rust' ||
+            !findChildExecutables(current.pid).some(exe => basename(exe) === 'jait-gateway')) {
+          throw new Error('Managed Rust gateway changed before restart');
+        }
+        verifiedGateway = await restartForRustCheck(plan.unit, async () => {
+          await canaryRust(plan.runtime, plan.rustBinary, runDir, plan.version);
+          if ((await sha256File(plan.rustBinary)) !== plan.rustBinarySha256 ||
+              (await runtimeTreeDigestExcludingBinary(plan.runtime, plan.rustBinary)) !== plan.runtimeHash) {
+            throw new Error('Runtime changed during Rust canary');
+          }
+        }, activate);
+      } else {
+        verifiedGateway = await activate();
+      }
     } catch (error) {
       resultError = error;
     }
@@ -996,6 +1029,7 @@ export async function main(argv = process.argv.slice(2)) {
           runtimeTarget: 'rust',
           activationTarget,
           stageRust,
+          restartRust,
           usesBun: false,
           publicVersion: 'unchanged',
           publish: false,
@@ -1063,8 +1097,10 @@ export async function main(argv = process.argv.slice(2)) {
     if (stageRust && (service.rustReleasesRoot !== releasesRoot || !readStagedRustRelease(releasesRoot))) {
       throw new Error('The active switcher does not support staging releases from this checkout. Install it once with a regular local deployment.');
     }
-    if (findChildExecutables(service.pid).some((exe) => basename(exe) === 'jait-gateway')) {
-      throw new Error('Switch the managed gateway to TypeScript before deploying. The Rust health check needs exclusive access to the server slot.');
+    const runningRust = findChildExecutables(service.pid).some(exe => basename(exe) === 'jait-gateway');
+    if (restartRust && !runningRust) throw new Error('--restart-rust requires a running Rust gateway');
+    if (runningRust && !restartRust) {
+      throw new Error('Use --restart-rust for a full deployment with a brief interruption. The Rust health check needs exclusive access to the server slot.');
     }
     const liveIsRust = detectLiveRustGateway({ unit, stateDir: service.stateDir });
     const activationTarget = stageRust ? null : keepActive ? (liveIsRust ? 'rust' : 'ts') : 'rust';
@@ -1140,8 +1176,10 @@ export async function main(argv = process.argv.slice(2)) {
       throw new Error('Rust gateway binary checksum mismatch during staging');
     }
 
-    console.log('[local-deploy-rust] Running isolated Rust gateway canary…');
-    await canaryRust(runtime, rustBinary, runDir, pkg.version);
+    if (!restartRust) {
+      console.log('[local-deploy-rust] Running isolated Rust gateway canary…');
+      await canaryRust(runtime, rustBinary, runDir, pkg.version);
+    }
     console.log('[local-deploy-rust] Running isolated TypeScript fallback canary…');
     await canaryTs(runtime, runDir, pkg.version);
 
@@ -1167,6 +1205,7 @@ export async function main(argv = process.argv.slice(2)) {
       usesBun: false,
       skipTests,
       artifactRoot: BASE,
+      ...(restartRust ? { restartRustPid: service.pid } : {}),
       previousArgv: service.argv,
       unit,
       port: service.port,
@@ -1191,7 +1230,7 @@ export async function main(argv = process.argv.slice(2)) {
     };
     const planPath = join(runDir, 'plan.json');
     await fs.writeFile(planPath, JSON.stringify(plan, null, 2), { mode: 0o600 });
-    console.log(`[local-deploy-rust] All gates and canaries passed. Local Rust build ${buildId}; evidence: ${runDir}`);
+    console.log(`[local-deploy-rust] ${restartRust ? 'Rust canary pending in activation.' : 'All gates and canaries passed.'} Local Rust build ${buildId}; evidence: ${runDir}`);
     if (argv.includes('--prepare')) return;
 
     await fs.mkdir(dirname(override), { recursive: true });

@@ -8,11 +8,12 @@ Local deployment does not bump package versions, write a changelog, commit the
 checkout, push, publish npm packages, or wait for Windows/Android release builds.
 It records a local build ID, original commit and source fingerprint instead.
 
-On Linux, switch to TypeScript before deploying or staging Rust. The temporary
-server that verifies the build needs the only Rust server slot for this user
-in the current network namespace. The installer stops before building if the
-managed Rust server is still running. After staging, switch back to Rust to
-activate the verified release.
+With Rust running on Linux, use `./scripts/deploy-rust.sh --restart-rust`.
+The build runs online. A detached activation stops the gateway briefly for
+the isolated Rust health check, then activates the verified build. If the
+check fails before publication, the previous service starts again. After
+publication, the existing TypeScript emergency recovery policy applies.
+Prepare-only and staging operations still require the Rust slot to be free.
 
 ```bash
 # Rust local deployment (Bun-free: uses only Node, Cargo and systemd)
