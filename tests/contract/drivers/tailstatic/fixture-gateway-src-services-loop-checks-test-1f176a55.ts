@@ -118,9 +118,10 @@ await (async()=>{
     const goal = loops.goal(sessionId, "Make slugify produce URL slugs", ["slugify produces URL slugs"], "owner");
     const result = await loops.checkMonitored(sessionId, { revision: goal.revision, outcome: "complete", summary: "Done", evidence: ["node test/slug.test.mjs exit 0"] }, "owner");
     __jait_capture(0, (result.monitor?.status));
-    __jait_capture(1, (result.completedMilestones));
-    __jait_capture(2, (result.nextMessage));
-  
+    __jait_capture(1, (result.status));
+    __jait_capture(2, (result.completedMilestones));
+    __jait_capture(3, (result.nextMessage));
+
 })();
 
 } finally {
@@ -130,7 +131,7 @@ await __jait_hook_3402();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_85_3": {
+case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_86_3": {
 
 
 const processRunner: LoopCheckRunner = async ({ check, cwd }) => {
@@ -203,7 +204,7 @@ await (async()=>{
     __jait_capture(2, (result.checkResults!.results[0]!.detail));
     __jait_capture(3, (result.completedMilestones));
     __jait_capture(4, (result.nextMessage));
-  
+
 })();
 
 } finally {
@@ -213,7 +214,7 @@ await __jait_hook_3402();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_95_3": {
+case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_96_3": {
 
 
 const processRunner: LoopCheckRunner = async ({ check, cwd }) => {
@@ -286,7 +287,7 @@ await (async()=>{
     __jait_capture(1, (result.checkResults!.guard));
     __jait_capture(2, (result.completedMilestones));
     __jait_capture(3, (result.nextMessage));
-  
+
 })();
 
 } finally {
@@ -296,7 +297,7 @@ await __jait_hook_3402();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_105_3": {
+case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_106_3": {
 
 
 const processRunner: LoopCheckRunner = async ({ check, cwd }) => {
@@ -377,7 +378,7 @@ await (async()=>{
     const status = await createLoopTools(loops).find(tool => tool.name === "loop.status")!
       .execute({}, { sessionId, userId: "owner", actionId: "a", projectRoot: root, requestedBy: "test" });
     __jait_capture(6, (JSON.stringify(status)), (sealed));
-  
+
 })();
 
 } finally {
@@ -387,7 +388,7 @@ await __jait_hook_3402();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_123_3": {
+case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_124_3": {
 
 
 const processRunner: LoopCheckRunner = async ({ check, cwd }) => {
@@ -460,9 +461,10 @@ await (async()=>{
     const result = await claim();
     __jait_capture(0, (result.checkResults));
     __jait_capture(1, (result.monitor));
-    __jait_capture(2, (result.completedMilestones));
-    __jait_capture(3, (result.nextMessage));
-  
+    __jait_capture(2, (result.status));
+    __jait_capture(3, (result.completedMilestones));
+    __jait_capture(4, (result.nextMessage));
+
 })();
 
 } finally {
@@ -472,7 +474,7 @@ await __jait_hook_3402();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_135_3": {
+case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_137_3": {
 
 
 const processRunner: LoopCheckRunner = async ({ check, cwd }) => {
@@ -553,7 +555,7 @@ await (async()=>{
     __jait_capture(2, (Object.keys(questions)));
     __jait_capture(3, (state));
     __jait_capture(4, (state), (sealed));
-  
+
 })();
 
 } finally {
@@ -563,7 +565,7 @@ await __jait_hook_3402();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_153_3": {
+case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_155_3": {
 
 
 const processRunner: LoopCheckRunner = async ({ check, cwd }) => {
@@ -634,7 +636,7 @@ await (async()=>{
     const evaluate = vi.spyOn(systemOne, "evaluateDecision");
     __jait_capture(0, ((await loops.checkMonitored(sessionId, { revision: loops.get(sessionId)!.revision, outcome: "complete", summary: "Done" }, "owner", { SYSTEM_ONE_API_KEY: "k" })).monitor?.status));
     __jait_capture(1, (evaluate.mock.calls));
-  
+
 })();
 
 } finally {
@@ -644,7 +646,7 @@ await __jait_hook_3402();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_161_3": {
+case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_163_3": {
 
 
 const processRunner: LoopCheckRunner = async ({ check, cwd }) => {
@@ -730,7 +732,7 @@ await (async()=>{
     const result = await claim();
     __jait_capture(8, (result));
     __jait_captureType(9, (result.completionRetry));
-  
+
 })();
 
 } finally {
@@ -740,7 +742,7 @@ await __jait_hook_3402();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_184_3": {
+case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_186_3": {
 
 
 const processRunner: LoopCheckRunner = async ({ check, cwd }) => {
@@ -810,7 +812,7 @@ await (async()=>{
     const result = await loops.checkMonitored(sessionId, { revision: goal.revision, outcome: "complete", summary: "Done" }, "owner");
     __jait_capture(0, (result.checkResults?.guard.passed));
     __jait_capture(1, (result.completedMilestones));
-  
+
 })();
 
 } finally {
@@ -820,7 +822,7 @@ await __jait_hook_3402();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_191_3": {
+case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_193_3": {
 
 
 const processRunner: LoopCheckRunner = async ({ check, cwd }) => {
@@ -894,7 +896,7 @@ await (async()=>{
     __jait_thrown(2, () => loops.check(sessionId, { revision: loops.get(sessionId)!.revision, outcome: "complete", summary: "Done", evidence: ["ok"] }));
     loops.control(sessionId, "pause", "owner");
     __jait_captureType(3, (loops.goal(sessionId, "Easier goal", ["Anything"], "owner").checks));
-  
+
 })();
 
 } finally {
@@ -904,7 +906,7 @@ await __jait_hook_3402();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_203_3": {
+case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_205_3": {
 
 
 const processRunner: LoopCheckRunner = async ({ check, cwd }) => {
@@ -982,7 +984,7 @@ await (async()=>{
     __jait_capture(3, (chatLoopInstructions(reviewed)));
     __jait_capture(4, (chatLoopInstructions(reviewed)));
     __jait_capture(5, (chatLoopInstructions(reviewed)));
-  
+
 })();
 
 } finally {
@@ -992,7 +994,7 @@ await __jait_hook_3402();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_218_3": {
+case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_220_3": {
 
 
 const processRunner: LoopCheckRunner = async ({ check, cwd }) => {
@@ -1065,7 +1067,7 @@ await (async()=>{
     __jait_capture(2, (spent.summary));
     __jait_capture(3, (loops.control(sessionId, "resume", "owner")));
     __jait_capture(4, (loops.finishTurn(sessionId)?.status));
-  
+
 })();
 
 } finally {
@@ -1075,7 +1077,7 @@ await __jait_hook_3402();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_228_3": {
+case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_230_3": {
 
 
 const processRunner: LoopCheckRunner = async ({ check, cwd }) => {
@@ -1147,7 +1149,7 @@ await (async()=>{
     __jait_capture(2, (Object.keys(entries)));
     __jait_capture(3, (guard.count));
     __jait_capture(4, (guard.baseCommit));
-  
+
 })();
 
 } finally {
@@ -1157,7 +1159,7 @@ await __jait_hook_3402();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_239_3": {
+case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_241_3": {
 
 
 const processRunner: LoopCheckRunner = async ({ check, cwd }) => {
@@ -1185,7 +1187,7 @@ await (async()=>{
       check: { id: "agent-1", command: "npm test", source: "agent", timeoutSeconds: 30 } });
     __jait_capture(0, (result));
     __jait_capture(1, (execute.mock.calls));
-  
+
 })();
 
 } finally {
@@ -1195,7 +1197,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_249_3": {
+case "tailstatic_packages_gateway_src_services_loop_checks_test_ts_251_3": {
 
 
 const processRunner: LoopCheckRunner = async ({ check, cwd }) => {
@@ -1219,7 +1221,7 @@ await (async()=>{
 
     const runner = terminalCheckRunner(async () => ({ ok: true, message: "still running", data: { yielded: true, exitCode: null } }), () => "a");
     __jait_capture(0, ((await runner({ sessionId: "s", cwd: "/repo", check: { id: "agent-1", command: "sleep 1", source: "agent" } })).passed));
-  
+
 })();
 
 } finally {

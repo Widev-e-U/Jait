@@ -50,7 +50,213 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_237_3": {
+case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_235_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+function createMockWsControlPlane() {
+  const remoteNodeId = "desktop-win-001";
+  const remoteNode: FsNode = {
+    id: remoteNodeId,
+    name: "Test Windows Desktop",
+    platform: "windows",
+    clientId: "ws-client-001",
+    isGateway: false,
+    providers: ["codex"],
+    registeredAt: new Date().toISOString(),
+  };
+
+  // Track the onRemoteProviderEvent callback — RemoteCliProvider sets this
+  let onRemoteProviderEvent: ((sessionId: string, event: unknown, metadata?: { streamId: string; seq: number }) => void) | undefined;
+
+  // Track pending provider ops for assertions
+  const providerOpCalls: Array<{ op: string; params: Record<string, unknown> }> = [];
+  const fsOpCalls: Array<{ op: string; params: Record<string, unknown> }> = [];
+
+  // State: provider thread IDs returned by start-session.
+  let providerThreadCounter = 0;
+
+  const mock = {
+    // ── FsNode queries ─────────────────────────────────────────────
+    getFsNodes: vi.fn(() => [remoteNode]),
+    findNodeByDeviceId: vi.fn((deviceId: string) =>
+      deviceId === remoteNodeId ? remoteNode : undefined,
+    ),
+
+    // ── Fs operation proxy ─────────────────────────────────────────
+    proxyFsOp: vi.fn(async <T = unknown>(
+      _nodeId: string,
+      op: string,
+      params: Record<string, unknown>,
+      _timeoutMs?: number,
+    ): Promise<T> => {
+      fsOpCalls.push({ op, params });
+
+      switch (op) {
+        case "git": {
+          const args = params.args as string;
+          if (args.includes("checkout -b")) {
+            return { stdout: "" } as T;
+          }
+          if (args.includes("checkout")) {
+            return { stdout: "" } as T;
+          }
+          if (args.includes("rev-parse --abbrev-ref HEAD")) {
+            return { stdout: "jait/test-branch\n" } as T;
+          }
+          if (args.includes("status --porcelain")) {
+            return { stdout: "" } as T;
+          }
+          if (args.includes("pull --rebase")) {
+            return { stdout: "Already up to date.\n" } as T;
+          }
+          return { stdout: "" } as T;
+        }
+        case "git-create-worktree": {
+          const newBranch = params.newBranch as string;
+          return {
+            path: `C:\\Users\\test\\.jait\\worktrees\\testrepo\\${newBranch.replace(/\//g, "-")}`,
+            branch: newBranch,
+          } as T;
+        }
+        case "git-run-commit-flow": {
+          return {
+            version: { previousVersion: "1.0.0", nextVersion: "1.0.1", files: [`${params.cwd}\\package.json`] },
+            sync: { status: "skipped_up_to_date", branch: "jait/test-branch", upstreamBranch: "origin/jait/test-branch" },
+            git: {
+              commit: { status: "created", commitSha: "abc123", subject: "chore: bump version to v1.0.1" },
+              push: { status: "pushed", branch: "jait/test-branch", upstreamBranch: "origin/jait/test-branch" },
+              branch: { status: "skipped_not_requested" },
+              pr: { status: "skipped_not_requested" },
+            },
+          } as T;
+        }
+        default:
+          throw new Error(`Unexpected fs op in test: ${op}`);
+      }
+    }),
+
+    // ── Provider operation proxy ───────────────────────────────────
+    proxyProviderOp: vi.fn(async <T = unknown>(
+      _nodeId: string,
+      op: string,
+      params: Record<string, unknown>,
+      _timeoutMs?: number,
+    ): Promise<T> => {
+      providerOpCalls.push({ op, params });
+
+      switch (op) {
+        case "list-models":
+          return [] as T;
+
+        case "start-session":
+          providerThreadCounter += 1;
+          return {
+            ok: true,
+            providerThreadId: `remote-thread-${providerThreadCounter}`,
+          } as T;
+
+        case "send-turn":
+          // The mock doesn't auto-fire events here — tests call
+          // fireRemoteEvents() to simulate the child process emitting.
+          return { ok: true } as T;
+
+        case "stop-session":
+          return { ok: true } as T;
+
+        default:
+          throw new Error(`Unexpected provider op in test: ${op}`);
+      }
+    }),
+
+    // ── Provider event callback ────────────────────────────────────
+    get onRemoteProviderEvent() { return onRemoteProviderEvent; },
+    set onRemoteProviderEvent(fn: ((sessionId: string, event: unknown, metadata?: { streamId: string; seq: number }) => void) | undefined) {
+      onRemoteProviderEvent = fn;
+    },
+
+    // ── Broadcasting (no-op for tests) ─────────────────────────────
+    broadcastAll: vi.fn(),
+
+    // ── Test helpers ───────────────────────────────────────────────
+
+    /** Simulate the remote child process emitting events */
+    fireRemoteEvents(sessionId: string, events: Array<{ method: string; params?: Record<string, unknown> }>) {
+      for (const event of events) {
+        if (onRemoteProviderEvent) {
+          onRemoteProviderEvent(sessionId, event);
+        }
+      }
+    },
+
+    /** Access recorded calls for assertions */
+    providerOpCalls,
+    fsOpCalls,
+    remoteNodeId,
+  } as unknown as WsControlPlane & {
+    fireRemoteEvents: (sessionId: string, events: Array<{ method: string; params?: Record<string, unknown> }>) => void;
+    providerOpCalls: Array<{ op: string; params: Record<string, unknown> }>;
+    fsOpCalls: Array<{ op: string; params: Record<string, unknown> }>;
+    remoteNodeId: string;
+  };
+
+  return mock;
+}
+async function authHeader(jwtSecret: string, userId = "test-user") {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+const REMOTE_CWD = "E:\\Projects\\MyApp";
+/*__jait_scope_open__*/{
+let app: ReturnType<typeof Fastify>;
+let sqlite: ReturnType<typeof openDatabase>["sqlite"];
+let threadService: ThreadService;
+let mockWs: ReturnType<typeof createMockWsControlPlane>;
+let headers: Record<string, string>;
+let config: ReturnType<typeof loadConfig> & { jwtSecret: string };
+const __jait_hook_7981 = async () => {
+    const opened = await openDatabase(":memory:");
+    sqlite = opened.sqlite;
+    migrateDatabase(sqlite);
+
+    app = Fastify({ logger: false });
+    config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" } as typeof config;
+    threadService = new ThreadService(opened.db);
+    mockWs = createMockWsControlPlane();
+
+    const providerRegistry = new ProviderRegistry();
+    // Note: NOT registering a local codex provider — the remote provider
+    // should be created dynamically in the /start handler.
+
+    registerThreadRoutes(app, config, {
+      threadService,
+      providerRegistry,
+      ws: mockWs as unknown as WsControlPlane,
+    });
+
+    registerGitRoutes(app, config, mockWs as unknown as WsControlPlane);
+
+    headers = await authHeader(config.jwtSecret);
+  };
+await __jait_hook_7981();
+try {
+await (async()=>{
+
+    const url = "/api/git/status";
+    __jait_capture(0, ((await app.inject({ method: "POST", url, payload: {} })).statusCode));
+    __jait_capture(1, ((await app.inject({ method: "POST", url, payload: {}, headers })).statusCode));
+    const result = await app.inject({ method: "POST", url, headers, payload: { cwd: REMOTE_CWD } });
+    __jait_capture(2, (result.statusCode));
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_245_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 function createMockWsControlPlane() {
@@ -256,7 +462,7 @@ await (async()=>{
     __jait_capture(2, (gitCalls.length)); // checkout main, then checkout -b
     __jait_capture(3, (gitCalls[0]!.params.args));
     __jait_capture(4, (gitCalls[1]!.params.args));
-  
+
 })();
 
 } finally {
@@ -266,7 +472,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_257_3": {
+case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_265_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 function createMockWsControlPlane() {
@@ -476,7 +682,7 @@ await (async()=>{
       baseBranch: "main",
       newBranch: "jait/feature-123",
     }));
-  
+
 })();
 
 } finally {
@@ -486,7 +692,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_281_3": {
+case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_289_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 function createMockWsControlPlane() {
@@ -688,7 +894,7 @@ await (async()=>{
     __jait_capture(1, (res.json()));
     const gitCalls = mockWs.fsOpCalls.filter((c) => c.op === "git");
     __jait_capture(2, (gitCalls.some((c) => (c.params.args as string).includes("pull --rebase"))));
-  
+
 })();
 
 } finally {
@@ -698,7 +904,216 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_297_3": {
+case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_305_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+function createMockWsControlPlane() {
+  const remoteNodeId = "desktop-win-001";
+  const remoteNode: FsNode = {
+    id: remoteNodeId,
+    name: "Test Windows Desktop",
+    platform: "windows",
+    clientId: "ws-client-001",
+    isGateway: false,
+    providers: ["codex"],
+    registeredAt: new Date().toISOString(),
+  };
+
+  // Track the onRemoteProviderEvent callback — RemoteCliProvider sets this
+  let onRemoteProviderEvent: ((sessionId: string, event: unknown, metadata?: { streamId: string; seq: number }) => void) | undefined;
+
+  // Track pending provider ops for assertions
+  const providerOpCalls: Array<{ op: string; params: Record<string, unknown> }> = [];
+  const fsOpCalls: Array<{ op: string; params: Record<string, unknown> }> = [];
+
+  // State: provider thread IDs returned by start-session.
+  let providerThreadCounter = 0;
+
+  const mock = {
+    // ── FsNode queries ─────────────────────────────────────────────
+    getFsNodes: vi.fn(() => [remoteNode]),
+    findNodeByDeviceId: vi.fn((deviceId: string) =>
+      deviceId === remoteNodeId ? remoteNode : undefined,
+    ),
+
+    // ── Fs operation proxy ─────────────────────────────────────────
+    proxyFsOp: vi.fn(async <T = unknown>(
+      _nodeId: string,
+      op: string,
+      params: Record<string, unknown>,
+      _timeoutMs?: number,
+    ): Promise<T> => {
+      fsOpCalls.push({ op, params });
+
+      switch (op) {
+        case "git": {
+          const args = params.args as string;
+          if (args.includes("checkout -b")) {
+            return { stdout: "" } as T;
+          }
+          if (args.includes("checkout")) {
+            return { stdout: "" } as T;
+          }
+          if (args.includes("rev-parse --abbrev-ref HEAD")) {
+            return { stdout: "jait/test-branch\n" } as T;
+          }
+          if (args.includes("status --porcelain")) {
+            return { stdout: "" } as T;
+          }
+          if (args.includes("pull --rebase")) {
+            return { stdout: "Already up to date.\n" } as T;
+          }
+          return { stdout: "" } as T;
+        }
+        case "git-create-worktree": {
+          const newBranch = params.newBranch as string;
+          return {
+            path: `C:\\Users\\test\\.jait\\worktrees\\testrepo\\${newBranch.replace(/\//g, "-")}`,
+            branch: newBranch,
+          } as T;
+        }
+        case "git-run-commit-flow": {
+          return {
+            version: { previousVersion: "1.0.0", nextVersion: "1.0.1", files: [`${params.cwd}\\package.json`] },
+            sync: { status: "skipped_up_to_date", branch: "jait/test-branch", upstreamBranch: "origin/jait/test-branch" },
+            git: {
+              commit: { status: "created", commitSha: "abc123", subject: "chore: bump version to v1.0.1" },
+              push: { status: "pushed", branch: "jait/test-branch", upstreamBranch: "origin/jait/test-branch" },
+              branch: { status: "skipped_not_requested" },
+              pr: { status: "skipped_not_requested" },
+            },
+          } as T;
+        }
+        default:
+          throw new Error(`Unexpected fs op in test: ${op}`);
+      }
+    }),
+
+    // ── Provider operation proxy ───────────────────────────────────
+    proxyProviderOp: vi.fn(async <T = unknown>(
+      _nodeId: string,
+      op: string,
+      params: Record<string, unknown>,
+      _timeoutMs?: number,
+    ): Promise<T> => {
+      providerOpCalls.push({ op, params });
+
+      switch (op) {
+        case "list-models":
+          return [] as T;
+
+        case "start-session":
+          providerThreadCounter += 1;
+          return {
+            ok: true,
+            providerThreadId: `remote-thread-${providerThreadCounter}`,
+          } as T;
+
+        case "send-turn":
+          // The mock doesn't auto-fire events here — tests call
+          // fireRemoteEvents() to simulate the child process emitting.
+          return { ok: true } as T;
+
+        case "stop-session":
+          return { ok: true } as T;
+
+        default:
+          throw new Error(`Unexpected provider op in test: ${op}`);
+      }
+    }),
+
+    // ── Provider event callback ────────────────────────────────────
+    get onRemoteProviderEvent() { return onRemoteProviderEvent; },
+    set onRemoteProviderEvent(fn: ((sessionId: string, event: unknown, metadata?: { streamId: string; seq: number }) => void) | undefined) {
+      onRemoteProviderEvent = fn;
+    },
+
+    // ── Broadcasting (no-op for tests) ─────────────────────────────
+    broadcastAll: vi.fn(),
+
+    // ── Test helpers ───────────────────────────────────────────────
+
+    /** Simulate the remote child process emitting events */
+    fireRemoteEvents(sessionId: string, events: Array<{ method: string; params?: Record<string, unknown> }>) {
+      for (const event of events) {
+        if (onRemoteProviderEvent) {
+          onRemoteProviderEvent(sessionId, event);
+        }
+      }
+    },
+
+    /** Access recorded calls for assertions */
+    providerOpCalls,
+    fsOpCalls,
+    remoteNodeId,
+  } as unknown as WsControlPlane & {
+    fireRemoteEvents: (sessionId: string, events: Array<{ method: string; params?: Record<string, unknown> }>) => void;
+    providerOpCalls: Array<{ op: string; params: Record<string, unknown> }>;
+    fsOpCalls: Array<{ op: string; params: Record<string, unknown> }>;
+    remoteNodeId: string;
+  };
+
+  return mock;
+}
+async function authHeader(jwtSecret: string, userId = "test-user") {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+const REMOTE_CWD = "E:\\Projects\\MyApp";
+/*__jait_scope_open__*/{
+let app: ReturnType<typeof Fastify>;
+let sqlite: ReturnType<typeof openDatabase>["sqlite"];
+let threadService: ThreadService;
+let mockWs: ReturnType<typeof createMockWsControlPlane>;
+let headers: Record<string, string>;
+let config: ReturnType<typeof loadConfig> & { jwtSecret: string };
+const __jait_hook_7981 = async () => {
+    const opened = await openDatabase(":memory:");
+    sqlite = opened.sqlite;
+    migrateDatabase(sqlite);
+
+    app = Fastify({ logger: false });
+    config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" } as typeof config;
+    threadService = new ThreadService(opened.db);
+    mockWs = createMockWsControlPlane();
+
+    const providerRegistry = new ProviderRegistry();
+    // Note: NOT registering a local codex provider — the remote provider
+    // should be created dynamically in the /start handler.
+
+    registerThreadRoutes(app, config, {
+      threadService,
+      providerRegistry,
+      ws: mockWs as unknown as WsControlPlane,
+    });
+
+    registerGitRoutes(app, config, mockWs as unknown as WsControlPlane);
+
+    headers = await authHeader(config.jwtSecret);
+  };
+await __jait_hook_7981();
+try {
+await (async()=>{
+
+    const checkout = (branch: string) => app.inject({
+      method: "POST", url: "/api/git/checkout", headers,
+      payload: { cwd: REMOTE_CWD, branch, localBranch: true },
+    });
+    __jait_capture(0, ((await checkout("-invalid")).statusCode));
+    __jait_capture(1, (mockWs.fsOpCalls.filter(call => call.op === "git")));
+    __jait_capture(2, ((await checkout("review/one")).statusCode));
+    __jait_capture(3, (mockWs.fsOpCalls.find(call => call.op === "git")?.params.args));
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_316_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 function createMockWsControlPlane() {
@@ -900,7 +1315,7 @@ await (async()=>{
     __jait_capture(1, (res.json()));
     const gitCalls = mockWs.fsOpCalls.filter((c) => c.op === "git");
     __jait_capture(2, (gitCalls.some((c) => (c.params.args as string).includes('checkout "feature/test"'))));
-  
+
 })();
 
 } finally {
@@ -910,7 +1325,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_313_3": {
+case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_332_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 function createMockWsControlPlane() {
@@ -1114,7 +1529,7 @@ await (async()=>{
     const flowCalls = mockWs.fsOpCalls.filter((c) => c.op === "git-run-commit-flow");
     __jait_capture(2, (flowCalls.length));
     __jait_capture(3, (flowCalls[0]!.params), ({ cwd: REMOTE_CWD }));
-  
+
 })();
 
 } finally {
@@ -1124,7 +1539,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_337_3": {
+case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_356_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 function createMockWsControlPlane() {
@@ -1357,33 +1772,20 @@ await (async()=>{
     __jait_capture(6, (startCalls[0]!.params.providerId));
     __jait_capture(7, (startCalls[0]!.params.mcpServers));
 
-    // The /start handler fires title generation + coding turn in background.
-    // Wait a tick for the async background task to call send-turn.
-    await new Promise((r) => setTimeout(r, 100));
-
-    // Verify send-turn was called (title gen is the first turn for codex)
-    const sendCalls = mockWs.providerOpCalls.filter((c) => c.op === "send-turn");
-    __jait_capture(8, (sendCalls.length));
-
-    // Step 3: Simulate title generation turn events from the remote child
-    mockWs.fireRemoteEvents(sessionId, [
+    const naming = startCalls[1]!.params;
+    __jait_capture(8, (naming), ({ mode: "supervised", mcpServers: [], workingDirectory: REMOTE_CWD }));
+    __jait_capture(9, (naming.sessionId), (sessionId));
+    // Work has already started even though the title provider hasn't replied.
+    await vi.waitFor(() => __jait_capture(10, (mockWs.providerOpCalls.filter(c => c.op === "send-turn")
+      .map(c => c.params.sessionId)), ([sessionId,naming.sessionId])));
+    mockWs.fireRemoteEvents(naming.sessionId as string, [
       { method: "item/agentMessage/delta", params: { delta: "Add Error " } },
       { method: "item/agentMessage/delta", params: { delta: "Handling" } },
       { method: "turn/completed" },
     ]);
 
-    // Allow time for title gen to complete and coding turn to fire
-    await new Promise((r) => setTimeout(r, 200));
-
-    // The title turn's turn.completed should have been suppressed (not marking thread completed).
-    // The coding turn send-turn should have been called.
-    const allSendCalls = mockWs.providerOpCalls.filter((c) => c.op === "send-turn");
-    __jait_capture(9, (allSendCalls.length)); // title gen turn + coding turn
-
-    // Verify title was updated (normalized from "Add Error Handling")
-    const threadAfterTitle = threadService.getById(thread.id);
-    __jait_capture(10, (threadAfterTitle?.title));
-    __jait_capture(11, (threadAfterTitle?.title));
+    await vi.waitFor(() => __jait_capture(11, (threadService.getById(thread.id))));
+    __jait_capture(12, (threadService.getActivities(thread.id).some(a => a.summary.includes("Generating title"))));
 
     // Step 4: Simulate coding turn events from the remote child
     mockWs.fireRemoteEvents(sessionId, [
@@ -1408,8 +1810,8 @@ await (async()=>{
 
     // Step 5: Verify thread is marked completed
     const threadAfterComplete = threadService.getById(thread.id);
-    __jait_capture(12, (threadAfterComplete?.status));
-    __jait_captureType(13, (threadAfterComplete?.completedAt));
+    __jait_capture(13, (threadAfterComplete?.status));
+    __jait_captureType(14, (threadAfterComplete?.completedAt));
 
     // Step 6: Verify activities were logged
     const activitiesRes = await app.inject({
@@ -1418,24 +1820,24 @@ await (async()=>{
       headers,
     });
 
-    __jait_capture(14, (activitiesRes.statusCode));
+    __jait_capture(15, (activitiesRes.statusCode));
     const { activities } = activitiesRes.json() as {
       activities: Array<{ kind: string; summary: string; payload?: unknown }>;
     };
 
     // Should have: user message activity, tool.start, tool.result, token, turn.completed
-    __jait_capture(15, (activities.length));
+    __jait_capture(16, (activities.length));
 
     // Check user message was logged
-    __jait_capture(16, (activities.some((a) => a.kind === "message" && a.summary.includes("error handling"))));
+    __jait_capture(17, (activities.some((a) => a.kind === "message" && a.summary.includes("error handling"))));
 
     // Check tool events were logged
-    __jait_capture(17, (activities.some((a) => a.kind === "tool.start")));
-    __jait_capture(18, (activities.some((a) => a.kind === "tool.result" || a.kind === "tool.error")));
+    __jait_capture(18, (activities.some((a) => a.kind === "tool.start")));
+    __jait_capture(19, (activities.some((a) => a.kind === "tool.result" || a.kind === "tool.error")));
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
@@ -1445,7 +1847,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_473_3": {
+case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_481_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 function createMockWsControlPlane() {
@@ -1659,13 +2061,6 @@ await (async()=>{
     const started = startRes.json() as { providerSessionId: string };
     await new Promise((r) => setTimeout(r, 100));
 
-    // Simulate the title gen turn completing, then the coding turn completing
-    mockWs.fireRemoteEvents(started.providerSessionId, [
-      { method: "turn/completed" },
-    ]);
-    await new Promise((r) => setTimeout(r, 200));
-
-    // Now coding turn has started, simulate coding + session exit
     mockWs.fireRemoteEvents(started.providerSessionId, [
       { method: "turn/completed" },
     ]);
@@ -1682,7 +2077,7 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
@@ -1692,7 +2087,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_522_3": {
+case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_523_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 function createMockWsControlPlane() {
@@ -1941,7 +2336,7 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
@@ -1951,7 +2346,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_583_3": {
+case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_584_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 function createMockWsControlPlane() {
@@ -2192,7 +2587,7 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
@@ -2202,7 +2597,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_638_3": {
+case "tailstatic_packages_gateway_src_routes_remote_threads_test_ts_639_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 function createMockWsControlPlane() {
@@ -2420,7 +2815,7 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {

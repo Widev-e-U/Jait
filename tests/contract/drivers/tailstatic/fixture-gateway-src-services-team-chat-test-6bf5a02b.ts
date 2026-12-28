@@ -6,7 +6,7 @@ import { ThreadService } from "../../../../packages/gateway/src/services/threads
 import { SessionService } from "../../../../packages/gateway/src/services/sessions.js";
 import { SessionStateService } from "../../../../packages/gateway/src/services/session-state.js";
 import { UserNotifications } from "../../../../packages/gateway/src/services/user-notifications.js";
-import { TeamChatService, isHarnessFailure, isRetryableDispatchFailure, rankTeamRecipients } from "../../../../packages/gateway/src/services/team-chat.js";
+import { readTeamWork, teamRoot, TeamChatService, isHarnessFailure, isRetryableDispatchFailure, rankTeamRecipients } from "../../../../packages/gateway/src/services/team-chat.js";
 import { createUserNotifyTool, threadCompletionNotificationId } from "../../../../packages/gateway/src/tools/user-notify-tool.js";
 import { createTeamChatTool } from "../../../../packages/gateway/src/tools/team-chat-tools.js";
 
@@ -73,7 +73,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -84,8 +84,181 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
+try {
+await (async()=>{
+
+    vi.stubEnv("JAIT_AGENT_AUTONOMY", "1");
+    const fallback = vi.fn(() => "/unrelated");
+    const team = new TeamChatService(opened.db, sessions, profiles, fallback);
+    try {
+      team.post(owner, room.id, { content: "Prepare brief", clientKey: "brief", sender: human, recipientIds: ["QA"] });
+      const id = team.deliveries(owner, room.id)[0]!.sessionId;
+      __jait_captureType(0, (profiles.getById(id)?.workingDirectory));
+      __jait_capture(1, (profiles.isGeneralTeamWork(id)));
+      __jait_capture(2, (fallback.mock.calls));
+      const source = sessions.create({ userId: owner, name: "Project", projectPath: "/explicit" });
+      const project = team.createRoom(owner, { name: "Project", memberIds: ["Developer", "QA"], sourceSessionId: source.id });
+      team.post(owner, project.id, { content: "Test", clientKey: "test", sender: human, recipientIds: ["QA"] });
+      const bound = team.deliveries(owner, project.id)[0]!.sessionId;
+      __jait_capture(3, (profiles.getById(bound)?.workingDirectory));
+      __jait_capture(4, (profiles.isGeneralWork(bound)));
+    } finally { team.close(); vi.unstubAllEnvs(); }
+
+})();
+
+} finally {
+await __jait_hook_2355();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_65_3": {
+
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+const owner = "owner";
+const profile = (id: string, reportsToId: string | null = null) => personaAgentProfileSchema.parse({
+  id, name: id, reportsToId, persona: "Handle " + id + " work.", avatar: "Nova", providerId: "codex",
+  repositoryIds: [], skillIds: [], allowedTools: [], requiresApproval: true, paused: false,
+  schedule: { kind: "adaptive", rules: "" }, notificationChannels: [], notificationEvents: [],
+});
+const human: TeamSender = { kind: "user", id: owner, name: "Jakob", avatar: null };
+const sender = (id: string): TeamSender => ({ kind: "agent", id, name: id, avatar: "Nova" });
+/*__jait_scope_open__*/{
+let opened: Awaited<ReturnType<typeof openDatabase>>;
+let profiles: ThreadService;
+let sessions: SessionService;
+let service: TeamChatService;
+let room: TeamRoom;
+let databaseClosed = false;
+const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
+const __jait_hook_1767 = async () => {
+    databaseClosed = false;
+    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
+    profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
+    profiles.savePersonaAgent(owner, profile("Scrum"));
+    profiles.savePersonaAgent(owner, profile("Developer", "Scrum"));
+    profiles.savePersonaAgent(owner, profile("QA", "Scrum"));
+    profiles.savePersonaAgent(owner, profile("Research"));
+    service = new TeamChatService(opened.db, sessions, profiles);
+    room = service.ensureRoom(owner, "Developer");
+  };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
+try {
+await (async()=>{
+
+    post("Implement fix", "room-resolution", ["Developer"]);
+    const [delivery] = service.deliveries(owner, room.id);
+    __jait_capture(0, (service.roomIdForSession(owner, delivery!.sessionId)), (room.id));
+    __jait_capture(1, (service.roomIdForSession(owner, "other", delivery!.sessionId)), (room.id));
+    __jait_captureType(2, (service.roomIdForSession("other", delivery!.sessionId)));
+    __jait_captureType(3, (service.roomIdForSession(owner, "unrelated")));
+    __jait_capture(4, (service.isRoomMember(owner, room.id)));
+    __jait_capture(5, (service.isRoomMember("other", room.id)));
+    __jait_capture(6, (service.isRoomMember(owner, "")));
+    __jait_thrown(7, () => service.threadActivities("other", delivery!.sessionId));
+
+})();
+
+} finally {
+await __jait_hook_2355();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_78_3": {
+
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+const owner = "owner";
+const profile = (id: string, reportsToId: string | null = null) => personaAgentProfileSchema.parse({
+  id, name: id, reportsToId, persona: "Handle " + id + " work.", avatar: "Nova", providerId: "codex",
+  repositoryIds: [], skillIds: [], allowedTools: [], requiresApproval: true, paused: false,
+  schedule: { kind: "adaptive", rules: "" }, notificationChannels: [], notificationEvents: [],
+});
+const human: TeamSender = { kind: "user", id: owner, name: "Jakob", avatar: null };
+const sender = (id: string): TeamSender => ({ kind: "agent", id, name: id, avatar: "Nova" });
+/*__jait_scope_open__*/{
+let opened: Awaited<ReturnType<typeof openDatabase>>;
+let profiles: ThreadService;
+let sessions: SessionService;
+let service: TeamChatService;
+let room: TeamRoom;
+let databaseClosed = false;
+const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
+const __jait_hook_1767 = async () => {
+    databaseClosed = false;
+    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
+    profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
+    profiles.savePersonaAgent(owner, profile("Scrum"));
+    profiles.savePersonaAgent(owner, profile("Developer", "Scrum"));
+    profiles.savePersonaAgent(owner, profile("QA", "Scrum"));
+    profiles.savePersonaAgent(owner, profile("Research"));
+    service = new TeamChatService(opened.db, sessions, profiles);
+    room = service.ensureRoom(owner, "Developer");
+  };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
+try {
+await (async()=>{
+
+    const update = (criterion: number, ownerId?: string) => service.updateMilestone(owner, room.id,
+      { criterion, status: "active", ownerId }, human);
+    __jait_thrown(0, () => update(0));
+    const initial = service.setGoal(owner, room.id, "Review", ["Verify build"], human);
+    __jait_thrown(1, () => update(1));
+    __jait_thrown(2, () => update(0, "Research"));
+    __jait_thrown(3, () => service.updateMilestone(owner, room.id, { criterion: 0, status: "met" }, human));
+    __jait_thrown(4, () => service.updateMilestone(owner, room.id, { criterion: 0, status: "blocked" }, human));
+    __jait_capture(5, (service.get(owner, room.id).goal), (initial.goal));
+
+})();
+
+} finally {
+await __jait_hook_2355();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_90_3": {
+
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+const owner = "owner";
+const profile = (id: string, reportsToId: string | null = null) => personaAgentProfileSchema.parse({
+  id, name: id, reportsToId, persona: "Handle " + id + " work.", avatar: "Nova", providerId: "codex",
+  repositoryIds: [], skillIds: [], allowedTools: [], requiresApproval: true, paused: false,
+  schedule: { kind: "adaptive", rules: "" }, notificationChannels: [], notificationEvents: [],
+});
+const human: TeamSender = { kind: "user", id: owner, name: "Jakob", avatar: null };
+const sender = (id: string): TeamSender => ({ kind: "agent", id, name: id, avatar: "Nova" });
+/*__jait_scope_open__*/{
+let opened: Awaited<ReturnType<typeof openDatabase>>;
+let profiles: ThreadService;
+let sessions: SessionService;
+let service: TeamChatService;
+let room: TeamRoom;
+let databaseClosed = false;
+const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
+const __jait_hook_1767 = async () => {
+    databaseClosed = false;
+    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
+    profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
+    profiles.savePersonaAgent(owner, profile("Scrum"));
+    profiles.savePersonaAgent(owner, profile("Developer", "Scrum"));
+    profiles.savePersonaAgent(owner, profile("QA", "Scrum"));
+    profiles.savePersonaAgent(owner, profile("Research"));
+    service = new TeamChatService(opened.db, sessions, profiles);
+    room = service.ensureRoom(owner, "Developer");
+  };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -104,13 +277,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_60_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_104_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -130,7 +303,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -141,8 +314,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -156,13 +329,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_69_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_113_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -182,7 +355,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -193,8 +366,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -232,180 +405,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_105_3": {
-
-const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
-const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
-const owner = "owner";
-const profile = (id: string, reportsToId: string | null = null) => personaAgentProfileSchema.parse({
-  id, name: id, reportsToId, persona: "Handle " + id + " work.", avatar: "Nova", providerId: "codex",
-  repositoryIds: [], skillIds: [], allowedTools: [], requiresApproval: true, paused: false,
-  schedule: { kind: "adaptive", rules: "" }, notificationChannels: [], notificationEvents: [],
-});
-const human: TeamSender = { kind: "user", id: owner, name: "Jakob", avatar: null };
-const sender = (id: string): TeamSender => ({ kind: "agent", id, name: id, avatar: "Nova" });
-/*__jait_scope_open__*/{
-let opened: Awaited<ReturnType<typeof openDatabase>>;
-let profiles: ThreadService;
-let sessions: SessionService;
-let service: TeamChatService;
-let room: TeamRoom;
-let databaseClosed = false;
-const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
-    databaseClosed = false;
-    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
-    profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
-    profiles.savePersonaAgent(owner, profile("Scrum"));
-    profiles.savePersonaAgent(owner, profile("Developer", "Scrum"));
-    profiles.savePersonaAgent(owner, profile("QA", "Scrum"));
-    profiles.savePersonaAgent(owner, profile("Research"));
-    service = new TeamChatService(opened.db, sessions, profiles);
-    room = service.ensureRoom(owner, "Developer");
-  };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
-try {
-await (async()=>{
-
-    const chat = service.openProfileChat(owner, "Developer")!;
-    __jait_capture(0, (service.isDirectProfileChat(owner, chat.id)));
-    const context = service.context(owner, chat.id)!;
-    __jait_capture(1, (context));
-    __jait_capture(2, (context));
-    __jait_capture(3, (context));
-    __jait_capture(4, (context));
-    __jait_capture(5, (context));
-    __jait_capture(6, (service.findRoom(owner, "Developer")!.id), (room.id));
-    // A solo agent's work thread gets direct-chat update guidance, not team instructions.
-    const soloThread = profiles.create({ userId: owner, personaAgentId: "Research", providerId: "codex", title: "Solo work" });
-    __jait_capture(7, (service.hierarchyMemberCount(owner, "Research")));
-    const soloContext = service.context(owner, soloThread.id)!;
-    __jait_capture(8, (soloContext));
-    __jait_capture(9, (soloContext));
-    __jait_capture(10, (soloContext));
-    __jait_capture(11, (soloContext));
-
-})();
-
-} finally {
-await __jait_hook_2331();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_125_3": {
-
-const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
-const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
-const owner = "owner";
-const profile = (id: string, reportsToId: string | null = null) => personaAgentProfileSchema.parse({
-  id, name: id, reportsToId, persona: "Handle " + id + " work.", avatar: "Nova", providerId: "codex",
-  repositoryIds: [], skillIds: [], allowedTools: [], requiresApproval: true, paused: false,
-  schedule: { kind: "adaptive", rules: "" }, notificationChannels: [], notificationEvents: [],
-});
-const human: TeamSender = { kind: "user", id: owner, name: "Jakob", avatar: null };
-const sender = (id: string): TeamSender => ({ kind: "agent", id, name: id, avatar: "Nova" });
-/*__jait_scope_open__*/{
-let opened: Awaited<ReturnType<typeof openDatabase>>;
-let profiles: ThreadService;
-let sessions: SessionService;
-let service: TeamChatService;
-let room: TeamRoom;
-let databaseClosed = false;
-const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
-    databaseClosed = false;
-    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
-    profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
-    profiles.savePersonaAgent(owner, profile("Scrum"));
-    profiles.savePersonaAgent(owner, profile("Developer", "Scrum"));
-    profiles.savePersonaAgent(owner, profile("QA", "Scrum"));
-    profiles.savePersonaAgent(owner, profile("Research"));
-    service = new TeamChatService(opened.db, sessions, profiles);
-    room = service.ensureRoom(owner, "Developer");
-  };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
-try {
-await (async()=>{
-
-    const dispatched: Array<{ sessionId: string; prompt: string }> = [];
-    service.setDirectChatDispatcher(async (_userId, _agent, sessionId, prompt) => { dispatched.push({ sessionId, prompt }); });
-    const delivered = await service.deliverDirectChat(owner, "Research", "Please check the migration notes.");
-    const chat = service.openProfileChat(owner, "Research")!;
-    __jait_capture(0, (delivered), ({ sessionId: chat.id }));
-    __jait_capture(1, (dispatched));
-    __jait_capture(2, (dispatched[0]!.prompt));
-    __jait_captureType(3, (service.findRoom(owner, "Research")));
-    profiles.savePersonaAgent(owner, { ...profile("Research"), paused: true });
-    __jait_captureType(4, (await service.deliverDirectChat(owner, "Research", "Still there?")));
-
-})();
-
-} finally {
-await __jait_hook_2331();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_138_3": {
-
-const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
-const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
-const owner = "owner";
-const profile = (id: string, reportsToId: string | null = null) => personaAgentProfileSchema.parse({
-  id, name: id, reportsToId, persona: "Handle " + id + " work.", avatar: "Nova", providerId: "codex",
-  repositoryIds: [], skillIds: [], allowedTools: [], requiresApproval: true, paused: false,
-  schedule: { kind: "adaptive", rules: "" }, notificationChannels: [], notificationEvents: [],
-});
-const human: TeamSender = { kind: "user", id: owner, name: "Jakob", avatar: null };
-const sender = (id: string): TeamSender => ({ kind: "agent", id, name: id, avatar: "Nova" });
-/*__jait_scope_open__*/{
-let opened: Awaited<ReturnType<typeof openDatabase>>;
-let profiles: ThreadService;
-let sessions: SessionService;
-let service: TeamChatService;
-let room: TeamRoom;
-let databaseClosed = false;
-const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
-    databaseClosed = false;
-    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
-    profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
-    profiles.savePersonaAgent(owner, profile("Scrum"));
-    profiles.savePersonaAgent(owner, profile("Developer", "Scrum"));
-    profiles.savePersonaAgent(owner, profile("QA", "Scrum"));
-    profiles.savePersonaAgent(owner, profile("Research"));
-    service = new TeamChatService(opened.db, sessions, profiles);
-    room = service.ensureRoom(owner, "Developer");
-  };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
-try {
-await (async()=>{
-
-    const selected = service.createRoom(owner, { name: "Throwaway", memberIds: ["Developer", "QA"] });
-    service.post(owner, selected.id, { content: "Work", clientKey: "delete-room-work", sender: human, recipientIds: ["Developer"] });
-    __jait_thrown(0, () => service.deleteRoom(owner, selected.id));
-    opened.sqlite.prepare("UPDATE team_room_deliveries SET status = 'completed' WHERE room_id = ?").run(selected.id);
-    __jait_capture(1, (service.deleteRoom(owner, selected.id).id), (selected.id));
-    __jait_capture(2, (service.list(owner).map(found => found.id)), (selected.id));
-    __jait_thrown(3, () => service.history(owner, selected.id));
-    __jait_thrown(4, () => service.deleteRoom("other", selected.id));
-
-})();
-
-} finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
@@ -431,7 +431,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -442,8 +442,181 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
+try {
+await (async()=>{
+
+    const chat = service.openProfileChat(owner, "Developer")!;
+    __jait_capture(0, (service.isDirectProfileChat(owner, chat.id)));
+    const context = service.context(owner, chat.id)!;
+    __jait_capture(1, (context));
+    __jait_capture(2, (context));
+    __jait_capture(3, (context));
+    __jait_capture(4, (context));
+    __jait_capture(5, (context));
+    __jait_capture(6, (service.findRoom(owner, "Developer")!.id), (room.id));
+    // A solo agent's work thread gets direct-chat update guidance, not team instructions.
+    const soloThread = profiles.create({ userId: owner, personaAgentId: "Research", providerId: "codex", title: "Solo work" });
+    __jait_capture(7, (service.hierarchyMemberCount(owner, "Research")));
+    const soloContext = service.context(owner, soloThread.id)!;
+    __jait_capture(8, (soloContext));
+    __jait_capture(9, (soloContext));
+    __jait_capture(10, (soloContext));
+    __jait_capture(11, (soloContext));
+
+})();
+
+} finally {
+await __jait_hook_2355();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_169_3": {
+
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+const owner = "owner";
+const profile = (id: string, reportsToId: string | null = null) => personaAgentProfileSchema.parse({
+  id, name: id, reportsToId, persona: "Handle " + id + " work.", avatar: "Nova", providerId: "codex",
+  repositoryIds: [], skillIds: [], allowedTools: [], requiresApproval: true, paused: false,
+  schedule: { kind: "adaptive", rules: "" }, notificationChannels: [], notificationEvents: [],
+});
+const human: TeamSender = { kind: "user", id: owner, name: "Jakob", avatar: null };
+const sender = (id: string): TeamSender => ({ kind: "agent", id, name: id, avatar: "Nova" });
+/*__jait_scope_open__*/{
+let opened: Awaited<ReturnType<typeof openDatabase>>;
+let profiles: ThreadService;
+let sessions: SessionService;
+let service: TeamChatService;
+let room: TeamRoom;
+let databaseClosed = false;
+const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
+const __jait_hook_1767 = async () => {
+    databaseClosed = false;
+    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
+    profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
+    profiles.savePersonaAgent(owner, profile("Scrum"));
+    profiles.savePersonaAgent(owner, profile("Developer", "Scrum"));
+    profiles.savePersonaAgent(owner, profile("QA", "Scrum"));
+    profiles.savePersonaAgent(owner, profile("Research"));
+    service = new TeamChatService(opened.db, sessions, profiles);
+    room = service.ensureRoom(owner, "Developer");
+  };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
+try {
+await (async()=>{
+
+    const dispatched: Array<{ sessionId: string; prompt: string }> = [];
+    service.setDirectChatDispatcher(async (_userId, _agent, sessionId, prompt) => { dispatched.push({ sessionId, prompt }); });
+    const delivered = await service.deliverDirectChat(owner, "Research", "Please check the migration notes.");
+    const chat = service.openProfileChat(owner, "Research")!;
+    __jait_capture(0, (delivered), ({ sessionId: chat.id }));
+    __jait_capture(1, (dispatched));
+    __jait_capture(2, (dispatched[0]!.prompt));
+    __jait_captureType(3, (service.findRoom(owner, "Research")));
+    profiles.savePersonaAgent(owner, { ...profile("Research"), paused: true });
+    __jait_captureType(4, (await service.deliverDirectChat(owner, "Research", "Still there?")));
+
+})();
+
+} finally {
+await __jait_hook_2355();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_182_3": {
+
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+const owner = "owner";
+const profile = (id: string, reportsToId: string | null = null) => personaAgentProfileSchema.parse({
+  id, name: id, reportsToId, persona: "Handle " + id + " work.", avatar: "Nova", providerId: "codex",
+  repositoryIds: [], skillIds: [], allowedTools: [], requiresApproval: true, paused: false,
+  schedule: { kind: "adaptive", rules: "" }, notificationChannels: [], notificationEvents: [],
+});
+const human: TeamSender = { kind: "user", id: owner, name: "Jakob", avatar: null };
+const sender = (id: string): TeamSender => ({ kind: "agent", id, name: id, avatar: "Nova" });
+/*__jait_scope_open__*/{
+let opened: Awaited<ReturnType<typeof openDatabase>>;
+let profiles: ThreadService;
+let sessions: SessionService;
+let service: TeamChatService;
+let room: TeamRoom;
+let databaseClosed = false;
+const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
+const __jait_hook_1767 = async () => {
+    databaseClosed = false;
+    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
+    profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
+    profiles.savePersonaAgent(owner, profile("Scrum"));
+    profiles.savePersonaAgent(owner, profile("Developer", "Scrum"));
+    profiles.savePersonaAgent(owner, profile("QA", "Scrum"));
+    profiles.savePersonaAgent(owner, profile("Research"));
+    service = new TeamChatService(opened.db, sessions, profiles);
+    room = service.ensureRoom(owner, "Developer");
+  };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
+try {
+await (async()=>{
+
+    const selected = service.createRoom(owner, { name: "Throwaway", memberIds: ["Developer", "QA"] });
+    service.post(owner, selected.id, { content: "Work", clientKey: "delete-room-work", sender: human, recipientIds: ["Developer"] });
+    __jait_thrown(0, () => service.deleteRoom(owner, selected.id));
+    opened.sqlite.prepare("UPDATE team_room_deliveries SET status = 'completed' WHERE room_id = ?").run(selected.id);
+    __jait_capture(1, (service.deleteRoom(owner, selected.id).id), (selected.id));
+    __jait_capture(2, (service.list(owner).map(found => found.id)), (selected.id));
+    __jait_thrown(3, () => service.history(owner, selected.id));
+    __jait_thrown(4, () => service.deleteRoom("other", selected.id));
+
+})();
+
+} finally {
+await __jait_hook_2355();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_193_3": {
+
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+const owner = "owner";
+const profile = (id: string, reportsToId: string | null = null) => personaAgentProfileSchema.parse({
+  id, name: id, reportsToId, persona: "Handle " + id + " work.", avatar: "Nova", providerId: "codex",
+  repositoryIds: [], skillIds: [], allowedTools: [], requiresApproval: true, paused: false,
+  schedule: { kind: "adaptive", rules: "" }, notificationChannels: [], notificationEvents: [],
+});
+const human: TeamSender = { kind: "user", id: owner, name: "Jakob", avatar: null };
+const sender = (id: string): TeamSender => ({ kind: "agent", id, name: id, avatar: "Nova" });
+/*__jait_scope_open__*/{
+let opened: Awaited<ReturnType<typeof openDatabase>>;
+let profiles: ThreadService;
+let sessions: SessionService;
+let service: TeamChatService;
+let room: TeamRoom;
+let databaseClosed = false;
+const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
+const __jait_hook_1767 = async () => {
+    databaseClosed = false;
+    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
+    profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
+    profiles.savePersonaAgent(owner, profile("Scrum"));
+    profiles.savePersonaAgent(owner, profile("Developer", "Scrum"));
+    profiles.savePersonaAgent(owner, profile("QA", "Scrum"));
+    profiles.savePersonaAgent(owner, profile("Research"));
+    service = new TeamChatService(opened.db, sessions, profiles);
+    room = service.ensureRoom(owner, "Developer");
+  };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -486,13 +659,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_187_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_231_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -512,7 +685,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -523,8 +696,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -557,13 +730,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_215_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_259_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -583,7 +756,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -594,8 +767,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -614,13 +787,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_229_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_273_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -640,7 +813,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -651,8 +824,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -676,13 +849,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_248_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_292_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -702,7 +875,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -713,8 +886,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -737,13 +910,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_266_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_310_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -763,7 +936,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -774,8 +947,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -803,13 +976,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_293_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_337_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -829,7 +1002,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -840,8 +1013,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -871,13 +1044,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_320_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_364_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -897,7 +1070,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -908,8 +1081,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -936,13 +1109,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_342_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_386_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -962,7 +1135,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -973,8 +1146,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -992,13 +1165,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_355_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_399_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -1018,7 +1191,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -1029,8 +1202,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -1064,13 +1237,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_384_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_428_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -1090,7 +1263,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -1101,8 +1274,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -1116,13 +1289,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_393_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_437_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -1142,7 +1315,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -1153,8 +1326,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -1175,13 +1348,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_409_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_453_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -1201,7 +1374,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -1212,8 +1385,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -1236,13 +1409,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_427_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_471_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -1262,7 +1435,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -1273,8 +1446,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -1296,13 +1469,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_444_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_488_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -1322,7 +1495,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -1333,8 +1506,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -1352,180 +1525,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_457_3": {
-
-const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
-const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
-const owner = "owner";
-const profile = (id: string, reportsToId: string | null = null) => personaAgentProfileSchema.parse({
-  id, name: id, reportsToId, persona: "Handle " + id + " work.", avatar: "Nova", providerId: "codex",
-  repositoryIds: [], skillIds: [], allowedTools: [], requiresApproval: true, paused: false,
-  schedule: { kind: "adaptive", rules: "" }, notificationChannels: [], notificationEvents: [],
-});
-const human: TeamSender = { kind: "user", id: owner, name: "Jakob", avatar: null };
-const sender = (id: string): TeamSender => ({ kind: "agent", id, name: id, avatar: "Nova" });
-/*__jait_scope_open__*/{
-let opened: Awaited<ReturnType<typeof openDatabase>>;
-let profiles: ThreadService;
-let sessions: SessionService;
-let service: TeamChatService;
-let room: TeamRoom;
-let databaseClosed = false;
-const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
-    databaseClosed = false;
-    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
-    profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
-    profiles.savePersonaAgent(owner, profile("Scrum"));
-    profiles.savePersonaAgent(owner, profile("Developer", "Scrum"));
-    profiles.savePersonaAgent(owner, profile("QA", "Scrum"));
-    profiles.savePersonaAgent(owner, profile("Research"));
-    service = new TeamChatService(opened.db, sessions, profiles);
-    room = service.ensureRoom(owner, "Developer");
-  };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
-try {
-await (async()=>{
-
-    const dispatcher = vi.fn(async (_delivery, agent, _prompt: string) => {
-      if (agent.id === "Developer") throw new Error("Runtime missing: bun");
-      return { content: "I'll check the runtime." };
-    });
-    service.setDispatcher(dispatcher);
-    post("Run the checks", "conversational-recovery", ["Developer"]);
-    await vi.waitFor(() => __jait_capture(0, (dispatcher.mock.calls)));
-    const review = service.history(owner, room.id).find(message => message.coordinationEvent?.kind === "recovery")!;
-    __jait_capture(1, (review.content));
-    __jait_capture(2, (review.workThreadId), (service.deliveries(owner, room.id)[0]!.sessionId));
-    __jait_capture(3, (dispatcher.mock.calls[1]?.[2]));
-    __jait_capture(4, (dispatcher.mock.calls[1]?.[2]));
-    __jait_capture(5, (dispatcher.mock.calls[1]?.[2]));
-
-})();
-
-} finally {
-await __jait_hook_2331();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_473_3": {
-
-const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
-const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
-const owner = "owner";
-const profile = (id: string, reportsToId: string | null = null) => personaAgentProfileSchema.parse({
-  id, name: id, reportsToId, persona: "Handle " + id + " work.", avatar: "Nova", providerId: "codex",
-  repositoryIds: [], skillIds: [], allowedTools: [], requiresApproval: true, paused: false,
-  schedule: { kind: "adaptive", rules: "" }, notificationChannels: [], notificationEvents: [],
-});
-const human: TeamSender = { kind: "user", id: owner, name: "Jakob", avatar: null };
-const sender = (id: string): TeamSender => ({ kind: "agent", id, name: id, avatar: "Nova" });
-/*__jait_scope_open__*/{
-let opened: Awaited<ReturnType<typeof openDatabase>>;
-let profiles: ThreadService;
-let sessions: SessionService;
-let service: TeamChatService;
-let room: TeamRoom;
-let databaseClosed = false;
-const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
-    databaseClosed = false;
-    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
-    profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
-    profiles.savePersonaAgent(owner, profile("Scrum"));
-    profiles.savePersonaAgent(owner, profile("Developer", "Scrum"));
-    profiles.savePersonaAgent(owner, profile("QA", "Scrum"));
-    profiles.savePersonaAgent(owner, profile("Research"));
-    service = new TeamChatService(opened.db, sessions, profiles);
-    room = service.ensureRoom(owner, "Developer");
-  };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
-try {
-await (async()=>{
-
-    const roomCount = () => service.list(owner).length;
-    const before = roomCount();
-    // A solo agent's direct chat is not a team chat: no room and no team instructions.
-    const solo = service.context(owner, "", profile("Research"))!;
-    __jait_capture(0, (solo));
-    __jait_capture(1, (solo));
-    __jait_capture(2, (solo));
-    __jait_captureType(3, (service.findRoom(owner, "Research")));
-    // A hierarchy without a room still learns its members; team.chat creates the room on first send.
-    profiles.savePersonaAgent(owner, profile("Analyst", "Research"));
-    const lead = service.context(owner, "", profile("Research"))!;
-    __jait_capture(4, (lead));
-    __jait_capture(5, (lead));
-    __jait_capture(6, (roomCount()), (before));
-    __jait_capture(7, (service.context(owner, "", profile("Developer", "Scrum"))), ("Team room: " + room.id));
-
-})();
-
-} finally {
-await __jait_hook_2331();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_491_3": {
-
-const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
-const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
-const owner = "owner";
-const profile = (id: string, reportsToId: string | null = null) => personaAgentProfileSchema.parse({
-  id, name: id, reportsToId, persona: "Handle " + id + " work.", avatar: "Nova", providerId: "codex",
-  repositoryIds: [], skillIds: [], allowedTools: [], requiresApproval: true, paused: false,
-  schedule: { kind: "adaptive", rules: "" }, notificationChannels: [], notificationEvents: [],
-});
-const human: TeamSender = { kind: "user", id: owner, name: "Jakob", avatar: null };
-const sender = (id: string): TeamSender => ({ kind: "agent", id, name: id, avatar: "Nova" });
-/*__jait_scope_open__*/{
-let opened: Awaited<ReturnType<typeof openDatabase>>;
-let profiles: ThreadService;
-let sessions: SessionService;
-let service: TeamChatService;
-let room: TeamRoom;
-let databaseClosed = false;
-const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
-    databaseClosed = false;
-    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
-    profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
-    profiles.savePersonaAgent(owner, profile("Scrum"));
-    profiles.savePersonaAgent(owner, profile("Developer", "Scrum"));
-    profiles.savePersonaAgent(owner, profile("QA", "Scrum"));
-    profiles.savePersonaAgent(owner, profile("Research"));
-    service = new TeamChatService(opened.db, sessions, profiles);
-    room = service.ensureRoom(owner, "Developer");
-  };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
-try {
-await (async()=>{
-
-    const teamContext = service.context(owner, "", profile("Developer", "Scrum"))!;
-    __jait_capture(0, (teamContext));
-    __jait_capture(1, (teamContext));
-    __jait_capture(2, (teamContext));
-    __jait_capture(3, (teamContext));
-    __jait_capture(4, (teamContext));
-    __jait_capture(5, (teamContext));
-
-})();
-
-} finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
@@ -1551,7 +1551,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -1562,8 +1562,181 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
+try {
+await (async()=>{
+
+    const dispatcher = vi.fn(async (_delivery, agent, _prompt: string) => {
+      if (agent.id === "Developer") throw new Error("Runtime missing: bun");
+      return { content: "I'll check the runtime." };
+    });
+    service.setDispatcher(dispatcher);
+    post("Run the checks", "conversational-recovery", ["Developer"]);
+    await vi.waitFor(() => __jait_capture(0, (dispatcher.mock.calls)));
+    const review = service.history(owner, room.id).find(message => message.coordinationEvent?.kind === "recovery")!;
+    __jait_capture(1, (review.content));
+    __jait_capture(2, (review.workThreadId), (service.deliveries(owner, room.id)[0]!.sessionId));
+    __jait_capture(3, (dispatcher.mock.calls[1]?.[2]));
+    __jait_capture(4, (dispatcher.mock.calls[1]?.[2]));
+    __jait_capture(5, (dispatcher.mock.calls[1]?.[2]));
+
+})();
+
+} finally {
+await __jait_hook_2355();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_517_3": {
+
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+const owner = "owner";
+const profile = (id: string, reportsToId: string | null = null) => personaAgentProfileSchema.parse({
+  id, name: id, reportsToId, persona: "Handle " + id + " work.", avatar: "Nova", providerId: "codex",
+  repositoryIds: [], skillIds: [], allowedTools: [], requiresApproval: true, paused: false,
+  schedule: { kind: "adaptive", rules: "" }, notificationChannels: [], notificationEvents: [],
+});
+const human: TeamSender = { kind: "user", id: owner, name: "Jakob", avatar: null };
+const sender = (id: string): TeamSender => ({ kind: "agent", id, name: id, avatar: "Nova" });
+/*__jait_scope_open__*/{
+let opened: Awaited<ReturnType<typeof openDatabase>>;
+let profiles: ThreadService;
+let sessions: SessionService;
+let service: TeamChatService;
+let room: TeamRoom;
+let databaseClosed = false;
+const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
+const __jait_hook_1767 = async () => {
+    databaseClosed = false;
+    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
+    profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
+    profiles.savePersonaAgent(owner, profile("Scrum"));
+    profiles.savePersonaAgent(owner, profile("Developer", "Scrum"));
+    profiles.savePersonaAgent(owner, profile("QA", "Scrum"));
+    profiles.savePersonaAgent(owner, profile("Research"));
+    service = new TeamChatService(opened.db, sessions, profiles);
+    room = service.ensureRoom(owner, "Developer");
+  };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
+try {
+await (async()=>{
+
+    const roomCount = () => service.list(owner).length;
+    const before = roomCount();
+    // A solo agent's direct chat is not a team chat: no room and no team instructions.
+    const solo = service.context(owner, "", profile("Research"))!;
+    __jait_capture(0, (solo));
+    __jait_capture(1, (solo));
+    __jait_capture(2, (solo));
+    __jait_captureType(3, (service.findRoom(owner, "Research")));
+    // A hierarchy without a room still learns its members; team.chat creates the room on first send.
+    profiles.savePersonaAgent(owner, profile("Analyst", "Research"));
+    const lead = service.context(owner, "", profile("Research"))!;
+    __jait_capture(4, (lead));
+    __jait_capture(5, (lead));
+    __jait_capture(6, (roomCount()), (before));
+    __jait_capture(7, (service.context(owner, "", profile("Developer", "Scrum"))), ("Team room: " + room.id));
+
+})();
+
+} finally {
+await __jait_hook_2355();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_535_3": {
+
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+const owner = "owner";
+const profile = (id: string, reportsToId: string | null = null) => personaAgentProfileSchema.parse({
+  id, name: id, reportsToId, persona: "Handle " + id + " work.", avatar: "Nova", providerId: "codex",
+  repositoryIds: [], skillIds: [], allowedTools: [], requiresApproval: true, paused: false,
+  schedule: { kind: "adaptive", rules: "" }, notificationChannels: [], notificationEvents: [],
+});
+const human: TeamSender = { kind: "user", id: owner, name: "Jakob", avatar: null };
+const sender = (id: string): TeamSender => ({ kind: "agent", id, name: id, avatar: "Nova" });
+/*__jait_scope_open__*/{
+let opened: Awaited<ReturnType<typeof openDatabase>>;
+let profiles: ThreadService;
+let sessions: SessionService;
+let service: TeamChatService;
+let room: TeamRoom;
+let databaseClosed = false;
+const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
+const __jait_hook_1767 = async () => {
+    databaseClosed = false;
+    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
+    profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
+    profiles.savePersonaAgent(owner, profile("Scrum"));
+    profiles.savePersonaAgent(owner, profile("Developer", "Scrum"));
+    profiles.savePersonaAgent(owner, profile("QA", "Scrum"));
+    profiles.savePersonaAgent(owner, profile("Research"));
+    service = new TeamChatService(opened.db, sessions, profiles);
+    room = service.ensureRoom(owner, "Developer");
+  };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
+try {
+await (async()=>{
+
+    const teamContext = service.context(owner, "", profile("Developer", "Scrum"))!;
+    __jait_capture(0, (teamContext));
+    __jait_capture(1, (teamContext));
+    __jait_capture(2, (teamContext));
+    __jait_capture(3, (teamContext));
+    __jait_capture(4, (teamContext));
+    __jait_capture(5, (teamContext));
+
+})();
+
+} finally {
+await __jait_hook_2355();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_545_3": {
+
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+const owner = "owner";
+const profile = (id: string, reportsToId: string | null = null) => personaAgentProfileSchema.parse({
+  id, name: id, reportsToId, persona: "Handle " + id + " work.", avatar: "Nova", providerId: "codex",
+  repositoryIds: [], skillIds: [], allowedTools: [], requiresApproval: true, paused: false,
+  schedule: { kind: "adaptive", rules: "" }, notificationChannels: [], notificationEvents: [],
+});
+const human: TeamSender = { kind: "user", id: owner, name: "Jakob", avatar: null };
+const sender = (id: string): TeamSender => ({ kind: "agent", id, name: id, avatar: "Nova" });
+/*__jait_scope_open__*/{
+let opened: Awaited<ReturnType<typeof openDatabase>>;
+let profiles: ThreadService;
+let sessions: SessionService;
+let service: TeamChatService;
+let room: TeamRoom;
+let databaseClosed = false;
+const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
+const __jait_hook_1767 = async () => {
+    databaseClosed = false;
+    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
+    profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
+    profiles.savePersonaAgent(owner, profile("Scrum"));
+    profiles.savePersonaAgent(owner, profile("Developer", "Scrum"));
+    profiles.savePersonaAgent(owner, profile("QA", "Scrum"));
+    profiles.savePersonaAgent(owner, profile("Research"));
+    service = new TeamChatService(opened.db, sessions, profiles);
+    room = service.ensureRoom(owner, "Developer");
+  };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -1580,13 +1753,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_513_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_557_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -1606,7 +1779,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -1617,8 +1790,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -1632,13 +1805,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_522_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_566_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -1658,7 +1831,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -1669,8 +1842,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -1694,13 +1867,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_541_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_585_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -1720,7 +1893,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -1731,8 +1904,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -1761,13 +1934,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_565_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_609_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -1787,7 +1960,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -1798,8 +1971,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -1824,13 +1997,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_585_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_629_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -1850,7 +2023,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -1861,8 +2034,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -1889,13 +2062,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each0": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_651_3_each0": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -1915,7 +2088,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -1926,10 +2099,10 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
 /*__jait_scope_open__*/{
 const failure = "A turn is already in progress for this Jait session.";
-await __jait_hook_1743();
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -1951,14 +2124,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each1": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_651_3_each1": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -1978,7 +2151,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -1989,10 +2162,10 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
 /*__jait_scope_open__*/{
 const failure = "Unknown ACP session: 01abc";
-await __jait_hook_1743();
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -2014,14 +2187,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each2": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_651_3_each2": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -2041,7 +2214,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -2052,10 +2225,10 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
 /*__jait_scope_open__*/{
 const failure = "Provider request failed: tool schema nested too deeply";
-await __jait_hook_1743();
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -2077,14 +2250,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_651_3_each3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -2104,7 +2277,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -2115,10 +2288,10 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
 /*__jait_scope_open__*/{
 const failure = "Individual quota reached. Please upgrade your subscription to increase your limits.";
-await __jait_hook_1743();
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -2140,14 +2313,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each4": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_651_3_each4": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -2167,7 +2340,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -2178,10 +2351,10 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
 /*__jait_scope_open__*/{
 const failure = "You have hit your usage limit. Try again later.";
-await __jait_hook_1743();
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -2203,14 +2376,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each5": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_651_3_each5": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -2230,7 +2403,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -2241,10 +2414,10 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
 /*__jait_scope_open__*/{
 const failure = "Session 01abc not found";
-await __jait_hook_1743();
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -2266,14 +2439,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each6": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_651_3_each6": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -2293,7 +2466,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -2304,10 +2477,10 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
 /*__jait_scope_open__*/{
 const failure = "Remote session 01abc is no longer tracked on device node-1";
-await __jait_hook_1743();
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -2329,14 +2502,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each7": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_651_3_each7": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -2356,7 +2529,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -2367,10 +2540,10 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
 /*__jait_scope_open__*/{
 const failure = "Previous compaction is still stopping";
-await __jait_hook_1743();
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -2392,14 +2565,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_633_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_677_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -2419,7 +2592,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -2430,8 +2603,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -2450,13 +2623,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_646_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_690_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -2476,7 +2649,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -2487,8 +2660,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -2506,13 +2679,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_658_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_702_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -2532,7 +2705,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -2543,8 +2716,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -2569,13 +2742,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_678_3_each0": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_722_3_each0": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -2595,7 +2768,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -2606,10 +2779,10 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
 /*__jait_scope_open__*/{
 const outcome = "success";
-await __jait_hook_1743();
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -2633,14 +2806,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_678_3_each1": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_722_3_each1": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -2660,7 +2833,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -2671,10 +2844,10 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
 /*__jait_scope_open__*/{
 const outcome = "failure";
-await __jait_hook_1743();
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -2698,14 +2871,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_697_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_741_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -2725,7 +2898,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -2736,8 +2909,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -2753,13 +2926,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_708_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_752_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -2779,7 +2952,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -2790,8 +2963,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -2808,13 +2981,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_720_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_764_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -2834,7 +3007,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -2845,8 +3018,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -2863,13 +3036,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_732_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_776_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -2889,7 +3062,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -2900,8 +3073,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -2929,13 +3102,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_755_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_799_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -2988,7 +3161,7 @@ await __jait_hook_2355();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_765_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_809_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -3008,7 +3181,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -3019,8 +3192,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -3032,13 +3205,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_772_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_816_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -3058,7 +3231,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -3069,8 +3242,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -3083,13 +3256,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_780_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_824_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -3109,7 +3282,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -3120,8 +3293,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -3144,13 +3317,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_798_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_842_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -3170,7 +3343,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -3181,8 +3354,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -3212,13 +3385,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_823_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_867_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -3238,7 +3411,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -3249,8 +3422,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -3267,13 +3440,13 @@ await (async()=>{
 })();
 __jait_record({slot:0,completed:true});
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_835_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_879_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -3293,7 +3466,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -3304,8 +3477,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -3320,13 +3493,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_845_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_889_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -3346,7 +3519,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -3357,8 +3530,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -3380,13 +3553,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_862_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_906_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -3406,7 +3579,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -3417,8 +3590,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -3439,13 +3612,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_880_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_924_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -3513,7 +3686,7 @@ await __jait_hook_2355();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_905_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_949_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -3533,7 +3706,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -3544,8 +3717,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -3562,7 +3735,7 @@ await (async()=>{
     const work = service.deliveries(owner, room.id)[0]!;
     const input = {
       action: "send" as const, roomId: room.id, content: question, kind: "question" as const,
-      recipientIds: ["Developer"], targetSessionId: work.sessionId, clientKey: "invite",
+      recipientIds: ["Developer"], targetSessionId: work.sessionId, clientKey: "invite", replyInSourceChat: true,
     };
     const context = { sessionId: source.id, userId: owner, requestedBy: "agent", projectRoot: "/tmp/repo", runtimeMode: "full-access" as const };
     __jait_capture(0, ((await tool.execute(input, context)).ok));
@@ -3578,13 +3751,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_936_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_980_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -3604,7 +3777,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -3615,8 +3788,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -3637,13 +3810,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_952_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_996_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -3663,7 +3836,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -3674,8 +3847,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -3690,13 +3863,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_962_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1006_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -3716,7 +3889,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -3727,8 +3900,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -3750,13 +3923,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_979_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1023_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -3776,7 +3949,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -3787,8 +3960,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -3811,13 +3984,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_997_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1041_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -3837,7 +4010,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -3848,8 +4021,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -3877,13 +4050,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1020_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1064_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -3903,7 +4076,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -3914,8 +4087,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -3944,13 +4117,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1044_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1088_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -3970,7 +4143,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -3981,8 +4154,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -3999,13 +4172,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1056_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1100_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -4025,7 +4198,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -4036,8 +4209,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -4062,13 +4235,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1076_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1120_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -4088,7 +4261,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -4099,8 +4272,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -4116,13 +4289,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1087_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1131_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -4142,7 +4315,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -4153,8 +4326,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -4174,13 +4347,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1102_3_each0": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1146_3_each0": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -4200,7 +4373,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -4211,10 +4384,10 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
 /*__jait_scope_open__*/{
 const { kinds, status } = { kinds: ["blocked", "verification"] as const, status: "completed" };
-await __jait_hook_1743();
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -4239,14 +4412,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1102_3_each1": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1146_3_each1": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -4266,7 +4439,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -4277,10 +4450,10 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
 /*__jait_scope_open__*/{
 const { kinds, status } = { kinds: ["verification", "blocked"] as const, status: "failed" };
-await __jait_hook_1743();
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -4305,14 +4478,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1127_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1171_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -4332,7 +4505,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -4343,8 +4516,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -4356,13 +4529,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1136_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1180_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -4382,7 +4555,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -4393,8 +4566,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -4417,13 +4590,13 @@ await (async()=>{
 })();
 __jait_record({slot:1,completed:true});
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1154_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1198_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -4443,7 +4616,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -4454,8 +4627,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -4469,13 +4642,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1162_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1206_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -4495,7 +4668,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -4506,8 +4679,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -4526,13 +4699,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1176_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1220_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -4552,7 +4725,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -4563,8 +4736,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -4579,13 +4752,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1186_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1230_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -4605,7 +4778,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -4616,8 +4789,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -4647,13 +4820,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1211_3": {
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1255_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
@@ -4673,7 +4846,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -4684,8 +4857,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -4707,9 +4880,41 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_team_chat_test_ts_1273_1": {
+
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+const owner = "owner";
+const profile = (id: string, reportsToId: string | null = null) => personaAgentProfileSchema.parse({
+  id, name: id, reportsToId, persona: "Handle " + id + " work.", avatar: "Nova", providerId: "codex",
+  repositoryIds: [], skillIds: [], allowedTools: [], requiresApproval: true, paused: false,
+  schedule: { kind: "adaptive", rules: "" }, notificationChannels: [], notificationEvents: [],
+});
+const human: TeamSender = { kind: "user", id: owner, name: "Jakob", avatar: null };
+const sender = (id: string): TeamSender => ({ kind: "agent", id, name: id, avatar: "Nova" });
+
+try {
+await (async()=>{
+
+  const teamWork = { roomId: "r", agentId: "a", deliveryId: "d", messageId: "m" };
+  __jait_capture(0, (readTeamWork(JSON.stringify({ teamWork }))), (teamWork));
+  __jait_captureType(1, (readTeamWork(JSON.stringify({ teamWork: { roomId: "r" } }))));
+  __jait_captureType(2, (readTeamWork("{bad")));
+  __jait_thrown(3, () => teamRoot("missing", []));
+  __jait_thrown(4, () => teamRoot("a", [profile("a", "b"), profile("b", "a")]));
+
+})();
+
+} finally {
+
+}
+
 
 break;
 }

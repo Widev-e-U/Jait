@@ -7377,6 +7377,71 @@ const __jait_hook_1548 = () => {
 try {
 await (async()=>{
 
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const { max_tokens: limit = 131_072 } = JSON.parse(String(init?.body));
+      if (limit > 5_286) return new Response("Insufficient credits", { status: 402 });
+      return new Response([
+        'data: {"choices":[{"delta":{"content":"Review done."}}]}',
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+        'data: [DONE]',
+      ].join("\n\n") + "\n\n");
+    });
+    const result = await runAgentLoop({
+      llm: { openaiApiKey: "test-key", openaiBaseUrl: "https://openrouter.ai/api/v1", openaiModel: "deepseek/test", contextWindow: 100_000 },
+      history: [{ role: "user", content: "Check assigned work" }],
+      toolSchemas: [], hasTools: false, sessionId: "self-check", abort: new AbortController(),
+      maxRounds: 1, maxOutputTokens: 4_096,
+    }, async () => ({ ok: true, message: "" }));
+
+    __jait_capture(0, (fetch.mock.calls));
+    __jait_capture(1, (result.content));
+
+})();
+
+} finally {
+await __jait_hook_1548();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2112_3": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
     const chunks = [
       'data: {"choices":[{"delta":{"content":"Hello world"}}]}\n\n',
       'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}\n\n',
@@ -7430,7 +7495,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2139_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2160_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -7520,7 +7585,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2185_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2206_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -7636,7 +7701,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2257_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2278_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -7746,7 +7811,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2323_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2344_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -7916,7 +7981,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2449_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2470_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -8043,7 +8108,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2551_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2572_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -8148,7 +8213,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2700_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2721_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -8341,7 +8406,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2764_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2785_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -8539,7 +8604,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2829_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2850_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -8737,7 +8802,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2894_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2915_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -8924,7 +8989,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2948_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2969_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -9114,7 +9179,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3005_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3026_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -9297,7 +9362,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3055_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3076_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -9499,7 +9564,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3124_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3145_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -9695,7 +9760,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3187_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3208_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -9886,7 +9951,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3245_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3266_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -10110,7 +10175,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3336_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3357_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -10311,7 +10376,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3404_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3425_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -10554,7 +10619,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3516_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3537_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -10790,7 +10855,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3623_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3644_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -10982,7 +11047,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3682_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3703_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -11188,7 +11253,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3755_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3776_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -11373,7 +11438,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3807_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3828_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -11595,7 +11660,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3896_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3917_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -11806,7 +11871,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3974_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3995_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -12029,7 +12094,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4066_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4087_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -12234,7 +12299,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4138_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4159_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -12410,7 +12475,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4181_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4202_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -12615,7 +12680,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4253_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4274_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -12766,7 +12831,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4271_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4292_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -12970,7 +13035,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4342_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4363_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -13164,7 +13229,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4403_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4424_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -13357,7 +13422,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4463_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4484_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -13550,7 +13615,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4575_5": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4596_5": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -13743,7 +13808,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4584_5": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4605_5": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -13939,7 +14004,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4596_5": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4617_5": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -14134,7 +14199,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4607_5": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4628_5": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -14331,7 +14396,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4623_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4644_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -14415,7 +14480,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4668_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4689_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -14471,7 +14536,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4683_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4704_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -14523,7 +14588,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4727_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4748_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -14642,7 +14707,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4771_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4792_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -14748,7 +14813,7 @@ await __jait_hook_1548();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4803_1": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4824_1": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({

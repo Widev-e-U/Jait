@@ -1,5 +1,5 @@
 // Translated fixture from packages/gateway/src/services/disk-janitor.test.ts; expected literals are in tail_static.rs.
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, utimesSync, chmodSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, utimesSync, chmodSync, linkSync, truncateSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -54,7 +54,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_128_3_each0": {
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_140_3_each0": {
 
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
@@ -85,6 +85,17 @@ function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
 function agePath(path: string, ageMs: number): void {
   const seconds = (NOW.getTime() - ageMs) / 1_000;
   utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
 }
 /*__jait_scope_open__*/{
 let db: JaitDB;
@@ -127,7 +138,7 @@ function seedThread(params: {
       );
     return thread.id;
   }
-const __jait_hook_2163 = async () => {
+const __jait_hook_2527 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -150,7 +161,7 @@ const __jait_hook_2163 = async () => {
     };
 
   };
-const __jait_hook_2897 = async () => {
+const __jait_hook_3261 = async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     sqlite.close();
@@ -158,7 +169,7 @@ const __jait_hook_2897 = async () => {
   };
 /*__jait_scope_open__*/{
 const withSuccess = false;
-await __jait_hook_2163();
+await __jait_hook_2527();
 try {
 await (async()=>{
 
@@ -195,18 +206,18 @@ await (async()=>{
     } finally {
       instance.stop();
     }
-  
+
 })();
 
 } finally {
-await __jait_hook_2897();
+await __jait_hook_3261();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_128_3_each1": {
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_140_3_each1": {
 
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
@@ -237,6 +248,17 @@ function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
 function agePath(path: string, ageMs: number): void {
   const seconds = (NOW.getTime() - ageMs) / 1_000;
   utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
 }
 /*__jait_scope_open__*/{
 let db: JaitDB;
@@ -279,7 +301,7 @@ function seedThread(params: {
       );
     return thread.id;
   }
-const __jait_hook_2163 = async () => {
+const __jait_hook_2527 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -302,7 +324,7 @@ const __jait_hook_2163 = async () => {
     };
 
   };
-const __jait_hook_2897 = async () => {
+const __jait_hook_3261 = async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     sqlite.close();
@@ -310,7 +332,7 @@ const __jait_hook_2897 = async () => {
   };
 /*__jait_scope_open__*/{
 const withSuccess = true;
-await __jait_hook_2163();
+await __jait_hook_2527();
 try {
 await (async()=>{
 
@@ -347,18 +369,18 @@ await (async()=>{
     } finally {
       instance.stop();
     }
-  
+
 })();
 
 } finally {
-await __jait_hook_2897();
+await __jait_hook_3261();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_164_3": {
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_176_3": {
 
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
@@ -389,6 +411,17 @@ function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
 function agePath(path: string, ageMs: number): void {
   const seconds = (NOW.getTime() - ageMs) / 1_000;
   utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
 }
 /*__jait_scope_open__*/{
 let db: JaitDB;
@@ -431,7 +464,7 @@ function seedThread(params: {
       );
     return thread.id;
   }
-const __jait_hook_2163 = async () => {
+const __jait_hook_2527 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -454,14 +487,14 @@ const __jait_hook_2163 = async () => {
     };
 
   };
-const __jait_hook_2897 = async () => {
+const __jait_hook_3261 = async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     sqlite.close();
     await rm(root, { recursive: true, force: true });
   };
 /*__jait_source_gate__ skipIf process.platform === "win32" || process.getuid?.() === 0 */
-await __jait_hook_2163();
+await __jait_hook_2527();
 try {
 await (async()=>{
 
@@ -482,17 +515,17 @@ await (async()=>{
       __jait_capture(4, (recovered.errors));
       __jait_capture(5, (recovered.bytesReclaimed));
       __jait_capture(6, (existsSync(blocked)));
-    
+
 })();
 
 } finally {
-await __jait_hook_2897();
+await __jait_hook_3261();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_187_3": {
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_199_3": {
 
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
@@ -523,6 +556,17 @@ function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
 function agePath(path: string, ageMs: number): void {
   const seconds = (NOW.getTime() - ageMs) / 1_000;
   utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
 }
 /*__jait_scope_open__*/{
 let db: JaitDB;
@@ -565,7 +609,7 @@ function seedThread(params: {
       );
     return thread.id;
   }
-const __jait_hook_2163 = async () => {
+const __jait_hook_2527 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -588,13 +632,13 @@ const __jait_hook_2163 = async () => {
     };
 
   };
-const __jait_hook_2897 = async () => {
+const __jait_hook_3261 = async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     sqlite.close();
     await rm(root, { recursive: true, force: true });
   };
-await __jait_hook_2163();
+await __jait_hook_2527();
 try {
 await (async()=>{
 
@@ -606,17 +650,17 @@ await (async()=>{
     __jait_capture(0, (existsSync(lock)));
     __jait_capture(1, (report.tempScratch.some((entry) => entry.path === lock)));
     __jait_capture(2, (report.blockedForeignOwned));
-  
+
 })();
 
 } finally {
-await __jait_hook_2897();
+await __jait_hook_3261();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_198_3": {
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_210_3": {
 
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
@@ -647,6 +691,17 @@ function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
 function agePath(path: string, ageMs: number): void {
   const seconds = (NOW.getTime() - ageMs) / 1_000;
   utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
 }
 /*__jait_scope_open__*/{
 let db: JaitDB;
@@ -689,7 +744,7 @@ function seedThread(params: {
       );
     return thread.id;
   }
-const __jait_hook_2163 = async () => {
+const __jait_hook_2527 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -712,13 +767,13 @@ const __jait_hook_2163 = async () => {
     };
 
   };
-const __jait_hook_2897 = async () => {
+const __jait_hook_3261 = async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     sqlite.close();
     await rm(root, { recursive: true, force: true });
   };
-await __jait_hook_2163();
+await __jait_hook_2527();
 try {
 await (async()=>{
 
@@ -726,20 +781,22 @@ await (async()=>{
     mkdirSync(nested, { recursive: true });
     const file = join(nested, "payload");
     writeFileSync(file, "hello");
-    __jait_capture(0, ((await measureTree(join(root, "nested"))).bytes));
-    __jait_capture(1, ((await measureTree(file)).bytes));
-    __jait_capture(2, (await measureTree(join(root, "missing"))));
-  
+    const nestedMeasurement = await measureTree(join(root, "nested"));
+    __jait_capture(0, (nestedMeasurement.bytes));
+    __jait_capture(1, (nestedMeasurement.logicalBytes));
+    __jait_capture(2, ((await measureTree(file)).bytes));
+    __jait_capture(3, (await measureTree(join(root, "missing"))));
+
 })();
 
 } finally {
-await __jait_hook_2897();
+await __jait_hook_3261();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_208_3": {
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_227_3": {
 
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
@@ -770,6 +827,17 @@ function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
 function agePath(path: string, ageMs: number): void {
   const seconds = (NOW.getTime() - ageMs) / 1_000;
   utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
 }
 /*__jait_scope_open__*/{
 let db: JaitDB;
@@ -812,7 +880,7 @@ function seedThread(params: {
       );
     return thread.id;
   }
-const __jait_hook_2163 = async () => {
+const __jait_hook_2527 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -835,14 +903,305 @@ const __jait_hook_2163 = async () => {
     };
 
   };
-const __jait_hook_2897 = async () => {
+const __jait_hook_3261 = async () => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    sqlite.close();
+    await rm(root, { recursive: true, force: true });
+  };
+/*__jait_source_gate__ skipIf process.platform === "win32" */
+await __jait_hook_2527();
+try {
+await (async()=>{
+
+    const size = 1024 * 1024;
+    const linked = join(root, "linked");
+    const separate = join(root, "separate");
+    mkdirSync(linked, { recursive: true });
+    mkdirSync(separate, { recursive: true });
+    const linkedFile = join(linked, "one");
+    writeFileSync(linkedFile, payload(size, 1));
+    linkSync(linkedFile, join(linked, "two"));
+    writeFileSync(join(separate, "one"), payload(size, 2));
+    writeFileSync(join(separate, "two"), payload(size, 3));
+
+    const linkedMeasurement = await measureTree(linked);
+    const separateMeasurement = await measureTree(separate);
+
+    __jait_capture(0, (linkedMeasurement.logicalBytes), (size));
+    __jait_capture(1, (linkedMeasurement.bytes), (size * 2));
+    __jait_capture(2, (separateMeasurement.logicalBytes), (size * 2));
+    __jait_capture(3, (separateMeasurement.bytes), (size * 2));
+    if (separateMeasurement.allocatedBytes >= size * 2) {
+      __jait_capture(4, (linkedMeasurement.allocatedBytes), (separateMeasurement.allocatedBytes));
+    }
+
+})();
+
+} finally {
+await __jait_hook_3261();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_251_3": {
+
+
+const NOW = new Date("2026-08-20T12:00:00.000Z");
+const DAY_MS = 24 * 60 * 60 * 1_000;
+function policy(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitorPolicy {
+  return {
+    enabled: true,
+    worktreeGraceMs: 2 * DAY_MS,
+    orphanWorktreeGraceMs: DAY_MS,
+    preserveBranches: true,
+    tempScratchMaxAgeMs: 3 * DAY_MS,
+    sandboxStorageMaxAgeMs: DAY_MS,
+    initialDelayMs: 10,
+    intervalMs: 1_000,
+    ...overrides,
+  };
+}
+function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
+  mkdirSync(path, { recursive: true });
+  const payload = join(path, "payload.bin");
+  writeFileSync(payload, Buffer.alloc(bytes));
+  const seconds = (NOW.getTime() - ageMs) / 1_000;
+  utimesSync(path, seconds, seconds);
+  // The age gate reads the newest mtime in the tree, so the file must be aged
+  // too — otherwise every fixture looks like it was written seconds ago.
+  utimesSync(payload, seconds, seconds);
+}
+function agePath(path: string, ageMs: number): void {
+  const seconds = (NOW.getTime() - ageMs) / 1_000;
+  utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
+}
+/*__jait_scope_open__*/{
+let db: JaitDB;
+let sqlite: Database;
+let root: string;
+let worktreeRoot: string;
+let tempRoot: string;
+let sandboxRoot: string;
+let cleanupCalls: Array<{ path: string; preserveBranch?: boolean; branch?: string | null }>;
+let gitStub: { cleanupWorktreeWithOptions: (p: string, o?: never) => Promise<void> };
+function janitor(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitor {
+    return new DiskJanitor(sqlite, policy(overrides), {
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+    }, gitStub as never, {
+      worktrees: worktreeRoot,
+      temp: tempRoot,
+      sandboxStorage: sandboxRoot,
+    });
+  }
+function seedThread(params: {
+    workingDirectory: string;
+    status: string;
+    updatedAt: string;
+    branch?: string;
+  }): string {
+    const threads = new ThreadService(db);
+    const thread = threads.create({ title: "t", providerId: "codex" });
+    sqlite
+      .prepare(
+        "UPDATE agent_threads SET working_directory = ?, status = ?, updated_at = ?, branch = ? WHERE id = ?",
+      )
+      .run(
+        params.workingDirectory,
+        params.status,
+        params.updatedAt,
+        params.branch ?? null,
+        thread.id,
+      );
+    return thread.id;
+  }
+const __jait_hook_2527 = async () => {
+    const opened = await openDatabase(":memory:");
+    db = opened.db;
+    sqlite = opened.sqlite;
+    migrateDatabase(sqlite);
+
+    root = mkdtempSync(join(__jait_fixture_dir, "janitor-test-"));
+    worktreeRoot = join(root, "worktrees");
+    mkdirSync(worktreeRoot, { recursive: true });
+    tempRoot = join(root, "temp");
+    sandboxRoot = join(root, "sandbox");
+    mkdirSync(tempRoot, { recursive: true });
+    mkdirSync(sandboxRoot, { recursive: true });
+
+    cleanupCalls = [];
+    gitStub = {
+      cleanupWorktreeWithOptions: async (path: string, options?: never) => {
+        cleanupCalls.push({ path, ...(options ?? {}) });
+        await rm(path, { recursive: true, force: true });
+      },
+    };
+
+  };
+const __jait_hook_3261 = async () => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    sqlite.close();
+    await rm(root, { recursive: true, force: true });
+  };
+/*__jait_source_gate__ skipIf process.platform === "win32" */
+await __jait_hook_2527();
+try {
+await (async()=>{
+
+    const size = 8 * 1024 * 1024;
+    const file = join(root, "sparse");
+    writeFileSync(file, Buffer.alloc(1));
+    truncateSync(file, size);
+
+    const measurement = await measureTree(file);
+
+    __jait_capture(0, (measurement.bytes), (size));
+    __jait_capture(1, (measurement.logicalBytes), (size));
+    if (measurement.allocatedBytes === measurement.logicalBytes) {
+      // The filesystem does not expose sparse allocation; logical size is still exact.
+      return;
+    }
+    __jait_capture(2, (measurement.allocatedBytes), (measurement.logicalBytes));
+
+})();
+
+} finally {
+await __jait_hook_3261();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_268_3": {
+
+
+const NOW = new Date("2026-08-20T12:00:00.000Z");
+const DAY_MS = 24 * 60 * 60 * 1_000;
+function policy(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitorPolicy {
+  return {
+    enabled: true,
+    worktreeGraceMs: 2 * DAY_MS,
+    orphanWorktreeGraceMs: DAY_MS,
+    preserveBranches: true,
+    tempScratchMaxAgeMs: 3 * DAY_MS,
+    sandboxStorageMaxAgeMs: DAY_MS,
+    initialDelayMs: 10,
+    intervalMs: 1_000,
+    ...overrides,
+  };
+}
+function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
+  mkdirSync(path, { recursive: true });
+  const payload = join(path, "payload.bin");
+  writeFileSync(payload, Buffer.alloc(bytes));
+  const seconds = (NOW.getTime() - ageMs) / 1_000;
+  utimesSync(path, seconds, seconds);
+  // The age gate reads the newest mtime in the tree, so the file must be aged
+  // too — otherwise every fixture looks like it was written seconds ago.
+  utimesSync(payload, seconds, seconds);
+}
+function agePath(path: string, ageMs: number): void {
+  const seconds = (NOW.getTime() - ageMs) / 1_000;
+  utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
+}
+/*__jait_scope_open__*/{
+let db: JaitDB;
+let sqlite: Database;
+let root: string;
+let worktreeRoot: string;
+let tempRoot: string;
+let sandboxRoot: string;
+let cleanupCalls: Array<{ path: string; preserveBranch?: boolean; branch?: string | null }>;
+let gitStub: { cleanupWorktreeWithOptions: (p: string, o?: never) => Promise<void> };
+function janitor(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitor {
+    return new DiskJanitor(sqlite, policy(overrides), {
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+    }, gitStub as never, {
+      worktrees: worktreeRoot,
+      temp: tempRoot,
+      sandboxStorage: sandboxRoot,
+    });
+  }
+function seedThread(params: {
+    workingDirectory: string;
+    status: string;
+    updatedAt: string;
+    branch?: string;
+  }): string {
+    const threads = new ThreadService(db);
+    const thread = threads.create({ title: "t", providerId: "codex" });
+    sqlite
+      .prepare(
+        "UPDATE agent_threads SET working_directory = ?, status = ?, updated_at = ?, branch = ? WHERE id = ?",
+      )
+      .run(
+        params.workingDirectory,
+        params.status,
+        params.updatedAt,
+        params.branch ?? null,
+        thread.id,
+      );
+    return thread.id;
+  }
+const __jait_hook_2527 = async () => {
+    const opened = await openDatabase(":memory:");
+    db = opened.db;
+    sqlite = opened.sqlite;
+    migrateDatabase(sqlite);
+
+    root = mkdtempSync(join(__jait_fixture_dir, "janitor-test-"));
+    worktreeRoot = join(root, "worktrees");
+    mkdirSync(worktreeRoot, { recursive: true });
+    tempRoot = join(root, "temp");
+    sandboxRoot = join(root, "sandbox");
+    mkdirSync(tempRoot, { recursive: true });
+    mkdirSync(sandboxRoot, { recursive: true });
+
+    cleanupCalls = [];
+    gitStub = {
+      cleanupWorktreeWithOptions: async (path: string, options?: never) => {
+        cleanupCalls.push({ path, ...(options ?? {}) });
+        await rm(path, { recursive: true, force: true });
+      },
+    };
+
+  };
+const __jait_hook_3261 = async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     sqlite.close();
     await rm(root, { recursive: true, force: true });
   };
 /*__jait_source_gate__ skipIf process.platform === "win32" || !process.getuid */
-await __jait_hook_2163();
+await __jait_hook_2527();
 try {
 await (async()=>{
 
@@ -861,17 +1220,17 @@ await (async()=>{
     __jait_capture(1, (existsSync(blocked)));
     __jait_capture(2, (notify.mock.calls));
     __jait_capture(3, (notify.mock.calls));
-  
+
 })();
 
 } finally {
-await __jait_hook_2897();
+await __jait_hook_3261();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_226_3": {
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_286_3": {
 
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
@@ -902,6 +1261,17 @@ function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
 function agePath(path: string, ageMs: number): void {
   const seconds = (NOW.getTime() - ageMs) / 1_000;
   utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
 }
 /*__jait_scope_open__*/{
 let db: JaitDB;
@@ -944,7 +1314,7 @@ function seedThread(params: {
       );
     return thread.id;
   }
-const __jait_hook_2163 = async () => {
+const __jait_hook_2527 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -967,13 +1337,13 @@ const __jait_hook_2163 = async () => {
     };
 
   };
-const __jait_hook_2897 = async () => {
+const __jait_hook_3261 = async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     sqlite.close();
     await rm(root, { recursive: true, force: true });
   };
-await __jait_hook_2163();
+await __jait_hook_2527();
 try {
 await (async()=>{
 
@@ -991,17 +1361,17 @@ await (async()=>{
     __jait_capture(0, (report.worktrees));
     __jait_capture(1, (report.worktrees[0]?.reason));
     __jait_capture(2, (existsSync(path)));
-  
+
 })();
 
 } finally {
-await __jait_hook_2897();
+await __jait_hook_3261();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_243_3": {
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_303_3": {
 
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
@@ -1032,6 +1402,17 @@ function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
 function agePath(path: string, ageMs: number): void {
   const seconds = (NOW.getTime() - ageMs) / 1_000;
   utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
 }
 /*__jait_scope_open__*/{
 let db: JaitDB;
@@ -1074,7 +1455,7 @@ function seedThread(params: {
       );
     return thread.id;
   }
-const __jait_hook_2163 = async () => {
+const __jait_hook_2527 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -1097,13 +1478,13 @@ const __jait_hook_2163 = async () => {
     };
 
   };
-const __jait_hook_2897 = async () => {
+const __jait_hook_3261 = async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     sqlite.close();
     await rm(root, { recursive: true, force: true });
   };
-await __jait_hook_2163();
+await __jait_hook_2527();
 try {
 await (async()=>{
 
@@ -1119,523 +1500,11 @@ await (async()=>{
 
     __jait_capture(0, (report.worktrees));
     __jait_capture(1, (existsSync(path)));
-  
+
 })();
 
 } finally {
-await __jait_hook_2897();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_258_3": {
-
-
-const NOW = new Date("2026-08-20T12:00:00.000Z");
-const DAY_MS = 24 * 60 * 60 * 1_000;
-function policy(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitorPolicy {
-  return {
-    enabled: true,
-    worktreeGraceMs: 2 * DAY_MS,
-    orphanWorktreeGraceMs: DAY_MS,
-    preserveBranches: true,
-    tempScratchMaxAgeMs: 3 * DAY_MS,
-    sandboxStorageMaxAgeMs: DAY_MS,
-    initialDelayMs: 10,
-    intervalMs: 1_000,
-    ...overrides,
-  };
-}
-function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
-  mkdirSync(path, { recursive: true });
-  const payload = join(path, "payload.bin");
-  writeFileSync(payload, Buffer.alloc(bytes));
-  const seconds = (NOW.getTime() - ageMs) / 1_000;
-  utimesSync(path, seconds, seconds);
-  // The age gate reads the newest mtime in the tree, so the file must be aged
-  // too — otherwise every fixture looks like it was written seconds ago.
-  utimesSync(payload, seconds, seconds);
-}
-function agePath(path: string, ageMs: number): void {
-  const seconds = (NOW.getTime() - ageMs) / 1_000;
-  utimesSync(path, seconds, seconds);
-}
-/*__jait_scope_open__*/{
-let db: JaitDB;
-let sqlite: Database;
-let root: string;
-let worktreeRoot: string;
-let tempRoot: string;
-let sandboxRoot: string;
-let cleanupCalls: Array<{ path: string; preserveBranch?: boolean; branch?: string | null }>;
-let gitStub: { cleanupWorktreeWithOptions: (p: string, o?: never) => Promise<void> };
-function janitor(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitor {
-    return new DiskJanitor(sqlite, policy(overrides), {
-      info: () => {},
-      warn: () => {},
-      error: () => {},
-    }, gitStub as never, {
-      worktrees: worktreeRoot,
-      temp: tempRoot,
-      sandboxStorage: sandboxRoot,
-    });
-  }
-function seedThread(params: {
-    workingDirectory: string;
-    status: string;
-    updatedAt: string;
-    branch?: string;
-  }): string {
-    const threads = new ThreadService(db);
-    const thread = threads.create({ title: "t", providerId: "codex" });
-    sqlite
-      .prepare(
-        "UPDATE agent_threads SET working_directory = ?, status = ?, updated_at = ?, branch = ? WHERE id = ?",
-      )
-      .run(
-        params.workingDirectory,
-        params.status,
-        params.updatedAt,
-        params.branch ?? null,
-        thread.id,
-      );
-    return thread.id;
-  }
-const __jait_hook_2163 = async () => {
-    const opened = await openDatabase(":memory:");
-    db = opened.db;
-    sqlite = opened.sqlite;
-    migrateDatabase(sqlite);
-
-    root = mkdtempSync(join(__jait_fixture_dir, "janitor-test-"));
-    worktreeRoot = join(root, "worktrees");
-    mkdirSync(worktreeRoot, { recursive: true });
-    tempRoot = join(root, "temp");
-    sandboxRoot = join(root, "sandbox");
-    mkdirSync(tempRoot, { recursive: true });
-    mkdirSync(sandboxRoot, { recursive: true });
-
-    cleanupCalls = [];
-    gitStub = {
-      cleanupWorktreeWithOptions: async (path: string, options?: never) => {
-        cleanupCalls.push({ path, ...(options ?? {}) });
-        await rm(path, { recursive: true, force: true });
-      },
-    };
-
-  };
-const __jait_hook_2897 = async () => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-    sqlite.close();
-    await rm(root, { recursive: true, force: true });
-  };
-await __jait_hook_2163();
-try {
-await (async()=>{
-
-    const path = join(worktreeRoot, "repo", "jait-fresh");
-    makeAgedDir(path, 1 * DAY_MS);
-    seedThread({
-      workingDirectory: path,
-      status: "completed",
-      updatedAt: new Date(NOW.getTime() - 1 * DAY_MS).toISOString(),
-    });
-
-    const report = await janitor({ worktreeGraceMs: 2 * DAY_MS }).run({ now: NOW });
-
-    __jait_capture(0, (report.worktrees));
-    __jait_capture(1, (existsSync(path)));
-  
-})();
-
-} finally {
-await __jait_hook_2897();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_273_3": {
-
-
-const NOW = new Date("2026-08-20T12:00:00.000Z");
-const DAY_MS = 24 * 60 * 60 * 1_000;
-function policy(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitorPolicy {
-  return {
-    enabled: true,
-    worktreeGraceMs: 2 * DAY_MS,
-    orphanWorktreeGraceMs: DAY_MS,
-    preserveBranches: true,
-    tempScratchMaxAgeMs: 3 * DAY_MS,
-    sandboxStorageMaxAgeMs: DAY_MS,
-    initialDelayMs: 10,
-    intervalMs: 1_000,
-    ...overrides,
-  };
-}
-function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
-  mkdirSync(path, { recursive: true });
-  const payload = join(path, "payload.bin");
-  writeFileSync(payload, Buffer.alloc(bytes));
-  const seconds = (NOW.getTime() - ageMs) / 1_000;
-  utimesSync(path, seconds, seconds);
-  // The age gate reads the newest mtime in the tree, so the file must be aged
-  // too — otherwise every fixture looks like it was written seconds ago.
-  utimesSync(payload, seconds, seconds);
-}
-function agePath(path: string, ageMs: number): void {
-  const seconds = (NOW.getTime() - ageMs) / 1_000;
-  utimesSync(path, seconds, seconds);
-}
-/*__jait_scope_open__*/{
-let db: JaitDB;
-let sqlite: Database;
-let root: string;
-let worktreeRoot: string;
-let tempRoot: string;
-let sandboxRoot: string;
-let cleanupCalls: Array<{ path: string; preserveBranch?: boolean; branch?: string | null }>;
-let gitStub: { cleanupWorktreeWithOptions: (p: string, o?: never) => Promise<void> };
-function janitor(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitor {
-    return new DiskJanitor(sqlite, policy(overrides), {
-      info: () => {},
-      warn: () => {},
-      error: () => {},
-    }, gitStub as never, {
-      worktrees: worktreeRoot,
-      temp: tempRoot,
-      sandboxStorage: sandboxRoot,
-    });
-  }
-function seedThread(params: {
-    workingDirectory: string;
-    status: string;
-    updatedAt: string;
-    branch?: string;
-  }): string {
-    const threads = new ThreadService(db);
-    const thread = threads.create({ title: "t", providerId: "codex" });
-    sqlite
-      .prepare(
-        "UPDATE agent_threads SET working_directory = ?, status = ?, updated_at = ?, branch = ? WHERE id = ?",
-      )
-      .run(
-        params.workingDirectory,
-        params.status,
-        params.updatedAt,
-        params.branch ?? null,
-        thread.id,
-      );
-    return thread.id;
-  }
-const __jait_hook_2163 = async () => {
-    const opened = await openDatabase(":memory:");
-    db = opened.db;
-    sqlite = opened.sqlite;
-    migrateDatabase(sqlite);
-
-    root = mkdtempSync(join(__jait_fixture_dir, "janitor-test-"));
-    worktreeRoot = join(root, "worktrees");
-    mkdirSync(worktreeRoot, { recursive: true });
-    tempRoot = join(root, "temp");
-    sandboxRoot = join(root, "sandbox");
-    mkdirSync(tempRoot, { recursive: true });
-    mkdirSync(sandboxRoot, { recursive: true });
-
-    cleanupCalls = [];
-    gitStub = {
-      cleanupWorktreeWithOptions: async (path: string, options?: never) => {
-        cleanupCalls.push({ path, ...(options ?? {}) });
-        await rm(path, { recursive: true, force: true });
-      },
-    };
-
-  };
-const __jait_hook_2897 = async () => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-    sqlite.close();
-    await rm(root, { recursive: true, force: true });
-  };
-await __jait_hook_2163();
-try {
-await (async()=>{
-
-    const path = join(worktreeRoot, "repo", "jait-orphan");
-    makeAgedDir(path, 5 * DAY_MS);
-
-    const report = await janitor().run({ now: NOW });
-
-    __jait_capture(0, (report.worktrees));
-    __jait_capture(1, (report.worktrees[0]?.reason));
-    __jait_capture(2, (existsSync(path)));
-  
-})();
-
-} finally {
-await __jait_hook_2897();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_284_3": {
-
-
-const NOW = new Date("2026-08-20T12:00:00.000Z");
-const DAY_MS = 24 * 60 * 60 * 1_000;
-function policy(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitorPolicy {
-  return {
-    enabled: true,
-    worktreeGraceMs: 2 * DAY_MS,
-    orphanWorktreeGraceMs: DAY_MS,
-    preserveBranches: true,
-    tempScratchMaxAgeMs: 3 * DAY_MS,
-    sandboxStorageMaxAgeMs: DAY_MS,
-    initialDelayMs: 10,
-    intervalMs: 1_000,
-    ...overrides,
-  };
-}
-function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
-  mkdirSync(path, { recursive: true });
-  const payload = join(path, "payload.bin");
-  writeFileSync(payload, Buffer.alloc(bytes));
-  const seconds = (NOW.getTime() - ageMs) / 1_000;
-  utimesSync(path, seconds, seconds);
-  // The age gate reads the newest mtime in the tree, so the file must be aged
-  // too — otherwise every fixture looks like it was written seconds ago.
-  utimesSync(payload, seconds, seconds);
-}
-function agePath(path: string, ageMs: number): void {
-  const seconds = (NOW.getTime() - ageMs) / 1_000;
-  utimesSync(path, seconds, seconds);
-}
-/*__jait_scope_open__*/{
-let db: JaitDB;
-let sqlite: Database;
-let root: string;
-let worktreeRoot: string;
-let tempRoot: string;
-let sandboxRoot: string;
-let cleanupCalls: Array<{ path: string; preserveBranch?: boolean; branch?: string | null }>;
-let gitStub: { cleanupWorktreeWithOptions: (p: string, o?: never) => Promise<void> };
-function janitor(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitor {
-    return new DiskJanitor(sqlite, policy(overrides), {
-      info: () => {},
-      warn: () => {},
-      error: () => {},
-    }, gitStub as never, {
-      worktrees: worktreeRoot,
-      temp: tempRoot,
-      sandboxStorage: sandboxRoot,
-    });
-  }
-function seedThread(params: {
-    workingDirectory: string;
-    status: string;
-    updatedAt: string;
-    branch?: string;
-  }): string {
-    const threads = new ThreadService(db);
-    const thread = threads.create({ title: "t", providerId: "codex" });
-    sqlite
-      .prepare(
-        "UPDATE agent_threads SET working_directory = ?, status = ?, updated_at = ?, branch = ? WHERE id = ?",
-      )
-      .run(
-        params.workingDirectory,
-        params.status,
-        params.updatedAt,
-        params.branch ?? null,
-        thread.id,
-      );
-    return thread.id;
-  }
-const __jait_hook_2163 = async () => {
-    const opened = await openDatabase(":memory:");
-    db = opened.db;
-    sqlite = opened.sqlite;
-    migrateDatabase(sqlite);
-
-    root = mkdtempSync(join(__jait_fixture_dir, "janitor-test-"));
-    worktreeRoot = join(root, "worktrees");
-    mkdirSync(worktreeRoot, { recursive: true });
-    tempRoot = join(root, "temp");
-    sandboxRoot = join(root, "sandbox");
-    mkdirSync(tempRoot, { recursive: true });
-    mkdirSync(sandboxRoot, { recursive: true });
-
-    cleanupCalls = [];
-    gitStub = {
-      cleanupWorktreeWithOptions: async (path: string, options?: never) => {
-        cleanupCalls.push({ path, ...(options ?? {}) });
-        await rm(path, { recursive: true, force: true });
-      },
-    };
-
-  };
-const __jait_hook_2897 = async () => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-    sqlite.close();
-    await rm(root, { recursive: true, force: true });
-  };
-await __jait_hook_2163();
-try {
-await (async()=>{
-
-    // Created eagerly on first execution and never removed, so every project
-    // ever run leaves one behind; it sits at the level the worktree scan treats
-    // as a repo dir, which is why it used to accumulate forever.
-    const container = join(worktreeRoot, "jait-execution-e2e-fixture");
-    mkdirSync(container, { recursive: true });
-    agePath(container, 10 * DAY_MS);
-
-    const report = await janitor().run({ now: NOW });
-
-    __jait_capture(0, (report.worktrees));
-    __jait_capture(1, (report.worktrees[0]?.path), (container));
-    __jait_capture(2, (report.worktrees[0]?.reason));
-    __jait_capture(3, (existsSync(container)));
-  
-})();
-
-} finally {
-await __jait_hook_2897();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_300_3": {
-
-
-const NOW = new Date("2026-08-20T12:00:00.000Z");
-const DAY_MS = 24 * 60 * 60 * 1_000;
-function policy(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitorPolicy {
-  return {
-    enabled: true,
-    worktreeGraceMs: 2 * DAY_MS,
-    orphanWorktreeGraceMs: DAY_MS,
-    preserveBranches: true,
-    tempScratchMaxAgeMs: 3 * DAY_MS,
-    sandboxStorageMaxAgeMs: DAY_MS,
-    initialDelayMs: 10,
-    intervalMs: 1_000,
-    ...overrides,
-  };
-}
-function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
-  mkdirSync(path, { recursive: true });
-  const payload = join(path, "payload.bin");
-  writeFileSync(payload, Buffer.alloc(bytes));
-  const seconds = (NOW.getTime() - ageMs) / 1_000;
-  utimesSync(path, seconds, seconds);
-  // The age gate reads the newest mtime in the tree, so the file must be aged
-  // too — otherwise every fixture looks like it was written seconds ago.
-  utimesSync(payload, seconds, seconds);
-}
-function agePath(path: string, ageMs: number): void {
-  const seconds = (NOW.getTime() - ageMs) / 1_000;
-  utimesSync(path, seconds, seconds);
-}
-/*__jait_scope_open__*/{
-let db: JaitDB;
-let sqlite: Database;
-let root: string;
-let worktreeRoot: string;
-let tempRoot: string;
-let sandboxRoot: string;
-let cleanupCalls: Array<{ path: string; preserveBranch?: boolean; branch?: string | null }>;
-let gitStub: { cleanupWorktreeWithOptions: (p: string, o?: never) => Promise<void> };
-function janitor(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitor {
-    return new DiskJanitor(sqlite, policy(overrides), {
-      info: () => {},
-      warn: () => {},
-      error: () => {},
-    }, gitStub as never, {
-      worktrees: worktreeRoot,
-      temp: tempRoot,
-      sandboxStorage: sandboxRoot,
-    });
-  }
-function seedThread(params: {
-    workingDirectory: string;
-    status: string;
-    updatedAt: string;
-    branch?: string;
-  }): string {
-    const threads = new ThreadService(db);
-    const thread = threads.create({ title: "t", providerId: "codex" });
-    sqlite
-      .prepare(
-        "UPDATE agent_threads SET working_directory = ?, status = ?, updated_at = ?, branch = ? WHERE id = ?",
-      )
-      .run(
-        params.workingDirectory,
-        params.status,
-        params.updatedAt,
-        params.branch ?? null,
-        thread.id,
-      );
-    return thread.id;
-  }
-const __jait_hook_2163 = async () => {
-    const opened = await openDatabase(":memory:");
-    db = opened.db;
-    sqlite = opened.sqlite;
-    migrateDatabase(sqlite);
-
-    root = mkdtempSync(join(__jait_fixture_dir, "janitor-test-"));
-    worktreeRoot = join(root, "worktrees");
-    mkdirSync(worktreeRoot, { recursive: true });
-    tempRoot = join(root, "temp");
-    sandboxRoot = join(root, "sandbox");
-    mkdirSync(tempRoot, { recursive: true });
-    mkdirSync(sandboxRoot, { recursive: true });
-
-    cleanupCalls = [];
-    gitStub = {
-      cleanupWorktreeWithOptions: async (path: string, options?: never) => {
-        cleanupCalls.push({ path, ...(options ?? {}) });
-        await rm(path, { recursive: true, force: true });
-      },
-    };
-
-  };
-const __jait_hook_2897 = async () => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-    sqlite.close();
-    await rm(root, { recursive: true, force: true });
-  };
-await __jait_hook_2163();
-try {
-await (async()=>{
-
-    const container = join(worktreeRoot, "repo");
-    const path = join(container, "jait-live");
-    makeAgedDir(path, 30 * DAY_MS);
-    agePath(container, 30 * DAY_MS);
-    seedThread({
-      workingDirectory: path,
-      status: "running",
-      updatedAt: new Date(NOW.getTime() - 30 * DAY_MS).toISOString(),
-    });
-
-    const report = await janitor().run({ now: NOW });
-
-    __jait_capture(0, (report.worktrees));
-    __jait_capture(1, (existsSync(container)));
-    __jait_capture(2, (existsSync(path)));
-  
-})();
-
-} finally {
-await __jait_hook_2897();
+await __jait_hook_3261();
 }
 }
 
@@ -1673,6 +1542,17 @@ function agePath(path: string, ageMs: number): void {
   const seconds = (NOW.getTime() - ageMs) / 1_000;
   utimesSync(path, seconds, seconds);
 }
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
+}
 /*__jait_scope_open__*/{
 let db: JaitDB;
 let sqlite: Database;
@@ -1714,7 +1594,7 @@ function seedThread(params: {
       );
     return thread.id;
   }
-const __jait_hook_2163 = async () => {
+const __jait_hook_2527 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -1737,13 +1617,569 @@ const __jait_hook_2163 = async () => {
     };
 
   };
-const __jait_hook_2897 = async () => {
+const __jait_hook_3261 = async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     sqlite.close();
     await rm(root, { recursive: true, force: true });
   };
-await __jait_hook_2163();
+await __jait_hook_2527();
+try {
+await (async()=>{
+
+    const path = join(worktreeRoot, "repo", "jait-fresh");
+    makeAgedDir(path, 1 * DAY_MS);
+    seedThread({
+      workingDirectory: path,
+      status: "completed",
+      updatedAt: new Date(NOW.getTime() - 1 * DAY_MS).toISOString(),
+    });
+
+    const report = await janitor({ worktreeGraceMs: 2 * DAY_MS }).run({ now: NOW });
+
+    __jait_capture(0, (report.worktrees));
+    __jait_capture(1, (existsSync(path)));
+
+})();
+
+} finally {
+await __jait_hook_3261();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_333_3": {
+
+
+const NOW = new Date("2026-08-20T12:00:00.000Z");
+const DAY_MS = 24 * 60 * 60 * 1_000;
+function policy(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitorPolicy {
+  return {
+    enabled: true,
+    worktreeGraceMs: 2 * DAY_MS,
+    orphanWorktreeGraceMs: DAY_MS,
+    preserveBranches: true,
+    tempScratchMaxAgeMs: 3 * DAY_MS,
+    sandboxStorageMaxAgeMs: DAY_MS,
+    initialDelayMs: 10,
+    intervalMs: 1_000,
+    ...overrides,
+  };
+}
+function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
+  mkdirSync(path, { recursive: true });
+  const payload = join(path, "payload.bin");
+  writeFileSync(payload, Buffer.alloc(bytes));
+  const seconds = (NOW.getTime() - ageMs) / 1_000;
+  utimesSync(path, seconds, seconds);
+  // The age gate reads the newest mtime in the tree, so the file must be aged
+  // too — otherwise every fixture looks like it was written seconds ago.
+  utimesSync(payload, seconds, seconds);
+}
+function agePath(path: string, ageMs: number): void {
+  const seconds = (NOW.getTime() - ageMs) / 1_000;
+  utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
+}
+/*__jait_scope_open__*/{
+let db: JaitDB;
+let sqlite: Database;
+let root: string;
+let worktreeRoot: string;
+let tempRoot: string;
+let sandboxRoot: string;
+let cleanupCalls: Array<{ path: string; preserveBranch?: boolean; branch?: string | null }>;
+let gitStub: { cleanupWorktreeWithOptions: (p: string, o?: never) => Promise<void> };
+function janitor(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitor {
+    return new DiskJanitor(sqlite, policy(overrides), {
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+    }, gitStub as never, {
+      worktrees: worktreeRoot,
+      temp: tempRoot,
+      sandboxStorage: sandboxRoot,
+    });
+  }
+function seedThread(params: {
+    workingDirectory: string;
+    status: string;
+    updatedAt: string;
+    branch?: string;
+  }): string {
+    const threads = new ThreadService(db);
+    const thread = threads.create({ title: "t", providerId: "codex" });
+    sqlite
+      .prepare(
+        "UPDATE agent_threads SET working_directory = ?, status = ?, updated_at = ?, branch = ? WHERE id = ?",
+      )
+      .run(
+        params.workingDirectory,
+        params.status,
+        params.updatedAt,
+        params.branch ?? null,
+        thread.id,
+      );
+    return thread.id;
+  }
+const __jait_hook_2527 = async () => {
+    const opened = await openDatabase(":memory:");
+    db = opened.db;
+    sqlite = opened.sqlite;
+    migrateDatabase(sqlite);
+
+    root = mkdtempSync(join(__jait_fixture_dir, "janitor-test-"));
+    worktreeRoot = join(root, "worktrees");
+    mkdirSync(worktreeRoot, { recursive: true });
+    tempRoot = join(root, "temp");
+    sandboxRoot = join(root, "sandbox");
+    mkdirSync(tempRoot, { recursive: true });
+    mkdirSync(sandboxRoot, { recursive: true });
+
+    cleanupCalls = [];
+    gitStub = {
+      cleanupWorktreeWithOptions: async (path: string, options?: never) => {
+        cleanupCalls.push({ path, ...(options ?? {}) });
+        await rm(path, { recursive: true, force: true });
+      },
+    };
+
+  };
+const __jait_hook_3261 = async () => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    sqlite.close();
+    await rm(root, { recursive: true, force: true });
+  };
+await __jait_hook_2527();
+try {
+await (async()=>{
+
+    const path = join(worktreeRoot, "repo", "jait-orphan");
+    makeAgedDir(path, 5 * DAY_MS);
+
+    const report = await janitor().run({ now: NOW });
+
+    __jait_capture(0, (report.worktrees));
+    __jait_capture(1, (report.worktrees[0]?.reason));
+    __jait_capture(2, (existsSync(path)));
+
+})();
+
+} finally {
+await __jait_hook_3261();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_344_3": {
+
+
+const NOW = new Date("2026-08-20T12:00:00.000Z");
+const DAY_MS = 24 * 60 * 60 * 1_000;
+function policy(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitorPolicy {
+  return {
+    enabled: true,
+    worktreeGraceMs: 2 * DAY_MS,
+    orphanWorktreeGraceMs: DAY_MS,
+    preserveBranches: true,
+    tempScratchMaxAgeMs: 3 * DAY_MS,
+    sandboxStorageMaxAgeMs: DAY_MS,
+    initialDelayMs: 10,
+    intervalMs: 1_000,
+    ...overrides,
+  };
+}
+function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
+  mkdirSync(path, { recursive: true });
+  const payload = join(path, "payload.bin");
+  writeFileSync(payload, Buffer.alloc(bytes));
+  const seconds = (NOW.getTime() - ageMs) / 1_000;
+  utimesSync(path, seconds, seconds);
+  // The age gate reads the newest mtime in the tree, so the file must be aged
+  // too — otherwise every fixture looks like it was written seconds ago.
+  utimesSync(payload, seconds, seconds);
+}
+function agePath(path: string, ageMs: number): void {
+  const seconds = (NOW.getTime() - ageMs) / 1_000;
+  utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
+}
+/*__jait_scope_open__*/{
+let db: JaitDB;
+let sqlite: Database;
+let root: string;
+let worktreeRoot: string;
+let tempRoot: string;
+let sandboxRoot: string;
+let cleanupCalls: Array<{ path: string; preserveBranch?: boolean; branch?: string | null }>;
+let gitStub: { cleanupWorktreeWithOptions: (p: string, o?: never) => Promise<void> };
+function janitor(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitor {
+    return new DiskJanitor(sqlite, policy(overrides), {
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+    }, gitStub as never, {
+      worktrees: worktreeRoot,
+      temp: tempRoot,
+      sandboxStorage: sandboxRoot,
+    });
+  }
+function seedThread(params: {
+    workingDirectory: string;
+    status: string;
+    updatedAt: string;
+    branch?: string;
+  }): string {
+    const threads = new ThreadService(db);
+    const thread = threads.create({ title: "t", providerId: "codex" });
+    sqlite
+      .prepare(
+        "UPDATE agent_threads SET working_directory = ?, status = ?, updated_at = ?, branch = ? WHERE id = ?",
+      )
+      .run(
+        params.workingDirectory,
+        params.status,
+        params.updatedAt,
+        params.branch ?? null,
+        thread.id,
+      );
+    return thread.id;
+  }
+const __jait_hook_2527 = async () => {
+    const opened = await openDatabase(":memory:");
+    db = opened.db;
+    sqlite = opened.sqlite;
+    migrateDatabase(sqlite);
+
+    root = mkdtempSync(join(__jait_fixture_dir, "janitor-test-"));
+    worktreeRoot = join(root, "worktrees");
+    mkdirSync(worktreeRoot, { recursive: true });
+    tempRoot = join(root, "temp");
+    sandboxRoot = join(root, "sandbox");
+    mkdirSync(tempRoot, { recursive: true });
+    mkdirSync(sandboxRoot, { recursive: true });
+
+    cleanupCalls = [];
+    gitStub = {
+      cleanupWorktreeWithOptions: async (path: string, options?: never) => {
+        cleanupCalls.push({ path, ...(options ?? {}) });
+        await rm(path, { recursive: true, force: true });
+      },
+    };
+
+  };
+const __jait_hook_3261 = async () => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    sqlite.close();
+    await rm(root, { recursive: true, force: true });
+  };
+await __jait_hook_2527();
+try {
+await (async()=>{
+
+    // Created eagerly on first execution and never removed, so every project
+    // ever run leaves one behind; it sits at the level the worktree scan treats
+    // as a repo dir, which is why it used to accumulate forever.
+    const container = join(worktreeRoot, "jait-execution-e2e-fixture");
+    mkdirSync(container, { recursive: true });
+    agePath(container, 10 * DAY_MS);
+
+    const report = await janitor().run({ now: NOW });
+
+    __jait_capture(0, (report.worktrees));
+    __jait_capture(1, (report.worktrees[0]?.path), (container));
+    __jait_capture(2, (report.worktrees[0]?.reason));
+    __jait_capture(3, (existsSync(container)));
+
+})();
+
+} finally {
+await __jait_hook_3261();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_360_3": {
+
+
+const NOW = new Date("2026-08-20T12:00:00.000Z");
+const DAY_MS = 24 * 60 * 60 * 1_000;
+function policy(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitorPolicy {
+  return {
+    enabled: true,
+    worktreeGraceMs: 2 * DAY_MS,
+    orphanWorktreeGraceMs: DAY_MS,
+    preserveBranches: true,
+    tempScratchMaxAgeMs: 3 * DAY_MS,
+    sandboxStorageMaxAgeMs: DAY_MS,
+    initialDelayMs: 10,
+    intervalMs: 1_000,
+    ...overrides,
+  };
+}
+function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
+  mkdirSync(path, { recursive: true });
+  const payload = join(path, "payload.bin");
+  writeFileSync(payload, Buffer.alloc(bytes));
+  const seconds = (NOW.getTime() - ageMs) / 1_000;
+  utimesSync(path, seconds, seconds);
+  // The age gate reads the newest mtime in the tree, so the file must be aged
+  // too — otherwise every fixture looks like it was written seconds ago.
+  utimesSync(payload, seconds, seconds);
+}
+function agePath(path: string, ageMs: number): void {
+  const seconds = (NOW.getTime() - ageMs) / 1_000;
+  utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
+}
+/*__jait_scope_open__*/{
+let db: JaitDB;
+let sqlite: Database;
+let root: string;
+let worktreeRoot: string;
+let tempRoot: string;
+let sandboxRoot: string;
+let cleanupCalls: Array<{ path: string; preserveBranch?: boolean; branch?: string | null }>;
+let gitStub: { cleanupWorktreeWithOptions: (p: string, o?: never) => Promise<void> };
+function janitor(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitor {
+    return new DiskJanitor(sqlite, policy(overrides), {
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+    }, gitStub as never, {
+      worktrees: worktreeRoot,
+      temp: tempRoot,
+      sandboxStorage: sandboxRoot,
+    });
+  }
+function seedThread(params: {
+    workingDirectory: string;
+    status: string;
+    updatedAt: string;
+    branch?: string;
+  }): string {
+    const threads = new ThreadService(db);
+    const thread = threads.create({ title: "t", providerId: "codex" });
+    sqlite
+      .prepare(
+        "UPDATE agent_threads SET working_directory = ?, status = ?, updated_at = ?, branch = ? WHERE id = ?",
+      )
+      .run(
+        params.workingDirectory,
+        params.status,
+        params.updatedAt,
+        params.branch ?? null,
+        thread.id,
+      );
+    return thread.id;
+  }
+const __jait_hook_2527 = async () => {
+    const opened = await openDatabase(":memory:");
+    db = opened.db;
+    sqlite = opened.sqlite;
+    migrateDatabase(sqlite);
+
+    root = mkdtempSync(join(__jait_fixture_dir, "janitor-test-"));
+    worktreeRoot = join(root, "worktrees");
+    mkdirSync(worktreeRoot, { recursive: true });
+    tempRoot = join(root, "temp");
+    sandboxRoot = join(root, "sandbox");
+    mkdirSync(tempRoot, { recursive: true });
+    mkdirSync(sandboxRoot, { recursive: true });
+
+    cleanupCalls = [];
+    gitStub = {
+      cleanupWorktreeWithOptions: async (path: string, options?: never) => {
+        cleanupCalls.push({ path, ...(options ?? {}) });
+        await rm(path, { recursive: true, force: true });
+      },
+    };
+
+  };
+const __jait_hook_3261 = async () => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    sqlite.close();
+    await rm(root, { recursive: true, force: true });
+  };
+await __jait_hook_2527();
+try {
+await (async()=>{
+
+    const container = join(worktreeRoot, "repo");
+    const path = join(container, "jait-live");
+    makeAgedDir(path, 30 * DAY_MS);
+    agePath(container, 30 * DAY_MS);
+    seedThread({
+      workingDirectory: path,
+      status: "running",
+      updatedAt: new Date(NOW.getTime() - 30 * DAY_MS).toISOString(),
+    });
+
+    const report = await janitor().run({ now: NOW });
+
+    __jait_capture(0, (report.worktrees));
+    __jait_capture(1, (existsSync(container)));
+    __jait_capture(2, (existsSync(path)));
+
+})();
+
+} finally {
+await __jait_hook_3261();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_378_3": {
+
+
+const NOW = new Date("2026-08-20T12:00:00.000Z");
+const DAY_MS = 24 * 60 * 60 * 1_000;
+function policy(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitorPolicy {
+  return {
+    enabled: true,
+    worktreeGraceMs: 2 * DAY_MS,
+    orphanWorktreeGraceMs: DAY_MS,
+    preserveBranches: true,
+    tempScratchMaxAgeMs: 3 * DAY_MS,
+    sandboxStorageMaxAgeMs: DAY_MS,
+    initialDelayMs: 10,
+    intervalMs: 1_000,
+    ...overrides,
+  };
+}
+function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
+  mkdirSync(path, { recursive: true });
+  const payload = join(path, "payload.bin");
+  writeFileSync(payload, Buffer.alloc(bytes));
+  const seconds = (NOW.getTime() - ageMs) / 1_000;
+  utimesSync(path, seconds, seconds);
+  // The age gate reads the newest mtime in the tree, so the file must be aged
+  // too — otherwise every fixture looks like it was written seconds ago.
+  utimesSync(payload, seconds, seconds);
+}
+function agePath(path: string, ageMs: number): void {
+  const seconds = (NOW.getTime() - ageMs) / 1_000;
+  utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
+}
+/*__jait_scope_open__*/{
+let db: JaitDB;
+let sqlite: Database;
+let root: string;
+let worktreeRoot: string;
+let tempRoot: string;
+let sandboxRoot: string;
+let cleanupCalls: Array<{ path: string; preserveBranch?: boolean; branch?: string | null }>;
+let gitStub: { cleanupWorktreeWithOptions: (p: string, o?: never) => Promise<void> };
+function janitor(overrides: Partial<DiskJanitorPolicy> = {}): DiskJanitor {
+    return new DiskJanitor(sqlite, policy(overrides), {
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+    }, gitStub as never, {
+      worktrees: worktreeRoot,
+      temp: tempRoot,
+      sandboxStorage: sandboxRoot,
+    });
+  }
+function seedThread(params: {
+    workingDirectory: string;
+    status: string;
+    updatedAt: string;
+    branch?: string;
+  }): string {
+    const threads = new ThreadService(db);
+    const thread = threads.create({ title: "t", providerId: "codex" });
+    sqlite
+      .prepare(
+        "UPDATE agent_threads SET working_directory = ?, status = ?, updated_at = ?, branch = ? WHERE id = ?",
+      )
+      .run(
+        params.workingDirectory,
+        params.status,
+        params.updatedAt,
+        params.branch ?? null,
+        thread.id,
+      );
+    return thread.id;
+  }
+const __jait_hook_2527 = async () => {
+    const opened = await openDatabase(":memory:");
+    db = opened.db;
+    sqlite = opened.sqlite;
+    migrateDatabase(sqlite);
+
+    root = mkdtempSync(join(__jait_fixture_dir, "janitor-test-"));
+    worktreeRoot = join(root, "worktrees");
+    mkdirSync(worktreeRoot, { recursive: true });
+    tempRoot = join(root, "temp");
+    sandboxRoot = join(root, "sandbox");
+    mkdirSync(tempRoot, { recursive: true });
+    mkdirSync(sandboxRoot, { recursive: true });
+
+    cleanupCalls = [];
+    gitStub = {
+      cleanupWorktreeWithOptions: async (path: string, options?: never) => {
+        cleanupCalls.push({ path, ...(options ?? {}) });
+        await rm(path, { recursive: true, force: true });
+      },
+    };
+
+  };
+const __jait_hook_3261 = async () => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    sqlite.close();
+    await rm(root, { recursive: true, force: true });
+  };
+await __jait_hook_2527();
 try {
 await (async()=>{
 
@@ -1760,17 +2196,17 @@ await (async()=>{
 
     __jait_capture(0, (cleanupCalls[0]?.preserveBranch));
     __jait_capture(1, (cleanupCalls[0]?.branch));
-  
+
 })();
 
 } finally {
-await __jait_hook_2897();
+await __jait_hook_3261();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_334_3": {
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_394_3": {
 
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
@@ -1801,6 +2237,17 @@ function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
 function agePath(path: string, ageMs: number): void {
   const seconds = (NOW.getTime() - ageMs) / 1_000;
   utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
 }
 /*__jait_scope_open__*/{
 let db: JaitDB;
@@ -1843,7 +2290,7 @@ function seedThread(params: {
       );
     return thread.id;
   }
-const __jait_hook_2163 = async () => {
+const __jait_hook_2527 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -1866,13 +2313,13 @@ const __jait_hook_2163 = async () => {
     };
 
   };
-const __jait_hook_2897 = async () => {
+const __jait_hook_3261 = async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     sqlite.close();
     await rm(root, { recursive: true, force: true });
   };
-await __jait_hook_2163();
+await __jait_hook_2527();
 try {
 await (async()=>{
 
@@ -1889,17 +2336,17 @@ await (async()=>{
 
     __jait_capture(0, (report.worktrees));
     __jait_capture(1, (report.worktrees[0]?.reason));
-  
+
 })();
 
 } finally {
-await __jait_hook_2897();
+await __jait_hook_3261();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_350_3": {
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_410_3": {
 
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
@@ -1930,6 +2377,17 @@ function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
 function agePath(path: string, ageMs: number): void {
   const seconds = (NOW.getTime() - ageMs) / 1_000;
   utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
 }
 /*__jait_scope_open__*/{
 let db: JaitDB;
@@ -1972,7 +2430,7 @@ function seedThread(params: {
       );
     return thread.id;
   }
-const __jait_hook_2163 = async () => {
+const __jait_hook_2527 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -1995,13 +2453,13 @@ const __jait_hook_2163 = async () => {
     };
 
   };
-const __jait_hook_2897 = async () => {
+const __jait_hook_3261 = async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     sqlite.close();
     await rm(root, { recursive: true, force: true });
   };
-await __jait_hook_2163();
+await __jait_hook_2527();
 try {
 await (async()=>{
 
@@ -2013,18 +2471,20 @@ await (async()=>{
     __jait_capture(0, (report.dryRun));
     __jait_capture(1, (report.worktrees));
     __jait_capture(2, (report.bytesReclaimed));
-    __jait_capture(3, (existsSync(path)));
-  
+    __jait_capture(3, (report.logicalBytesReclaimed), (report.bytesReclaimed));
+    __jait_capture(4, (report.worktrees[0]?.allocatedBytes), (report.allocatedBytesReclaimed));
+    __jait_capture(5, (existsSync(path)));
+
 })();
 
 } finally {
-await __jait_hook_2897();
+await __jait_hook_3261();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_362_3": {
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_424_3": {
 
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
@@ -2055,6 +2515,17 @@ function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
 function agePath(path: string, ageMs: number): void {
   const seconds = (NOW.getTime() - ageMs) / 1_000;
   utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
 }
 /*__jait_scope_open__*/{
 let db: JaitDB;
@@ -2097,7 +2568,7 @@ function seedThread(params: {
       );
     return thread.id;
   }
-const __jait_hook_2163 = async () => {
+const __jait_hook_2527 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -2120,13 +2591,13 @@ const __jait_hook_2163 = async () => {
     };
 
   };
-const __jait_hook_2897 = async () => {
+const __jait_hook_3261 = async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     sqlite.close();
     await rm(root, { recursive: true, force: true });
   };
-await __jait_hook_2163();
+await __jait_hook_2527();
 try {
 await (async()=>{
 
@@ -2137,17 +2608,17 @@ await (async()=>{
 
     __jait_capture(0, (report.skippedReason));
     __jait_capture(1, (existsSync(path)));
-  
+
 })();
 
 } finally {
-await __jait_hook_2897();
+await __jait_hook_3261();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_372_3": {
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_434_3": {
 
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
@@ -2178,6 +2649,17 @@ function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
 function agePath(path: string, ageMs: number): void {
   const seconds = (NOW.getTime() - ageMs) / 1_000;
   utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
 }
 /*__jait_scope_open__*/{
 let db: JaitDB;
@@ -2220,7 +2702,7 @@ function seedThread(params: {
       );
     return thread.id;
   }
-const __jait_hook_2163 = async () => {
+const __jait_hook_2527 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -2243,13 +2725,13 @@ const __jait_hook_2163 = async () => {
     };
 
   };
-const __jait_hook_2897 = async () => {
+const __jait_hook_3261 = async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     sqlite.close();
     await rm(root, { recursive: true, force: true });
   };
-await __jait_hook_2163();
+await __jait_hook_2527();
 try {
 await (async()=>{
 
@@ -2257,17 +2739,17 @@ await (async()=>{
     __jait_capture(1, (isInside("/home/u/.jait/worktrees", "/home/u/.jait/worktrees")));
     __jait_capture(2, (isInside("/home/u/.jait/worktrees", "/home/u/projects/real-repo")));
     __jait_capture(3, (isInside("/home/u/.jait/worktrees", "/home/u/.jait/worktrees/../../secrets")));
-  
+
 })();
 
 } finally {
-await __jait_hook_2897();
+await __jait_hook_3261();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_381_3": {
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_443_3": {
 
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
@@ -2298,6 +2780,17 @@ function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
 function agePath(path: string, ageMs: number): void {
   const seconds = (NOW.getTime() - ageMs) / 1_000;
   utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
 }
 /*__jait_scope_open__*/{
 let db: JaitDB;
@@ -2340,7 +2833,7 @@ function seedThread(params: {
       );
     return thread.id;
   }
-const __jait_hook_2163 = async () => {
+const __jait_hook_2527 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -2363,30 +2856,30 @@ const __jait_hook_2163 = async () => {
     };
 
   };
-const __jait_hook_2897 = async () => {
+const __jait_hook_3261 = async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     sqlite.close();
     await rm(root, { recursive: true, force: true });
   };
-await __jait_hook_2163();
+await __jait_hook_2527();
 try {
 await (async()=>{
 
     __jait_capture(0, (loadDiskJanitorPolicy({}).enabled));
     __jait_capture(1, (loadDiskJanitorPolicy({ JAIT_DISK_JANITOR_ENABLED: "false" }).enabled));
 
-  
+
 })();
 
 } finally {
-await __jait_hook_2897();
+await __jait_hook_3261();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_386_3": {
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_448_3": {
 
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
@@ -2417,6 +2910,17 @@ function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
 function agePath(path: string, ageMs: number): void {
   const seconds = (NOW.getTime() - ageMs) / 1_000;
   utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
 }
 /*__jait_scope_open__*/{
 let db: JaitDB;
@@ -2459,7 +2963,7 @@ function seedThread(params: {
       );
     return thread.id;
   }
-const __jait_hook_2163 = async () => {
+const __jait_hook_2527 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -2482,13 +2986,13 @@ const __jait_hook_2163 = async () => {
     };
 
   };
-const __jait_hook_2897 = async () => {
+const __jait_hook_3261 = async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     sqlite.close();
     await rm(root, { recursive: true, force: true });
   };
-await __jait_hook_2163();
+await __jait_hook_2527();
 try {
 await (async()=>{
 
@@ -2503,17 +3007,17 @@ await (async()=>{
     __jait_capture(1, (report.tempScratch[0]?.path), (stale));
     __jait_capture(2, (existsSync(stale)));
     __jait_capture(3, (existsSync(unrelated)));
-  
+
 })();
 
 } finally {
-await __jait_hook_2897();
+await __jait_hook_3261();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_400_3": {
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_462_3": {
 
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
@@ -2544,6 +3048,17 @@ function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
 function agePath(path: string, ageMs: number): void {
   const seconds = (NOW.getTime() - ageMs) / 1_000;
   utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
 }
 /*__jait_scope_open__*/{
 let db: JaitDB;
@@ -2586,7 +3101,7 @@ function seedThread(params: {
       );
     return thread.id;
   }
-const __jait_hook_2163 = async () => {
+const __jait_hook_2527 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -2609,13 +3124,13 @@ const __jait_hook_2163 = async () => {
     };
 
   };
-const __jait_hook_2897 = async () => {
+const __jait_hook_3261 = async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     sqlite.close();
     await rm(root, { recursive: true, force: true });
   };
-await __jait_hook_2163();
+await __jait_hook_2527();
 try {
 await (async()=>{
 
@@ -2627,17 +3142,17 @@ await (async()=>{
     __jait_capture(0, (report.sandboxStorage));
     __jait_capture(1, (report.sandboxStorage[0]?.path), (stale));
     __jait_capture(2, (existsSync(stale)));
-  
+
 })();
 
 } finally {
-await __jait_hook_2897();
+await __jait_hook_3261();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_411_3": {
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_473_3": {
 
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
@@ -2668,6 +3183,17 @@ function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
 function agePath(path: string, ageMs: number): void {
   const seconds = (NOW.getTime() - ageMs) / 1_000;
   utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
 }
 /*__jait_scope_open__*/{
 let db: JaitDB;
@@ -2710,7 +3236,7 @@ function seedThread(params: {
       );
     return thread.id;
   }
-const __jait_hook_2163 = async () => {
+const __jait_hook_2527 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -2733,13 +3259,13 @@ const __jait_hook_2163 = async () => {
     };
 
   };
-const __jait_hook_2897 = async () => {
+const __jait_hook_3261 = async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     sqlite.close();
     await rm(root, { recursive: true, force: true });
   };
-await __jait_hook_2163();
+await __jait_hook_2527();
 try {
 await (async()=>{
 
@@ -2756,17 +3282,17 @@ await (async()=>{
 
     __jait_capture(0, (report.tempScratch));
     __jait_capture(1, (existsSync(live)));
-  
+
 })();
 
 } finally {
-await __jait_hook_2897();
+await __jait_hook_3261();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_427_3": {
+case "tailstatic_packages_gateway_src_services_disk_janitor_test_ts_489_3": {
 
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
@@ -2797,6 +3323,17 @@ function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
 function agePath(path: string, ageMs: number): void {
   const seconds = (NOW.getTime() - ageMs) / 1_000;
   utimesSync(path, seconds, seconds);
+}
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
 }
 /*__jait_scope_open__*/{
 let db: JaitDB;
@@ -2839,7 +3376,7 @@ function seedThread(params: {
       );
     return thread.id;
   }
-const __jait_hook_2163 = async () => {
+const __jait_hook_2527 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -2862,14 +3399,14 @@ const __jait_hook_2163 = async () => {
     };
 
   };
-const __jait_hook_2897 = async () => {
+const __jait_hook_3261 = async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     sqlite.close();
     await rm(root, { recursive: true, force: true });
   };
 /*__jait_source_gate__ skipIf process.platform === "win32" || process.getuid?.() === 0 */
-await __jait_hook_2163();
+await __jait_hook_2527();
 try {
 await (async()=>{
 
@@ -2898,11 +3435,11 @@ await (async()=>{
       } finally {
         chmodSync(blocked, 0o755);
       }
-    
+
 })();
 
 } finally {
-await __jait_hook_2897();
+await __jait_hook_3261();
 }
 }
 

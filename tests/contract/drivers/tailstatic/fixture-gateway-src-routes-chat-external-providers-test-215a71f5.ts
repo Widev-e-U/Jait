@@ -11,6 +11,7 @@ import { loadConfig } from "../../../../packages/gateway/src/config.js";
 import { openDatabase, migrateDatabase } from "../../../../packages/gateway/src/db/index.js";
 import { messages } from "../../../../packages/gateway/src/db/schema.js";
 import type { CliProviderAdapter, ProviderEvent, ProviderInfo, ProviderSession, StartSessionOptions } from "../../../../packages/gateway/src/providers/contracts.js";
+import { ProviderUsageService } from "../../../../packages/gateway/src/services/provider-usage.js";
 import { ProviderRegistry } from "../../../../packages/gateway/src/providers/registry.js";
 import { signAuthToken } from "../../../../packages/gateway/src/security/http-auth.js";
 import { ChatLoopService } from "../../../../packages/gateway/src/services/chat-loops.js";
@@ -72,7 +73,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_36_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_37_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -347,9 +348,8 @@ await (async()=>{
     __jait_capture(6, (prompt));
     __jait_capture(7, (prompt));
     __jait_capture(8, (prompt.length));
-    // Direct providers (Codex) expose MCP tools as callable functions, so
-    // no Code Mode section is added.
     __jait_capture(9, (prompt));
+    __jait_capture(10, (prompt));
 
 })();
 
@@ -3550,6 +3550,303 @@ await (async()=>{
     const sessionService = new SessionService(db);
     const sessionState = new SessionStateService(db);
     const userService = new UserService(db);
+    const user = userService.createUser("auto-owner", "password123");
+    const session = sessionService.create({ userId: user.id });
+    sessionState.set(session.id, { "chat.provider": "auto" });
+    const providerRegistry = new ProviderRegistry();
+    const provider = new MockChatProvider();
+    providerRegistry.register(Object.assign(provider, { listModels: async () => [{ id: "chat-model", name: "Chat model" }] }));
+    const exhausted = Object.assign(new MockChatProvider(), {
+      id: "exhausted-codex", ownerUserId: user.id, listModels: async () => [{ id: "blocked-model", name: "Blocked model" }],
+    });
+    providerRegistry.register(exhausted);
+    const providerUsageService = new ProviderUsageService(db);
+    providerUsageService.recordClaudeRateLimit(exhausted.id, "claude-code", {
+      status: "rejected", utilization: 1, rateLimitType: "five_hour", resetsAt: Math.floor(Date.now() / 1000) + 60,
+    });
+    const app = await createServer(testConfig, { db, sqlite, sessionService, sessionState, userService, providerRegistry, providerUsageService });
+    const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
+    try {
+      const send = () => app.inject({ method: "POST", url: "/api/chat", headers: { authorization: `Bearer ${token}` },
+        payload: { sessionId: session.id, content: "Check my code", provider: "auto", model: "ignored" } });
+      __jait_capture(0, ((await send()).statusCode));
+      __jait_capture(1, (provider.startSession.mock.calls));
+      userService.updateSettings(user.id, { apiKeys: { JEV_API_KEY: "test-auto" } });
+      const response = await send();
+      __jait_capture(2, (response.statusCode));
+      __jait_capture(3, (exhausted.startSession.mock.calls));
+      __jait_capture(4, (response.body));
+      const history = await app.inject({ method: "GET", url: `/api/sessions/${session.id}/messages`,
+        headers: { authorization: `Bearer ${token}` } });
+      __jait_capture(5, (history.json().autoProviderLabel));
+      __jait_capture(6, (provider.startSession.mock.calls[0]?.[0].model));
+      __jait_capture(7, (sessionState.get(session.id, ["chat.provider"])["chat.provider"]));
+    } finally { await app.close(); sqlite.close(); }
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_479_3": {
+
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+const testConfig = {
+  ...loadConfig(),
+  port: 0,
+  wsPort: 0,
+  logLevel: "silent",
+  nodeEnv: "test",
+};
+async function authHeaders() {
+  const token = await signAuthToken({ id: "chat-provider-user", username: "tester" }, testConfig.jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+class MockChatProvider implements CliProviderAdapter {
+  readonly id = "codex" as const;
+  readonly info: ProviderInfo = {
+    id: "codex",
+    name: "Mock Codex",
+    description: "Test provider",
+    available: true,
+    modes: ["full-access", "supervised"],
+  };
+
+  readonly startSession = vi.fn(async (options: StartSessionOptions): Promise<ProviderSession> => {
+    const sessionId = `mock-session-${this.startSession.mock.calls.length}`;
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  });
+
+  readonly sendTurn = vi.fn(async (sessionId: string, _content?: string, _attachments?: unknown[]): Promise<void> => {
+    setTimeout(() => {
+      this.emit({ type: "token", sessionId, content: "ok" });
+      this.emit({ type: "turn.completed", sessionId });
+    }, 0);
+  });
+
+  readonly stopSession = vi.fn(async (): Promise<void> => {});
+
+  private emitter = new EventEmitter();
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly interruptTurn = vi.fn(async (): Promise<void> => {});
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  listenerCountForTest(): number {
+    return this.emitter.listenerCount("event");
+  }
+
+  emitForTest(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+
+  private emit(event: ProviderEvent): void {
+    this.emitForTest(event);
+  }
+}
+class MockOpenCodeChatProvider extends MockChatProvider {
+  override readonly id = "opencode" as const;
+  override readonly providerType = "opencode" as const;
+  override readonly info: ProviderInfo = {
+    id: "opencode",
+    providerType: "opencode",
+    name: "Mock OpenCode",
+    description: "Test provider",
+    available: true,
+    modes: ["full-access", "supervised"],
+  };
+}
+class MockCreditErrorChatProvider extends MockChatProvider {
+  override readonly sendTurn = vi.fn(async (): Promise<void> => {
+    throw Object.assign(new Error("Internal error"), {
+      code: -32603,
+      data: {
+        message: "Your workspace is out of credits. Ask your workspace owner to refill in order to continue.",
+        codexErrorInfo: "usageLimitExceeded",
+      },
+    });
+  });
+}
+class MockTodoChatProvider extends MockChatProvider {
+  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
+    setTimeout(() => {
+      this.emitForTest({
+        type: "tool.start",
+        sessionId,
+        callId: "todo-call-1",
+        tool: "todo",
+        args: {
+          todoList: [
+            { id: 1, title: "Trace bug", status: "in-progress" },
+            { id: 2, title: "Patch bug", status: "not-started" },
+          ],
+        },
+      });
+      this.emitForTest({
+        type: "tool.result",
+        sessionId,
+        callId: "todo-call-1",
+        tool: "todo",
+        ok: true,
+        message: "Todo list updated (0/2 done). Working on: Trace bug",
+        data: {
+          items: [
+            { id: 1, title: "Trace bug", status: "in-progress" },
+            { id: 2, title: "Patch bug", status: "not-started" },
+          ],
+        },
+      });
+      this.emitForTest({ type: "turn.completed", sessionId });
+    }, 0);
+  });
+}
+class MockCancelledChatProvider extends MockChatProvider {
+  partialEmitted = false;
+
+  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
+    setTimeout(() => {
+      this.partialEmitted = true;
+      this.emitForTest({ type: "token", sessionId, content: "Partial answer before cancellation." });
+    }, 0);
+  });
+
+  override readonly interruptTurn = vi.fn(async (sessionId: string): Promise<void> => {
+    this.emitForTest({ type: "session.error", sessionId, error: "Turn cancelled" });
+  });
+}
+class MockHangingSendTurnChatProvider extends MockChatProvider {
+  private releaseSendTurn: (() => void) | null = null;
+
+  override readonly sendTurn = vi.fn(async (): Promise<void> => new Promise<void>((resolve) => {
+    this.releaseSendTurn = resolve;
+  }));
+
+  release(): void {
+    this.releaseSendTurn?.();
+    this.releaseSendTurn = null;
+  }
+}
+class MockHangingFirstTurnChatProvider extends MockChatProvider {
+  override readonly sendTurn = vi.fn(async (sessionId: string): Promise<void> => {
+    if (this.sendTurn.mock.calls.length === 1) {
+      return new Promise<void>(() => {});
+    }
+    setTimeout(() => {
+      this.emitForTest({ type: "token", sessionId, content: "restarted" });
+      this.emitForTest({ type: "turn.completed", sessionId });
+    }, 0);
+  });
+}
+class MockInterleavedToolChatProvider extends MockChatProvider {
+  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
+    setTimeout(() => {
+      this.emitForTest({ type: "token", sessionId, content: "Before tool.\n" });
+      this.emitForTest({
+        type: "tool.start",
+        sessionId,
+        callId: "tool-call-1",
+        tool: "read",
+        args: { path: "src/example.ts" },
+      });
+      this.emitForTest({
+        type: "tool.result",
+        sessionId,
+        callId: "tool-call-1",
+        tool: "read",
+        ok: true,
+        message: "Read src/example.ts",
+        data: { output: "example" },
+      });
+      this.emitForTest({ type: "token", sessionId, content: "\nAfter tool." });
+      this.emitForTest({ type: "turn.completed", sessionId });
+    }, 0);
+  });
+}
+class MockSilentChatProvider extends MockChatProvider {
+  override readonly sendTurn = vi.fn(async (sessionId: string): Promise<void> => {
+    setTimeout(() => {
+      this.emitForTest({ type: "token", sessionId, content: "finished after silent reasoning" });
+      this.emitForTest({ type: "turn.completed", sessionId });
+    }, 400);
+  });
+}
+class MockApprovalChatProvider extends MockChatProvider {
+  approvalEmitted = false;
+
+  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
+    setTimeout(() => {
+      this.approvalEmitted = true;
+      this.emitForTest({
+        type: "tool.approval-required",
+        sessionId,
+        tool: "edit",
+        args: { path: "src/needs-approval.ts" },
+        requestId: "approval-request-1",
+      });
+    }, 0);
+  });
+
+  override readonly respondToApproval = vi.fn(async (sessionId: string, requestId: string, approved: boolean): Promise<void> => {
+    this.emitForTest({
+      type: "tool.result",
+      sessionId,
+      callId: "edit-call-1",
+      tool: "edit",
+      ok: approved,
+      message: approved ? "Approved" : "Rejected",
+      data: { requestId },
+    });
+    this.emitForTest({ type: "token", sessionId, content: approved ? "Approved and continuing." : "Rejected." });
+    this.emitForTest({ type: "turn.completed", sessionId });
+  });
+}
+async function waitForAssertion(assertion: () => void, timeoutMs = 1000): Promise<void> {
+  const startedAt = Date.now();
+  let lastError: unknown;
+  while (Date.now() - startedAt < timeoutMs) {
+    try {
+      assertion();
+      return;
+    } catch (error) {
+      lastError = error;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+  throw lastError;
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const sessionService = new SessionService(db);
+    const sessionState = new SessionStateService(db);
+    const userService = new UserService(db);
     const user = userService.createUser("adapter-owner", "password123");
     const session = sessionService.create({ userId: user.id });
     const providerRegistry = new ProviderRegistry();
@@ -3580,7 +3877,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_466_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_506_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -3862,7 +4159,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_490_3_each0": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_530_3_each0": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -4158,7 +4455,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_490_3_each1": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_530_3_each1": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -4454,7 +4751,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_526_3_each0": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_566_3_each0": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -4746,7 +5043,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_526_3_each1": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_566_3_each1": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -5038,7 +5335,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_558_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_598_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -5337,7 +5634,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_600_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_640_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -5614,7 +5911,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_620_3_each0": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_660_3_each0": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -5861,7 +6158,7 @@ async function waitForAssertion(assertion: () => void, timeoutMs = 1000): Promis
 }
 /*__jait_scope_open__*/{
 /*__jait_scope_open__*/{
-const savedAgent = true;
+const chatKind = "regular chat";
 
 try {
 await (async()=>{
@@ -5879,10 +6176,12 @@ await (async()=>{
       repositoryIds: [], skillIds: [], schedule: { kind: "adaptive", rules: "" },
       notificationChannels: [], notificationEvents: [],
     }));
-    const session = savedAgent ? teamChat.openProfileChat(user.id, "agent")!
-      : sessionService.create({ userId: user.id, name: "Chat without an agent" });
-    const provider = new MockChatProvider();
-    provider.sendTurn.mockImplementation(async (sessionId) => {
+    const directAgent = chatKind === "direct agent chat";
+    const session = directAgent ? teamChat.openProfileChat(user.id, "agent")!
+      : sessionService.create({ userId: user.id, name: chatKind });
+    const provider = chatKind === "regular chat" ? new MockInterleavedToolChatProvider() : new MockChatProvider();
+    if (chatKind !== "regular chat") provider.sendTurn.mockImplementation(async (sessionId) => {
+      if (chatKind === "failed chat") throw new Error("Private provider failure");
       provider.emitForTest({ type: "token", sessionId, content: sessionId === "mock-session-1" ? "Connection worked" : "Checked the connection" });
       provider.emitForTest({ type: "turn.completed", sessionId });
     });
@@ -5901,18 +6200,23 @@ await (async()=>{
         payload: { content: "Check the connection", sessionId: session.id, provider: "codex", model: "codex-model" },
       });
       __jait_capture(0, (response.statusCode));
-      __jait_capture(1, (response.body));
-      if (!savedAgent) {
-        __jait_capture(2, (provider.startSession.mock.calls));
-        __jait_capture(3, (sendChatCompleted.mock.calls));
+      if (!directAgent) {
+        const failed = chatKind === "failed chat";
+        await vi.waitFor(() => __jait_capture(1, (sendChatCompleted.mock.calls)));
+        __jait_capture(2, (sendChatCompleted.mock.calls), ([user.id,session.id,failed ? "error" : "success",failed ? "Open the chat to review the error." : "After tool.",`/chat?sessionId=${session.id}`]));
+        if (!failed) __jait_capture(3, (provider.startSession.mock.calls));
+        __jait_capture(4, (JSON.stringify(sendChatCompleted.mock.calls)));
         return;
       }
-      await vi.waitFor(() => __jait_capture(4, (sendChatCompleted.mock.calls), ([user.id,session.id])));
       __jait_capture(5, (response.body));
-      __jait_capture(6, (provider.startSession.mock.calls));
-      __jait_capture(7, (provider.sendTurn.mock.calls));
-      __jait_capture(8, (provider.stopSession.mock.calls));
-      __jait_capture(9, (completion.mock.calls));
+      await vi.waitFor(() => __jait_capture(6, (sendChatCompleted.mock.calls)));
+      __jait_capture(7, (sendChatCompleted.mock.calls), ([user.id,session.id]));
+      __jait_capture(8, (sendChatCompleted.mock.calls[0]?.[1].agentName), (directAgent ? "James" : undefined));
+      __jait_capture(9, (response.body));
+      __jait_capture(10, (provider.startSession.mock.calls));
+      __jait_capture(11, (provider.sendTurn.mock.calls));
+      __jait_capture(12, (provider.stopSession.mock.calls));
+      __jait_capture(13, (completion.mock.calls));
     } finally {
       completion.mockRestore();
       await app.close();
@@ -5930,7 +6234,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_620_3_each1": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_660_3_each1": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -6177,7 +6481,7 @@ async function waitForAssertion(assertion: () => void, timeoutMs = 1000): Promis
 }
 /*__jait_scope_open__*/{
 /*__jait_scope_open__*/{
-const savedAgent = false;
+const chatKind = "direct agent chat";
 
 try {
 await (async()=>{
@@ -6195,10 +6499,12 @@ await (async()=>{
       repositoryIds: [], skillIds: [], schedule: { kind: "adaptive", rules: "" },
       notificationChannels: [], notificationEvents: [],
     }));
-    const session = savedAgent ? teamChat.openProfileChat(user.id, "agent")!
-      : sessionService.create({ userId: user.id, name: "Chat without an agent" });
-    const provider = new MockChatProvider();
-    provider.sendTurn.mockImplementation(async (sessionId) => {
+    const directAgent = chatKind === "direct agent chat";
+    const session = directAgent ? teamChat.openProfileChat(user.id, "agent")!
+      : sessionService.create({ userId: user.id, name: chatKind });
+    const provider = chatKind === "regular chat" ? new MockInterleavedToolChatProvider() : new MockChatProvider();
+    if (chatKind !== "regular chat") provider.sendTurn.mockImplementation(async (sessionId) => {
+      if (chatKind === "failed chat") throw new Error("Private provider failure");
       provider.emitForTest({ type: "token", sessionId, content: sessionId === "mock-session-1" ? "Connection worked" : "Checked the connection" });
       provider.emitForTest({ type: "turn.completed", sessionId });
     });
@@ -6217,18 +6523,23 @@ await (async()=>{
         payload: { content: "Check the connection", sessionId: session.id, provider: "codex", model: "codex-model" },
       });
       __jait_capture(0, (response.statusCode));
-      __jait_capture(1, (response.body));
-      if (!savedAgent) {
-        __jait_capture(2, (provider.startSession.mock.calls));
-        __jait_capture(3, (sendChatCompleted.mock.calls));
+      if (!directAgent) {
+        const failed = chatKind === "failed chat";
+        await vi.waitFor(() => __jait_capture(1, (sendChatCompleted.mock.calls)));
+        __jait_capture(2, (sendChatCompleted.mock.calls), ([user.id,session.id,failed ? "error" : "success",failed ? "Open the chat to review the error." : "After tool.",`/chat?sessionId=${session.id}`]));
+        if (!failed) __jait_capture(3, (provider.startSession.mock.calls));
+        __jait_capture(4, (JSON.stringify(sendChatCompleted.mock.calls)));
         return;
       }
-      await vi.waitFor(() => __jait_capture(4, (sendChatCompleted.mock.calls), ([user.id,session.id])));
       __jait_capture(5, (response.body));
-      __jait_capture(6, (provider.startSession.mock.calls));
-      __jait_capture(7, (provider.sendTurn.mock.calls));
-      __jait_capture(8, (provider.stopSession.mock.calls));
-      __jait_capture(9, (completion.mock.calls));
+      await vi.waitFor(() => __jait_capture(6, (sendChatCompleted.mock.calls)));
+      __jait_capture(7, (sendChatCompleted.mock.calls), ([user.id,session.id]));
+      __jait_capture(8, (sendChatCompleted.mock.calls[0]?.[1].agentName), (directAgent ? "James" : undefined));
+      __jait_capture(9, (response.body));
+      __jait_capture(10, (provider.startSession.mock.calls));
+      __jait_capture(11, (provider.sendTurn.mock.calls));
+      __jait_capture(12, (provider.stopSession.mock.calls));
+      __jait_capture(13, (completion.mock.calls));
     } finally {
       completion.mockRestore();
       await app.close();
@@ -6246,7 +6557,330 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_682_3_each0": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_660_3_each2": {
+
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+const testConfig = {
+  ...loadConfig(),
+  port: 0,
+  wsPort: 0,
+  logLevel: "silent",
+  nodeEnv: "test",
+};
+async function authHeaders() {
+  const token = await signAuthToken({ id: "chat-provider-user", username: "tester" }, testConfig.jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+class MockChatProvider implements CliProviderAdapter {
+  readonly id = "codex" as const;
+  readonly info: ProviderInfo = {
+    id: "codex",
+    name: "Mock Codex",
+    description: "Test provider",
+    available: true,
+    modes: ["full-access", "supervised"],
+  };
+
+  readonly startSession = vi.fn(async (options: StartSessionOptions): Promise<ProviderSession> => {
+    const sessionId = `mock-session-${this.startSession.mock.calls.length}`;
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  });
+
+  readonly sendTurn = vi.fn(async (sessionId: string, _content?: string, _attachments?: unknown[]): Promise<void> => {
+    setTimeout(() => {
+      this.emit({ type: "token", sessionId, content: "ok" });
+      this.emit({ type: "turn.completed", sessionId });
+    }, 0);
+  });
+
+  readonly stopSession = vi.fn(async (): Promise<void> => {});
+
+  private emitter = new EventEmitter();
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly interruptTurn = vi.fn(async (): Promise<void> => {});
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  listenerCountForTest(): number {
+    return this.emitter.listenerCount("event");
+  }
+
+  emitForTest(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+
+  private emit(event: ProviderEvent): void {
+    this.emitForTest(event);
+  }
+}
+class MockOpenCodeChatProvider extends MockChatProvider {
+  override readonly id = "opencode" as const;
+  override readonly providerType = "opencode" as const;
+  override readonly info: ProviderInfo = {
+    id: "opencode",
+    providerType: "opencode",
+    name: "Mock OpenCode",
+    description: "Test provider",
+    available: true,
+    modes: ["full-access", "supervised"],
+  };
+}
+class MockCreditErrorChatProvider extends MockChatProvider {
+  override readonly sendTurn = vi.fn(async (): Promise<void> => {
+    throw Object.assign(new Error("Internal error"), {
+      code: -32603,
+      data: {
+        message: "Your workspace is out of credits. Ask your workspace owner to refill in order to continue.",
+        codexErrorInfo: "usageLimitExceeded",
+      },
+    });
+  });
+}
+class MockTodoChatProvider extends MockChatProvider {
+  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
+    setTimeout(() => {
+      this.emitForTest({
+        type: "tool.start",
+        sessionId,
+        callId: "todo-call-1",
+        tool: "todo",
+        args: {
+          todoList: [
+            { id: 1, title: "Trace bug", status: "in-progress" },
+            { id: 2, title: "Patch bug", status: "not-started" },
+          ],
+        },
+      });
+      this.emitForTest({
+        type: "tool.result",
+        sessionId,
+        callId: "todo-call-1",
+        tool: "todo",
+        ok: true,
+        message: "Todo list updated (0/2 done). Working on: Trace bug",
+        data: {
+          items: [
+            { id: 1, title: "Trace bug", status: "in-progress" },
+            { id: 2, title: "Patch bug", status: "not-started" },
+          ],
+        },
+      });
+      this.emitForTest({ type: "turn.completed", sessionId });
+    }, 0);
+  });
+}
+class MockCancelledChatProvider extends MockChatProvider {
+  partialEmitted = false;
+
+  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
+    setTimeout(() => {
+      this.partialEmitted = true;
+      this.emitForTest({ type: "token", sessionId, content: "Partial answer before cancellation." });
+    }, 0);
+  });
+
+  override readonly interruptTurn = vi.fn(async (sessionId: string): Promise<void> => {
+    this.emitForTest({ type: "session.error", sessionId, error: "Turn cancelled" });
+  });
+}
+class MockHangingSendTurnChatProvider extends MockChatProvider {
+  private releaseSendTurn: (() => void) | null = null;
+
+  override readonly sendTurn = vi.fn(async (): Promise<void> => new Promise<void>((resolve) => {
+    this.releaseSendTurn = resolve;
+  }));
+
+  release(): void {
+    this.releaseSendTurn?.();
+    this.releaseSendTurn = null;
+  }
+}
+class MockHangingFirstTurnChatProvider extends MockChatProvider {
+  override readonly sendTurn = vi.fn(async (sessionId: string): Promise<void> => {
+    if (this.sendTurn.mock.calls.length === 1) {
+      return new Promise<void>(() => {});
+    }
+    setTimeout(() => {
+      this.emitForTest({ type: "token", sessionId, content: "restarted" });
+      this.emitForTest({ type: "turn.completed", sessionId });
+    }, 0);
+  });
+}
+class MockInterleavedToolChatProvider extends MockChatProvider {
+  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
+    setTimeout(() => {
+      this.emitForTest({ type: "token", sessionId, content: "Before tool.\n" });
+      this.emitForTest({
+        type: "tool.start",
+        sessionId,
+        callId: "tool-call-1",
+        tool: "read",
+        args: { path: "src/example.ts" },
+      });
+      this.emitForTest({
+        type: "tool.result",
+        sessionId,
+        callId: "tool-call-1",
+        tool: "read",
+        ok: true,
+        message: "Read src/example.ts",
+        data: { output: "example" },
+      });
+      this.emitForTest({ type: "token", sessionId, content: "\nAfter tool." });
+      this.emitForTest({ type: "turn.completed", sessionId });
+    }, 0);
+  });
+}
+class MockSilentChatProvider extends MockChatProvider {
+  override readonly sendTurn = vi.fn(async (sessionId: string): Promise<void> => {
+    setTimeout(() => {
+      this.emitForTest({ type: "token", sessionId, content: "finished after silent reasoning" });
+      this.emitForTest({ type: "turn.completed", sessionId });
+    }, 400);
+  });
+}
+class MockApprovalChatProvider extends MockChatProvider {
+  approvalEmitted = false;
+
+  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
+    setTimeout(() => {
+      this.approvalEmitted = true;
+      this.emitForTest({
+        type: "tool.approval-required",
+        sessionId,
+        tool: "edit",
+        args: { path: "src/needs-approval.ts" },
+        requestId: "approval-request-1",
+      });
+    }, 0);
+  });
+
+  override readonly respondToApproval = vi.fn(async (sessionId: string, requestId: string, approved: boolean): Promise<void> => {
+    this.emitForTest({
+      type: "tool.result",
+      sessionId,
+      callId: "edit-call-1",
+      tool: "edit",
+      ok: approved,
+      message: approved ? "Approved" : "Rejected",
+      data: { requestId },
+    });
+    this.emitForTest({ type: "token", sessionId, content: approved ? "Approved and continuing." : "Rejected." });
+    this.emitForTest({ type: "turn.completed", sessionId });
+  });
+}
+async function waitForAssertion(assertion: () => void, timeoutMs = 1000): Promise<void> {
+  const startedAt = Date.now();
+  let lastError: unknown;
+  while (Date.now() - startedAt < timeoutMs) {
+    try {
+      assertion();
+      return;
+    } catch (error) {
+      lastError = error;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+  throw lastError;
+}
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const chatKind = "failed chat";
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const userService = new UserService(db);
+    const sessionService = new SessionService(db);
+    const threadService = new ThreadService(db);
+    const user = userService.createUser("notification-owner", "password123");
+    const teamChat = new TeamChatService(db, sessionService, threadService);
+    threadService.savePersonaAgent(user.id, personaAgentProfileSchema.parse({
+      id: "agent", name: "James", persona: "Check the connection.", avatar: "Nova",
+      providerId: "codex", model: "codex-model", paused: false, allowedTools: [],
+      repositoryIds: [], skillIds: [], schedule: { kind: "adaptive", rules: "" },
+      notificationChannels: [], notificationEvents: [],
+    }));
+    const directAgent = chatKind === "direct agent chat";
+    const session = directAgent ? teamChat.openProfileChat(user.id, "agent")!
+      : sessionService.create({ userId: user.id, name: chatKind });
+    const provider = chatKind === "regular chat" ? new MockInterleavedToolChatProvider() : new MockChatProvider();
+    if (chatKind !== "regular chat") provider.sendTurn.mockImplementation(async (sessionId) => {
+      if (chatKind === "failed chat") throw new Error("Private provider failure");
+      provider.emitForTest({ type: "token", sessionId, content: sessionId === "mock-session-1" ? "Connection worked" : "Checked the connection" });
+      provider.emitForTest({ type: "turn.completed", sessionId });
+    });
+    const providerRegistry = new ProviderRegistry();
+    providerRegistry.register(provider);
+    const sendChatCompleted = vi.fn().mockResolvedValue(undefined);
+    const app = await createServer(testConfig, {
+      db, sqlite, userService, sessionService, threadService, teamChat, providerRegistry,
+      mobilePush: { sendChatCompleted } as unknown as MobilePushService,
+    });
+    const completion = vi.spyOn(globalThis, "fetch");
+    try {
+      const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
+      const response = await app.inject({
+        method: "POST", url: "/api/chat", headers: { authorization: `Bearer ${token}` },
+        payload: { content: "Check the connection", sessionId: session.id, provider: "codex", model: "codex-model" },
+      });
+      __jait_capture(0, (response.statusCode));
+      if (!directAgent) {
+        const failed = chatKind === "failed chat";
+        await vi.waitFor(() => __jait_capture(1, (sendChatCompleted.mock.calls)));
+        __jait_capture(2, (sendChatCompleted.mock.calls), ([user.id,session.id,failed ? "error" : "success",failed ? "Open the chat to review the error." : "After tool.",`/chat?sessionId=${session.id}`]));
+        if (!failed) __jait_capture(3, (provider.startSession.mock.calls));
+        __jait_capture(4, (JSON.stringify(sendChatCompleted.mock.calls)));
+        return;
+      }
+      __jait_capture(5, (response.body));
+      await vi.waitFor(() => __jait_capture(6, (sendChatCompleted.mock.calls)));
+      __jait_capture(7, (sendChatCompleted.mock.calls), ([user.id,session.id]));
+      __jait_capture(8, (sendChatCompleted.mock.calls[0]?.[1].agentName), (directAgent ? "James" : undefined));
+      __jait_capture(9, (response.body));
+      __jait_capture(10, (provider.startSession.mock.calls));
+      __jait_capture(11, (provider.sendTurn.mock.calls));
+      __jait_capture(12, (provider.stopSession.mock.calls));
+      __jait_capture(13, (completion.mock.calls));
+    } finally {
+      completion.mockRestore();
+      await app.close();
+      teamChat.close();
+      sqlite.close();
+    }
+
+})();
+
+} finally {
+
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_732_3_each0": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -6548,7 +7182,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_682_3_each1": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_732_3_each1": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -6850,7 +7484,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_724_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_774_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -7152,7 +7786,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_769_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_819_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -7438,7 +8072,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_798_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_848_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -7724,7 +8358,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_827_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_877_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -8025,7 +8659,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_871_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_921_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -8326,7 +8960,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_921_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_971_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -8624,7 +9258,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_962_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1012_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -8917,7 +9551,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_998_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1048_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -9209,7 +9843,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1033_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1083_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -9501,7 +10135,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1068_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1118_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -9794,7 +10428,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1104_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1154_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -10094,7 +10728,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1147_3_each0": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1197_3_each0": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -10430,7 +11064,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1147_3_each1": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1197_3_each1": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -10766,7 +11400,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1223_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1273_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -11071,7 +11705,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1276_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1326_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -11373,7 +12007,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1325_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1375_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -11668,7 +12302,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1363_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1413_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -11988,7 +12622,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1429_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1479_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -12324,7 +12958,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1508_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1558_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -12662,7 +13296,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1592_3": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1642_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -12993,7 +13627,319 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1667_1": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1716_3": {
+
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+const testConfig = {
+  ...loadConfig(),
+  port: 0,
+  wsPort: 0,
+  logLevel: "silent",
+  nodeEnv: "test",
+};
+async function authHeaders() {
+  const token = await signAuthToken({ id: "chat-provider-user", username: "tester" }, testConfig.jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+class MockChatProvider implements CliProviderAdapter {
+  readonly id = "codex" as const;
+  readonly info: ProviderInfo = {
+    id: "codex",
+    name: "Mock Codex",
+    description: "Test provider",
+    available: true,
+    modes: ["full-access", "supervised"],
+  };
+
+  readonly startSession = vi.fn(async (options: StartSessionOptions): Promise<ProviderSession> => {
+    const sessionId = `mock-session-${this.startSession.mock.calls.length}`;
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  });
+
+  readonly sendTurn = vi.fn(async (sessionId: string, _content?: string, _attachments?: unknown[]): Promise<void> => {
+    setTimeout(() => {
+      this.emit({ type: "token", sessionId, content: "ok" });
+      this.emit({ type: "turn.completed", sessionId });
+    }, 0);
+  });
+
+  readonly stopSession = vi.fn(async (): Promise<void> => {});
+
+  private emitter = new EventEmitter();
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly interruptTurn = vi.fn(async (): Promise<void> => {});
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  listenerCountForTest(): number {
+    return this.emitter.listenerCount("event");
+  }
+
+  emitForTest(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+
+  private emit(event: ProviderEvent): void {
+    this.emitForTest(event);
+  }
+}
+class MockOpenCodeChatProvider extends MockChatProvider {
+  override readonly id = "opencode" as const;
+  override readonly providerType = "opencode" as const;
+  override readonly info: ProviderInfo = {
+    id: "opencode",
+    providerType: "opencode",
+    name: "Mock OpenCode",
+    description: "Test provider",
+    available: true,
+    modes: ["full-access", "supervised"],
+  };
+}
+class MockCreditErrorChatProvider extends MockChatProvider {
+  override readonly sendTurn = vi.fn(async (): Promise<void> => {
+    throw Object.assign(new Error("Internal error"), {
+      code: -32603,
+      data: {
+        message: "Your workspace is out of credits. Ask your workspace owner to refill in order to continue.",
+        codexErrorInfo: "usageLimitExceeded",
+      },
+    });
+  });
+}
+class MockTodoChatProvider extends MockChatProvider {
+  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
+    setTimeout(() => {
+      this.emitForTest({
+        type: "tool.start",
+        sessionId,
+        callId: "todo-call-1",
+        tool: "todo",
+        args: {
+          todoList: [
+            { id: 1, title: "Trace bug", status: "in-progress" },
+            { id: 2, title: "Patch bug", status: "not-started" },
+          ],
+        },
+      });
+      this.emitForTest({
+        type: "tool.result",
+        sessionId,
+        callId: "todo-call-1",
+        tool: "todo",
+        ok: true,
+        message: "Todo list updated (0/2 done). Working on: Trace bug",
+        data: {
+          items: [
+            { id: 1, title: "Trace bug", status: "in-progress" },
+            { id: 2, title: "Patch bug", status: "not-started" },
+          ],
+        },
+      });
+      this.emitForTest({ type: "turn.completed", sessionId });
+    }, 0);
+  });
+}
+class MockCancelledChatProvider extends MockChatProvider {
+  partialEmitted = false;
+
+  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
+    setTimeout(() => {
+      this.partialEmitted = true;
+      this.emitForTest({ type: "token", sessionId, content: "Partial answer before cancellation." });
+    }, 0);
+  });
+
+  override readonly interruptTurn = vi.fn(async (sessionId: string): Promise<void> => {
+    this.emitForTest({ type: "session.error", sessionId, error: "Turn cancelled" });
+  });
+}
+class MockHangingSendTurnChatProvider extends MockChatProvider {
+  private releaseSendTurn: (() => void) | null = null;
+
+  override readonly sendTurn = vi.fn(async (): Promise<void> => new Promise<void>((resolve) => {
+    this.releaseSendTurn = resolve;
+  }));
+
+  release(): void {
+    this.releaseSendTurn?.();
+    this.releaseSendTurn = null;
+  }
+}
+class MockHangingFirstTurnChatProvider extends MockChatProvider {
+  override readonly sendTurn = vi.fn(async (sessionId: string): Promise<void> => {
+    if (this.sendTurn.mock.calls.length === 1) {
+      return new Promise<void>(() => {});
+    }
+    setTimeout(() => {
+      this.emitForTest({ type: "token", sessionId, content: "restarted" });
+      this.emitForTest({ type: "turn.completed", sessionId });
+    }, 0);
+  });
+}
+class MockInterleavedToolChatProvider extends MockChatProvider {
+  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
+    setTimeout(() => {
+      this.emitForTest({ type: "token", sessionId, content: "Before tool.\n" });
+      this.emitForTest({
+        type: "tool.start",
+        sessionId,
+        callId: "tool-call-1",
+        tool: "read",
+        args: { path: "src/example.ts" },
+      });
+      this.emitForTest({
+        type: "tool.result",
+        sessionId,
+        callId: "tool-call-1",
+        tool: "read",
+        ok: true,
+        message: "Read src/example.ts",
+        data: { output: "example" },
+      });
+      this.emitForTest({ type: "token", sessionId, content: "\nAfter tool." });
+      this.emitForTest({ type: "turn.completed", sessionId });
+    }, 0);
+  });
+}
+class MockSilentChatProvider extends MockChatProvider {
+  override readonly sendTurn = vi.fn(async (sessionId: string): Promise<void> => {
+    setTimeout(() => {
+      this.emitForTest({ type: "token", sessionId, content: "finished after silent reasoning" });
+      this.emitForTest({ type: "turn.completed", sessionId });
+    }, 400);
+  });
+}
+class MockApprovalChatProvider extends MockChatProvider {
+  approvalEmitted = false;
+
+  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
+    setTimeout(() => {
+      this.approvalEmitted = true;
+      this.emitForTest({
+        type: "tool.approval-required",
+        sessionId,
+        tool: "edit",
+        args: { path: "src/needs-approval.ts" },
+        requestId: "approval-request-1",
+      });
+    }, 0);
+  });
+
+  override readonly respondToApproval = vi.fn(async (sessionId: string, requestId: string, approved: boolean): Promise<void> => {
+    this.emitForTest({
+      type: "tool.result",
+      sessionId,
+      callId: "edit-call-1",
+      tool: "edit",
+      ok: approved,
+      message: approved ? "Approved" : "Rejected",
+      data: { requestId },
+    });
+    this.emitForTest({ type: "token", sessionId, content: approved ? "Approved and continuing." : "Rejected." });
+    this.emitForTest({ type: "turn.completed", sessionId });
+  });
+}
+async function waitForAssertion(assertion: () => void, timeoutMs = 1000): Promise<void> {
+  const startedAt = Date.now();
+  let lastError: unknown;
+  while (Date.now() - startedAt < timeoutMs) {
+    try {
+      assertion();
+      return;
+    } catch (error) {
+      lastError = error;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+  throw lastError;
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const provider = new MockChatProvider();
+    let turn = 0;
+    provider.sendTurn.mockImplementation(async (sessionId: string) => {
+      turn += 1;
+      provider.emitForTest({
+        type: "usage",
+        sessionId,
+        usage: {
+          scope: "session",
+          inputTokens: turn === 1 ? 1000 : 1300,
+          outputTokens: turn === 1 ? 100 : 160,
+          cachedInputTokens: 400,
+        },
+      });
+      provider.emitForTest({ type: "token", sessionId, content: `ok ${turn}` });
+      provider.emitForTest({ type: "turn.completed", sessionId });
+    });
+    const providerRegistry = new ProviderRegistry();
+    providerRegistry.register(provider);
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const sessionService = new SessionService(db);
+    const userService = new UserService(db);
+    const user = userService.createUser("cli-reported-metrics-user", "password123");
+    const session = sessionService.create({ userId: user.id, name: "CLI Reported Metrics Chat" });
+    const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
+    const headers = { authorization: `Bearer ${token}` };
+    const app = await createServer(testConfig, { db, sqlite, providerRegistry, sessionService, userService });
+
+    try {
+      for (const content of ["first", "second"]) {
+        const response = await app.inject({
+          method: "POST",
+          url: "/api/chat",
+          headers,
+          payload: { content, sessionId: session.id, provider: "codex", runtimeMode: "full-access" },
+        });
+        __jait_capture(0, (response.statusCode));
+      }
+
+      const rows = sqlite.prepare(`SELECT context_flow FROM messages
+        WHERE session_id = ? AND role = 'assistant' ORDER BY created_at, id`).all(session.id) as Array<{ context_flow: string }>;
+      const metrics = rows.map((row) => (JSON.parse(row.context_flow) as {
+        rounds: Array<{ metrics?: Record<string, unknown> }>;
+      }).rounds[0]?.metrics);
+      __jait_capture(1, (metrics));
+      __jait_capture(2, (metrics[0]));
+      __jait_capture(3, (metrics[1]));
+    } finally {
+      await app.close();
+      sqlite.close();
+    }
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1776_1": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -13287,699 +14233,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1705_1_each0": {
-
-const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
-const testConfig = {
-  ...loadConfig(),
-  port: 0,
-  wsPort: 0,
-  logLevel: "silent",
-  nodeEnv: "test",
-};
-async function authHeaders() {
-  const token = await signAuthToken({ id: "chat-provider-user", username: "tester" }, testConfig.jwtSecret);
-  return { authorization: `Bearer ${token}` };
-}
-class MockChatProvider implements CliProviderAdapter {
-  readonly id = "codex" as const;
-  readonly info: ProviderInfo = {
-    id: "codex",
-    name: "Mock Codex",
-    description: "Test provider",
-    available: true,
-    modes: ["full-access", "supervised"],
-  };
-
-  readonly startSession = vi.fn(async (options: StartSessionOptions): Promise<ProviderSession> => {
-    const sessionId = `mock-session-${this.startSession.mock.calls.length}`;
-    this.emit({ type: "session.started", sessionId });
-    return {
-      id: sessionId,
-      providerId: this.id,
-      threadId: options.threadId,
-      status: "running",
-      runtimeMode: options.mode,
-      startedAt: new Date().toISOString(),
-    };
-  });
-
-  readonly sendTurn = vi.fn(async (sessionId: string, _content?: string, _attachments?: unknown[]): Promise<void> => {
-    setTimeout(() => {
-      this.emit({ type: "token", sessionId, content: "ok" });
-      this.emit({ type: "turn.completed", sessionId });
-    }, 0);
-  });
-
-  readonly stopSession = vi.fn(async (): Promise<void> => {});
-
-  private emitter = new EventEmitter();
-
-  async checkAvailability(): Promise<boolean> {
-    return true;
-  }
-
-  readonly interruptTurn = vi.fn(async (): Promise<void> => {});
-
-  async respondToApproval(): Promise<void> {
-    return;
-  }
-
-  onEvent(handler: (event: ProviderEvent) => void): () => void {
-    this.emitter.on("event", handler);
-    return () => this.emitter.off("event", handler);
-  }
-
-  listenerCountForTest(): number {
-    return this.emitter.listenerCount("event");
-  }
-
-  emitForTest(event: ProviderEvent): void {
-    this.emitter.emit("event", event);
-  }
-
-  private emit(event: ProviderEvent): void {
-    this.emitForTest(event);
-  }
-}
-class MockOpenCodeChatProvider extends MockChatProvider {
-  override readonly id = "opencode" as const;
-  override readonly providerType = "opencode" as const;
-  override readonly info: ProviderInfo = {
-    id: "opencode",
-    providerType: "opencode",
-    name: "Mock OpenCode",
-    description: "Test provider",
-    available: true,
-    modes: ["full-access", "supervised"],
-  };
-}
-class MockCreditErrorChatProvider extends MockChatProvider {
-  override readonly sendTurn = vi.fn(async (): Promise<void> => {
-    throw Object.assign(new Error("Internal error"), {
-      code: -32603,
-      data: {
-        message: "Your workspace is out of credits. Ask your workspace owner to refill in order to continue.",
-        codexErrorInfo: "usageLimitExceeded",
-      },
-    });
-  });
-}
-class MockTodoChatProvider extends MockChatProvider {
-  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
-    setTimeout(() => {
-      this.emitForTest({
-        type: "tool.start",
-        sessionId,
-        callId: "todo-call-1",
-        tool: "todo",
-        args: {
-          todoList: [
-            { id: 1, title: "Trace bug", status: "in-progress" },
-            { id: 2, title: "Patch bug", status: "not-started" },
-          ],
-        },
-      });
-      this.emitForTest({
-        type: "tool.result",
-        sessionId,
-        callId: "todo-call-1",
-        tool: "todo",
-        ok: true,
-        message: "Todo list updated (0/2 done). Working on: Trace bug",
-        data: {
-          items: [
-            { id: 1, title: "Trace bug", status: "in-progress" },
-            { id: 2, title: "Patch bug", status: "not-started" },
-          ],
-        },
-      });
-      this.emitForTest({ type: "turn.completed", sessionId });
-    }, 0);
-  });
-}
-class MockCancelledChatProvider extends MockChatProvider {
-  partialEmitted = false;
-
-  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
-    setTimeout(() => {
-      this.partialEmitted = true;
-      this.emitForTest({ type: "token", sessionId, content: "Partial answer before cancellation." });
-    }, 0);
-  });
-
-  override readonly interruptTurn = vi.fn(async (sessionId: string): Promise<void> => {
-    this.emitForTest({ type: "session.error", sessionId, error: "Turn cancelled" });
-  });
-}
-class MockHangingSendTurnChatProvider extends MockChatProvider {
-  private releaseSendTurn: (() => void) | null = null;
-
-  override readonly sendTurn = vi.fn(async (): Promise<void> => new Promise<void>((resolve) => {
-    this.releaseSendTurn = resolve;
-  }));
-
-  release(): void {
-    this.releaseSendTurn?.();
-    this.releaseSendTurn = null;
-  }
-}
-class MockHangingFirstTurnChatProvider extends MockChatProvider {
-  override readonly sendTurn = vi.fn(async (sessionId: string): Promise<void> => {
-    if (this.sendTurn.mock.calls.length === 1) {
-      return new Promise<void>(() => {});
-    }
-    setTimeout(() => {
-      this.emitForTest({ type: "token", sessionId, content: "restarted" });
-      this.emitForTest({ type: "turn.completed", sessionId });
-    }, 0);
-  });
-}
-class MockInterleavedToolChatProvider extends MockChatProvider {
-  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
-    setTimeout(() => {
-      this.emitForTest({ type: "token", sessionId, content: "Before tool.\n" });
-      this.emitForTest({
-        type: "tool.start",
-        sessionId,
-        callId: "tool-call-1",
-        tool: "read",
-        args: { path: "src/example.ts" },
-      });
-      this.emitForTest({
-        type: "tool.result",
-        sessionId,
-        callId: "tool-call-1",
-        tool: "read",
-        ok: true,
-        message: "Read src/example.ts",
-        data: { output: "example" },
-      });
-      this.emitForTest({ type: "token", sessionId, content: "\nAfter tool." });
-      this.emitForTest({ type: "turn.completed", sessionId });
-    }, 0);
-  });
-}
-class MockSilentChatProvider extends MockChatProvider {
-  override readonly sendTurn = vi.fn(async (sessionId: string): Promise<void> => {
-    setTimeout(() => {
-      this.emitForTest({ type: "token", sessionId, content: "finished after silent reasoning" });
-      this.emitForTest({ type: "turn.completed", sessionId });
-    }, 400);
-  });
-}
-class MockApprovalChatProvider extends MockChatProvider {
-  approvalEmitted = false;
-
-  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
-    setTimeout(() => {
-      this.approvalEmitted = true;
-      this.emitForTest({
-        type: "tool.approval-required",
-        sessionId,
-        tool: "edit",
-        args: { path: "src/needs-approval.ts" },
-        requestId: "approval-request-1",
-      });
-    }, 0);
-  });
-
-  override readonly respondToApproval = vi.fn(async (sessionId: string, requestId: string, approved: boolean): Promise<void> => {
-    this.emitForTest({
-      type: "tool.result",
-      sessionId,
-      callId: "edit-call-1",
-      tool: "edit",
-      ok: approved,
-      message: approved ? "Approved" : "Rejected",
-      data: { requestId },
-    });
-    this.emitForTest({ type: "token", sessionId, content: approved ? "Approved and continuing." : "Rejected." });
-    this.emitForTest({ type: "turn.completed", sessionId });
-  });
-}
-async function waitForAssertion(assertion: () => void, timeoutMs = 1000): Promise<void> {
-  const startedAt = Date.now();
-  let lastError: unknown;
-  while (Date.now() - startedAt < timeoutMs) {
-    try {
-      assertion();
-      return;
-    } catch (error) {
-      lastError = error;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-  }
-  throw lastError;
-}
-/*__jait_scope_open__*/{
-const personal = false;
-
-try {
-await (async()=>{
-
-  const { ProjectService } = await import("../../../../packages/gateway/src/services/projects.js");
-  const { SurfaceRegistry } = await import("../../../../packages/gateway/src/surfaces/registry.js");
-  const { FileSystemSurfaceFactory } = await import("../../../../packages/gateway/src/surfaces/filesystem.js");
-  const { RemoteFileSystemSurface } = await import("../../../../packages/gateway/src/surfaces/remote-filesystem.js");
-  const { RemoteCliProvider } = await import("../../../../packages/gateway/src/providers/remote-cli-provider.js");
-  const { db, sqlite } = await openDatabase(":memory:");
-  migrateDatabase(sqlite);
-  const userService = new UserService(db);
-  const user = userService.createUser("windows-project-owner", "password123");
-  const projectService = new ProjectService(db);
-  const root = "C:\\Users\\jakob\\Tankstelle";
-  const node = { id: "windows-node", name: "Windows desktop", platform: "windows", clientId: "connected", providers: ["codex"] };
-  const project = projectService.create({ userId: user.id, title: "Tankstelle", rootPath: root, nodeId: node.id });
-  const sessionService = new SessionService(db);
-  const session = sessionService.create(personal ? { userId: user.id } : { userId: user.id, projectId: project.id, projectPath: root });
-  if (personal) sessionService.updateChatSelection(session.id, { nodeId: node.id }, user.id);
-  const provider = new MockChatProvider();
-  const spies = [
-    vi.spyOn(RemoteCliProvider.prototype, "startSession").mockImplementation(provider.startSession),
-    vi.spyOn(RemoteCliProvider.prototype, "sendTurn").mockImplementation(provider.sendTurn),
-    vi.spyOn(RemoteCliProvider.prototype, "checkAvailability").mockResolvedValue(true),
-    vi.spyOn(RemoteCliProvider.prototype, "onEvent").mockImplementation(provider.onEvent.bind(provider)),
-    vi.spyOn(RemoteCliProvider.prototype, "stopSession").mockResolvedValue(),
-  ];
-  const ws = {
-    canAccessNode: (_id: string, userId: string | null) => userId === user.id,
-    getFsNodes: () => [node], findNodeByDeviceId: () => node,
-    broadcast: vi.fn(), broadcastToUser: vi.fn(), registerGatewayFsNode: vi.fn(),
-    proxyFsOp: vi.fn(async () => ({ isDirectory: true })),
-    publishChatNotification: vi.fn(),
-  } as unknown as import("../ws.js").WsControlPlane;
-  const surfaceRegistry = new SurfaceRegistry();
-  surfaceRegistry.register(new FileSystemSurfaceFactory());
-  const remote = new RemoteFileSystemSurface("windows-files", ws);
-  if (!personal) {
-    await remote.start({ sessionId: session.id, projectRoot: root, nodeId: node.id });
-    surfaceRegistry.registerInstance(remote.id, remote);
-  }
-  const gatewayProvider = new MockChatProvider();
-  const registry = new ProviderRegistry();
-  registry.register(gatewayProvider);
-  const app = await createServer(testConfig, { db, sqlite, sessionService, projectService, userService, surfaceRegistry, ws, providerRegistry: registry, audit: new AuditWriter(db) });
-  try {
-    const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
-    const response = await app.inject({ method: "POST", url: "/api/chat", headers: { authorization: `Bearer ${token}` }, payload: { sessionId: session.id, content: "hello", provider: "codex" } });
-    __jait_capture(0, (response.body));
-    __jait_capture(1, (provider.startSession.mock.calls), ([personal ? "." : root]));
-    __jait_capture(2, (surfaceRegistry.getBySession(session.id).map((s) => s.type)), (personal ? [] : ["remote-filesystem"]));
-    __jait_capture(3, (provider.sendTurn.mock.calls[0]?.[1]));
-    __jait_capture(4, (provider.sendTurn.mock.calls[0]?.[1]));
-    __jait_capture(5, (ws.publishChatNotification.mock.calls));
-    __jait_capture(6, (provider.startSession.mock.calls));
-    __jait_capture(7, (gatewayProvider.startSession.mock.calls));
-    if (personal) {
-      const headers = { authorization: `Bearer ${token}` };
-      const prewarm = await app.inject({ method: "POST", url: "/api/chat/prewarm", headers, payload: { sessionId: session.id, provider: "codex" } });
-      __jait_capture(8, (prewarm.json().status));
-      ws.getFsNodes = () => [];
-      const offline = await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId: session.id, content: "offline turn", provider: "codex" } });
-      __jait_capture(9, (offline.body));
-      __jait_capture(10, (gatewayProvider.startSession.mock.calls));
-      // A filesystem surface left by an earlier project must not override
-      // the explicit personal selection when switching back to the gateway.
-      await remote.start({ sessionId: session.id, projectRoot: root, nodeId: node.id });
-      surfaceRegistry.registerInstance(remote.id, remote);
-      const changed = await app.inject({ method: "PATCH", url: `/api/sessions/${session.id}`, headers, payload: { nodeId: "gateway" } });
-      __jait_capture(11, (changed.statusCode));
-      const local = await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId: session.id, content: "gateway turn", provider: "codex" } });
-      __jait_capture(12, (local.body));
-      __jait_capture(13, (gatewayProvider.startSession.mock.calls));
-      __jait_capture(14, (gatewayProvider.startSession.mock.calls), ([process.cwd()]));
-      __jait_capture(15, (spies[4].mock.calls));
-      // A saved binding does not authorize a device after ownership changes.
-      sessionService.updateChatSelection(session.id, { nodeId: node.id }, user.id);
-      ws.canAccessNode = () => false;
-      const denied = await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId: session.id, content: "revoked device", provider: "codex" } });
-      __jait_capture(16, (denied.statusCode));
-      __jait_capture(17, (denied.json().error));
-      __jait_capture(18, (gatewayProvider.startSession.mock.calls));
-    }
-  } finally {
-    await app.close();
-    sqlite.close();
-    for (const spy of spies) spy.mockRestore();
-  }
-
-})();
-
-} finally {
-
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1705_1_each1": {
-
-const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
-const testConfig = {
-  ...loadConfig(),
-  port: 0,
-  wsPort: 0,
-  logLevel: "silent",
-  nodeEnv: "test",
-};
-async function authHeaders() {
-  const token = await signAuthToken({ id: "chat-provider-user", username: "tester" }, testConfig.jwtSecret);
-  return { authorization: `Bearer ${token}` };
-}
-class MockChatProvider implements CliProviderAdapter {
-  readonly id = "codex" as const;
-  readonly info: ProviderInfo = {
-    id: "codex",
-    name: "Mock Codex",
-    description: "Test provider",
-    available: true,
-    modes: ["full-access", "supervised"],
-  };
-
-  readonly startSession = vi.fn(async (options: StartSessionOptions): Promise<ProviderSession> => {
-    const sessionId = `mock-session-${this.startSession.mock.calls.length}`;
-    this.emit({ type: "session.started", sessionId });
-    return {
-      id: sessionId,
-      providerId: this.id,
-      threadId: options.threadId,
-      status: "running",
-      runtimeMode: options.mode,
-      startedAt: new Date().toISOString(),
-    };
-  });
-
-  readonly sendTurn = vi.fn(async (sessionId: string, _content?: string, _attachments?: unknown[]): Promise<void> => {
-    setTimeout(() => {
-      this.emit({ type: "token", sessionId, content: "ok" });
-      this.emit({ type: "turn.completed", sessionId });
-    }, 0);
-  });
-
-  readonly stopSession = vi.fn(async (): Promise<void> => {});
-
-  private emitter = new EventEmitter();
-
-  async checkAvailability(): Promise<boolean> {
-    return true;
-  }
-
-  readonly interruptTurn = vi.fn(async (): Promise<void> => {});
-
-  async respondToApproval(): Promise<void> {
-    return;
-  }
-
-  onEvent(handler: (event: ProviderEvent) => void): () => void {
-    this.emitter.on("event", handler);
-    return () => this.emitter.off("event", handler);
-  }
-
-  listenerCountForTest(): number {
-    return this.emitter.listenerCount("event");
-  }
-
-  emitForTest(event: ProviderEvent): void {
-    this.emitter.emit("event", event);
-  }
-
-  private emit(event: ProviderEvent): void {
-    this.emitForTest(event);
-  }
-}
-class MockOpenCodeChatProvider extends MockChatProvider {
-  override readonly id = "opencode" as const;
-  override readonly providerType = "opencode" as const;
-  override readonly info: ProviderInfo = {
-    id: "opencode",
-    providerType: "opencode",
-    name: "Mock OpenCode",
-    description: "Test provider",
-    available: true,
-    modes: ["full-access", "supervised"],
-  };
-}
-class MockCreditErrorChatProvider extends MockChatProvider {
-  override readonly sendTurn = vi.fn(async (): Promise<void> => {
-    throw Object.assign(new Error("Internal error"), {
-      code: -32603,
-      data: {
-        message: "Your workspace is out of credits. Ask your workspace owner to refill in order to continue.",
-        codexErrorInfo: "usageLimitExceeded",
-      },
-    });
-  });
-}
-class MockTodoChatProvider extends MockChatProvider {
-  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
-    setTimeout(() => {
-      this.emitForTest({
-        type: "tool.start",
-        sessionId,
-        callId: "todo-call-1",
-        tool: "todo",
-        args: {
-          todoList: [
-            { id: 1, title: "Trace bug", status: "in-progress" },
-            { id: 2, title: "Patch bug", status: "not-started" },
-          ],
-        },
-      });
-      this.emitForTest({
-        type: "tool.result",
-        sessionId,
-        callId: "todo-call-1",
-        tool: "todo",
-        ok: true,
-        message: "Todo list updated (0/2 done). Working on: Trace bug",
-        data: {
-          items: [
-            { id: 1, title: "Trace bug", status: "in-progress" },
-            { id: 2, title: "Patch bug", status: "not-started" },
-          ],
-        },
-      });
-      this.emitForTest({ type: "turn.completed", sessionId });
-    }, 0);
-  });
-}
-class MockCancelledChatProvider extends MockChatProvider {
-  partialEmitted = false;
-
-  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
-    setTimeout(() => {
-      this.partialEmitted = true;
-      this.emitForTest({ type: "token", sessionId, content: "Partial answer before cancellation." });
-    }, 0);
-  });
-
-  override readonly interruptTurn = vi.fn(async (sessionId: string): Promise<void> => {
-    this.emitForTest({ type: "session.error", sessionId, error: "Turn cancelled" });
-  });
-}
-class MockHangingSendTurnChatProvider extends MockChatProvider {
-  private releaseSendTurn: (() => void) | null = null;
-
-  override readonly sendTurn = vi.fn(async (): Promise<void> => new Promise<void>((resolve) => {
-    this.releaseSendTurn = resolve;
-  }));
-
-  release(): void {
-    this.releaseSendTurn?.();
-    this.releaseSendTurn = null;
-  }
-}
-class MockHangingFirstTurnChatProvider extends MockChatProvider {
-  override readonly sendTurn = vi.fn(async (sessionId: string): Promise<void> => {
-    if (this.sendTurn.mock.calls.length === 1) {
-      return new Promise<void>(() => {});
-    }
-    setTimeout(() => {
-      this.emitForTest({ type: "token", sessionId, content: "restarted" });
-      this.emitForTest({ type: "turn.completed", sessionId });
-    }, 0);
-  });
-}
-class MockInterleavedToolChatProvider extends MockChatProvider {
-  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
-    setTimeout(() => {
-      this.emitForTest({ type: "token", sessionId, content: "Before tool.\n" });
-      this.emitForTest({
-        type: "tool.start",
-        sessionId,
-        callId: "tool-call-1",
-        tool: "read",
-        args: { path: "src/example.ts" },
-      });
-      this.emitForTest({
-        type: "tool.result",
-        sessionId,
-        callId: "tool-call-1",
-        tool: "read",
-        ok: true,
-        message: "Read src/example.ts",
-        data: { output: "example" },
-      });
-      this.emitForTest({ type: "token", sessionId, content: "\nAfter tool." });
-      this.emitForTest({ type: "turn.completed", sessionId });
-    }, 0);
-  });
-}
-class MockSilentChatProvider extends MockChatProvider {
-  override readonly sendTurn = vi.fn(async (sessionId: string): Promise<void> => {
-    setTimeout(() => {
-      this.emitForTest({ type: "token", sessionId, content: "finished after silent reasoning" });
-      this.emitForTest({ type: "turn.completed", sessionId });
-    }, 400);
-  });
-}
-class MockApprovalChatProvider extends MockChatProvider {
-  approvalEmitted = false;
-
-  override readonly sendTurn = vi.fn(async (sessionId: string, _content?: string): Promise<void> => {
-    setTimeout(() => {
-      this.approvalEmitted = true;
-      this.emitForTest({
-        type: "tool.approval-required",
-        sessionId,
-        tool: "edit",
-        args: { path: "src/needs-approval.ts" },
-        requestId: "approval-request-1",
-      });
-    }, 0);
-  });
-
-  override readonly respondToApproval = vi.fn(async (sessionId: string, requestId: string, approved: boolean): Promise<void> => {
-    this.emitForTest({
-      type: "tool.result",
-      sessionId,
-      callId: "edit-call-1",
-      tool: "edit",
-      ok: approved,
-      message: approved ? "Approved" : "Rejected",
-      data: { requestId },
-    });
-    this.emitForTest({ type: "token", sessionId, content: approved ? "Approved and continuing." : "Rejected." });
-    this.emitForTest({ type: "turn.completed", sessionId });
-  });
-}
-async function waitForAssertion(assertion: () => void, timeoutMs = 1000): Promise<void> {
-  const startedAt = Date.now();
-  let lastError: unknown;
-  while (Date.now() - startedAt < timeoutMs) {
-    try {
-      assertion();
-      return;
-    } catch (error) {
-      lastError = error;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-  }
-  throw lastError;
-}
-/*__jait_scope_open__*/{
-const personal = true;
-
-try {
-await (async()=>{
-
-  const { ProjectService } = await import("../../../../packages/gateway/src/services/projects.js");
-  const { SurfaceRegistry } = await import("../../../../packages/gateway/src/surfaces/registry.js");
-  const { FileSystemSurfaceFactory } = await import("../../../../packages/gateway/src/surfaces/filesystem.js");
-  const { RemoteFileSystemSurface } = await import("../../../../packages/gateway/src/surfaces/remote-filesystem.js");
-  const { RemoteCliProvider } = await import("../../../../packages/gateway/src/providers/remote-cli-provider.js");
-  const { db, sqlite } = await openDatabase(":memory:");
-  migrateDatabase(sqlite);
-  const userService = new UserService(db);
-  const user = userService.createUser("windows-project-owner", "password123");
-  const projectService = new ProjectService(db);
-  const root = "C:\\Users\\jakob\\Tankstelle";
-  const node = { id: "windows-node", name: "Windows desktop", platform: "windows", clientId: "connected", providers: ["codex"] };
-  const project = projectService.create({ userId: user.id, title: "Tankstelle", rootPath: root, nodeId: node.id });
-  const sessionService = new SessionService(db);
-  const session = sessionService.create(personal ? { userId: user.id } : { userId: user.id, projectId: project.id, projectPath: root });
-  if (personal) sessionService.updateChatSelection(session.id, { nodeId: node.id }, user.id);
-  const provider = new MockChatProvider();
-  const spies = [
-    vi.spyOn(RemoteCliProvider.prototype, "startSession").mockImplementation(provider.startSession),
-    vi.spyOn(RemoteCliProvider.prototype, "sendTurn").mockImplementation(provider.sendTurn),
-    vi.spyOn(RemoteCliProvider.prototype, "checkAvailability").mockResolvedValue(true),
-    vi.spyOn(RemoteCliProvider.prototype, "onEvent").mockImplementation(provider.onEvent.bind(provider)),
-    vi.spyOn(RemoteCliProvider.prototype, "stopSession").mockResolvedValue(),
-  ];
-  const ws = {
-    canAccessNode: (_id: string, userId: string | null) => userId === user.id,
-    getFsNodes: () => [node], findNodeByDeviceId: () => node,
-    broadcast: vi.fn(), broadcastToUser: vi.fn(), registerGatewayFsNode: vi.fn(),
-    proxyFsOp: vi.fn(async () => ({ isDirectory: true })),
-    publishChatNotification: vi.fn(),
-  } as unknown as import("../ws.js").WsControlPlane;
-  const surfaceRegistry = new SurfaceRegistry();
-  surfaceRegistry.register(new FileSystemSurfaceFactory());
-  const remote = new RemoteFileSystemSurface("windows-files", ws);
-  if (!personal) {
-    await remote.start({ sessionId: session.id, projectRoot: root, nodeId: node.id });
-    surfaceRegistry.registerInstance(remote.id, remote);
-  }
-  const gatewayProvider = new MockChatProvider();
-  const registry = new ProviderRegistry();
-  registry.register(gatewayProvider);
-  const app = await createServer(testConfig, { db, sqlite, sessionService, projectService, userService, surfaceRegistry, ws, providerRegistry: registry, audit: new AuditWriter(db) });
-  try {
-    const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
-    const response = await app.inject({ method: "POST", url: "/api/chat", headers: { authorization: `Bearer ${token}` }, payload: { sessionId: session.id, content: "hello", provider: "codex" } });
-    __jait_capture(0, (response.body));
-    __jait_capture(1, (provider.startSession.mock.calls), ([personal ? "." : root]));
-    __jait_capture(2, (surfaceRegistry.getBySession(session.id).map((s) => s.type)), (personal ? [] : ["remote-filesystem"]));
-    __jait_capture(3, (provider.sendTurn.mock.calls[0]?.[1]));
-    __jait_capture(4, (provider.sendTurn.mock.calls[0]?.[1]));
-    __jait_capture(5, (ws.publishChatNotification.mock.calls));
-    __jait_capture(6, (provider.startSession.mock.calls));
-    __jait_capture(7, (gatewayProvider.startSession.mock.calls));
-    if (personal) {
-      const headers = { authorization: `Bearer ${token}` };
-      const prewarm = await app.inject({ method: "POST", url: "/api/chat/prewarm", headers, payload: { sessionId: session.id, provider: "codex" } });
-      __jait_capture(8, (prewarm.json().status));
-      ws.getFsNodes = () => [];
-      const offline = await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId: session.id, content: "offline turn", provider: "codex" } });
-      __jait_capture(9, (offline.body));
-      __jait_capture(10, (gatewayProvider.startSession.mock.calls));
-      // A filesystem surface left by an earlier project must not override
-      // the explicit personal selection when switching back to the gateway.
-      await remote.start({ sessionId: session.id, projectRoot: root, nodeId: node.id });
-      surfaceRegistry.registerInstance(remote.id, remote);
-      const changed = await app.inject({ method: "PATCH", url: `/api/sessions/${session.id}`, headers, payload: { nodeId: "gateway" } });
-      __jait_capture(11, (changed.statusCode));
-      const local = await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId: session.id, content: "gateway turn", provider: "codex" } });
-      __jait_capture(12, (local.body));
-      __jait_capture(13, (gatewayProvider.startSession.mock.calls));
-      __jait_capture(14, (gatewayProvider.startSession.mock.calls), ([process.cwd()]));
-      __jait_capture(15, (spies[4].mock.calls));
-      // A saved binding does not authorize a device after ownership changes.
-      sessionService.updateChatSelection(session.id, { nodeId: node.id }, user.id);
-      ws.canAccessNode = () => false;
-      const denied = await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId: session.id, content: "revoked device", provider: "codex" } });
-      __jait_capture(16, (denied.statusCode));
-      __jait_capture(17, (denied.json().error));
-      __jait_capture(18, (gatewayProvider.startSession.mock.calls));
-    }
-  } finally {
-    await app.close();
-    sqlite.close();
-    for (const spy of spies) spy.mockRestore();
-  }
-
-})();
-
-} finally {
-
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1793_1": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1911_1": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
@@ -14286,7 +14540,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1844_1": {
+case "tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1962_1": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {

@@ -59,7 +59,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
 case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_129_3": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.js",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
 }));
@@ -181,7 +181,7 @@ await __jait_hook_5465();
 break;
 }
 case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_149_3": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.js",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
 }));
@@ -306,7 +306,7 @@ await __jait_hook_5465();
 break;
 }
 case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_171_3": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.js",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
 }));
@@ -422,7 +422,7 @@ await __jait_hook_5465();
 break;
 }
 case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_184_3": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.js",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
 }));
@@ -548,7 +548,7 @@ await __jait_hook_5465();
 break;
 }
 case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_207_3": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.js",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
 }));
@@ -659,7 +659,7 @@ await __jait_hook_5465();
 break;
 }
 case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_215_3": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.js",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
 }));
@@ -795,7 +795,7 @@ await __jait_hook_5465();
 break;
 }
 case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_248_3": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.js",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
 }));
@@ -910,7 +910,7 @@ await __jait_hook_5465();
 break;
 }
 case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_260_3": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.js",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
 }));
@@ -1029,7 +1029,7 @@ await __jait_hook_5465();
 break;
 }
 case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_276_3": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.js",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
 }));
@@ -1149,7 +1149,7 @@ await __jait_hook_5465();
 break;
 }
 case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_293_3": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.js",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
 }));
@@ -1273,7 +1273,7 @@ await __jait_hook_5465();
 break;
 }
 case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_314_3": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.js",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
 }));
@@ -1404,7 +1404,7 @@ await __jait_hook_5465();
 break;
 }
 case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_342_3": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.js",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
 }));
@@ -1505,19 +1505,28 @@ await (async()=>{
     __jait_capture(1, (started.statusCode));
     await vi.waitFor(async () => __jait_capture(2, ((await snapshot()).deliveries[0]?.status)));
     const threadId = (await snapshot()).deliveries[0].threadId;
-    provider.replyContent = "Only approval remains.";
     const tool = registry.get("team.chat")!;
-    const result = await tool.execute({ action: "send", roomId, content: "What remains?", kind: "question",
-      recipientIds: ["Developer"], targetSessionId: threadId },
-    { userId: user.id, sessionId: source.id, projectRoot: process.cwd(), actionId: "ask", runtimeMode: "full-access" });
-    __jait_capture(3, (result.ok));
+    const context = { userId: user.id, sessionId: source.id, projectRoot: process.cwd(), runtimeMode: "full-access" as const };
+    const question = { action: "send", roomId, kind: "question", recipientIds: ["Developer"], targetSessionId: threadId };
+    provider.replyContent = "The checks passed.";
+    const followUp = await tool.execute({ ...question, content: "Did the checks pass?" }, { ...context, actionId: "team-question" });
+    __jait_capture(3, (followUp.ok));
+    await vi.waitFor(async () => __jait_capture(4, ((await snapshot()).deliveries.at(-1)?.status)));
+    __jait_capture(5, ((await snapshot()).messages));
+    const sourceHistory = await app.inject({ method: "GET", url: `/api/sessions/${source.id}/messages`, headers });
+    __jait_capture(6, (sourceHistory.statusCode));
+    __jait_capture(7, (sourceHistory.json().messages));
+
+    provider.replyContent = "Only approval remains.";
+    const invitation = await tool.execute({ ...question, content: "What remains?", replyInSourceChat: true }, { ...context, actionId: "chat-question" });
+    __jait_capture(8, (invitation.ok));
     await vi.waitFor(async () => {
       const history = await app.inject({ method: "GET", url: `/api/sessions/${source.id}/messages`, headers });
-      __jait_capture(4, (history.json().messages), ([threadId]));
+      __jait_capture(9, (history.json().messages), ([threadId]));
     }, { timeout: 10_000 });
-    __jait_capture(5, (provider.sendTurn.mock.calls));
-    __jait_capture(6, (provider.startSession.mock.calls));
-    __jait_captureType(7, (sessions.getById(threadId)));
+    __jait_capture(10, (provider.sendTurn.mock.calls));
+    __jait_capture(11, (provider.startSession.mock.calls));
+    __jait_captureType(12, (sessions.getById(threadId)));
 
 })();
 
@@ -1528,8 +1537,8 @@ await __jait_hook_5465();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_367_3": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_376_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.js",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
 }));
@@ -1666,8 +1675,8 @@ await __jait_hook_5465();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_402_3": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_411_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.js",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
 }));
@@ -1787,8 +1796,8 @@ await __jait_hook_5465();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_420_3": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_429_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.js",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
 }));
@@ -1901,8 +1910,8 @@ await __jait_hook_5465();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_431_3": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_440_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.js",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
 }));
@@ -2014,8 +2023,8 @@ await __jait_hook_5465();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_441_3": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_450_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.js",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
 }));
@@ -2129,8 +2138,8 @@ await __jait_hook_5465();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_453_3": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_462_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.js",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
 }));

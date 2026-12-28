@@ -235,7 +235,7 @@ await (async()=>{
     __jait_capture(4, (requests));
     __jait_capture(5, (JSON.stringify(auditEntries)), (secret));
     __jait_capture(6, (auditEntries[0]));
-  
+
 })();
 
 } finally {
@@ -421,7 +421,7 @@ await (async()=>{
     __jait_capture(0, (result.ok));
     __jait_capture(1, (ptys[0]?.writes.some((write) => write.includes("remembered-password"))));
     sqlite.close();
-  
+
 })();
 
 } finally {
@@ -620,7 +620,7 @@ await (async()=>{
     // ...but never appears in tool inputs or audit output.
     __jait_capture(9, (JSON.stringify(auditEntries)), (secret));
     __jait_capture(10, (auditEntries[0]));
-  
+
 })();
 
 } finally {
@@ -806,7 +806,7 @@ await (async()=>{
     __jait_capture(0, (result.ok));
     __jait_capture(1, (ptys[0]?.writes.some((write) => write.includes("remembered-sudo-pw"))));
     sqlite.close();
-  
+
 })();
 
 } finally {
@@ -974,8 +974,12 @@ await (async()=>{
     __jait_capture(1, (byName.has("ssh_session_start")));
     __jait_capture(2, (byName.has("ssh_session_run")));
     __jait_capture(3, (byName.has("ssh_session_close")));
-    __jait_capture(4, (byName.get("ssh_run")?.function.parameters));
-  
+    __jait_capture(4, (byName.get("terminal_run")?.function.parameters));
+    __jait_capture(5, (byName.get("execute")?.function.parameters));
+    __jait_capture(6, (tools.has("ssh.run")));
+    __jait_capture(7, (tools.listNames()));
+    __jait_capture(8, (byName.get("terminal_run")?.function.parameters));
+
 })();
 
 } finally {
@@ -985,7 +989,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_ssh_tools_test_ts_345_3": {
+case "tailstatic_packages_gateway_src_tools_ssh_tools_test_ts_349_3": {
 
 
 function context(overrides: Partial<Parameters<ReturnType<typeof createSshRunTool>["execute"]>[1]> = {}) {
@@ -1161,7 +1165,7 @@ await (async()=>{
 
     const closed = await closeTool.execute({ sshSessionId }, context({ providerId: "jait" }));
     __jait_capture(5, (closed.ok));
-  
+
 })();
 
 } finally {

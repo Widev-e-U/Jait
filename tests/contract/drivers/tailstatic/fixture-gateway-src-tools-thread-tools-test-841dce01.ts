@@ -10,6 +10,7 @@ import type {
   StartSessionOptions,
 } from "../../../../packages/gateway/src/providers/contracts.js";
 import type { GitStepResult } from "../../../../packages/gateway/src/services/git.js";
+import { ProviderUsageService } from "../../../../packages/gateway/src/services/provider-usage.js";
 import { ProviderRegistry } from "../../../../packages/gateway/src/providers/registry.js";
 import { SessionStateService } from "../../../../packages/gateway/src/services/session-state.js";
 import { ThreadService } from "../../../../packages/gateway/src/services/threads.js";
@@ -58,7 +59,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_133_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_135_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -70,7 +71,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -90,7 +92,145 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
+    this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+}
+function makeContext(
+  userId = "user-1",
+  overrides: Partial<{
+    providerId: ProviderId;
+    model: string;
+    runtimeMode: "full-access" | "supervised";
+    requestedBy: string;
+  }> = {},
+) {
+  return {
+    sessionId: "s-thread-tools",
+    actionId: "a-thread-tools",
+    projectRoot: process.cwd(),
+    requestedBy: overrides.requestedBy ?? "test",
+    userId,
+    providerId: overrides.providerId,
+    model: overrides.model,
+    runtimeMode: overrides.runtimeMode,
+  };
+}
+function createSelectedProviderContext(
+  db: Awaited<ReturnType<typeof openDatabase>>["db"],
+  providerId: "jait" | "codex" | "claude-code",
+  options: { model?: string; reasoningEffort?: string; runtimeMode?: "full-access" | "supervised" } = {},
+) {
+  const userService = new UserService(db);
+  const user = userService.createUser(`user-${providerId}-${Math.random()}`, "password");
+  userService.updateSettings(user.id, { chatProvider: providerId });
+
+  const sessionState = new SessionStateService(db);
+  const state: Record<string, unknown> = {};
+  if (options.runtimeMode) {
+    state["chat.providerRuntimeMode"] = options.runtimeMode;
+  }
+  if (options.model) {
+    state["chat.cliModels"] = { [providerId]: options.model };
+  }
+  if (options.reasoningEffort) {
+    state["chat.reasoningEffort"] = options.reasoningEffort;
+  }
+  if (Object.keys(state).length > 0) {
+    sessionState.set("s-thread-tools", state);
+  }
+
+  return {
+    userService,
+    sessionState,
+    context: makeContext(user.id),
+  };
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const { userService, sessionState, context } = createSelectedProviderContext(db, "codex");
+      const threadService = new ThreadService(db);
+      const thread = threadService.createSelfCheck({ userId: context.userId, providerId: "jait", title: "Private", general: true });
+      const tool = createThreadControlTool({ threadService, providerRegistry: new ProviderRegistry(), userService, sessionState });
+      for (const action of ["activities", "start", "send"] as const) {
+        __jait_capture(0, (await tool.execute({ action, threadId: thread.id, prompt: "Continue" }, context)));
+      }
+    } finally { sqlite.close(); }
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_150_3": {
+
+
+class MockThreadProvider implements CliProviderAdapter {
+  readonly info: ProviderInfo;
+  lastStartOptions: StartSessionOptions | null = null;
+  readonly stopSession = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
+
+  constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
+    this.info = {
+      id,
+      name: `Mock ${id}`,
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  private emitter = new EventEmitter();
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    this.lastStartOptions = options;
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -198,7 +338,7 @@ await (async()=>{
       __jait_capture(2, (denied.ok));
       __jait_capture(3, (denied.message));
     } finally { sqlite.close(); }
-  
+
 })();
 
 } finally {
@@ -208,7 +348,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_160_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_177_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -220,7 +360,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -240,7 +381,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -367,7 +508,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -377,7 +518,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_206_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_223_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -389,7 +530,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -409,7 +551,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -520,7 +662,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -530,7 +672,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_236_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_253_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -542,7 +684,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -562,7 +705,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -678,7 +821,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -688,7 +831,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_271_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_288_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -700,7 +843,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -720,7 +864,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -845,7 +989,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -855,7 +999,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_327_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_344_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -867,7 +1011,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -887,7 +1032,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -1009,7 +1154,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -1019,7 +1164,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_368_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_385_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -1031,7 +1176,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -1051,7 +1197,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -1173,7 +1319,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -1183,7 +1329,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_409_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_426_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -1195,7 +1341,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -1215,7 +1362,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -1340,7 +1487,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -1350,7 +1497,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_453_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_501_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -1362,7 +1509,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -1382,7 +1530,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -1480,8 +1628,9 @@ await (async()=>{
       });
       providerRegistry.register(provider);
 
+      const threadService = new ThreadService(db);
       const tool = createThreadControlTool({
-        threadService: new ThreadService(db),
+        threadService,
         providerRegistry,
         userService,
         sessionState,
@@ -1502,12 +1651,12 @@ await (async()=>{
       __jait_capture(0, (result.ok));
       __jait_capture(1, (provider.sendTurn.mock.calls));
       __jait_capture(2, (provider.sendTurn.mock.calls));
-      const data = result.data as { thread: { title: string } };
-      __jait_capture(3, (data.thread.title));
+      const data = result.data as { thread: { id: string } };
+      await vi.waitFor(() => __jait_capture(3, (threadService.getById(data.thread.id)?.title)));
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -1517,7 +1666,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_497_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_546_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -1529,7 +1678,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -1549,7 +1699,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -1647,8 +1797,9 @@ await (async()=>{
       });
       providerRegistry.register(provider);
 
+      const threadService = new ThreadService(db);
       const tool = createThreadControlTool({
-        threadService: new ThreadService(db),
+        threadService,
         providerRegistry,
         userService,
         sessionState,
@@ -1668,12 +1819,12 @@ await (async()=>{
       );
 
       __jait_capture(0, (result.ok));
-      const data = result.data as { thread: { title: string } };
-      __jait_capture(1, (data.thread.title));
+      const data = result.data as { thread: { id: string } };
+      await vi.waitFor(() => __jait_capture(1, (threadService.getById(data.thread.id)?.title)));
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -1683,7 +1834,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_540_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_590_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -1695,7 +1846,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -1715,7 +1867,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -1856,7 +2008,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -1866,7 +2018,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_600_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_650_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -1878,7 +2030,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -1898,7 +2051,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -2016,7 +2169,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -2026,7 +2179,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_637_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_687_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -2038,7 +2191,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -2058,7 +2212,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -2210,7 +2364,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -2220,7 +2374,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_710_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_760_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -2232,7 +2386,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -2252,7 +2407,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -2378,7 +2533,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -2388,7 +2543,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_755_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_805_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -2400,7 +2555,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -2420,7 +2576,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -2549,7 +2705,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -2559,7 +2715,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_803_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_853_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -2571,7 +2727,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -2591,7 +2748,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -2720,7 +2877,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -2730,7 +2887,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_851_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_901_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -2742,7 +2899,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -2762,7 +2920,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -2888,7 +3046,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -2898,7 +3056,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_899_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_949_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -2910,7 +3068,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -2930,7 +3089,691 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
+    this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+}
+function makeContext(
+  userId = "user-1",
+  overrides: Partial<{
+    providerId: ProviderId;
+    model: string;
+    runtimeMode: "full-access" | "supervised";
+    requestedBy: string;
+  }> = {},
+) {
+  return {
+    sessionId: "s-thread-tools",
+    actionId: "a-thread-tools",
+    projectRoot: process.cwd(),
+    requestedBy: overrides.requestedBy ?? "test",
+    userId,
+    providerId: overrides.providerId,
+    model: overrides.model,
+    runtimeMode: overrides.runtimeMode,
+  };
+}
+function createSelectedProviderContext(
+  db: Awaited<ReturnType<typeof openDatabase>>["db"],
+  providerId: "jait" | "codex" | "claude-code",
+  options: { model?: string; reasoningEffort?: string; runtimeMode?: "full-access" | "supervised" } = {},
+) {
+  const userService = new UserService(db);
+  const user = userService.createUser(`user-${providerId}-${Math.random()}`, "password");
+  userService.updateSettings(user.id, { chatProvider: providerId });
+
+  const sessionState = new SessionStateService(db);
+  const state: Record<string, unknown> = {};
+  if (options.runtimeMode) {
+    state["chat.providerRuntimeMode"] = options.runtimeMode;
+  }
+  if (options.model) {
+    state["chat.cliModels"] = { [providerId]: options.model };
+  }
+  if (options.reasoningEffort) {
+    state["chat.reasoningEffort"] = options.reasoningEffort;
+  }
+  if (Object.keys(state).length > 0) {
+    sessionState.set("s-thread-tools", state);
+  }
+
+  return {
+    userService,
+    sessionState,
+    context: makeContext(user.id),
+  };
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const { userService, sessionState, context } = createSelectedProviderContext(db, "jait");
+      const providerRegistry = new ProviderRegistry();
+      const provider = new MockThreadProvider("jait");
+      provider.hasSession.mockReturnValue(false);
+      providerRegistry.register(provider);
+
+      const threadService = new ThreadService(db);
+      const thread = threadService.create({
+        userId: context.userId,
+        title: "Blocked delivery thread",
+        providerId: "jait",
+      });
+      threadService.addActivity(thread.id, "message", "Investigate the bug", {
+        role: "user",
+        content: "Investigate the bug",
+      });
+      threadService.update(thread.id, {
+        status: "blocked",
+        providerSessionId: "dead-session",
+        model: "mock-model",
+        error: "Execution blocked: fixture",
+      });
+
+      const tool = createThreadControlTool({
+        threadService,
+        providerRegistry,
+        userService,
+        sessionState,
+      });
+
+      const result = await tool.execute(
+        {
+          action: "send",
+          threadId: thread.id,
+          message: "Run again after the fix",
+        },
+        context,
+      );
+
+      __jait_capture(0, (result.ok));
+      __jait_capture(1, (provider.sendTurn.mock.calls));
+      __jait_capture(2, (threadService.getById(thread.id)));
+    } finally {
+      sqlite.close();
+    }
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1003_3": {
+
+
+class MockThreadProvider implements CliProviderAdapter {
+  readonly info: ProviderInfo;
+  lastStartOptions: StartSessionOptions | null = null;
+  readonly stopSession = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
+
+  constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
+    this.info = {
+      id,
+      name: `Mock ${id}`,
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  private emitter = new EventEmitter();
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    this.lastStartOptions = options;
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
+    this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+}
+function makeContext(
+  userId = "user-1",
+  overrides: Partial<{
+    providerId: ProviderId;
+    model: string;
+    runtimeMode: "full-access" | "supervised";
+    requestedBy: string;
+  }> = {},
+) {
+  return {
+    sessionId: "s-thread-tools",
+    actionId: "a-thread-tools",
+    projectRoot: process.cwd(),
+    requestedBy: overrides.requestedBy ?? "test",
+    userId,
+    providerId: overrides.providerId,
+    model: overrides.model,
+    runtimeMode: overrides.runtimeMode,
+  };
+}
+function createSelectedProviderContext(
+  db: Awaited<ReturnType<typeof openDatabase>>["db"],
+  providerId: "jait" | "codex" | "claude-code",
+  options: { model?: string; reasoningEffort?: string; runtimeMode?: "full-access" | "supervised" } = {},
+) {
+  const userService = new UserService(db);
+  const user = userService.createUser(`user-${providerId}-${Math.random()}`, "password");
+  userService.updateSettings(user.id, { chatProvider: providerId });
+
+  const sessionState = new SessionStateService(db);
+  const state: Record<string, unknown> = {};
+  if (options.runtimeMode) {
+    state["chat.providerRuntimeMode"] = options.runtimeMode;
+  }
+  if (options.model) {
+    state["chat.cliModels"] = { [providerId]: options.model };
+  }
+  if (options.reasoningEffort) {
+    state["chat.reasoningEffort"] = options.reasoningEffort;
+  }
+  if (Object.keys(state).length > 0) {
+    sessionState.set("s-thread-tools", state);
+  }
+
+  return {
+    userService,
+    sessionState,
+    context: makeContext(user.id),
+  };
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const { userService, sessionState, context } = createSelectedProviderContext(db, "codex");
+      const providerRegistry = new ProviderRegistry();
+      const codex = new MockThreadProvider("codex");
+      const claude = new MockThreadProvider("claude-code");
+      providerRegistry.register(codex);
+      providerRegistry.register(claude);
+
+      const threadService = new ThreadService(db);
+      threadService.savePersonaAgent(context.userId, { id: "agent-1", name: "Builder", providerId: "codex", model: null });
+      const thread = threadService.create({
+        userId: context.userId,
+        personaAgentId: "agent-1",
+        title: "Fix parser",
+        providerId: "codex",
+        model: "old-model",
+        workingDirectory: process.cwd(),
+      });
+      threadService.addActivity(thread.id, "message", "Fix parser", { role: "user", content: "Fix parser without changing the public API." });
+      threadService.update(thread.id, {
+        status: "error",
+        providerSessionId: "dead-codex-session",
+        error: "Usage limit reached",
+      });
+
+      const tool = createThreadControlTool({ threadService, providerRegistry, userService, sessionState });
+      const result = await tool.execute(
+        {
+          action: "send",
+          threadId: thread.id,
+          message: "Continue please",
+          providerId: "claude-code",
+          model: "new-model",
+        },
+        { ...context, runtimeMode: "full-access" },
+      );
+
+      __jait_capture(0, (result.ok));
+      __jait_capture(1, (codex.stopSession.mock.calls));
+      __jait_capture(2, (claude.sendTurn.mock.calls));
+      __jait_capture(3, (threadService.getById(thread.id)));
+    } finally {
+      sqlite.close();
+    }
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1062_3": {
+
+
+class MockThreadProvider implements CliProviderAdapter {
+  readonly info: ProviderInfo;
+  lastStartOptions: StartSessionOptions | null = null;
+  readonly stopSession = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
+
+  constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
+    this.info = {
+      id,
+      name: `Mock ${id}`,
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  private emitter = new EventEmitter();
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    this.lastStartOptions = options;
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
+    this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+}
+function makeContext(
+  userId = "user-1",
+  overrides: Partial<{
+    providerId: ProviderId;
+    model: string;
+    runtimeMode: "full-access" | "supervised";
+    requestedBy: string;
+  }> = {},
+) {
+  return {
+    sessionId: "s-thread-tools",
+    actionId: "a-thread-tools",
+    projectRoot: process.cwd(),
+    requestedBy: overrides.requestedBy ?? "test",
+    userId,
+    providerId: overrides.providerId,
+    model: overrides.model,
+    runtimeMode: overrides.runtimeMode,
+  };
+}
+function createSelectedProviderContext(
+  db: Awaited<ReturnType<typeof openDatabase>>["db"],
+  providerId: "jait" | "codex" | "claude-code",
+  options: { model?: string; reasoningEffort?: string; runtimeMode?: "full-access" | "supervised" } = {},
+) {
+  const userService = new UserService(db);
+  const user = userService.createUser(`user-${providerId}-${Math.random()}`, "password");
+  userService.updateSettings(user.id, { chatProvider: providerId });
+
+  const sessionState = new SessionStateService(db);
+  const state: Record<string, unknown> = {};
+  if (options.runtimeMode) {
+    state["chat.providerRuntimeMode"] = options.runtimeMode;
+  }
+  if (options.model) {
+    state["chat.cliModels"] = { [providerId]: options.model };
+  }
+  if (options.reasoningEffort) {
+    state["chat.reasoningEffort"] = options.reasoningEffort;
+  }
+  if (Object.keys(state).length > 0) {
+    sessionState.set("s-thread-tools", state);
+  }
+
+  return {
+    userService,
+    sessionState,
+    context: makeContext(user.id),
+  };
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const { userService, sessionState, context } = createSelectedProviderContext(db, "codex");
+      const providerRegistry = new ProviderRegistry();
+      const codex = new MockThreadProvider("codex");
+      const claude = new MockThreadProvider("claude-code");
+      providerRegistry.register(codex);
+      providerRegistry.register(claude);
+
+      const threadService = new ThreadService(db);
+      const thread = threadService.create({
+        userId: context.userId,
+        title: "Running thread",
+        providerId: "codex",
+        model: "old-model",
+      });
+      threadService.update(thread.id, { status: "running", providerSessionId: "mock-session-1" });
+
+      const tool = createThreadControlTool({ threadService, providerRegistry, userService, sessionState });
+      const result = await tool.execute(
+        {
+          action: "send",
+          threadId: thread.id,
+          message: "Continue please",
+          providerId: "claude-code",
+          model: "new-model",
+        },
+        context,
+      );
+
+      __jait_capture(0, (result.ok));
+      __jait_capture(1, (result.message));
+      __jait_capture(2, (claude.sendTurn.mock.calls));
+      __jait_capture(3, (codex.stopSession.mock.calls));
+      __jait_capture(4, (threadService.getById(thread.id)));
+    } finally {
+      sqlite.close();
+    }
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1109_3": {
+
+
+class MockThreadProvider implements CliProviderAdapter {
+  readonly info: ProviderInfo;
+  lastStartOptions: StartSessionOptions | null = null;
+  readonly stopSession = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
+
+  constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
+    this.info = {
+      id,
+      name: `Mock ${id}`,
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  private emitter = new EventEmitter();
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    this.lastStartOptions = options;
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
+    this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+}
+function makeContext(
+  userId = "user-1",
+  overrides: Partial<{
+    providerId: ProviderId;
+    model: string;
+    runtimeMode: "full-access" | "supervised";
+    requestedBy: string;
+  }> = {},
+) {
+  return {
+    sessionId: "s-thread-tools",
+    actionId: "a-thread-tools",
+    projectRoot: process.cwd(),
+    requestedBy: overrides.requestedBy ?? "test",
+    userId,
+    providerId: overrides.providerId,
+    model: overrides.model,
+    runtimeMode: overrides.runtimeMode,
+  };
+}
+function createSelectedProviderContext(
+  db: Awaited<ReturnType<typeof openDatabase>>["db"],
+  providerId: "jait" | "codex" | "claude-code",
+  options: { model?: string; reasoningEffort?: string; runtimeMode?: "full-access" | "supervised" } = {},
+) {
+  const userService = new UserService(db);
+  const user = userService.createUser(`user-${providerId}-${Math.random()}`, "password");
+  userService.updateSettings(user.id, { chatProvider: providerId });
+
+  const sessionState = new SessionStateService(db);
+  const state: Record<string, unknown> = {};
+  if (options.runtimeMode) {
+    state["chat.providerRuntimeMode"] = options.runtimeMode;
+  }
+  if (options.model) {
+    state["chat.cliModels"] = { [providerId]: options.model };
+  }
+  if (options.reasoningEffort) {
+    state["chat.reasoningEffort"] = options.reasoningEffort;
+  }
+  if (Object.keys(state).length > 0) {
+    sessionState.set("s-thread-tools", state);
+  }
+
+  return {
+    userService,
+    sessionState,
+    context: makeContext(user.id),
+  };
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const { userService, sessionState, context } = createSelectedProviderContext(db, "codex");
+      const providerRegistry = new ProviderRegistry();
+      const provider = new MockThreadProvider("codex");
+      provider.sendTurn.mockRejectedValueOnce(new Error("Unknown session: mock-session-1"));
+      providerRegistry.register(provider);
+
+      const threadService = new ThreadService(db);
+      const thread = threadService.create({
+        userId: context.userId,
+        title: "Delivery thread",
+        providerId: "codex",
+      });
+      threadService.update(thread.id, {
+        status: "completed",
+        providerSessionId: "mock-session-1",
+        completedAt: "2026-04-21T00:00:00.000Z",
+      });
+
+      const tool = createThreadControlTool({
+        threadService,
+        providerRegistry,
+        userService,
+        sessionState,
+      });
+
+      const result = await tool.execute(
+        {
+          action: "send",
+          threadId: thread.id,
+          message: "Continue with the fix",
+        },
+        context,
+      );
+
+      __jait_capture(0, (result.ok));
+      __jait_capture(1, (result.message));
+      __jait_capture(2, (threadService.getById(thread.id)?.status));
+    } finally {
+      sqlite.close();
+    }
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1155_3": {
+
+
+class MockThreadProvider implements CliProviderAdapter {
+  readonly info: ProviderInfo;
+  lastStartOptions: StartSessionOptions | null = null;
+  readonly stopSession = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
+
+  constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
+    this.info = {
+      id,
+      name: `Mock ${id}`,
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  private emitter = new EventEmitter();
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    this.lastStartOptions = options;
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -3069,7 +3912,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -3079,7 +3922,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_957_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1213_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -3091,7 +3934,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -3111,7 +3955,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -3232,7 +4076,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -3242,7 +4086,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_999_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1255_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -3254,7 +4098,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -3274,7 +4119,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -3404,7 +4249,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -3414,7 +4259,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1048_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1304_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -3426,7 +4271,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -3446,7 +4292,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -3593,7 +4439,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -3603,7 +4449,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1114_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1370_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -3615,7 +4461,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -3635,7 +4482,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -3762,7 +4609,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -3772,7 +4619,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1160_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1416_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -3784,7 +4631,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -3804,7 +4652,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -3937,7 +4785,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -3947,7 +4795,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1214_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1470_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -3959,7 +4807,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -3979,7 +4828,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -4105,7 +4954,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -4115,7 +4964,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1259_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1515_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -4127,7 +4976,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -4147,7 +4997,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -4271,7 +5121,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -4281,7 +5131,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1304_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1560_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -4293,7 +5143,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -4313,7 +5164,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -4423,7 +5274,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -4433,7 +5284,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1542_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1591_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -4446,7 +5297,7 @@ class MockThreadProvider implements CliProviderAdapter {
     return;
   });
   readonly hasSession = vi.fn((_sessionId: string): boolean => true);
-  readonly listModels = vi.fn(async () => []);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -4466,7 +5317,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -4589,7 +5440,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -4599,7 +5450,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1584_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1633_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -4612,7 +5463,7 @@ class MockThreadProvider implements CliProviderAdapter {
     return;
   });
   readonly hasSession = vi.fn((_sessionId: string): boolean => true);
-  readonly listModels = vi.fn(async () => []);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -4632,7 +5483,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -4777,7 +5628,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -4787,7 +5638,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1441_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1697_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -4799,7 +5650,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -4819,7 +5671,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -4957,7 +5809,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -4967,7 +5819,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1498_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1754_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -4979,7 +5831,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -4999,7 +5852,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -5129,7 +5982,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -5139,7 +5992,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1547_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1803_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -5151,7 +6004,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -5171,7 +6025,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -5331,7 +6185,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -5341,7 +6195,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1629_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1885_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -5353,7 +6207,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -5373,7 +6228,167 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
+    this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+}
+function makeContext(
+  userId = "user-1",
+  overrides: Partial<{
+    providerId: ProviderId;
+    model: string;
+    runtimeMode: "full-access" | "supervised";
+    requestedBy: string;
+  }> = {},
+) {
+  return {
+    sessionId: "s-thread-tools",
+    actionId: "a-thread-tools",
+    projectRoot: process.cwd(),
+    requestedBy: overrides.requestedBy ?? "test",
+    userId,
+    providerId: overrides.providerId,
+    model: overrides.model,
+    runtimeMode: overrides.runtimeMode,
+  };
+}
+function createSelectedProviderContext(
+  db: Awaited<ReturnType<typeof openDatabase>>["db"],
+  providerId: "jait" | "codex" | "claude-code",
+  options: { model?: string; reasoningEffort?: string; runtimeMode?: "full-access" | "supervised" } = {},
+) {
+  const userService = new UserService(db);
+  const user = userService.createUser(`user-${providerId}-${Math.random()}`, "password");
+  userService.updateSettings(user.id, { chatProvider: providerId });
+
+  const sessionState = new SessionStateService(db);
+  const state: Record<string, unknown> = {};
+  if (options.runtimeMode) {
+    state["chat.providerRuntimeMode"] = options.runtimeMode;
+  }
+  if (options.model) {
+    state["chat.cliModels"] = { [providerId]: options.model };
+  }
+  if (options.reasoningEffort) {
+    state["chat.reasoningEffort"] = options.reasoningEffort;
+  }
+  if (Object.keys(state).length > 0) {
+    sessionState.set("s-thread-tools", state);
+  }
+
+  return {
+    userService,
+    sessionState,
+    context: makeContext(user.id),
+  };
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const { userService, sessionState, context } = createSelectedProviderContext(db, "codex");
+      sessionState.set(context.sessionId, { "chat.provider": "auto" });
+      userService.updateSettings(context.userId, { apiKeys: { JEV_API_KEY: "thread-routing" } });
+      const providerRegistry = new ProviderRegistry();
+      const provider = new MockThreadProvider("codex");
+      provider.listModels.mockResolvedValue([{ id: "small", name: "Small" }, { id: "large", name: "Large" }]);
+      providerRegistry.register(provider);
+      const providerUsageService = new ProviderUsageService(db);
+      providerUsageService.recordClaudeRateLimit(provider.id, "claude-code", {
+        status: "allowed_warning", utilization: 0.94, rateLimitType: "five_hour", resetsAt: Math.floor(Date.now() / 1000) + 60,
+      });
+      const threadService = new ThreadService(db);
+      const tool = createThreadControlTool({ threadService, providerRegistry, userService,
+        sessionState, providerUsageService, config: {} as import("../config.js").AppConfig });
+      const fetcher = vi.fn(async (_url, init) => Response.json({ model: "router", answers: {
+        route: { type: "choice", choice: JSON.parse(init.body).state === "review" ? "m1" : "m0" },
+      } }));
+      vi.stubGlobal("fetch", fetcher);
+      const result = await tool.execute({ action: "create_many", threads: [
+        { title: "A", prompt: "review" }, { title: "B", prompt: "format" },
+        { title: "C", prompt: "format", providerId: "codex", model: "pinned" },
+      ] }, context);
+      __jait_capture(0, (result.ok));
+      __jait_capture(1, (fetcher.mock.calls));
+      for (const [, init] of fetcher.mock.calls) {
+        const criteria = JSON.parse(init.body).questions.route.criteria;
+        __jait_capture(2, (JSON.parse(criteria.m0)));
+      }
+      __jait_capture(3, (Object.fromEntries(threadService.list(context.userId).map(t => [t.title, t.model]))));
+    } finally { vi.unstubAllGlobals(); sqlite.close(); }
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1922_3": {
+
+
+class MockThreadProvider implements CliProviderAdapter {
+  readonly info: ProviderInfo;
+  lastStartOptions: StartSessionOptions | null = null;
+  readonly stopSession = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
+
+  constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
+    this.info = {
+      id,
+      name: `Mock ${id}`,
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  private emitter = new EventEmitter();
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    this.lastStartOptions = options;
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -5508,7 +6523,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -5518,7 +6533,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1890_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1976_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -5531,7 +6546,7 @@ class MockThreadProvider implements CliProviderAdapter {
     return;
   });
   readonly hasSession = vi.fn((_sessionId: string): boolean => true);
-  readonly listModels = vi.fn(async () => []);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -5551,7 +6566,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -5674,7 +6689,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -5684,7 +6699,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1725_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_2018_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -5696,7 +6711,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -5716,7 +6732,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -5835,7 +6851,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -5845,7 +6861,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1763_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_2056_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -5857,7 +6873,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -5877,7 +6894,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -6017,7 +7034,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -6027,7 +7044,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1822_3_each0": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_2115_3_each0": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -6039,7 +7056,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -6059,7 +7077,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -6164,7 +7182,7 @@ await (async()=>{
       __jait_capture(2, (threadService.getById(thread.id)?.status));
       __jait_captureType(3, (threadService.getById(thread.id)?.completedAt));
     } finally { sqlite.close(); }
-  
+
 })();
 
 } finally {
@@ -6175,7 +7193,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1822_3_each1": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_2115_3_each1": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -6187,7 +7205,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -6207,7 +7226,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -6312,7 +7331,7 @@ await (async()=>{
       __jait_capture(2, (threadService.getById(thread.id)?.status));
       __jait_captureType(3, (threadService.getById(thread.id)?.completedAt));
     } finally { sqlite.close(); }
-  
+
 })();
 
 } finally {
@@ -6323,7 +7342,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1822_3_each2": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_2115_3_each2": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -6335,7 +7354,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -6355,7 +7375,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -6460,7 +7480,7 @@ await (async()=>{
       __jait_capture(2, (threadService.getById(thread.id)?.status));
       __jait_captureType(3, (threadService.getById(thread.id)?.completedAt));
     } finally { sqlite.close(); }
-  
+
 })();
 
 } finally {
@@ -6471,7 +7491,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1844_3_each0": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_2137_3_each0": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -6483,7 +7503,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -6503,7 +7524,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -6613,7 +7634,7 @@ await (async()=>{
         __jait_capture(3, (JSON.stringify(result)));
       } else __jait_capture(4, (runStackedAction.mock.calls));
     } finally { sqlite.close(); }
-  
+
 })();
 
 } finally {
@@ -6624,7 +7645,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1844_3_each1": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_2137_3_each1": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -6636,7 +7657,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -6656,7 +7678,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -6766,7 +7788,7 @@ await (async()=>{
         __jait_capture(3, (JSON.stringify(result)));
       } else __jait_capture(4, (runStackedAction.mock.calls));
     } finally { sqlite.close(); }
-  
+
 })();
 
 } finally {
@@ -6777,7 +7799,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1871_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_2164_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -6789,7 +7811,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -6809,7 +7832,7 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -6942,7 +7965,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
@@ -6952,7 +7975,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1923_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_2216_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -6964,7 +7987,8 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
-  readonly listModels = vi.fn(async () => []);
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -6984,7 +8008,328 @@ class MockThreadProvider implements CliProviderAdapter {
 
   async startSession(options: StartSessionOptions): Promise<ProviderSession> {
     this.lastStartOptions = options;
-    const sessionId = "mock-session-1";
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
+    this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+}
+function makeContext(
+  userId = "user-1",
+  overrides: Partial<{
+    providerId: ProviderId;
+    model: string;
+    runtimeMode: "full-access" | "supervised";
+    requestedBy: string;
+  }> = {},
+) {
+  return {
+    sessionId: "s-thread-tools",
+    actionId: "a-thread-tools",
+    projectRoot: process.cwd(),
+    requestedBy: overrides.requestedBy ?? "test",
+    userId,
+    providerId: overrides.providerId,
+    model: overrides.model,
+    runtimeMode: overrides.runtimeMode,
+  };
+}
+function createSelectedProviderContext(
+  db: Awaited<ReturnType<typeof openDatabase>>["db"],
+  providerId: "jait" | "codex" | "claude-code",
+  options: { model?: string; reasoningEffort?: string; runtimeMode?: "full-access" | "supervised" } = {},
+) {
+  const userService = new UserService(db);
+  const user = userService.createUser(`user-${providerId}-${Math.random()}`, "password");
+  userService.updateSettings(user.id, { chatProvider: providerId });
+
+  const sessionState = new SessionStateService(db);
+  const state: Record<string, unknown> = {};
+  if (options.runtimeMode) {
+    state["chat.providerRuntimeMode"] = options.runtimeMode;
+  }
+  if (options.model) {
+    state["chat.cliModels"] = { [providerId]: options.model };
+  }
+  if (options.reasoningEffort) {
+    state["chat.reasoningEffort"] = options.reasoningEffort;
+  }
+  if (Object.keys(state).length > 0) {
+    sessionState.set("s-thread-tools", state);
+  }
+
+  return {
+    userService,
+    sessionState,
+    context: makeContext(user.id),
+  };
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const { mkdtempSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const parentWorktree = mkdtempSync(join(__jait_fixture_dir, "jait-parent-worktree-"));
+    try {
+      const { userService, sessionState, context } = createSelectedProviderContext(db, "codex");
+      const providerRegistry = new ProviderRegistry();
+      providerRegistry.register(new MockThreadProvider("codex"));
+      const threadService = new ThreadService(db);
+      const getMainRepoRoot = vi.fn(async () => "/repos/demo");
+      const createWorktree = vi.fn(async (_cwd: string, _base: string, branch: string) => ({
+        path: `/home/test/.jait/worktrees/demo/${branch.replace(/\//g, "-")}`,
+        branch,
+      }));
+      const tool = createThreadControlTool({
+        threadService,
+        providerRegistry,
+        userService,
+        sessionState,
+        gitService: {
+          isRepo: vi.fn(async () => true),
+          getMainRepoRoot,
+          resolveDefaultBranch: vi.fn(async () => "main"),
+          createWorktree,
+          runStackedAction: vi.fn(),
+        },
+      });
+      const result = await tool.execute(
+        {
+          action: "create",
+          providerId: "codex",
+          title: "Fix nested worktree branching",
+          kind: "delivery",
+          prompt: "Branch from main repo root instead of parent worktree",
+          workingDirectory: parentWorktree,
+          start: false,
+        },
+        context,
+      );
+      __jait_capture(0, (result.ok));
+      __jait_capture(1, (getMainRepoRoot.mock.calls), ([parentWorktree]));
+      __jait_capture(2, (createWorktree.mock.calls));
+    } finally {
+      rmSync(parentWorktree, { recursive: true, force: true });
+      sqlite.close();
+    }
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_2267_3": {
+
+
+class MockThreadProvider implements CliProviderAdapter {
+  readonly info: ProviderInfo;
+  lastStartOptions: StartSessionOptions | null = null;
+  readonly stopSession = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
+
+  constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
+    this.info = {
+      id,
+      name: `Mock ${id}`,
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  private emitter = new EventEmitter();
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    this.lastStartOptions = options;
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
+    this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+}
+function makeContext(
+  userId = "user-1",
+  overrides: Partial<{
+    providerId: ProviderId;
+    model: string;
+    runtimeMode: "full-access" | "supervised";
+    requestedBy: string;
+  }> = {},
+) {
+  return {
+    sessionId: "s-thread-tools",
+    actionId: "a-thread-tools",
+    projectRoot: process.cwd(),
+    requestedBy: overrides.requestedBy ?? "test",
+    userId,
+    providerId: overrides.providerId,
+    model: overrides.model,
+    runtimeMode: overrides.runtimeMode,
+  };
+}
+function createSelectedProviderContext(
+  db: Awaited<ReturnType<typeof openDatabase>>["db"],
+  providerId: "jait" | "codex" | "claude-code",
+  options: { model?: string; reasoningEffort?: string; runtimeMode?: "full-access" | "supervised" } = {},
+) {
+  const userService = new UserService(db);
+  const user = userService.createUser(`user-${providerId}-${Math.random()}`, "password");
+  userService.updateSettings(user.id, { chatProvider: providerId });
+
+  const sessionState = new SessionStateService(db);
+  const state: Record<string, unknown> = {};
+  if (options.runtimeMode) {
+    state["chat.providerRuntimeMode"] = options.runtimeMode;
+  }
+  if (options.model) {
+    state["chat.cliModels"] = { [providerId]: options.model };
+  }
+  if (options.reasoningEffort) {
+    state["chat.reasoningEffort"] = options.reasoningEffort;
+  }
+  if (Object.keys(state).length > 0) {
+    sessionState.set("s-thread-tools", state);
+  }
+
+  return {
+    userService,
+    sessionState,
+    context: makeContext(user.id),
+  };
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const threadService = new ThreadService(db);
+      const tool = createThreadControlTool({ threadService, providerRegistry: new ProviderRegistry() });
+      const context = makeContext();
+      for (const userId of [context.userId, "other"]) {
+        threadService.create({ userId, title: "Session work", sessionId: context.sessionId, providerId: "jait", model: `model-${userId}`, workingDirectory: process.cwd() });
+      }
+      const result = await tool.execute({ action: "list", sessionId: context.sessionId }, context);
+      __jait_capture(0, (result.message));
+      __jait_capture(1, (result.message));
+      __jait_capture(2, (result.data), ({ threads: [{ userId: context.userId }] }));
+      const [own] = threadService.list(context.userId);
+      threadService.addActivity(own!.id, "session", "Owner update");
+      const activities = await tool.execute({ action: "activities", threadId: own!.id, limit: 1 }, context);
+      __jait_capture(3, (activities.message));
+      __jait_capture(4, (await tool.execute({ action: "activities", threadId: own!.id }, makeContext("other"))));
+    } finally { sqlite.close(); }
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_2290_3": {
+
+
+class MockThreadProvider implements CliProviderAdapter {
+  readonly info: ProviderInfo;
+  lastStartOptions: StartSessionOptions | null = null;
+  readonly stopSession = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
+
+  constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
+    this.info = {
+      id,
+      name: `Mock ${id}`,
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  private emitter = new EventEmitter();
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    this.lastStartOptions = options;
+    const sessionId = options.mode === "supervised" ? "mock-title" : "mock-session-1";
     this.emitter.emit("event", { type: "session.started", sessionId } satisfies ProviderEvent);
     return {
       id: sessionId,
@@ -7079,7 +8424,7 @@ await (async()=>{
     } finally {
       sqlite.close();
     }
-  
+
 })();
 
 } finally {

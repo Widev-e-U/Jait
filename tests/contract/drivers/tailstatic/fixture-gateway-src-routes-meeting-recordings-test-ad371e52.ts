@@ -1,4 +1,6 @@
 // Translated fixture from packages/gateway/src/routes/meeting-recordings.test.ts; expected literals are in tail_static.rs.
+import { meetingProvider } from "../../../../packages/gateway/src/meetings/provider.js";
+import { loadConfig } from "../../../../packages/gateway/src/config.js";
 import { randomUUID } from "node:crypto";
 
 import { createMeetingRecordingApi } from "../../../../packages/api-client/src/meeting-recordings.js";
@@ -51,12 +53,12 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_routes_meeting_recordings_test_ts_59_3": {
+case "tailstatic_packages_gateway_src_routes_meeting_recordings_test_ts_61_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 const jwtSecret = "meeting-test-private-key";
-const settings = { parakeetUrl: "http://127.0.0.1:18170", nemotronUrl: "http://127.0.0.1:18172/v1",
-  nemotronModel: "nemotron", obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
+const settings = { parakeetUrl: "http://127.0.0.1:18170",
+  obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
 /*__jait_scope_open__*/{
 let sqlite: SqliteDatabase;
 let users: UserService;
@@ -66,7 +68,7 @@ let ownerToken: string;
 let guestToken: string;
 function createApp() {
     const server = Fastify();
-    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite);
+    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite, meetingProvider({ ...loadConfig(), openaiApiKey: "fixture", openaiModel: "meeting-fixture", openaiBaseUrl: "https://example.test/v1" }, users, {}));
     return server;
   }
 const client = (token = ownerToken) => createMeetingRecordingApi(async (path, init) => {
@@ -76,7 +78,7 @@ const client = (token = ownerToken) => createMeetingRecordingApi(async (path, in
     const result = await app.inject({ method, url: path, headers: Object.fromEntries(headers), payload: init?.body as string | undefined });
     return new Response(result.rawPayload, { status: result.statusCode });
   });
-const __jait_hook_2005 = async () => {
+const __jait_hook_2186 = async () => {
     const database = await openDatabase(":memory:");
     sqlite = database.sqlite;
     migrateDatabase(sqlite);
@@ -88,12 +90,12 @@ const __jait_hook_2005 = async () => {
     guestToken = await signAuthToken(guest, jwtSecret);
     app = createApp();
   };
-const __jait_hook_2531 = async () => {
+const __jait_hook_2712 = async () => {
     await app.close();
     sqlite.close();
     vi.unstubAllGlobals();
   };
-await __jait_hook_2005();
+await __jait_hook_2186();
 try {
 await (async()=>{
 
@@ -108,22 +110,22 @@ await (async()=>{
     __jait_capture(7, (saved));
     const { obsidianToken: _obsidianToken, ...rest } = settings;
     __jait_capture(8, (await client().saveSettings(rest)));
-  
+
 })();
 
 } finally {
-await __jait_hook_2531();
+await __jait_hook_2712();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_meeting_recordings_test_ts_73_3": {
+case "tailstatic_packages_gateway_src_routes_meeting_recordings_test_ts_75_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 const jwtSecret = "meeting-test-private-key";
-const settings = { parakeetUrl: "http://127.0.0.1:18170", nemotronUrl: "http://127.0.0.1:18172/v1",
-  nemotronModel: "nemotron", obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
+const settings = { parakeetUrl: "http://127.0.0.1:18170",
+  obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
 /*__jait_scope_open__*/{
 let sqlite: SqliteDatabase;
 let users: UserService;
@@ -133,7 +135,7 @@ let ownerToken: string;
 let guestToken: string;
 function createApp() {
     const server = Fastify();
-    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite);
+    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite, meetingProvider({ ...loadConfig(), openaiApiKey: "fixture", openaiModel: "meeting-fixture", openaiBaseUrl: "https://example.test/v1" }, users, {}));
     return server;
   }
 const client = (token = ownerToken) => createMeetingRecordingApi(async (path, init) => {
@@ -143,7 +145,7 @@ const client = (token = ownerToken) => createMeetingRecordingApi(async (path, in
     const result = await app.inject({ method, url: path, headers: Object.fromEntries(headers), payload: init?.body as string | undefined });
     return new Response(result.rawPayload, { status: result.statusCode });
   });
-const __jait_hook_2005 = async () => {
+const __jait_hook_2186 = async () => {
     const database = await openDatabase(":memory:");
     sqlite = database.sqlite;
     migrateDatabase(sqlite);
@@ -155,19 +157,18 @@ const __jait_hook_2005 = async () => {
     guestToken = await signAuthToken(guest, jwtSecret);
     app = createApp();
   };
-const __jait_hook_2531 = async () => {
+const __jait_hook_2712 = async () => {
     await app.close();
     sqlite.close();
     vi.unstubAllGlobals();
   };
-await __jait_hook_2005();
+await __jait_hook_2186();
 try {
 await (async()=>{
 
-    const model = "nvidia/nemotron-3-ultra";
     const api = client();
     await __jait_rejected(0, api.saveVoiceProfile("Jakob"));
-    await api.saveSettings({ ...settings, nemotronModel: model });
+    await api.saveSettings(settings);
     await __jait_rejected(1, client(guestToken).saveVoiceProfile("Jakob"));
     await __jait_rejected(2, api.saveVoiceProfile("Jakob:"));
     const result = await api.saveVoiceProfile("Jakob");
@@ -179,47 +180,35 @@ await (async()=>{
     configuration.voiceProfile = [1, 2, 3].reduce((profile, byte) =>
       learnFromDictation(profile, { model: "a".repeat(64), vector }, Buffer.from([byte])), configuration.voiceProfile!);
     saveMeetingConfiguration(secrets, owner.id, configuration);
-    __jait_capture(5, (await api.saveVoiceProfile(" Jakob ")), ({
-      configured: true, dictationVoiceLabel: "Jakob", nemotronModel: model, voiceProfileSamples: 3,
-    }));
-    const external = vi.fn(async (url: string, init: RequestInit) => {
-      if (url.endsWith("/models")) return Response.json({ data: [{ id: model }] });
-      if (url.endsWith("/chat/completions")) {
-        __jait_capture(6, (JSON.parse(String(init.body))), ({ model, stream: false }));
-        return Response.json({ choices: [{ message: { content: "## Zusammenfassung\n\nJakob stimmt zu." } }] });
-      }
-      return Response.json({ segments: [{ start: 0, text: "Ja.", ownerMatch: true }, { start: 5, text: "Nein." }] });
-    });
+    __jait_capture(5, (await api.saveVoiceProfile(" Jakob ")));
+    const external = vi.fn(async () => Response.json({ segments: [{ start: 0, text: "Ja.", ownerMatch: true }, { start: 5, text: "Nein." }] }));
     vi.stubGlobal("fetch", external);
-    await __jait_rejected(7, client(guestToken).summaryModels());
-    __jait_capture(8, (await api.summaryModels()), ([model]));
-    __jait_capture(9, (await api.preview("AQID", "audio/wav")));
-    __jait_capture(10, (await api.preview("AQID", "audio/wav", true)));
-    __jait_capture(11, (external.mock.calls));
+    __jait_capture(6, (await api.preview("AQID", "audio/wav")));
+    __jait_capture(7, (await api.preview("AQID", "audio/wav", true)));
+    __jait_capture(8, (external.mock.calls));
     const endpoints = new MeetingEndpoints(configuration);
     const transcript = await endpoints.transcribe(Buffer.from([1, 2, 3]), "audio/wav");
-    __jait_capture(12, (transcript));
-    __jait_capture(13, (await endpoints.summarize(transcript)));
+    __jait_capture(9, (transcript));
     await api.saveVoiceProfile("");
-    __jait_capture(14, (await api.settings()), ({ configured: true, nemotronModel: model }));
-    __jait_captureType(15, (readMeetingConfiguration(secrets, owner.id).voiceProfile));
-    __jait_capture(16, ((await api.preview("AQID", "audio/wav", true))[0]));
-  
+    __jait_capture(10, (await api.settings()));
+    __jait_captureType(11, (readMeetingConfiguration(secrets, owner.id).voiceProfile));
+    __jait_capture(12, ((await api.preview("AQID", "audio/wav", true))[0]));
+
 })();
 
 } finally {
-await __jait_hook_2531();
+await __jait_hook_2712();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_meeting_recordings_test_ts_120_3": {
+case "tailstatic_packages_gateway_src_routes_meeting_recordings_test_ts_111_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 const jwtSecret = "meeting-test-private-key";
-const settings = { parakeetUrl: "http://127.0.0.1:18170", nemotronUrl: "http://127.0.0.1:18172/v1",
-  nemotronModel: "nemotron", obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
+const settings = { parakeetUrl: "http://127.0.0.1:18170",
+  obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
 /*__jait_scope_open__*/{
 let sqlite: SqliteDatabase;
 let users: UserService;
@@ -229,7 +218,7 @@ let ownerToken: string;
 let guestToken: string;
 function createApp() {
     const server = Fastify();
-    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite);
+    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite, meetingProvider({ ...loadConfig(), openaiApiKey: "fixture", openaiModel: "meeting-fixture", openaiBaseUrl: "https://example.test/v1" }, users, {}));
     return server;
   }
 const client = (token = ownerToken) => createMeetingRecordingApi(async (path, init) => {
@@ -239,7 +228,7 @@ const client = (token = ownerToken) => createMeetingRecordingApi(async (path, in
     const result = await app.inject({ method, url: path, headers: Object.fromEntries(headers), payload: init?.body as string | undefined });
     return new Response(result.rawPayload, { status: result.statusCode });
   });
-const __jait_hook_2005 = async () => {
+const __jait_hook_2186 = async () => {
     const database = await openDatabase(":memory:");
     sqlite = database.sqlite;
     migrateDatabase(sqlite);
@@ -251,12 +240,190 @@ const __jait_hook_2005 = async () => {
     guestToken = await signAuthToken(guest, jwtSecret);
     app = createApp();
   };
-const __jait_hook_2531 = async () => {
+const __jait_hook_2712 = async () => {
     await app.close();
     sqlite.close();
     vi.unstubAllGlobals();
   };
-await __jait_hook_2005();
+await __jait_hook_2186();
+try {
+await (async()=>{
+
+    const api = client();
+    const input = {
+      transcript: "[00:10:40] Speaker: Dann gibt es Situationen, wo wir Produkte von Microsoft nutzen.",
+      question: "Was wurde zu Microsoft gesagt?",
+      history: [
+        { role: "user" as const, content: "Wer spricht gerade?" },
+        { role: "assistant" as const, content: "Im Ausschnitt spricht ein unbenannter Speaker." },
+      ],
+    };
+    await __jait_rejected(0, api.ask(input));
+    await api.saveSettings(settings);
+    await __jait_rejected(1, client(guestToken).ask(input));
+    await __jait_rejected(2, api.ask({ ...input, transcript: "  " }));
+    const external = vi.fn(async (url: string, init: RequestInit) => {
+      __jait_capture(3, (String(url).endsWith("/chat/completions")));
+      const body = JSON.parse(String(init.body));
+      __jait_capture(4, (body));
+      __jait_capture(5, (body.messages[0].content));
+      __jait_capture(6, (body.messages[1].content));
+      __jait_capture(7, (body.messages.slice(2, 4)), (input.history));
+      __jait_capture(8, (body.messages.at(-1)), ({ role: "user", content: input.question }));
+      return Response.json({ choices: [{ message: { content: "Genannt wurde, dass Microsoft-Produkte mit öffentlicher Adresse genutzt werden." } }] });
+    });
+    vi.stubGlobal("fetch", external);
+    await __jait_captureResolved(9, (api.ask(input)));
+    __jait_capture(10, (external.mock.calls));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status: 503 })));
+    await __jait_rejected(11, api.ask(input));
+
+})();
+
+} finally {
+await __jait_hook_2712();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_meeting_recordings_test_ts_142_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+const jwtSecret = "meeting-test-private-key";
+const settings = { parakeetUrl: "http://127.0.0.1:18170",
+  obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
+/*__jait_scope_open__*/{
+let sqlite: SqliteDatabase;
+let users: UserService;
+let secrets: UserSecretService;
+let app: FastifyInstance;
+let ownerToken: string;
+let guestToken: string;
+function createApp() {
+    const server = Fastify();
+    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite, meetingProvider({ ...loadConfig(), openaiApiKey: "fixture", openaiModel: "meeting-fixture", openaiBaseUrl: "https://example.test/v1" }, users, {}));
+    return server;
+  }
+const client = (token = ownerToken) => createMeetingRecordingApi(async (path, init) => {
+    const headers = new Headers(init?.headers);
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const method = init?.method as "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+    const result = await app.inject({ method, url: path, headers: Object.fromEntries(headers), payload: init?.body as string | undefined });
+    return new Response(result.rawPayload, { status: result.statusCode });
+  });
+const __jait_hook_2186 = async () => {
+    const database = await openDatabase(":memory:");
+    sqlite = database.sqlite;
+    migrateDatabase(sqlite);
+    users = new UserService(database.db);
+    secrets = new UserSecretService(database.db, jwtSecret);
+    const owner = users.createUser("meeting-owner", "fake-test-password");
+    const guest = users.createUser("guest", "fake-test-password");
+    ownerToken = await signAuthToken(owner, jwtSecret);
+    guestToken = await signAuthToken(guest, jwtSecret);
+    app = createApp();
+  };
+const __jait_hook_2712 = async () => {
+    await app.close();
+    sqlite.close();
+    vi.unstubAllGlobals();
+  };
+await __jait_hook_2186();
+try {
+await (async()=>{
+
+    const api = client();
+    await api.saveSettings(settings);
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      __jait_capture(0, (String(url).endsWith("/chat/completions")));
+      return Response.json({ choices: [{ message: { content: "## Summary\n\nShip Friday." } }] });
+    }));
+    const id = randomUUID();
+    const attachmentId = randomUUID();
+    const transcript = "[00:00:00] Maya: Ship Friday.";
+    await api.create({ id, startedAt: "2026-11-27T08:15:30.000Z", totalBytes: 3, mimeType: "audio/wav" });
+    await api.append(id, 0, "AQID");
+    await api.submit(id, { complete: true, transcript });
+    await vi.waitFor(async () => __jait_capture(1, (await api.latest()), ({ id, stage: "reviewing" })));
+    const input = { id: attachmentId, name: "../screen.png", mimeType: "image/png", data: Buffer.from([1, 2, 3]).toString("base64") };
+    await __jait_rejected(2, client(guestToken).addAttachments(id, [input]));
+    await __jait_rejected(3, api.addAttachments(id, [{ ...input, mimeType: "text/plain" }]));
+    await __jait_captureResolved(4, (api.addAttachments(id, [input])), ([
+      { id: attachmentId, name: "screen.png", mimeType: "image/png", size: 3 },
+    ]));
+    const fetched = await app.inject({ method: "GET", url: `/api/meeting-recordings/notes/${id}/attachments/${attachmentId}`,
+      headers: { authorization: `Bearer ${ownerToken}` } });
+    __jait_capture(5, (fetched.statusCode));
+    __jait_capture(6, (fetched.headers["content-type"]));
+    __jait_capture(7, ([...new Uint8Array(await new Response(fetched.rawPayload).arrayBuffer())]));
+    const guestFetch = await app.inject({ method: "GET", url: `/api/meeting-recordings/notes/${id}/attachments/${attachmentId}`,
+      headers: { authorization: `Bearer ${guestToken}` } });
+    __jait_capture(8, (guestFetch.statusCode));
+    await __jait_captureResolved(9, (api.removeAttachment(id, attachmentId)));
+    await __jait_captureResolved(10, (api.removeAttachment(id, attachmentId)));
+    const missing = await app.inject({ method: "GET", url: `/api/meeting-recordings/notes/${id}/attachments/${attachmentId}`,
+      headers: { authorization: `Bearer ${ownerToken}` } });
+    __jait_capture(11, (missing.statusCode));
+    await __jait_captureResolved(12, (api.addAttachments(id, [input])));
+    await api.save(id, transcript);
+    await vi.waitFor(async () => __jait_capture(13, (await api.latest()), ({ id, stage: "complete" })));
+    const note = await api.note(id);
+    __jait_capture(14, (note.markdown));
+    __jait_capture(15, (note.markdown), (`![screen.png](attachments/${attachmentId})`));
+
+})();
+
+} finally {
+await __jait_hook_2712();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_meeting_recordings_test_ts_183_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+const jwtSecret = "meeting-test-private-key";
+const settings = { parakeetUrl: "http://127.0.0.1:18170",
+  obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
+/*__jait_scope_open__*/{
+let sqlite: SqliteDatabase;
+let users: UserService;
+let secrets: UserSecretService;
+let app: FastifyInstance;
+let ownerToken: string;
+let guestToken: string;
+function createApp() {
+    const server = Fastify();
+    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite, meetingProvider({ ...loadConfig(), openaiApiKey: "fixture", openaiModel: "meeting-fixture", openaiBaseUrl: "https://example.test/v1" }, users, {}));
+    return server;
+  }
+const client = (token = ownerToken) => createMeetingRecordingApi(async (path, init) => {
+    const headers = new Headers(init?.headers);
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const method = init?.method as "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+    const result = await app.inject({ method, url: path, headers: Object.fromEntries(headers), payload: init?.body as string | undefined });
+    return new Response(result.rawPayload, { status: result.statusCode });
+  });
+const __jait_hook_2186 = async () => {
+    const database = await openDatabase(":memory:");
+    sqlite = database.sqlite;
+    migrateDatabase(sqlite);
+    users = new UserService(database.db);
+    secrets = new UserSecretService(database.db, jwtSecret);
+    const owner = users.createUser("meeting-owner", "fake-test-password");
+    const guest = users.createUser("guest", "fake-test-password");
+    ownerToken = await signAuthToken(owner, jwtSecret);
+    guestToken = await signAuthToken(guest, jwtSecret);
+    app = createApp();
+  };
+const __jait_hook_2712 = async () => {
+    await app.close();
+    sqlite.close();
+    vi.unstubAllGlobals();
+  };
+await __jait_hook_2186();
 try {
 await (async()=>{
 
@@ -324,22 +491,22 @@ await (async()=>{
     await record();
     __jait_capture(14, (await api.voiceProfiles()));
     __jait_capture(15, (external.mock.calls.filter(([url]) => url.endsWith("/speaker-candidates"))));
-  
+
 })();
 
 } finally {
-await __jait_hook_2531();
+await __jait_hook_2712();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_meeting_recordings_test_ts_187_3": {
+case "tailstatic_packages_gateway_src_routes_meeting_recordings_test_ts_250_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 const jwtSecret = "meeting-test-private-key";
-const settings = { parakeetUrl: "http://127.0.0.1:18170", nemotronUrl: "http://127.0.0.1:18172/v1",
-  nemotronModel: "nemotron", obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
+const settings = { parakeetUrl: "http://127.0.0.1:18170",
+  obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
 /*__jait_scope_open__*/{
 let sqlite: SqliteDatabase;
 let users: UserService;
@@ -349,7 +516,7 @@ let ownerToken: string;
 let guestToken: string;
 function createApp() {
     const server = Fastify();
-    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite);
+    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite, meetingProvider({ ...loadConfig(), openaiApiKey: "fixture", openaiModel: "meeting-fixture", openaiBaseUrl: "https://example.test/v1" }, users, {}));
     return server;
   }
 const client = (token = ownerToken) => createMeetingRecordingApi(async (path, init) => {
@@ -359,7 +526,7 @@ const client = (token = ownerToken) => createMeetingRecordingApi(async (path, in
     const result = await app.inject({ method, url: path, headers: Object.fromEntries(headers), payload: init?.body as string | undefined });
     return new Response(result.rawPayload, { status: result.statusCode });
   });
-const __jait_hook_2005 = async () => {
+const __jait_hook_2186 = async () => {
     const database = await openDatabase(":memory:");
     sqlite = database.sqlite;
     migrateDatabase(sqlite);
@@ -371,12 +538,12 @@ const __jait_hook_2005 = async () => {
     guestToken = await signAuthToken(guest, jwtSecret);
     app = createApp();
   };
-const __jait_hook_2531 = async () => {
+const __jait_hook_2712 = async () => {
     await app.close();
     sqlite.close();
     vi.unstubAllGlobals();
   };
-await __jait_hook_2005();
+await __jait_hook_2186();
 try {
 await (async()=>{
 
@@ -388,8 +555,8 @@ await (async()=>{
     });
     vi.stubGlobal("fetch", external);
     const api = client();
-    const { parakeetUrl, nemotronUrl, nemotronModel } = settings;
-    __jait_capture(1, (await api.saveSettings({ parakeetUrl, nemotronUrl, nemotronModel })));
+    const { parakeetUrl } = settings;
+    __jait_capture(1, (await api.saveSettings({ parakeetUrl })));
     const id = randomUUID();
     const create = { id, startedAt: "2026-11-27T08:15:30.000Z", totalBytes: 3, mimeType: "audio/webm;codecs=opus" };
     __jait_capture(2, ((await api.create(create)).stage));
@@ -429,22 +596,22 @@ await (async()=>{
     sqlite.prepare("DELETE FROM meeting_recordings WHERE id = ?").run(id);
     __jait_capture(25, (await api.note(id)));
     await __jait_rejected(26, api.create(create));
-  
+
 })();
 
 } finally {
-await __jait_hook_2531();
+await __jait_hook_2712();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_meeting_recordings_test_ts_239_3_each0": {
+case "tailstatic_packages_gateway_src_routes_meeting_recordings_test_ts_302_3_each0": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 const jwtSecret = "meeting-test-private-key";
-const settings = { parakeetUrl: "http://127.0.0.1:18170", nemotronUrl: "http://127.0.0.1:18172/v1",
-  nemotronModel: "nemotron", obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
+const settings = { parakeetUrl: "http://127.0.0.1:18170",
+  obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
 /*__jait_scope_open__*/{
 let sqlite: SqliteDatabase;
 let users: UserService;
@@ -454,7 +621,7 @@ let ownerToken: string;
 let guestToken: string;
 function createApp() {
     const server = Fastify();
-    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite);
+    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite, meetingProvider({ ...loadConfig(), openaiApiKey: "fixture", openaiModel: "meeting-fixture", openaiBaseUrl: "https://example.test/v1" }, users, {}));
     return server;
   }
 const client = (token = ownerToken) => createMeetingRecordingApi(async (path, init) => {
@@ -464,7 +631,7 @@ const client = (token = ownerToken) => createMeetingRecordingApi(async (path, in
     const result = await app.inject({ method, url: path, headers: Object.fromEntries(headers), payload: init?.body as string | undefined });
     return new Response(result.rawPayload, { status: result.statusCode });
   });
-const __jait_hook_2005 = async () => {
+const __jait_hook_2186 = async () => {
     const database = await openDatabase(":memory:");
     sqlite = database.sqlite;
     migrateDatabase(sqlite);
@@ -476,14 +643,14 @@ const __jait_hook_2005 = async () => {
     guestToken = await signAuthToken(guest, jwtSecret);
     app = createApp();
   };
-const __jait_hook_2531 = async () => {
+const __jait_hook_2712 = async () => {
     await app.close();
     sqlite.close();
     vi.unstubAllGlobals();
   };
 /*__jait_scope_open__*/{
 const complete = true;
-await __jait_hook_2005();
+await __jait_hook_2186();
 try {
 await (async()=>{
 
@@ -520,23 +687,23 @@ await (async()=>{
     await vi.waitFor(async () => __jait_capture(9, ((await api.latest())?.stage)));
     __jait_capture(10, ((await api.note(id)).markdown), (transcript));
     __jait_captureType(11, ((await api.latest())?.transcript));
-  
+
 })();
 
 } finally {
-await __jait_hook_2531();
+await __jait_hook_2712();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_meeting_recordings_test_ts_239_3_each1": {
+case "tailstatic_packages_gateway_src_routes_meeting_recordings_test_ts_302_3_each1": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 const jwtSecret = "meeting-test-private-key";
-const settings = { parakeetUrl: "http://127.0.0.1:18170", nemotronUrl: "http://127.0.0.1:18172/v1",
-  nemotronModel: "nemotron", obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
+const settings = { parakeetUrl: "http://127.0.0.1:18170",
+  obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
 /*__jait_scope_open__*/{
 let sqlite: SqliteDatabase;
 let users: UserService;
@@ -546,7 +713,7 @@ let ownerToken: string;
 let guestToken: string;
 function createApp() {
     const server = Fastify();
-    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite);
+    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite, meetingProvider({ ...loadConfig(), openaiApiKey: "fixture", openaiModel: "meeting-fixture", openaiBaseUrl: "https://example.test/v1" }, users, {}));
     return server;
   }
 const client = (token = ownerToken) => createMeetingRecordingApi(async (path, init) => {
@@ -556,7 +723,7 @@ const client = (token = ownerToken) => createMeetingRecordingApi(async (path, in
     const result = await app.inject({ method, url: path, headers: Object.fromEntries(headers), payload: init?.body as string | undefined });
     return new Response(result.rawPayload, { status: result.statusCode });
   });
-const __jait_hook_2005 = async () => {
+const __jait_hook_2186 = async () => {
     const database = await openDatabase(":memory:");
     sqlite = database.sqlite;
     migrateDatabase(sqlite);
@@ -568,14 +735,14 @@ const __jait_hook_2005 = async () => {
     guestToken = await signAuthToken(guest, jwtSecret);
     app = createApp();
   };
-const __jait_hook_2531 = async () => {
+const __jait_hook_2712 = async () => {
     await app.close();
     sqlite.close();
     vi.unstubAllGlobals();
   };
 /*__jait_scope_open__*/{
 const complete = false;
-await __jait_hook_2005();
+await __jait_hook_2186();
 try {
 await (async()=>{
 
@@ -612,23 +779,23 @@ await (async()=>{
     await vi.waitFor(async () => __jait_capture(9, ((await api.latest())?.stage)));
     __jait_capture(10, ((await api.note(id)).markdown), (transcript));
     __jait_captureType(11, ((await api.latest())?.transcript));
-  
+
 })();
 
 } finally {
-await __jait_hook_2531();
+await __jait_hook_2712();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_meeting_recordings_test_ts_275_3_each0": {
+case "tailstatic_packages_gateway_src_routes_meeting_recordings_test_ts_338_3_each0": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 const jwtSecret = "meeting-test-private-key";
-const settings = { parakeetUrl: "http://127.0.0.1:18170", nemotronUrl: "http://127.0.0.1:18172/v1",
-  nemotronModel: "nemotron", obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
+const settings = { parakeetUrl: "http://127.0.0.1:18170",
+  obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
 /*__jait_scope_open__*/{
 let sqlite: SqliteDatabase;
 let users: UserService;
@@ -638,7 +805,7 @@ let ownerToken: string;
 let guestToken: string;
 function createApp() {
     const server = Fastify();
-    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite);
+    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite, meetingProvider({ ...loadConfig(), openaiApiKey: "fixture", openaiModel: "meeting-fixture", openaiBaseUrl: "https://example.test/v1" }, users, {}));
     return server;
   }
 const client = (token = ownerToken) => createMeetingRecordingApi(async (path, init) => {
@@ -648,7 +815,7 @@ const client = (token = ownerToken) => createMeetingRecordingApi(async (path, in
     const result = await app.inject({ method, url: path, headers: Object.fromEntries(headers), payload: init?.body as string | undefined });
     return new Response(result.rawPayload, { status: result.statusCode });
   });
-const __jait_hook_2005 = async () => {
+const __jait_hook_2186 = async () => {
     const database = await openDatabase(":memory:");
     sqlite = database.sqlite;
     migrateDatabase(sqlite);
@@ -660,14 +827,14 @@ const __jait_hook_2005 = async () => {
     guestToken = await signAuthToken(guest, jwtSecret);
     app = createApp();
   };
-const __jait_hook_2531 = async () => {
+const __jait_hook_2712 = async () => {
     await app.close();
     sqlite.close();
     vi.unstubAllGlobals();
   };
 /*__jait_scope_open__*/{
 const complete = true;
-await __jait_hook_2005();
+await __jait_hook_2186();
 try {
 await (async()=>{
 
@@ -704,23 +871,23 @@ await (async()=>{
     __jait_capture(4, (note.markdown), (transcript));
     if (!complete) __jait_capture(5, (note.markdown));
     __jait_capture(6, (note.path), (`Meetings/2026/11/2026-11-27 Meeting ${id}.md`));
-  
+
 })();
 
 } finally {
-await __jait_hook_2531();
+await __jait_hook_2712();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_meeting_recordings_test_ts_275_3_each1": {
+case "tailstatic_packages_gateway_src_routes_meeting_recordings_test_ts_338_3_each1": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 const jwtSecret = "meeting-test-private-key";
-const settings = { parakeetUrl: "http://127.0.0.1:18170", nemotronUrl: "http://127.0.0.1:18172/v1",
-  nemotronModel: "nemotron", obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
+const settings = { parakeetUrl: "http://127.0.0.1:18170",
+  obsidianUrl: "http://127.0.0.1:18171", obsidianVault: "Test vault", obsidianToken: "test-token" };
 /*__jait_scope_open__*/{
 let sqlite: SqliteDatabase;
 let users: UserService;
@@ -730,7 +897,7 @@ let ownerToken: string;
 let guestToken: string;
 function createApp() {
     const server = Fastify();
-    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite);
+    registerMeetingRecordingRoutes(server, jwtSecret, users, secrets, sqlite, meetingProvider({ ...loadConfig(), openaiApiKey: "fixture", openaiModel: "meeting-fixture", openaiBaseUrl: "https://example.test/v1" }, users, {}));
     return server;
   }
 const client = (token = ownerToken) => createMeetingRecordingApi(async (path, init) => {
@@ -740,7 +907,7 @@ const client = (token = ownerToken) => createMeetingRecordingApi(async (path, in
     const result = await app.inject({ method, url: path, headers: Object.fromEntries(headers), payload: init?.body as string | undefined });
     return new Response(result.rawPayload, { status: result.statusCode });
   });
-const __jait_hook_2005 = async () => {
+const __jait_hook_2186 = async () => {
     const database = await openDatabase(":memory:");
     sqlite = database.sqlite;
     migrateDatabase(sqlite);
@@ -752,14 +919,14 @@ const __jait_hook_2005 = async () => {
     guestToken = await signAuthToken(guest, jwtSecret);
     app = createApp();
   };
-const __jait_hook_2531 = async () => {
+const __jait_hook_2712 = async () => {
     await app.close();
     sqlite.close();
     vi.unstubAllGlobals();
   };
 /*__jait_scope_open__*/{
 const complete = false;
-await __jait_hook_2005();
+await __jait_hook_2186();
 try {
 await (async()=>{
 
@@ -796,11 +963,11 @@ await (async()=>{
     __jait_capture(4, (note.markdown), (transcript));
     if (!complete) __jait_capture(5, (note.markdown));
     __jait_capture(6, (note.path), (`Meetings/2026/11/2026-11-27 Meeting ${id}.md`));
-  
+
 })();
 
 } finally {
-await __jait_hook_2531();
+await __jait_hook_2712();
 }
 }
 }
