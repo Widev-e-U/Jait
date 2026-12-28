@@ -1,5 +1,5 @@
 // Translated fixture from packages/gateway/src/cli-start.test.ts; expected literals are in tail_static.rs.
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -411,8 +411,7 @@ await (async()=>{
 
     const f = await fixture({ available: false });
     const isolatedCli = join(f.root, "bin/jait.mjs");
-    await writeFile(isolatedCli, await readFile(cliPath));
-    await writeFile(join(f.root, "bin/safe-update.mjs"), await readFile(join(dirname(cliPath), "safe-update.mjs")));
+    await cp(dirname(cliPath), join(f.root, "bin"), { recursive: true });
     await writeFile(join(f.root, "package.json"), JSON.stringify({ type: "module", version: "0.0.0" }));
     await writeFile(join(f.root, "bin/compile-cache.mjs"), "export {};\n");
     await mkdir(join(f.root, "dist"));
