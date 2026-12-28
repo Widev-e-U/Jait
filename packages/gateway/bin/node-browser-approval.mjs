@@ -58,8 +58,8 @@ export async function requestBrowserApproval(base, device, signal) {
   });
   if (!started.ok) {
     await started.body?.cancel();
-    // Older gateways use the existing interactive sign-in flow.
-    if (started.status === 404 || started.status === 405) return undefined;
+    // Older gateways may require sign-in before routing an unsupported API request.
+    if ([401, 404, 405].includes(started.status)) return undefined;
     throw new Error(`The gateway could not start node approval (HTTP ${started.status}).`);
   }
   const { requestId, pollToken, expiresAt } = await readReply(started) ?? {};

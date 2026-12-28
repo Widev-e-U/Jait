@@ -56,6 +56,15 @@ describe("terminal browser approval", () => {
     for (const secret of [pollToken, credential, chatToken]) expect(instructions).not.toContain(secret);
   });
 
+  it.each([401, 404, 405])("uses terminal sign-in when the initial probe receives HTTP %i", async (status) => {
+    const fetch = vi.fn().mockResolvedValue(new Response(null, { status }));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(requestBrowserApproval(base, device, new AbortController().signal))
+      .resolves.toBeUndefined();
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("ends the setup when the browser denies the request", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const fetch = gatewayReplies({ status: "denied" });

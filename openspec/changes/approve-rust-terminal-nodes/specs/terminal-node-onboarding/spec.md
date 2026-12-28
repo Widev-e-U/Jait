@@ -22,6 +22,12 @@ The Rust gateway SHALL support short-lived, authenticated browser approval for a
 - **WHEN** a pending request is denied, expires, or is polled without its terminal-held secret
 - **THEN** the gateway does not issue device credentials through that request
 
+#### Scenario: An older gateway does not support browser pairing
+
+- **WHEN** the initial browser pairing probe receives HTTP 401, 404, or 405
+- **THEN** the terminal continues with the existing gateway sign-in flow
+- **AND** the gateway must still authenticate the user before node pairing
+
 ### Requirement: Chat in a trusted node project
 
 After browser approval, the terminal SHALL connect the node and open terminal chat in a project scoped to the locally trusted folder and approved device.

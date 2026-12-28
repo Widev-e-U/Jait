@@ -1,6 +1,6 @@
 ## Decisions
 
-The terminal creates a short-lived request against its chosen gateway. The browser link contains an unguessable request identifier and opens the approval screen directly. A separate polling secret stays on the terminal. The terminal builds the approval URL from the chosen origin. The browser uses its normal authenticated gateway session and returns to the request after OIDC sign-in.
+The terminal creates a short-lived request against its chosen gateway. The browser link contains an unguessable request identifier and opens the approval screen directly. A separate polling secret stays on the terminal. The terminal builds the approval URL from the chosen origin. The browser uses its normal authenticated gateway session and returns to the request after OIDC sign-in. Older gateways can reject the initial unauthenticated pairing probe with HTTP 401 before routing it or return 404 or 405. These responses on the initial probe fall back to the existing authenticated terminal sign-in. Errors after a pairing request begins end that request.
 
 The approval screen describes the access the terminal receives and allows individual node abilities to be enabled. Abilities start disabled. Only an authenticated user authorized to grant them can approve the request. The terminal receives device credentials through the polling channel after approval. Its chat credential is restricted to that device's chat purposes. Credentials stay in private local state, are scoped to the selected gateway and device, and may be revoked from the gateway.
 
