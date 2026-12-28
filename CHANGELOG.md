@@ -4,6 +4,12 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.2.20](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.20) — 2026-12-28
+
+- Restore Android question and approval popups — 6dbb1fc22
+
+Restore Android popups for questions and approval requests. Publish the shared package required by the gateway.
+
 ## [v0.2.19](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.19) — 2026-12-28
 
 - Connect terminal node search to its trusted-folder guard — 0b3f8dbbc
