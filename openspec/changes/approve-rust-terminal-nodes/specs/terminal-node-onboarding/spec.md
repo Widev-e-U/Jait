@@ -7,9 +7,9 @@ The Rust gateway SHALL support short-lived, authenticated browser approval for a
 #### Scenario: Approver is already signed in
 
 - **WHEN** a terminal user selects Node and enters the Rust gateway URL
-- **THEN** the terminal displays a link to that gateway and a confirmation code
+- **THEN** the terminal displays a link to that gateway
 - **AND** the signed-in browser shows the requesting device and the access to be granted
-- **AND** the user can enable individual node abilities before approving
+- **AND** the user can enable individual node abilities and approve directly from that page
 
 #### Scenario: Approver signs in with OIDC
 

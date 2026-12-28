@@ -3,7 +3,6 @@ import { CheckCircle2, ShieldCheck } from 'lucide-react'
 import { NODE_CAPABILITIES, NODE_CAPABILITY_DESCRIPTIONS, NODE_CAPABILITY_LABELS, type NodeCapability } from '@jait/shared'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
 import { LoadingState } from '@/components/ui/loading-state'
 import { Switch } from '@/components/ui/switch'
 import { readStartupThemeMode, useConfiguredTheme } from '@/hooks/use-configured-theme'
@@ -29,7 +28,7 @@ type Page =
 
 const invalidLink = 'This approval link is missing or has expired. Run Jait on the device to get a new link.'
 
-// Keep the approval session and confirmation code on the origin chosen in the terminal.
+// Send approval requests only to the gateway chosen in the terminal.
 function gatewayRequest(path: string, init?: RequestInit) {
   return fetch(path, {
     ...init,
@@ -44,10 +43,6 @@ function gatewayRequest(path: string, init?: RequestInit) {
 async function handleDecisionError(response: Response): Promise<string> {
   const body: { error?: string } | null = await response.clone().json().catch(() => null)
   switch (body?.error) {
-    case 'INVALID_CONFIRMATION_CODE':
-      return 'Enter the 8-digit confirmation code shown in the terminal.'
-    case 'PAIRING_CODE_MISMATCH':
-      return 'The terminal confirmation code did not match. Check the code or run Jait on the device to start a new request.'
     case 'DEVICE_NAME_TAKEN':
       return 'A node already uses this name. Run Jait on the device and choose a different name.'
     case 'DEVICE_ID_UNAVAILABLE':
@@ -78,9 +73,7 @@ export function NodePairingApproval({ requestId, signInStatus }: { requestId: st
   const [page, setPage] = useState<Page>({ kind: 'loading' })
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [permissions, setPermissions] = useState<NodeCapability[]>([])
-  const [confirmationCode, setConfirmationCode] = useState('')
   const [busy, setBusy] = useState(false)
-  const codeReady = /^[0-9]{8}$/.test(confirmationCode.trim())
   const [error, setError] = useState(
     signInStatus === 'unlinked'
       ? 'Link your single sign-on account in Jait Settings, then reopen this approval link.'
@@ -127,7 +120,7 @@ export function NodePairingApproval({ requestId, signInStatus }: { requestId: st
   }
 
   async function decide(approve: boolean) {
-    if (!path || page.kind !== 'request' || page.request.status !== 'pending' || busy || !codeReady) return
+    if (!path || page.kind !== 'request' || page.request.status !== 'pending' || busy) return
     const request = page.request
     setBusy(true)
     setError('')
@@ -138,30 +131,25 @@ export function NodePairingApproval({ requestId, signInStatus }: { requestId: st
         body: JSON.stringify({
           approve,
           ...(approve ? { permissions } : {}),
-          confirmationCode: confirmationCode.trim(),
         }),
       })
       if (response.status === 401) {
-        setConfirmationCode('')
         retry()
         return
       }
       if (response.status === 404 || response.status === 410) {
-        setConfirmationCode('')
         setPage({ kind: 'error', message: invalidLink, retryable: false })
         return
       }
       if (response.status === 409) {
         const body: { error?: string } | null = await response.clone().json().catch(() => null)
         if (body?.error === 'PAIRING_ALREADY_DECIDED') {
-          setConfirmationCode('')
           retry()
           return
         }
       }
       if (!response.ok) throw new Error(await handleDecisionError(response))
       const { status } = await response.json() as { status: PairingStatus }
-      setConfirmationCode('')
       setPage({ kind: 'request', request: { ...request, status } })
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not save your decision')
@@ -266,29 +254,11 @@ export function NodePairingApproval({ requestId, signInStatus }: { requestId: st
                   </fieldset>
                 )}
 
-                <div className="space-y-2">
-                  <label htmlFor="node-confirmation-code" className="block text-sm font-medium">Terminal confirmation code</label>
-                  <p id="node-confirmation-help" className="text-sm text-muted-foreground">Enter the 8-digit code shown in the terminal that requested this connection.</p>
-                  <Input
-                    id="node-confirmation-code"
-                    aria-describedby="node-confirmation-help"
-                    ignorePasswordManagers
-                    inputMode="numeric"
-                    spellCheck={false}
-                    required
-                    maxLength={16}
-                    disabled={busy}
-                    value={confirmationCode}
-                    onChange={event => setConfirmationCode(event.target.value)}
-                    className="max-w-56 font-mono"
-                  />
-                </div>
-
                 <div className="flex flex-wrap justify-end gap-2">
-                  <Button type="button" className="min-h-11" variant="outline" disabled={busy || !codeReady} onClick={() => void decide(false)}>
+                  <Button type="button" className="min-h-11" variant="outline" disabled={busy} onClick={() => void decide(false)}>
                     Decline
                   </Button>
-                  <Button type="submit" className="min-h-11" disabled={busy || !codeReady}>
+                  <Button type="submit" className="min-h-11" disabled={busy}>
                     {busy ? 'Saving…' : 'Approve node'}
                   </Button>
                 </div>

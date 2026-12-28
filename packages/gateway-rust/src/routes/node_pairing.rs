@@ -12,7 +12,6 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use subtle::ConstantTimeEq;
 
 use crate::{
     routes::auth::{self, AuthState, Error},
@@ -29,7 +28,6 @@ use crate::{
 
 const REQUEST_SECONDS: i64 = 10 * 60;
 const MAX_REQUESTS: u32 = 2048;
-const MAX_CONFIRMATION_ATTEMPTS: u32 = 5;
 const SUPPORTED_CAPABILITIES: [NodeCapability; 2] =
     [NodeCapability::Filesystem, NodeCapability::Terminal];
 
@@ -81,7 +79,6 @@ struct StartRequest {
 #[serde(rename_all = "camelCase")]
 struct Decision {
     approve: bool,
-    confirmation_code: String,
     #[serde(default)]
     permissions: Vec<NodeCapability>,
 }
@@ -98,12 +95,6 @@ fn derive_credentials(poll_token: &str) -> Credentials {
         node: format!("jait-node-{}", derive(b"jait:terminal-node:registration")),
         chat: format!("jait-terminal-chat-{}", derive(b"jait:terminal-node:chat")),
     }
-}
-
-fn confirmation_hash(key: &str, request_id: &str, code: &str) -> String {
-    let key = hmac::Key::new(hmac::HMAC_SHA256, key.as_bytes());
-    let message = format!("jait:terminal-node:confirm:{request_id}:{code}");
-    hex::encode(hmac::sign(&key, message.as_bytes()).as_ref())
 }
 
 fn reply(status: u16, body: Value) -> Response {
@@ -158,17 +149,13 @@ async fn start(
     request.capabilities.sort_unstable();
     request.capabilities.dedup();
 
-    let mut random = [0; 36];
+    let mut random = [0; 32];
     if let Err(error) = getrandom::fill(&mut random) {
         return internal(error.into());
     }
-    let poll_token = format!("jait-pair-{}", URL_SAFE_NO_PAD.encode(&random[..32]));
-    let code =
-        u32::from_be_bytes(random[32..].try_into().expect("four random bytes")) % 100_000_000;
-    let code = format!("{code:08}");
+    let poll_token = format!("jait-pair-{}", URL_SAFE_NO_PAD.encode(random));
     let request_id = uuid::Uuid::new_v4().to_string();
     let poll_hash = digest(&poll_token);
-    let code_hash = confirmation_hash(&auth.signing_secret(), &request_id, &code);
     let creds = derive_credentials(&poll_token);
     let store_id = request_id.clone();
     let result = auth
@@ -190,11 +177,12 @@ async fn start(
                 return Ok(None);
             }
             let platform = serde_json::to_value(request.platform)?;
+            // Existing databases require a value for the retired code_hash column.
             tx.execute(
                 "INSERT INTO rust_terminal_node_pairings
              (request_id, node_id, name, platform, project_path, capabilities, expires_at,
               poll_hash, code_hash, node_hash, chat_hash)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)",
                 params![
                     store_id,
                     request.id,
@@ -204,7 +192,6 @@ async fn start(
                     serde_json::to_string(&request.capabilities)?,
                     expires_at,
                     poll_hash,
-                    code_hash,
                     digest(&creds.node),
                     digest(&creds.chat)
                 ],
@@ -219,7 +206,6 @@ async fn start(
             json!({
                 "requestId": request_id,
                 "pollToken": poll_token,
-                "confirmationCode": code,
                 "expiresAt": expires_at,
             }),
         ),
@@ -285,7 +271,6 @@ async fn details(
 enum DecisionResult {
     Missing,
     AlreadyDecided,
-    BadCode,
     InvalidPermissions,
     UnavailableIdentity,
     DuplicateName,
@@ -297,14 +282,12 @@ fn apply_decision(
     db: &Connection,
     id: &str,
     user_id: &str,
-    code_hash: &str,
     decision: Decision,
 ) -> Result<DecisionResult, Error> {
     let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
     let record = tx
         .query_row(
-            "SELECT node_id, name, platform, capabilities, status, code_hash,
-                node_hash, chat_hash, attempts
+            "SELECT node_id, name, platform, capabilities, status, node_hash, chat_hash
          FROM rust_terminal_node_pairings
          WHERE request_id = ? AND expires_at > ? AND (owner_id IS NULL OR owner_id = ?)",
             params![id, chrono::Utc::now().timestamp(), user_id],
@@ -317,42 +300,16 @@ fn apply_decision(
                     row.get::<_, String>(4)?,
                     row.get::<_, String>(5)?,
                     row.get::<_, String>(6)?,
-                    row.get::<_, String>(7)?,
-                    row.get::<_, u32>(8)?,
                 ))
             },
         )
         .optional()?;
-    let Some((
-        node_id,
-        name,
-        platform,
-        capabilities,
-        status,
-        expected_code,
-        node_hash,
-        chat_hash,
-        attempts,
-    )) = record
-    else {
+    let Some((node_id, name, platform, capabilities, status, node_hash, chat_hash)) = record else {
         return Ok(DecisionResult::Missing);
     };
     if status != "pending" {
         return Ok(DecisionResult::AlreadyDecided);
     }
-    if attempts >= MAX_CONFIRMATION_ATTEMPTS
-        || !bool::from(code_hash.as_bytes().ct_eq(expected_code.as_bytes()))
-    {
-        if attempts < MAX_CONFIRMATION_ATTEMPTS {
-            tx.execute(
-                "UPDATE rust_terminal_node_pairings SET attempts = attempts + 1 WHERE request_id = ?",
-                [id],
-            )?;
-            tx.commit()?;
-        }
-        return Ok(DecisionResult::BadCode);
-    }
-
     let outcome = if decision.approve {
         let capabilities = serde_json::from_str::<Vec<NodeCapability>>(&capabilities)?;
         if decision.permissions.len() > capabilities.len()
@@ -401,22 +358,12 @@ async fn decide(
         Ok(user) => user,
         Err(response) => return *response,
     };
-    if decision.confirmation_code.len() != 8
-        || !decision
-            .confirmation_code
-            .bytes()
-            .all(|byte| byte.is_ascii_digit())
-    {
-        return fail(400, "INVALID_CONFIRMATION_CODE");
-    }
-    let hash = confirmation_hash(&auth.signing_secret(), &id, &decision.confirmation_code);
     match auth
-        .with_database(move |db| apply_decision(db, &id, &user.id, &hash, decision))
+        .with_database(move |db| apply_decision(db, &id, &user.id, decision))
         .await
     {
         Ok(DecisionResult::Missing) => not_found(),
         Ok(DecisionResult::AlreadyDecided) => fail(409, "PAIRING_ALREADY_DECIDED"),
-        Ok(DecisionResult::BadCode) => fail(403, "PAIRING_CODE_MISMATCH"),
         Ok(DecisionResult::InvalidPermissions) => fail(400, "INVALID_DEVICE_PERMISSIONS"),
         Ok(DecisionResult::UnavailableIdentity) => fail(409, "DEVICE_ID_UNAVAILABLE"),
         Ok(DecisionResult::DuplicateName) => fail(409, "DEVICE_NAME_TAKEN"),

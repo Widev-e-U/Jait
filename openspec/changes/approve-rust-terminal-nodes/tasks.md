@@ -1,14 +1,19 @@
 ## 1. Browser approval
 
-- [ ] Add bounded approval requests and terminal-only credential delivery.
-- [ ] Add the browser approval screen with OIDC sign-in and ability selection.
+- [x] Add bounded approval requests and terminal-only credential delivery.
+- [x] Add the browser approval screen with OIDC sign-in and ability selection.
 
 ## 2. Terminal onboarding
 
-- [ ] Connect interactive node setup to browser approval and persist scoped device credentials.
-- [ ] Connect the node, record the trusted folder as a project, and open terminal chat with provider and model selection.
+- [x] Connect interactive node setup to browser approval and persist scoped device credentials.
+- [x] Connect the node, record the trusted folder as a project, and open terminal chat with provider and model selection.
 
 ## 3. Verification
 
-- [ ] Cover credential boundaries, approval and denial, and trusted folder registration.
-- [ ] Validate the OpenSpec change and run the relevant Rust and UI checks.
+- [x] Cover credential boundaries, approval and denial, and trusted folder registration.
+- [x] Validate OpenSpec and verify first-run setup against the Rust gateway and browser fixtures.
+
+## 4. Link-only approval
+
+- [x] Remove confirmation codes from the terminal request and the browser approval form.
+- [x] Verify signed-in approval, OIDC return and terminal-only credential redemption.

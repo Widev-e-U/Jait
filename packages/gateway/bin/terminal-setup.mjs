@@ -297,7 +297,7 @@ export async function runInteractiveTerminal({
     return auth;
   };
 
-  const enterChat = async (base, auth, nodeId, nodeStatus, scope) => {
+  const enterChat = async (base, auth, nodeId, nodeStatus, setProjectRoot) => {
     const projectPath = await realpath(process.cwd());
     if (!isFolderTrusted(mutableState, auth.origin, nodeId, projectPath)) {
       const decision = prompts
@@ -315,7 +315,7 @@ export async function runInteractiveTerminal({
     }
 
     const savedSelection = readSelections(mutableState)[scopeKey(auth.origin, nodeId)];
-    scope?.setProjectRoot(projectPath);
+    setProjectRoot?.(projectPath);
     try {
       return await openChat({
         gatewayUrl: base.href,
@@ -332,8 +332,7 @@ export async function runInteractiveTerminal({
           });
         },
         onLogout: async () => {
-          scope?.setProjectRoot(undefined);
-          await scope?.onLogout();
+          setProjectRoot?.(undefined);
           await persistState({ token: undefined });
           await auth.onLogout?.();
         },
@@ -347,7 +346,7 @@ export async function runInteractiveTerminal({
         },
       });
     } finally {
-      scope?.setProjectRoot(undefined);
+      setProjectRoot?.(undefined);
     }
   };
 

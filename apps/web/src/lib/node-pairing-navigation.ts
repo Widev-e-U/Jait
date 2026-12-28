@@ -10,7 +10,6 @@ export function readNodePairingRequestId(query: URLSearchParams): string | null 
 }
 
 export function rememberNodePairingSignIn(requestId: string): void {
-  // The confirmation code is separate and stays in the terminal during sign-in.
   window.sessionStorage.setItem(SIGN_IN_REQUEST_KEY, JSON.stringify({
     requestId,
     expiresAt: Date.now() + SIGN_IN_ATTEMPT_MS,

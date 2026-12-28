@@ -2324,6 +2324,7 @@ async fn terminal_pairing_requires_browser_approval_and_revokes_both_credentials
             .post(&pairing_api)
             .json(&json!({
                 "id": id, "name": id, "platform": "linux",
+                "projectPath": "/home/approved/notes",
                 "capabilities": ["terminal", "filesystem"]
             }))
             .send()
@@ -2332,21 +2333,30 @@ async fn terminal_pairing_requires_browser_approval_and_revokes_both_credentials
         assert_eq!(response.status(), StatusCode::CREATED);
         assert_eq!(response.headers()["cache-control"], "no-store");
         let body = response.json::<Value>().await.unwrap();
+        assert!(body.get("confirmationCode").is_none());
         (
             format!("{}/{}", pairing_api, body["requestId"].as_str().unwrap()),
             body["pollToken"].as_str().unwrap().to_owned(),
-            body["confirmationCode"].as_str().unwrap().to_owned(),
         )
     };
-    let (request, poll_token, code) = request_node("terminal-device").await;
+    let (request, poll_token) = request_node("terminal-device").await;
     let poll_api = format!("{request}/poll");
     let poll = || client.post(&poll_api).bearer_auth(&poll_token);
-    let decision =
-        json!({"approve": true, "confirmationCode": code, "permissions": ["filesystem"]});
+    let decision = json!({"approve": true, "permissions": ["filesystem"]});
     let browser = || client.post(&request).header("cookie", &browser_cookie);
 
     assert_eq!(
         client.get(&request).send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        client
+            .post(&request)
+            .json(&decision)
+            .send()
+            .await
+            .unwrap()
+            .status(),
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
@@ -2369,9 +2379,11 @@ async fn terminal_pairing_requires_browser_approval_and_revokes_both_credentials
         .await
         .unwrap();
     assert_eq!(preview["id"], "terminal-device");
+    assert_eq!(preview["projectPath"], "/home/approved/notes");
     assert_eq!(preview["capabilities"], json!(["terminal", "filesystem"]));
     assert!(preview.get("pollToken").is_none());
     assert!(preview.get("confirmationCode").is_none());
+    assert!(preview.get("confirmationRequired").is_none());
     assert_eq!(
         browser()
             .header("origin", "https://other.invalid")
@@ -2382,23 +2394,9 @@ async fn terminal_pairing_requires_browser_approval_and_revokes_both_credentials
             .status(),
         StatusCode::FORBIDDEN
     );
-    let wrong = if code == "12345678" {
-        "87654321"
-    } else {
-        "12345678"
-    };
     assert_eq!(
         browser()
-            .json(&json!({"approve": true, "confirmationCode": wrong}))
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        browser()
-            .json(&json!({"approve": true, "confirmationCode": code, "permissions": ["camera"]}))
+            .json(&json!({"approve": true, "permissions": ["camera"]}))
             .send()
             .await
             .unwrap()
@@ -2467,10 +2465,13 @@ async fn terminal_pairing_requires_browser_approval_and_revokes_both_credentials
         "id": "terminal-device", "name": "terminal-device", "platform": "linux", "role": "remote"
     }});
     let mut scoped_chat_socket = node_ws_connect(&gateway.base, Some(chat_token)).await;
-    assert_eq!(
-        node_ws_read(&mut scoped_chat_socket).await["payload"]["authenticated"],
-        false
-    );
+    let rejection = node_ws_read(&mut scoped_chat_socket).await;
+    assert_eq!(rejection["type"], "error");
+    assert_eq!(rejection["payload"]["code"], "UNAUTHORIZED");
+    assert_eq!(rejection["payload"]["message"], "Authentication failed");
+    let close = node_ws_read_frame(&mut scoped_chat_socket).await;
+    assert_eq!(close.opcode, jait_gateway::ws::OpCode::Close);
+    assert_eq!(close.close_code(), Some(4001));
     let mut node = node_ws_connect(&gateway.base, Some(credential)).await;
     assert_eq!(
         node_ws_read(&mut node).await["payload"]["authenticated"],
@@ -2509,7 +2510,7 @@ async fn terminal_pairing_requires_browser_approval_and_revokes_both_credentials
         .query_row(
             "SELECT COUNT(*) FROM rust_terminal_chat_credentials",
             [],
-            |row| row.get::<_, u64>(0),
+            |row| row.get::<_, i64>(0),
         )
         .unwrap();
     assert_eq!(count, 0);
@@ -2525,11 +2526,11 @@ async fn terminal_pairing_requires_browser_approval_and_revokes_both_credentials
         StatusCode::UNAUTHORIZED
     );
 
-    let (denied_request, denied_token, denied_code) = request_node("denied-device").await;
+    let (denied_request, denied_token) = request_node("denied-device").await;
     client
         .post(&denied_request)
         .header("cookie", &browser_cookie)
-        .json(&json!({"approve": false, "confirmationCode": denied_code}))
+        .json(&json!({"approve": false}))
         .send()
         .await
         .unwrap()
@@ -2545,7 +2546,7 @@ async fn terminal_pairing_requires_browser_approval_and_revokes_both_credentials
         .await
         .unwrap();
     assert_eq!(denied, json!({"status": "denied"}));
-    let (expired_request, expired_token, _) = request_node("expired-device").await;
+    let (expired_request, expired_token) = request_node("expired-device").await;
     db.execute(
         "UPDATE rust_terminal_node_pairings SET expires_at = 0 WHERE node_id = 'expired-device'",
         [],

@@ -62,10 +62,9 @@ export async function requestBrowserApproval(base, device, signal) {
     if (started.status === 404 || started.status === 405) return undefined;
     throw new Error(`The gateway could not start node approval (HTTP ${started.status}).`);
   }
-  const { requestId, pollToken, confirmationCode, expiresAt } = await readReply(started) ?? {};
+  const { requestId, pollToken, expiresAt } = await readReply(started) ?? {};
   if (typeof requestId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/u.test(requestId) ||
       !isBrowserCredential(pollToken, "jait-pair-") ||
-      typeof confirmationCode !== "string" || !/^\d{8}$/u.test(confirmationCode) ||
       !Number.isSafeInteger(expiresAt)) {
     throw new Error("The gateway returned an invalid node approval request.");
   }
@@ -73,7 +72,7 @@ export async function requestBrowserApproval(base, device, signal) {
   const approval = new URL("node-pairing", base);
   approval.searchParams.set("requestId", requestId);
   console.error(`\nOpen this link to approve this node:\n  ${approval.href}`);
-  console.error(`Confirmation code: ${confirmationCode}\nWaiting for approval. Press Ctrl+C to cancel.\n`);
+  console.error(`Waiting for approval. Press Ctrl+C to cancel.\n`);
   const deadlineAt = Math.min(expiresAt * 1000, Date.now() + 10 * 60_000);
   while (Date.now() < deadlineAt) {
     await delay(1200, undefined, { signal });

@@ -4,7 +4,7 @@ A new terminal node currently asks for gateway credentials in the terminal and l
 
 ## What Changes
 
-- Offer Node in interactive terminal setup and print an approval link on the selected Rust gateway.
+- Offer Node in interactive terminal setup and print an approval link on the selected Rust gateway. The signed-in approver can act directly from the link.
 - Use the gateway's existing browser sign-in, including OIDC, before showing the approval form.
 - Display the identity of the requesting device and the access being granted. Let the approver select the node abilities before approval.
 - Connect the approved node automatically, ask for local folder trust, and start normal terminal chat in a project registered to that node.

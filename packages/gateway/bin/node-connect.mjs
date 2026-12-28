@@ -71,7 +71,8 @@ Run jait node again to reconnect using the saved gateway. Press Ctrl+C to stop.
 
 Options:
   --name <name>  Name shown on the gateway (defaults to this computer's hostname)
-  --pair         Request approval again to replace this gateway's saved credential
+  --pair         Request approval again. If the device is already approved,
+                 revoke its approval in the gateway before pairing again.
 
 Environment:
   JAIT_PRIMARY_GATEWAY  Set a gateway URL for unattended runs
@@ -201,17 +202,10 @@ Environment:
       if (!quiet) {
         console.error("Jait node connected.");
       }
-      const scope = approval && chatSignIn?.scopedNodeChat ? {
-        setProjectRoot: runner.setTerminalChatProjectRoot,
-        onLogout: async () => {
-          const saved = await readSavedConnection(statePath);
-          if (saved?.gateway !== gateway.href || saved.nodeId !== runner.nodeId || saved.chatToken !== approval.chatToken) return;
-          const { chatToken, ...connection } = saved;
-          void chatToken;
-          await writePrivateTerminalState(statePath, connection);
-        },
-      } : undefined;
-      await chat.open(base, chatSignIn, runner.nodeId, nodeStatus, scope);
+      const setProjectRoot = approval && chatSignIn?.scopedNodeChat
+        ? runner.setTerminalChatProjectRoot
+        : undefined;
+      await chat.open(base, chatSignIn, runner.nodeId, nodeStatus, setProjectRoot);
       return;
     }
     console.log("Jait node connected. Press Ctrl+C to stop.");

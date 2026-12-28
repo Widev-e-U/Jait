@@ -576,7 +576,12 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
                 break;
               }
               await context.onLogout();
-              printStatus("Cleared saved terminal sign-in. Leaving chat…", "warning");
+              printStatus(
+                context.scopedNodeChat
+                  ? "Terminal chat closed. You can manage this node's approval in the gateway."
+                  : "Cleared saved terminal sign-in. Leaving chat…",
+                "warning",
+              );
               stopped = true;
               break;
             }

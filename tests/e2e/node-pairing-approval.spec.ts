@@ -15,7 +15,7 @@ const request = {
   projectPath: '/home/example/workspace/jait-node-example',
 }
 
-test('approval shows device access and sends the selected grants with the terminal code', async ({ page }) => {
+test('approval shows device access and sends the selected grants directly', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const decisions: unknown[] = []
   await page.route(requestUrl, async route => {
@@ -23,12 +23,7 @@ test('approval shows device access and sends the selected grants with the termin
       await route.fulfill({ json: request })
       return
     }
-    const decision = route.request().postDataJSON()
-    decisions.push(decision)
-    if (decision.confirmationCode !== '01234567') {
-      await route.fulfill({ status: 403, json: { error: 'PAIRING_CODE_MISMATCH' } })
-      return
-    }
+    decisions.push(route.request().postDataJSON())
     await route.fulfill({ json: { status: 'approved' } })
   })
 
@@ -44,7 +39,9 @@ test('approval shows device access and sends the selected grants with the termin
   await filesystem.focus()
   await page.keyboard.press('Space')
   await expect(filesystem).toBeChecked()
-  await expect(page.getByRole('button', { name: 'Approve node' })).toBeDisabled()
+  await expect(page.getByRole('textbox')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Approve node' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Decline' })).toBeEnabled()
 
   await page.setViewportSize({ width: 320, height: 844 })
   await expect.poll(() => page.getByRole('main').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
@@ -52,23 +49,13 @@ test('approval shows device access and sends the selected grants with the termin
   if (process.env.JAIT_CAPTURE_NODE_PAIRING === '1') {
     const shots = path.resolve(__dirname, '../../.jait/shots')
     await mkdir(shots, { recursive: true })
-    await page.screenshot({ path: path.join(shots, 'node-pairing-fixture.png'), animations: 'disabled' })
+    await page.screenshot({ path: path.join(shots, 'node-pairing-link-only.png'), animations: 'disabled' })
   }
 
-  const code = page.getByLabel('Terminal confirmation code')
-  await code.fill('11111111')
-  await page.getByRole('button', { name: 'Approve node' }).click()
-  await expect(page.getByRole('alert')).toContainText('The terminal confirmation code did not match')
-  await expect(filesystem).toBeChecked()
-
-  await code.fill('01234567')
   await page.getByRole('button', { name: 'Approve node' }).click()
   await expect(page.getByRole('heading', { name: 'Node approved' })).toBeVisible()
   await expect(page.getByRole('status')).toContainText('Return to the terminal on Studio laptop')
-  expect(decisions).toEqual([
-    { approve: true, permissions: ['filesystem'], confirmationCode: '11111111' },
-    { approve: true, permissions: ['filesystem'], confirmationCode: '01234567' },
-  ])
+  expect(decisions).toEqual([{ approve: true, permissions: ['filesystem'] }])
 })
 
 test('a signed-out owner returns from OIDC to the same approval request', async ({ page }) => {
@@ -91,6 +78,7 @@ test('a signed-out owner returns from OIDC to the same approval request', async 
   await expect(page).toHaveURL(new RegExp('/node-pairing\\?requestId=' + requestId + '$'))
   await expect(page.getByText('Studio laptop')).toBeVisible()
   await expect(page.getByRole('switch', { name: 'Filesystem' })).not.toBeChecked()
+  await expect(page.getByRole('button', { name: 'Approve node' })).toBeEnabled()
   expect(await page.evaluate(() => sessionStorage.getItem('jait:node-pairing-sign-in'))).toBeNull()
 })
 
