@@ -50,7 +50,8 @@ export const JAIT_PAGES = {
     title: "Chat", path: "/",
     description: "Ask Jait to work in a personal or project conversation, use tools, and inspect the results.",
     examples: ["Start a chat", "Find a prior conversation", "Run a command in this project"],
-    features: [{ id: "diagrams", description: "Render Mermaid diagrams directly in chat with preserved source and visible parse errors.", toolRefs: ["diagram.render"] },
+    features: [{ id: "camera", description: "Inspect local webcams, review YOLO setup, approve a snapshot or timed analysis and stop capture.", toolRefs: ["camera.inspect", "camera.plan", "camera.install", "camera.snapshot", "camera.live", "camera.stop"] },
+      { id: "diagrams", description: "Render Mermaid diagrams directly in chat with preserved source and visible parse errors.", toolRefs: ["diagram.render"] },
       { id: "navigation", description: "Render an explicit link to where a Jait change happened.", toolRefs: ["jait.link"] },
       { id: "team_chat", href: "/?panel=team-chats",
         examples: ["Chat with my team", "Team chat", "Talk to my agents", "Mit meinem Team tratschen", "Mit meinem Team reden", "Mit meinen Agenten chatten"], description: "Open or create team chats with saved agents, address handoffs, and participate in room conversations.", toolRefs: ["team.chat"] },
@@ -64,7 +65,7 @@ export const JAIT_PAGES = {
       { id: "attachments", description: "Find and read original uploads in this chat, or save an exact copy for local processing.", toolRefs: ["chat.attachment.list", "chat.attachment.read", "chat.attachment.save"] },
       { id: "history", description: "Search persisted conversations and inspect exact chat traces.", toolRefs: ["session.search", "chat.traces"] },
       { id: "workspace", description: "Read, edit, search, execute, and preview work in the active project.", toolRefs: ["read", "edit", "search", "jait.terminal", "browser.open"] }],
-    toolPrefixes: ["loop.", "chat.", "session.", "file.", "terminal.", "preview.", "browser.", "web.", "project.", "surface.", "screen.", "voice.", "architecture."],
+    toolPrefixes: ["camera.", "loop.", "chat.", "session.", "file.", "terminal.", "preview.", "browser.", "web.", "project.", "surface.", "screen.", "voice.", "architecture."],
   },
   messenger: {
     integration: "messenger",

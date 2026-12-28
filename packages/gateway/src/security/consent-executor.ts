@@ -140,8 +140,9 @@ export class ConsentAwareExecutor {
     const agent = context.personaAgentId || context.threadId || options.suppressApprovalPrompt
       || context.requestedBy.startsWith("sub-agent:");
     const outgoing = Boolean(agent && agentOutgoingAction(toolName, (input ?? {}) as Record<string, unknown>, this.toolRegistry.get(toolName)));
+    const cameraApproval = ["camera.install", "camera.snapshot", "camera.live"].includes(toolName);
     // Bind approval to a snapshot even if a caller reuses its argument object.
-    if (outgoing) input = structuredClone(input);
+    if (outgoing || cameraApproval) input = structuredClone(input);
     const settingsWrite = toolName === SETTINGS_UPDATE;
     const args = (input ?? {}) as Record<string, unknown>;
     if (toolName === "email_send" && (typeof args.to !== "string" || !args.to.trim())) {
@@ -161,7 +162,7 @@ export class ConsentAwareExecutor {
       (toolName === "team.chat" && args.action === "send") || toolName === "project.message"
     );
     const changesDefaultAccess = settingsWrite && (Object.hasOwn(args, "defaultChatRuntimeMode") || Object.hasOwn(args, "defaultAgentSandbox"));
-    const requiresActionApproval = outgoing || changesDefaultAccess || (!isFullAccess && (
+    const requiresActionApproval = cameraApproval || outgoing || changesDefaultAccess || (!isFullAccess && (
       delegatesWork || toolName === "email_send" || toolName === "browser.eval" || Boolean(sendsOutsideChannel)
     ));
 
@@ -196,7 +197,10 @@ export class ConsentAwareExecutor {
       : this.buildSummary(toolName, input);
     const preview = destination ? { ...this.buildPreview(toolName, input), ...destination } : this.buildPreview(toolName, input);
 
-    let irreversibleReason: string | undefined;
+    let irreversibleReason: string | undefined = cameraApproval
+      ? toolName === "camera.install" ? "Download verified Ultralytics weights to the gateway"
+        : "Open the selected gateway camera once. Scene results including requested text enter chat"
+      : undefined;
     if (COMMAND_TOOL_NAMES.has(toolName)) {
       if (typeof args.command === "string") {
         const commandPermission = toolName === "execute" || toolName === "jait.terminal"
@@ -324,7 +328,7 @@ export class ConsentAwareExecutor {
       timeoutMs: options.consentTimeoutMs,
       approvalUserId,
       approvalKey,
-      individualApproval: outgoing,
+      individualApproval: cameraApproval || outgoing,
       onPending: options.onApprovalRequired,
       // Close an approval with the live call or worker that requested it.
       signal: requiresActionApproval || ["voice-assistant", "workflow", "loop.check"].includes(context.requestedBy)
