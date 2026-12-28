@@ -157,8 +157,8 @@
     },
     {
       "path": "packages/gateway/src/services/session-state.ts",
-      "sha256": "d1a4a382345571df4fc1f4c80792bf8bf5998c6ecd8317e93ecec3f8228396c0",
-      "review": "Regression comparison only. Real SQLite reads/upserts/deletes, per-session and optional-key isolation, cross-session key lookup, primitive/nested JSON, empty/invalid/nullable stored JSON and proto-key JSON behavior. Repository boundary has no route authority; HTTP adapters must authorize access. Extended exact stored-text, numeric key ordering, inherited legacy state, partial-failure and native database reopening contracts. Canonical implementation consolidated in json_state; no additional component credit.",
+      "sha256": "5cab9f31f441ffe0818cc75445f11c45b551407569a7beebdf3872645939cc7e",
+      "review": "Regression comparison only. Queue filtering by consumed IDs needs new comparison cases. Real SQLite reads/upserts/deletes, per-session and optional-key isolation, cross-session key lookup, primitive/nested JSON, empty/invalid/nullable stored JSON and proto-key JSON behavior. Repository boundary has no route authority; HTTP adapters must authorize access. Extended exact stored-text, numeric key ordering, inherited legacy state, partial-failure and native database reopening contracts. Canonical implementation consolidated in json_state; no additional component credit.",
       "cases": [
         {
           "id": "trust_thresholds_reverts_resets_and_action_isolation_match_in_memory_and_sqlite",
@@ -336,7 +336,7 @@
           "target": "gateway_rust_session_http"
         }
       ],
-      "comparison_only": "implemented"
+      "comparison_only": "partial"
     },
     {
       "path": "packages/gateway/src/services/project-state.ts",
@@ -862,8 +862,8 @@
     },
     {
       "path": "packages/gateway/src/services/chat-traces.ts",
-      "sha256": "432eb25e08f25cac3268099182fbcd8e24d40b2c14bcc5be2ece6774ac6eb6f5",
-      "review": "Read-only SQLite traces: session and independent thread owner filtering (including empty/unowned IDs), missing-resource responses, chronological recent message/activity limits/defaults/floors/caps, optional context/thinking/tool fields, omitted malformed JSON versus explicit parsed null, and visible query failures. Owner-filter mutation fails the same isolation assertion and restoration passes. Focused persisted JSON fields cover finite numbers and well-formed Unicode; legacy overflow literals and lone-surrogate JSON parsing remain unverified. Run on the bounded database worker.",
+      "sha256": "be83c75454b12f3f03820052f13c002ebed8f2910d93db1b89806b98ffc52e2d",
+      "review": "Regression comparison only. Direct thread lookup and team room hints need additional coverage. Read-only SQLite traces: session and independent thread owner filtering (including empty/unowned IDs), missing-resource responses, chronological recent message/activity limits/defaults/floors/caps, optional context/thinking/tool fields, omitted malformed JSON versus explicit parsed null, and visible query failures. Owner-filter mutation fails the same isolation assertion and restoration passes. Focused persisted JSON fields cover finite numbers and well-formed Unicode; legacy overflow literals and lone-surrogate JSON parsing remain unverified. Run on the bounded database worker.",
       "cases": [
         {
           "id": "traces_enforce_session_and_thread_owner_filters_and_report_missing_chat_uniformly",
@@ -920,7 +920,8 @@
           "source": "tests/contract/tests/gateway_rust_history.rs",
           "target": "gateway_rust_history"
         }
-      ]
+      ],
+      "comparison_only": "partial"
     },
     {
       "path": "packages/gateway/src/services/session-search.ts",
@@ -1105,8 +1106,8 @@
     },
     {
       "path": "packages/gateway/src/tools/chat-traces-tools.ts",
-      "sha256": "68c21b83e277a59277ed1d332ba2af83d9962fec2e2d3874f562a6b20df35071",
-      "review": "Exact tool metadata and schema-valid native SQLite trace execution; context owner/missing/unowned filters, inclusion flags/limits, exact counts and first-six-thread previews, empty-model formatting and query failures. Missing context owner mutation fails. Registry/consent dispatch integration remains separate.",
+      "sha256": "9176cd7313ee643bef155fe12ae179b1b8371313e37db8bd4dbc35d312d5074b",
+      "review": "Regression comparison only. Thread summaries, updated metadata and missing-resource hints need additional coverage. Exact tool metadata and schema-valid native SQLite trace execution; context owner/missing/unowned filters, inclusion flags/limits, exact counts and first-six-thread previews, empty-model formatting and query failures. Missing context owner mutation fails. Registry/consent dispatch integration remains separate.",
       "cases": [
         {
           "id": "preview_text_uses_ecmascript_whitespace_utf16_and_all_budget_boundaries",
@@ -1143,7 +1144,8 @@
           "source": "tests/contract/tests/gateway_rust_conversation_tools.rs",
           "target": "gateway_rust_conversation_tools"
         }
-      ]
+      ],
+      "comparison_only": "partial"
     },
     {
       "path": "packages/gateway/src/services/chat-notifications.ts",
@@ -1205,7 +1207,7 @@
     {
       "path": "packages/gateway/src/tools/user-question-tools.ts",
       "sha256": "ccacff0acf03b86264e3b713f8bab046b99690ae846cce5864f72d348dbe85f3",
-      "review": "Regression comparison only. Shared metadata and schema excluding TS-only roomId delivery, native pending-question lifecycle, Unicode input normalization, ordered duplicate errors, authenticated context ownership, answer/cancel results and no-expiry pending behavior. Refreshed for resumable owner/session-bound waits, answer retention between calls, 60-second pending deadline, one-time collection and MCP tool envelopes; exact metadata, twelve refresh contract tests, three native tests and three restored mutations caught by both suites.",
+      "review": "Full metadata/schema parity, native pending-question lifecycle, Unicode input normalization, ordered duplicate errors, authenticated context ownership, answer/cancel results and no-expiry pending behavior. Refreshed for resumable owner/session-bound waits, answer retention between calls, 60-second pending deadline, one-time collection and MCP tool envelopes; exact metadata, twelve refresh contract tests, three native tests and three restored mutations caught by both suites. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target(s) gateway_rust_user_ask, gateway_rust_user_ask_resume passed (code 0) on serial receipt contract-runs/run-GgVUE6 (overall exit 0) run 2026-12-18 against the current snapshot; reference_sha256 refreshed to the current reference file and remaining cleared.",
       "cases": [
         {
           "id": "user_ask_metadata_matches_real_constructor",
@@ -1227,8 +1229,7 @@
           "source": "tests/contract/tests/gateway_rust_user_ask.rs",
           "target": "gateway_rust_user_ask"
         }
-      ],
-      "comparison_only": "implemented"
+      ]
     },
     {
       "path": "packages/gateway/src/tools/prompts/claude-prompt.ts",
@@ -1796,8 +1797,8 @@
     },
     {
       "path": "packages/gateway/src/providers/todo-result.ts",
-      "sha256": "e6b46a723a38db4b8cf95728e3c207b806650d091a7f8752d31813a0ed9b33fc",
-      "review": "Native UTF-16 estimates and provider todo normalization with real TypeScript comparisons and restored mutations; see native-context review. Typed JSON/scalar strings define the native boundary.",
+      "sha256": "0382b0ec231356a54c893a028e8c93517def7673d83626ddf5f44f8ea717de7a",
+      "review": "Regression comparison only. Additional tool aliases and steps payloads need new normalization cases. Native UTF-16 estimates and provider todo normalization with real TypeScript comparisons and restored mutations; see native-context review. Typed JSON/scalar strings define the native boundary.",
       "cases": [
         {
           "id": "token_estimates_count_utf16_text_json_and_ceiling_boundaries",
@@ -1829,12 +1830,13 @@
           "source": "tests/contract/tests/gateway_rust_context.rs",
           "target": "gateway_rust_context"
         }
-      ]
+      ],
+      "comparison_only": "partial"
     },
     {
       "path": "packages/gateway/src/providers/provider-snapshot.ts",
       "sha256": "07448f1542663b848751cf5d7f81e5626063d6445ec2257a1ae646baac8ef9c1",
-      "review": "Regression comparison only. Native async snapshot cache and Linux credential persistence compared with real TypeScript, controlled deferred probes and exact filesystem effects; restored mutations fail then pass. See native-provider-helpers review. Provider execution remains unported.",
+      "review": "Native async snapshot cache and Linux credential persistence compared with real TypeScript, controlled deferred probes and exact filesystem effects; restored mutations fail then pass. See native-provider-helpers review. Provider execution remains unported. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. Batch 64 (2026-12-18): listed gateway_rust_provider_helpers target rerun on contract-runs/run-znlvDz passed 9/9 (exit 0), including snapshot dedup across cold/forced/warm/stale/invalidated work and order-preserving availability/auth failure localization across owners; reference_sha256 refreshed and remaining cleared.",
       "cases": [
         {
           "id": "credential_files_preserve_connections_permissions_and_invalid_data",
@@ -1861,8 +1863,7 @@
           "source": "tests/contract/tests/gateway_rust_provider_helpers.rs",
           "target": "gateway_rust_provider_helpers"
         }
-      ],
-      "comparison_only": "implemented"
+      ]
     },
     {
       "path": "packages/gateway/src/providers/opencode-credentials.ts",
@@ -1899,7 +1900,7 @@
     {
       "path": "packages/gateway/src/routes/user-questions.ts",
       "sha256": "80aa5d30103ff78209322e54658be3d7b3fc0f8bc1046d2e4a2312bafc10e049",
-      "review": "Regression comparison only. Native HTTP input/hook and execution guard contracts with real TypeScript comparison and restored mutations; see native-question-http. Focused native inputs and runtime boundaries are documented.",
+      "review": "Native HTTP input/hook and execution guard contracts with real TypeScript comparison and restored mutations; see native-question-http. Focused native inputs and runtime boundaries are documented. Refreshed for resumable owner/session-bound waits, answer retention between calls, 60-second pending deadline, one-time collection and MCP tool envelopes; exact metadata, twelve refresh contract tests, three native tests and three restored mutations caught by both suites. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target(s) gateway_rust_question_http, gateway_rust_user_ask_resume passed (code 0) on serial receipt contract-runs/run-bp4Czd (overall exit 0) run 2026-12-18 against the current snapshot; reference_sha256 refreshed to the current reference file and remaining cleared.",
       "cases": [
         {
           "id": "question_requests_enforce_owners_cookie_auth_session_filters_and_resolution",
@@ -1936,8 +1937,7 @@
           "source": "tests/contract/tests/gateway_rust_question_http.rs",
           "target": "gateway_rust_question_http"
         }
-      ],
-      "comparison_only": "implemented"
+      ]
     },
     {
       "path": "packages/gateway/src/services/user-secrets.ts",
@@ -2405,7 +2405,7 @@
     {
       "path": "packages/gateway/src/providers/provider-auth.ts",
       "sha256": "1dc5c7c0e31da8bed1103169027cf19c13dc0e2fdc03308d4f1bc34484a1df2d",
-      "review": "Regression comparison only. The six cases cover command parsing, output, login input and process cleanup as described in tests/contract/reviews/native-provider-auth.md. They do not establish isolated account launch or ownership of code entry in the new child lifecycle.",
+      "review": "Native Linux authentication children with literal argument parsing, filtered/ordered environment, bounded UTF-16 output, timeout and device-login state, explicit process ownership, input and overload handling. Real child/reference comparisons, 37 TypeScript tests, ten native executions, strict Clippy and three restored mutations. Windows execution and live provider credential integration remain separate. Batch 55 (2026-12-18): listed gateway_rust_provider_auth target rerun on contract-runs/run-oHa78C passed 10/10 (whole invocation exit 0), including the child lifecycle cases, on this Linux host in an unsandboxed service context; reference_sha256 refreshed and remaining cleared.",
       "cases": [
         {
           "id": "command_parser_preserves_escapes_unicode_and_literal_arguments",
@@ -2437,8 +2437,7 @@
           "source": "tests/contract/tests/gateway_rust_provider_auth.rs",
           "target": "gateway_rust_provider_auth"
         }
-      ],
-      "comparison_only": "implemented"
+      ]
     },
     {
       "path": "packages/gateway/src/services/notifications.ts",
@@ -2460,7 +2459,7 @@
     {
       "path": "packages/gateway/src/lib/persisted-tool-calls.ts",
       "sha256": "0804e95c18e38e6dfe0fdd62e985111f71ed0eb7821271d7555849f1a258178a",
-      "review": "Regression comparison only. Compare raw input retention, compaction passes, byte budgets and the bounded metadata fallback. The stateless native serializer does not implement the per-turn cache.",
+      "review": "Exact raw JSON retention, malformed/nonarray rejection, field type/default/optional metadata rules, three compaction passes, byte limits and floored minimum budgets, Unicode byte boundaries, metadata-only fallback and prefix truncation. Focused contracts use finite-number, well-formed Unicode JSON; JS-specific nonfinite overflow and unpaired surrogate parsing remain compatibility limits. 2026-11-03: both implementations encode entries individually with incremental byte accounting and early pass exit; metadata fallback skips discarded payloads. Stored bytes, prefix ordering, byte ceiling and recovery semantics are preserved. Nine focused Rust tests pass (five serializer contracts and four driver checks), including 2,000-entry fallback; this is component evidence, not a runtime capacity or production-readiness claim. Batch 60 (2026-12-18): listed gateway_rust_persisted target rerun on contract-runs/run-0MrHNW passed 9/9 (exit 0). The old cache clause was reviewed in-batch: the TS checkpoint cache is pure memoization of JSON.stringify(compactPersistedToolCall(...)) keyed by (index, exact source JSON, pass); compaction has no randomness or time dependence, so the stateless Rust serializer produces identical output (the Rust encode loop mirrors the TS per-pass structure). reference_sha256 refreshed and remaining cleared.",
       "cases": [
         {
           "id": "persisted_calls_preserve_valid_raw_json_and_reject_malformed_or_nonarrays",
@@ -2487,13 +2486,12 @@
           "source": "tests/contract/tests/gateway_rust_persisted.rs",
           "target": "gateway_rust_persisted"
         }
-      ],
-      "comparison_only": "implemented"
+      ]
     },
     {
       "path": "packages/gateway/src/lib/sub-agent-persistence.ts",
-      "sha256": "80820a41825878e8533633e6d2db4ca1a4581e847076fe758f8a76c4d4b268fe",
-      "review": "Regression comparison only. Compare extraction, stubbing, SQLite persistence and the stored results of repeated checkpoint saves. The native comparison composes the services and does not establish integration with the live chat writer.",
+      "sha256": "6152a2abffa78b8036f0e162318ff052e0f95e1a02cce8140181e01452c112c8",
+      "review": "Full extraction, message stubs and SQLite persistence; iterative ECMAScript JSON domain, source-compatible UTF-16 binding bytes, raw hex and row comparisons, depth/partial-failure coverage and two caught/restored data-retention/timestamp mutations. Full gate controls credit; production message wiring is separate. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_sub_agent_history passed (code 0, 14/14) on serial receipt contract-runs/run-PqdRA7 (overall exit 0) run 2026-12-18 against the current snapshot, including the integrated case checkpoint_calls_and_separate_histories_match_across_repeated_saves; reference_sha256 refreshed to the current reference file and remaining cleared.",
       "cases": [
         {
           "id": "checkpoint_calls_and_separate_histories_match_across_repeated_saves",
@@ -2535,8 +2533,7 @@
           "source": "tests/contract/tests/gateway_rust_sub_agent_history.rs",
           "target": "gateway_rust_sub_agent_history"
         }
-      ],
-      "comparison_only": "implemented"
+      ]
     }
   ],
   "deferred_reason": "Historical reviews retained for sources whose native status or fingerprint requires re-review before reconciliation.",

@@ -185,9 +185,8 @@ fn selection(
             .take()
             .filter(|_| same_provider && same_model);
         stored.reasoning_effort = normalize_reasoning_effort(&input["reasoningEffort"]).or(prior);
-        if input.get("runtimeMode").is_some() {
-            stored.runtime_mode = Some("supervised".to_owned())
-        }
+        // A separate chat inherits the model, never elevated permissions.
+        stored.runtime_mode = Some("supervised".to_owned());
     }
     let provider = stored.provider_id.as_deref();
     if provider.is_none() || (provider == Some("jait") && stored.model.is_none()) {
@@ -542,5 +541,27 @@ impl Plan {
             );
         }
         Ok(target)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_chat_creation_does_not_inherit_full_access() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE session_state(session_id TEXT, key TEXT, value TEXT, updated_at TEXT);
+             INSERT INTO session_state VALUES
+             ('source','chat.provider','codex','now'),
+             ('source','chat.providerRuntimeMode','full-access','now');",
+        )
+        .unwrap();
+        let input = json!({"message":"Check camera support"});
+        let choice = selection(&db, "source", &input, true).ok().unwrap();
+        assert_eq!(choice.provider_id.as_deref(), Some("codex"));
+        assert_eq!(choice.runtime_mode.as_deref(), Some("supervised"));
+        assert!(selection(&db, "source", &input, false).is_err());
     }
 }

@@ -9,3 +9,7 @@ The gateway SHALL offer project.chat.create to an ordinary interactive personal 
 #### Scenario: Restricted caller
 - **WHEN** a caller lacks an active personal project-tool grant
 - **THEN** creation is unavailable for both discovery and execution
+
+#### Scenario: Caller uses full access
+- **WHEN** a caller with full access omits runtimeMode while creating a chat
+- **THEN** the gateway SHALL review and start the new chat in supervised mode and leave the caller unchanged

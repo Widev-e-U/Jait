@@ -572,7 +572,7 @@
         "internal.sourcereview.terminal-output-command-boundaries",
         "internal.sourcereview.terminal-output-cursor-normalization"
       ],
-      "review": "Bounded slices preserve all command chunks independent of live tail limit; live views retain their tail; cursors clamp to retained range and truncation; split active lines reassemble across chunks; final OSC marker trims prompts. Finite/NaN/infinite and reversed bounds explicitly exercised.",
+      "review": "Bounded slices preserve all command chunks independent of live tail limit; live views retain their tail; cursors clamp to retained range and truncation; split active lines reassemble across chunks; final OSC marker trims prompts. Finite/NaN/infinite and reversed bounds explicitly exercised. Streamed redaction filters a synthetic App token split across reads and preserves ordinary split text.",
       "mutation": {
         "find": "const startIndex = boundedSlice ? offsetIndex : Math.max(offsetIndex, endIndex - lines);",
         "replace": "const startIndex = Math.max(offsetIndex, endIndex - lines);",
@@ -2802,7 +2802,7 @@
         "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_142_3",
         "internal.sourcereview.remote-executor-dispatch"
       ],
-      "review": "Reuses eleven reviewed timeout and node-selection cases. Authored dispatch cases cover local execution, the remote allow-list, a gateway-local file, forwarding session scope, and proxy rejection without local fallback. Real node transport and visible remote terminals require separate evidence.",
+      "review": "Eleven Rust-owned reference cases exercise live timeout and node selection using project-local directory and node fixtures. They preserve default, capped and background waits, local and Windows selection, explicit node binding and disconnected fallback. The dispatch cases cover local execution, the remote allow-list, a gateway-local file, forwarding session scope and proxy rejection. The timeout mutation changes the transport grace period. Real node transport, declaration parity and visible remote terminals require separate evidence.",
       "mutation": {
         "find": "const PROXY_TERMINAL_GRACE_MS = 30_000;",
         "replace": "const PROXY_TERMINAL_GRACE_MS = 30_001;",
@@ -3688,11 +3688,11 @@
         "internal.sourcereview.agent-github-token-mint",
         "internal.sourcereview.agent-github-token-inferred"
       ],
-      "review": "Reviewed agent GitHub tool metadata, caller identity/agent resolution, status/instructions projection, webhook-secret presence, injected connection tests and connection-gated installation-token minting/expiry/env hints and errors. Nineteen Rust-owned deterministic cases assert unauthenticated/missing/whitespace/inferred identity paths, owner-scoped service arguments, exact connected/missing statuses, test success/default/refusal/errors, blocked/pending/missing/null/error token paths and fixture token serialization. All service methods are spies with fabricated credentials. Mutation removes the connected-state guard and must fail blocked-token output/call assertions before restored pass. No GitHub request, token mint, external message or private key access occurs. Real service crypto/ownership, token secrecy/expiry, unknown actions/input types, instructions and metadata prose, identity resolver failures and all account/platform integrations remain gaps.",
+      "review": "Checks the live factory, agent resolution, status projection, webhook-secret presence, owner-scoped verification and the primary and legacy connection checks. All nineteen cases retain exact responses and owner-scoped service calls. The legacy alias delegates to test and the fixture fails any attempt to retrieve credential environment values. The mutation switches the alias to status and must fail its connection test assertions before restored pass. The service is injected, so live GitHub access, credential generation and persistence remain outside this review.",
       "mutation": {
-        "find": "if (connection.status !== \"connected\") {",
-        "replace": "if (false) {",
-        "case_id": "internal.sourcereview.agent-github-token-blocked"
+        "find": "return github.execute({ agentId: input.agentId, action: \"test\" }, context);",
+        "replace": "return github.execute({ agentId: input.agentId, action: \"status\" }, context);",
+        "case_id": "internal.sourcereview.agent-github-token-mint"
       }
     },
     {

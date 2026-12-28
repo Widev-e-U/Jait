@@ -1802,6 +1802,9 @@ impl SqliteTurnStore {
                              ON CONFLICT(session_id) DO UPDATE SET turn_id=excluded.turn_id, selection=excluded.selection, attempts=excluded.attempts",
                         )?
                         .execute(params![session, turn_id, selection, attempts])?;
+                    } else {
+                        // A newer source-bound turn also supersedes any pending retry.
+                        tx.execute("DELETE FROM rust_chat_recovery WHERE session_id=?", [&session])?;
                     }
                     Ok(())
                 };
@@ -2196,6 +2199,28 @@ pub(crate) fn record_interrupted_tools(db: &Connection, session: &str) -> Result
     Ok(())
 }
 
+// Consume progress only while reconciling a started turn. A later failed
+// admission must never reuse the previous turn's successful tool result.
+fn renew_restart_attempts(db: &Connection, session: &str, turn: &str) -> rusqlite::Result<()> {
+    const STABLE_MS: i64 = 5 * 60 * 1000;
+    db.execute(
+        "UPDATE rust_chat_recovery SET attempts=0
+         WHERE session_id=?1 AND turn_id=?2 AND attempts>0 AND EXISTS (
+             SELECT 1 FROM rust_chat_turns t
+             JOIN session_events start ON start.session_id=t.session_id AND start.log_id=t.request_log_id
+             JOIN session_events e ON e.session_id=t.session_id AND e.log_id>start.log_id
+             WHERE t.turn_id=?2 AND t.session_id=?1 AND start.type=?3
+               AND e.created_at BETWEEN start.created_at + ?4 AND ?5
+               AND CASE WHEN e.type=?3 AND json_valid(e.payload) THEN
+                   json_extract(e.payload,'$.type') IN ('tool_result','tool.result')
+                   AND json_type(e.payload,'$.ok')='true'
+               ELSE 0 END
+         )",
+        params![session, turn, STREAM_EVENT_TYPE, STABLE_MS, chrono::Utc::now().timestamp_millis()],
+    )?;
+    Ok(())
+}
+
 /// Resolve abandoned turns before accepting requests. Each bounded transaction commits
 /// an interruption frame and state together; no provider or tool is invoked.
 #[cfg(test)]
@@ -2229,6 +2254,7 @@ async fn reconcile_startup_inner(
                 // A transferred, archived or deleted session must not receive the old owner's frame.
                 let owned: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND user_id=? AND status='active')", params![session,owner], |row| row.get(0))?;
                 let terminal = if owned {
+                    renew_restart_attempts(&tx, session, turn)?;
                     record_interrupted_tools(&tx, session)?;
                     let next: i64 = tx.query_row("SELECT COALESCE(MAX(log_id),0)+1 FROM session_events WHERE session_id=?", [session], |row| row.get(0))?;
                     let data = json!({"type":"error","message":"Chat turn interrupted by gateway restart"}).to_string();
@@ -2647,6 +2673,53 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(turns, 0);
+        auth.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn redeploy_renews_only_stable_success_once_per_recovered_turn() {
+        let auth = open(&artifact_database());
+        for (kind, ok, elapsed, expected) in [
+            ("tool_result", true, 299_999, 3),
+            ("tool.result", false, 300_000, 3),
+            ("token", true, 300_000, 3),
+            ("tool.result", true, 300_000, 0),
+            ("tool_result", true, 300_001, 0),
+        ] {
+            let turn = store(&auth).with_turn().with_recovery("{}".into(), 3);
+            turn.append(TurnEvent::User {
+                content: "resume".into(),
+            })
+            .await
+            .unwrap();
+            turn.append_stream_event(json!({"type":kind,"ok":ok,"callId":"id"}))
+                .await
+                .unwrap();
+            auth.with_database(move |db| {
+                db.execute("UPDATE session_events SET created_at=1000 WHERE log_id=(SELECT request_log_id FROM rust_chat_turns WHERE state='started')", [])?;
+                db.execute("UPDATE session_events SET created_at=? WHERE log_id=(SELECT MAX(log_id) FROM session_events)", [1000+elapsed])?;
+                Ok(())
+            }).await.unwrap();
+            reconcile_startup(&auth).await.unwrap();
+            auth.with_database(move |db| {
+                let attempts: i64 =
+                    db.query_row("SELECT attempts FROM rust_chat_recovery", [], |r| r.get(0))?;
+                assert_eq!(attempts, expected, "{kind} {ok} {elapsed}");
+                db.execute("UPDATE rust_chat_recovery SET attempts=3", [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+            reconcile_startup(&auth).await.unwrap();
+            auth.with_database(|db| {
+                let attempts: i64 =
+                    db.query_row("SELECT attempts FROM rust_chat_recovery", [], |r| r.get(0))?;
+                assert_eq!(attempts, 3);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
         auth.shutdown().await.unwrap();
     }
 

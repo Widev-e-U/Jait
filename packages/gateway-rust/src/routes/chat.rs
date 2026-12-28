@@ -1416,26 +1416,30 @@ struct RestartSelection {
     selection: TurnSelection,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     supervised: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    background_terminal_continuation: bool,
 }
 
 impl RestartSelection {
-    fn encode(selection: &TurnSelection) -> serde_json::Result<String> {
+    fn encode(
+        selection: &TurnSelection,
+        background_terminal_continuation: bool,
+    ) -> serde_json::Result<String> {
         serde_json::to_string(&Self {
             selection: selection.clone(),
+            background_terminal_continuation,
             supervised: selection.runtime_mode
                 == Some(crate::providers::contracts::RuntimeMode::Supervised),
         })
     }
 
-    fn decode(raw: &str) -> serde_json::Result<TurnSelection> {
-        let Self {
-            mut selection,
-            supervised,
-        } = serde_json::from_str(raw)?;
-        if supervised {
-            selection.runtime_mode = Some(crate::providers::contracts::RuntimeMode::Supervised);
+    fn decode(raw: &str) -> serde_json::Result<Self> {
+        let mut saved: Self = serde_json::from_str(raw)?;
+        if saved.supervised {
+            saved.selection.runtime_mode =
+                Some(crate::providers::contracts::RuntimeMode::Supervised);
         }
-        Ok(selection)
+        Ok(saved)
     }
 }
 
@@ -1453,7 +1457,7 @@ pub(crate) fn imported_selection(request: &Value, marker: &Value) -> Option<Stri
     selection.provider.as_ref()?;
     selection.model.as_ref()?;
     selection.runtime_mode = Some(crate::providers::contracts::RuntimeMode::Supervised);
-    RestartSelection::encode(&selection).ok()
+    RestartSelection::encode(&selection, false).ok()
 }
 
 fn option_text(value: Option<Value>) -> Result<Option<String>, Box<Response>> {
@@ -2199,10 +2203,11 @@ async fn start_scoped_turn_inner(
             _=>return response(503,json!({"error":"CHAT_CONFIGURATION_UNAVAILABLE"})),
         },
     };
-    let selection = match RestartSelection::encode(&input.selection) {
-        Ok(selection) => selection,
-        Err(_) => return auth::internal_error(),
-    };
+    let selection =
+        match RestartSelection::encode(&input.selection, input.background_terminal_continuation) {
+            Ok(selection) => selection,
+            Err(_) => return auth::internal_error(),
+        };
     let attempts = match admission {
         Admission::Recovery { attempts } => attempts,
         _ => 0,
@@ -2226,7 +2231,9 @@ async fn start_scoped_turn_inner(
             .with_chat_activity(state.user_events.clone())
             .with_submission(input.controlled.clone())
             .with_persona(input.selection.persona.clone());
-        if admission == Admission::Synthetic || relay.is_some() {
+        if (admission == Admission::Synthetic && !input.background_terminal_continuation)
+            || relay.is_some()
+        {
             // Ordinary send recovery cannot safely replay work tied to its source.
             store
         } else {
@@ -3978,7 +3985,7 @@ impl ChatRoutes {
         let Ok(lease) = self.try_admit(&candidate.owner.id, &candidate.session_id, false) else {
             return;
         };
-        let Ok(selection) = RestartSelection::decode(&candidate.selection) else {
+        let Ok(saved) = RestartSelection::decode(&candidate.selection) else {
             return;
         };
         let attempts = candidate.attempts + 1;
@@ -4000,15 +4007,15 @@ impl ChatRoutes {
             ChatBody {
                 session_id,
                 content: RECOVERY_PROMPT.to_owned(),
-                selection,
+                selection: saved.selection,
                 client_message_id: None,
                 display_segments: None,
                 uploads: Default::default(),
                 queued_message_id: None,
-                system_notification: None,
-                system_notice: None,
+                system_notification: Some(RECOVERY_PROMPT.to_owned()),
+                system_notice: Some("Gateway restarted. Continuing from saved progress.".into()),
                 loop_revision: None,
-                background_terminal_continuation: false,
+                background_terminal_continuation: saved.background_terminal_continuation,
                 admission_scope: None,
                 controlled: None,
             },

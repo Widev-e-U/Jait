@@ -3,11 +3,102 @@
     "item": "Comparisons \u00b7 Archived project access",
     "advantage": "Rust excludes members from archived project listings. TypeScript still lists them.",
     "test": "project_membership_is_owner_managed_and_revocable",
-    "execution": "e60a1b36-0a3c-4da7-852f-2425884081d4",
+    "execution": "d7f9e4ab-1c34-42ca-990b-0de0c24dd76d",
     "files": {
       "packages/gateway/src/services/projects.ts": "328126b775a588ee61c4b057413ca0b65bea70098c3f85588c356155b33c3e06",
-      "packages/gateway-rust/src/services/projects.rs": "d0c43765ff91f2e525acd007667bea02c38a4492eea2a7b946a6c5dd326b6246",
+      "packages/gateway-rust/src/services/projects.rs": "7d9d1d778056d5bc3bf22923822460fb289d36add20a7a0da3a1b84648518d1f",
       "packages/gateway-rust/tests/binary_project_membership.rs": "0d61b148ad87f74cba626854ea9f0a533460f0cca3654f991089350bcb61fbdf"
+    }
+  },
+  {
+    "item": "Comparisons \u00b7 Activity recipients",
+    "advantage": "Rust sends one event per client when an owner also has a stored membership. TypeScript sends the owner two.",
+    "test": "project_activity_reaches_only_current_members_through_the_binary",
+    "execution": "195f7e09-7680-44a5-bfe0-98ca9d58c4f3",
+    "files": {
+      "packages/gateway/src/server.ts": "67631b2b26c34d5f0b8688a367af45cd12ceb4e051c5d12dae47b7f841bee0f3",
+      "packages/gateway/src/ws.ts": "2c2e3045fb6b8d796f78fd899c113ce59f82cf210c6646823f91ae77f3792191",
+      "packages/gateway/src/services/projects.ts": "328126b775a588ee61c4b057413ca0b65bea70098c3f85588c356155b33c3e06",
+      "packages/gateway-rust/src/runtime/application.rs": "15960bf9cfa089b050acc3f9f52a69f7ae5611e339bbafa8d9caa3ec26675b1d",
+      "packages/gateway-rust/src/ws.rs": "3e8220c832be67e3738a3736bc574b5040998e3918268c74005b30873b89001a",
+      "packages/gateway-rust/src/services/projects.rs": "7d9d1d778056d5bc3bf22923822460fb289d36add20a7a0da3a1b84648518d1f",
+      "packages/gateway-rust/tests/binary_ws_messages.rs": "d644ce9c250692c78b609d07f3297584dc051b58443171dccc7f185f1dd76fb3"
+    }
+  },
+  {
+    "item": "WebSocket \u00b7 server-to-client-candidate project.activity",
+    "advantage": "Rust sends one event per client when an owner also has a stored membership. TypeScript sends the owner two.",
+    "test": "project_activity_reaches_only_current_members_through_the_binary",
+    "execution": "195f7e09-7680-44a5-bfe0-98ca9d58c4f3",
+    "files": {
+      "packages/gateway/src/server.ts": "67631b2b26c34d5f0b8688a367af45cd12ceb4e051c5d12dae47b7f841bee0f3",
+      "packages/gateway/src/ws.ts": "2c2e3045fb6b8d796f78fd899c113ce59f82cf210c6646823f91ae77f3792191",
+      "packages/gateway/src/services/projects.ts": "328126b775a588ee61c4b057413ca0b65bea70098c3f85588c356155b33c3e06",
+      "packages/gateway-rust/src/runtime/application.rs": "15960bf9cfa089b050acc3f9f52a69f7ae5611e339bbafa8d9caa3ec26675b1d",
+      "packages/gateway-rust/src/ws.rs": "3e8220c832be67e3738a3736bc574b5040998e3918268c74005b30873b89001a",
+      "packages/gateway-rust/src/services/projects.rs": "7d9d1d778056d5bc3bf22923822460fb289d36add20a7a0da3a1b84648518d1f",
+      "packages/gateway-rust/tests/binary_ws_messages.rs": "d644ce9c250692c78b609d07f3297584dc051b58443171dccc7f185f1dd76fb3"
+    }
+  },
+  {
+    "item": "HTTP · POST /api/tools/execute",
+    "advantage": "An approved floor plan status request with a blank root uses the session folder in Rust. TypeScript returns an error.",
+    "test": "floorplan_lookup_uses_the_authorized_session_root",
+    "execution": "e755b6c6-a5ff-4d65-a8a2-8017ad59d750",
+    "files": {
+      "packages/gateway/src/routes/terminals.ts": "2592e8e36bba8f2fb72d0dd1a7b457ef73ca5fbe100f5ac6a86db2408287d3e1",
+      "packages/gateway/src/tools/floorplan-tools.ts": "7c6cf7d45c26087a2f2adff34f119c9804178da6b9c79507e15fefbf28184bfd",
+      "packages/gateway/src/services/floorplan.ts": "d4cc5fd53becb3683796362faeafec1ad1b871ef01aedb9d089a1e973605448b",
+      "packages/gateway-rust/src/runtime/floorplan_tools.rs": "9fef5d935bb8a6bd5057983d3e8a195f7e42cd856e0b6bf96babc594286db73d",
+      "packages/gateway-rust/src/runtime/tools_mount.rs": "8ac27d734a8ed0e478fbdf232d2522306e379f03dcd8aefb47443ebf0f61cb7c",
+      "packages/gateway-rust/src/services/floorplan.rs": "5aeef90925f48e2f4995f9390c906e6cc4d3cb5f28936b33fda78bf71830ff9f",
+      "packages/gateway-rust/tests/binary_floorplan.rs": "329a914450d48a91b026d3fbebf67b0103c53fa5fc339b3caa31a3fa04c2ce30"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 POST /api/threads/:id/stop",
+    "advantage": "Rust returns a conflict and keeps a newer recovery record when an earlier Stop reply arrives. TypeScript clears the replacement.",
+    "test": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary",
+    "execution": "aab486de-9d0c-40c9-9203-46d279977c6c",
+    "files": {
+      "packages/gateway/src/routes/threads.ts": "7bd9bf808ef2dbb2620ba49b5f89f19746e21850eb6e4926a50397a61ddb5fbb",
+      "packages/gateway/src/services/threads.ts": "3bdd5baf6fa524a541f370689f5977bd517c58766534b4964c99833ee069a0b2",
+      "packages/gateway-rust/src/routes/threads.rs": "c5e0f0c54df962082e5303cbe65abbb43aba56f855c44ddf48be8ef3e2abea96",
+      "packages/gateway-rust/src/services/thread_recovery.rs": "11825cf72885753031f0ab0f57283ec591717d0a043398902d105a1aa7c2ea2a",
+      "packages/gateway-rust/tests/binary_ws_remote_ops.rs": "dba94c0a092515041a54b432baf3a5140e79b08b5141b8e6a39df224a9590ccd"
+    }
+  },
+  {
+    "item": "HTTP \u00b7 POST /api/sessions/:id/generate-title",
+    "advantage": "When the owner renames the chat during startup, Rust skips the paired title prompt and closes the temporary session. TypeScript completes that remote turn before closing it.",
+    "test": "named_paired_account_titles_project_chats_and_stops_after_an_owner_rename",
+    "execution": "9e08edbf-3afd-45c5-9c19-e33988eab28f",
+    "files": {
+      "packages/gateway/src/routes/sessions.ts": "3744e352f7f7b5ec453c7e39904666638897f694b0e10926afeda4c6354b35f4",
+      "packages/gateway/src/services/session-title.ts": "ace9dd581c477e51bdca0e5cda6b4a4529aa1453c552cfa1f67a03422c2e1dc2",
+      "packages/gateway/src/providers/remote-cli-provider.ts": "093a445086c9f93e0cdcdd901dae86d85ee8bdc9ed89da8fda3f48e8ef904d39",
+      "packages/gateway/src/services/sessions.ts": "79880a4ac359c3937632957a0f307be49fe2ff34aaa486e96ff91d5db8731e4f",
+      "packages/gateway-rust/src/providers/remote_cli.rs": "b7d9949d4b251918998455607147113724767564a5ba278ed5f2bdef671d3f29",
+      "packages/gateway-rust/src/runtime/session_title.rs": "cd75edfebf881298201e76664b270f29ccf19b12248e0b5078918148918c5fd3",
+      "packages/gateway-rust/src/routes/sessions.rs": "b62e0878b0742e8a91ec2ca12f583fc36870b9bce6ea39f7e2aa9c0079b6fccc",
+      "packages/gateway-rust/tests/binary_ws_remote_ops.rs": "dba94c0a092515041a54b432baf3a5140e79b08b5141b8e6a39df224a9590ccd"
+    }
+  },
+  {
+    "item": "Services \u00b7 utcpConfiguredConnections",
+    "advantage": "Rust rejects conflicting saved owner fields before discovery and leaves the file unchanged. TypeScript loads the last owner.",
+    "test": "utcp_rejects_repeated_owner_before_discovery",
+    "execution": "63a2eae3-2950-4507-9f78-40c0f4053e2c",
+    "files": {
+      "packages/gateway/src/tools/utcp-server-tools.ts": "0c2b353b633741ab90c1974f4e7a492c3c707ecebadbe58ca5ab550392addcaa",
+      "packages/gateway-rust/src/runtime/utcp.rs": "1076307841c62bee0a7e03e31f76f3b4f493c77793ffe1b78465335110309fb7",
+      "packages/gateway-rust/src/runtime/utcp/config_json.rs": "fa64c2be8646cc8ef12b8c1b0b27afcd6c44b9c102e52d0fd90b11209b277266",
+      "packages/gateway-rust/src/runtime/utcp/startup.rs": "b7a9a04c75dbdb82882b73c06ef89f9585518298323bd6065fe9389b2bab2b3a",
+      "packages/gateway-rust/src/runtime/application.rs": "15960bf9cfa089b050acc3f9f52a69f7ae5611e339bbafa8d9caa3ec26675b1d",
+      "packages/gateway-rust/tests/binary_utcp_ownership.rs": "0ede96d3870a0ae419c2b3c6d401fcd1ea4bb5ce9327cc6aa24822ee013aa82d",
+      "packages/gateway-rust/tests/fixtures/utcp-owner-conflict.json": "d040a2f8dbab7d07f9f949eea1edc81dd72375550a28a5fd769878d4b6129105",
+      "packages/gateway-rust/tests/boot/utcp.rs": "55e12a9c8f217152604b949542b20ffac1c0e7625a072e941197ea7629890da1",
+      "packages/gateway-rust/tooling/verify-utcp-ownership.mjs": "e48956fe500395fd96243c33c916f398f20aaa818b0f0d3f44efbfc555fe0133"
     }
   }
 ]

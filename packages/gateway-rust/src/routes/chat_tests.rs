@@ -4760,13 +4760,97 @@ fn chat_history_import_restarts_keep_supervision_without_granting_access() {
     )
     .unwrap();
     for _ in 0..2 {
-        let selection = RestartSelection::decode(&saved).unwrap();
+        let selection = RestartSelection::decode(&saved).unwrap().selection;
         assert_eq!(selection.runtime_mode, Some(RuntimeMode::Supervised));
         assert!(selection.ask_mode);
-        saved = RestartSelection::encode(&selection).unwrap();
+        saved = RestartSelection::encode(&selection, false).unwrap();
     }
-    let legacy =
-        RestartSelection::decode(r#"{"provider":"codex","runtime_mode":"full-access"}"#).unwrap();
+    let legacy = RestartSelection::decode(r#"{"provider":"codex","runtime_mode":"full-access"}"#)
+        .unwrap()
+        .selection;
     assert_eq!(legacy.runtime_mode, None);
     assert_eq!(legacy.provider.as_deref(), Some("codex"));
+}
+
+#[tokio::test]
+async fn redeploy_resumes_background_followup_once_without_a_user_bubble() {
+    let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
+    SqliteTurnStore::new(fixture.auth.clone(), "owner".into(), "session".into())
+        .unwrap()
+        .append(TurnEvent::User {
+            content: "Check the build".into(),
+        })
+        .await
+        .unwrap();
+    let mut input = parse_chat_request(json!({
+        "sessionId":"session","content":"","_systemNotification":"Build finished",
+        "provider":"configured-provider","model":"configured-model","mode":"ask"
+    }))
+    .unwrap();
+    input.background_terminal_continuation = true;
+    let lease = fixture.routes.admit("owner", "session", false).unwrap();
+    let response = start_turn(
+        &fixture.routes,
+        AuthUser {
+            id: "owner".into(),
+            username: "owner".into(),
+        },
+        input,
+        lease,
+        Admission::Synthetic,
+    )
+    .await;
+    assert_eq!(response.status(), 200);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !fixture.factory.provider.started.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    fixture.routes.shutdown().await.unwrap();
+    drop(response);
+    chat_store::reconcile_startup_owned(&fixture.auth, Arc::new(()))
+        .await
+        .unwrap();
+    fixture
+        .factory
+        .provider
+        .pause
+        .store(false, Ordering::SeqCst);
+    let restarted = ChatRoutes::new(
+        fixture.auth.clone(),
+        fixture.factory.clone(),
+        SessionTurnManager::new(NonZeroU16::new(4).unwrap()),
+        fixture.routes.project_root.clone(),
+    )
+    .unwrap();
+    let stopped = ProcessCancellation::default();
+    restarted.recover_interrupted_chats(&stopped).await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while restarted.turn_active("session") {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    restarted.recover_interrupted_chats(&stopped).await;
+    let bodies = fixture.bodies();
+    assert_eq!(bodies.len(), 2);
+    let messages = bodies[1]["messages"].as_array().unwrap();
+    assert!(messages.iter().any(|m| m["content"] == "Check the build"));
+    assert_eq!(messages.last().unwrap()["content"], RECOVERY_PROMPT);
+    let selections = fixture.factory.selections.lock().unwrap().clone();
+    assert_eq!(selections[0], selections[1]);
+    assert!(matches!(
+        fixture.events().await.last(),
+        Some(TurnEvent::Assistant { .. })
+    ));
+    assert!(
+        !fixture.events().await.iter().any(
+            |event| matches!(event, TurnEvent::User { content } if content == RECOVERY_PROMPT)
+        )
+    );
+    restarted.shutdown().await.unwrap();
+    fixture.finish().await;
 }
