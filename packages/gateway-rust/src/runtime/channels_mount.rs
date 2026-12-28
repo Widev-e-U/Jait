@@ -1519,7 +1519,7 @@ impl McpBearerAuth {
             );
         let scope = grant.clone();
         let default_root = self.project_root.clone();
-        let (allowed, attachments, settings_access, loops, project_tools) = self
+        let (allowed, attachments, settings_access, loops, project_tools, personal) = self
             .auth
             .with_database(move |db| {
                 use crate::services::{sessions::SessionService, users::UserService};
@@ -1527,7 +1527,7 @@ impl McpBearerAuth {
                     .get(&scope.session, Some(&scope.owner))?
                     .filter(|s| s.status.as_deref() == Some("active"))
                 else {
-                    return Ok((false, false, false, false, false));
+                    return Ok((false, false, false, false, false, false));
                 };
                 let root = session
                     .project_path
@@ -1562,6 +1562,7 @@ impl McpBearerAuth {
                     signed && personal,
                     loops,
                     scope.project_tools(),
+                    personal,
                 ))
             })
             .await
@@ -1576,6 +1577,7 @@ impl McpBearerAuth {
             question_resume: Some(grant.scope),
             settings_access,
             acp_project_tools: project_tools,
+            acp_personal_chat: personal,
             acp_terminal: grant.terminal,
             acp_attachments: attachments,
             acp_loops: loops,
@@ -1680,7 +1682,26 @@ pub(crate) fn project_mcp_tool_definitions()
         .chain(std::iter::once(crate::tools::code_mode::definition()))
         .chain(crate::tools::loop_tools::definitions().cloned())
         .chain(super::account_tools::definitions())
+        .chain(
+            crate::routes::chat::actions::definitions()
+                .into_iter()
+                .filter(|definition| definition["name"] == crate::routes::chat::actions::CREATE),
+        )
         .chain(std::iter::once(crate::tools::user_ask::metadata().clone())))
+}
+
+use crate::routes::chat::actions::{CONTROL, CREATE};
+
+fn allows_project_chat(ctx: &crate::routes::mcp_server::McpToolContext) -> bool {
+    ctx.acp_personal_chat
+        && ctx.acp_project_tools
+        && !ctx.session_id_inferred
+        && ctx.session_id.is_some()
+        && ctx.paired_grant.is_none()
+        && ctx
+            .acp_revoked
+            .as_ref()
+            .is_some_and(|grant| !grant.is_cancelled())
 }
 
 impl ProjectMcpTools {
@@ -1697,6 +1718,9 @@ impl ProjectMcpTools {
         name: &str,
         ctx: &crate::routes::mcp_server::McpToolContext,
     ) -> bool {
+        if name == CREATE {
+            return allows_project_chat(ctx) && self.services.team_tools.chat_reviewer().is_some();
+        }
         let terminals = self.services.chat_terminals.is_some();
         if ctx.acp_revoked.is_none() {
             return true;
@@ -1863,6 +1887,9 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     {
                         return false;
                     }
+                    if tool.name == CREATE {
+                        return self.acp_tool_allowed(CREATE, ctx);
+                    }
                     if let Some(grant) = &ctx.paired_grant {
                         return crate::providers::paired_mcp::paired_mcp_tool_allowed(
                             &tool.name,
@@ -1963,6 +1990,11 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             {
                 return Err("This ACP turn can only inspect tracked terminal commands".into());
             }
+            // Bind the reviewer for discovery as well as dispatch. The provider
+            // bridge exposes creation only, never control of existing sessions.
+            let chat_reviewer = allows_project_chat(&ctx)
+                .then(|| self.services.team_tools.chat_reviewer())
+                .flatten();
             let paired = ctx.paired_grant;
             let (user_id, session_id, project_root) = if let Some(grant) = &paired {
                 if !crate::providers::paired_mcp::paired_mcp_tool_allowed(
@@ -2098,7 +2130,10 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             let handoff_consent = handoff_scope.map(|grant| grant.consent_session_id.clone());
             let supervised_handoff =
                 handoff_scope.is_some_and(|grant| grant.requires_supervision());
-            let disabled_tools = self.disabled_tools(&user_id).await?;
+            let mut disabled_tools = self.disabled_tools(&user_id).await?;
+            if chat_reviewer.is_some() {
+                disabled_tools.insert(CONTROL.to_owned());
+            }
             let mut personal = self.services.personal_tools.clone();
             let allowed_tools = if let Some(grant) = &paired {
                 let hub = self
@@ -2131,6 +2166,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 self.consent.clone(),
                 super::chat_tools::ProjectToolOptions {
                     disabled_tools,
+                    chat_reviewer,
                     proposal_db: Some(self.auth.worker()),
                     allowed_tools: allowed_tools.as_ref(),
                     consent_session_id: handoff_consent,
@@ -2167,6 +2203,10 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 project_root,
                 origin: if paired.is_some() {
                     ExecutionOrigin::PairedUpload
+                } else if name == CREATE {
+                    // Only the verified interactive ACP turn passed admission above.
+                    // Use the same individual review as a native agent turn.
+                    ExecutionOrigin::Agent
                 } else if account {
                     ExecutionOrigin::McpAccount
                 } else if acp_terminal {
@@ -2278,4 +2318,39 @@ pub(crate) fn mcp_routes(
                 paired,
             })),
     ))
+}
+
+#[cfg(test)]
+mod project_chat_tests {
+    use super::*;
+    use crate::routes::mcp_server::McpToolContext;
+
+    #[test]
+    fn project_chat_catalog_has_one_creation_tool_and_no_control() {
+        let tools: Vec<_> = project_mcp_tool_definitions().unwrap().collect();
+        assert_eq!(tools.iter().filter(|d| d["name"] == CREATE).count(), 1);
+        assert!(!tools.iter().any(|d| d["name"] == CONTROL));
+    }
+
+    #[test]
+    fn project_chat_requires_live_personal_acp_turn() {
+        let mut ctx = McpToolContext {
+            session_id: Some("source".into()),
+            ..Default::default()
+        };
+        assert!(!allows_project_chat(&ctx));
+        ctx.acp_revoked = Some(Default::default());
+        ctx.acp_project_tools = true;
+        assert!(!allows_project_chat(&ctx));
+        ctx.acp_personal_chat = true;
+        assert!(allows_project_chat(&ctx));
+        ctx.session_id_inferred = true;
+        assert!(!allows_project_chat(&ctx));
+        ctx.session_id_inferred = false;
+        ctx.acp_project_tools = false;
+        assert!(!allows_project_chat(&ctx));
+        ctx.acp_project_tools = true;
+        ctx.acp_revoked.as_ref().unwrap().cancel();
+        assert!(!allows_project_chat(&ctx));
+    }
 }

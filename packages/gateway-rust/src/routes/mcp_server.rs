@@ -215,6 +215,7 @@ pub struct McpToolContext {
     /// check. ACP additionally requires a live grant and the deferred signature.
     pub(crate) settings_access: bool,
     pub(crate) acp_project_tools: bool,
+    pub(crate) acp_personal_chat: bool,
     pub(crate) acp_terminal: bool,
     pub(crate) acp_attachments: bool,
     pub(crate) acp_loops: bool,
@@ -239,6 +240,7 @@ impl Default for McpToolContext {
             progress: None,
             settings_access: false,
             acp_project_tools: false,
+            acp_personal_chat: false,
             acp_terminal: false,
             acp_attachments: false,
             acp_loops: false,
@@ -1746,6 +1748,45 @@ mod tests {
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0].0, "file.read");
         assert_eq!(calls[1].0, "browser.workflow.list");
+    }
+
+    #[tokio::test]
+    async fn code_mode_acp_project_chat_forwards_initial_message() {
+        let name = crate::routes::chat::actions::CREATE;
+        let definition = crate::runtime::channels_mount::project_mcp_tool_definitions()
+            .unwrap()
+            .find(|tool| tool["name"] == name)
+            .unwrap();
+        let mut create = McpToolDescriptor::new(name);
+        create.parameters = definition["parameters"].clone();
+        let mut fake = FakeTools::with(vec![McpToolDescriptor::new("tools.execute"), create]);
+        fake.structured_results = true;
+        let ctx = McpToolContext {
+            acp_project_tools: true,
+            acp_personal_chat: true,
+            acp_revoked: Some(Default::default()),
+            ..session_ctx()
+        };
+        let mut request = call_request("tools_execute");
+        request["params"]["arguments"] = json!({
+            "code": r#"return call("project.chat.create", #{projectId: "demo", message: "Check camera support"});"#
+        });
+        let response = handle_request(
+            &request,
+            Some(&fake),
+            DEFAULT_PROTOCOL_VERSION,
+            &ctx,
+            ToolSet::Deferred,
+        )
+        .await;
+        assert_eq!(response["result"]["isError"], false, "{response}");
+        let calls = fake.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, name);
+        assert_eq!(
+            calls[0].1,
+            json!({"projectId":"demo","message":"Check camera support"})
+        );
     }
 
     #[tokio::test]
