@@ -316,7 +316,7 @@
           "target": "gateway_rust_session_http"
         },
         {
-          "id": "partial_storage_failures_keep_reference_effect_order",
+          "id": "audit_failure_rolls_back_native_creation_and_preserves_deletion",
           "source": "tests/contract/tests/gateway_rust_session_http.rs",
           "target": "gateway_rust_session_http"
         },
@@ -2278,7 +2278,7 @@
           "target": "gateway_rust_calendar_service"
         },
         {
-          "id": "oauth_errors_consume_state_and_failed_token_save_retains_account",
+          "id": "oauth_errors_consume_state_and_failed_token_save_rolls_back_native_account",
           "source": "tests/contract/tests/gateway_rust_calendar_service.rs",
           "target": "gateway_rust_calendar_service"
         },

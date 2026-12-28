@@ -897,14 +897,25 @@
     {
       "reference": "packages/gateway/skills/floorplan/scripts/status.mjs",
       "reference_sha256": "0a217eb84510fb02894fbb452390fa2d906acd47f65e4791a16c62e0aa860fdb",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a command in the shared Floorplan Node skill. Keep the skill directory intact for its relative imports and assets.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "The native authenticated status route reports the build timestamp stored in a current Floorplan graph. It retains the legacy top-level timestamp and the HTML modification time fallback.",
+      "remaining": "Retain the standalone Node status command for blueprint stages, legacy directory detection and Git freshness.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline TypeScript and bundled status, Jait terminal 7530711f-7ce4-41ad-9898-2ddb0a8ae83c",
+        "Isolated Rust binary, Jait terminal e5b51bef-0f49-4248-aef8-f365280e2f6a",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/src/api-contracts.ts",

@@ -1,0 +1,4 @@
+- [x] Run the offline TypeScript gateway and bundled Node comparison.
+- [x] Accept one leading UTF-8 marker in scoped native status artifact reads.
+- [ ] Verify ordinary, marked, and malformed JSON through the isolated authenticated gateway.
+- [ ] Regenerate and check the matrix, native preflight, and separate contract audit.

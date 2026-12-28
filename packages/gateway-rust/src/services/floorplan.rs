@@ -10,7 +10,7 @@
 
 use std::{
     collections::HashMap,
-    io::{BufReader, Seek},
+    io::{BufReader, Read, Seek},
     path::{Component, Path, PathBuf},
     process::Stdio,
     sync::{Arc, Weak},
@@ -173,8 +173,19 @@ impl FloorplanService {
                 root.open_regular(path.strip_prefix(&artifacts.root).ok()?)
                     .ok()
             };
-            let read =
-                |path: &Path| serde_json::from_reader::<_, Value>(BufReader::new(open(path)?)).ok();
+            let read = |path: &Path| {
+                const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
+
+                let mut reader = BufReader::new(open(path)?);
+                let mut prefix = Vec::with_capacity(UTF8_BOM.len());
+                reader
+                    .by_ref()
+                    .take(UTF8_BOM.len() as u64)
+                    .read_to_end(&mut prefix)
+                    .ok()?;
+                let prefix = prefix.strip_prefix(UTF8_BOM).unwrap_or(&prefix);
+                serde_json::from_reader::<_, Value>(prefix.chain(reader)).ok()
+            };
             let index = open(&artifacts.index_file)
                 .and_then(|file| file.metadata().ok())
                 .map(|metadata| FileStat {

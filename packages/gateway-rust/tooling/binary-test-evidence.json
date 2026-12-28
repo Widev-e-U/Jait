@@ -1210,6 +1210,10 @@
         {
           "file": "tests/binary_floorplan.rs",
           "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_status_uses_recorded_graph_build_time"
         }
       ]
     },

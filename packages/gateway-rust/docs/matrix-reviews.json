@@ -44,15 +44,15 @@
     "item": "HTTP · POST /api/tools/execute",
     "advantage": "An approved floor plan status request with a blank root uses the session folder in Rust. TypeScript returns an error.",
     "test": "floorplan_lookup_uses_the_authorized_session_root",
-    "execution": "c7c35646-c842-4a0e-bcff-49613b374254",
+    "execution": "e5b51bef-0f49-4248-aef8-f365280e2f6a",
     "files": {
       "packages/gateway/src/routes/terminals.ts": "2592e8e36bba8f2fb72d0dd1a7b457ef73ca5fbe100f5ac6a86db2408287d3e1",
       "packages/gateway/src/tools/floorplan-tools.ts": "7c6cf7d45c26087a2f2adff34f119c9804178da6b9c79507e15fefbf28184bfd",
       "packages/gateway/src/services/floorplan.ts": "d4cc5fd53becb3683796362faeafec1ad1b871ef01aedb9d089a1e973605448b",
       "packages/gateway-rust/src/runtime/floorplan_tools.rs": "9fef5d935bb8a6bd5057983d3e8a195f7e42cd856e0b6bf96babc594286db73d",
       "packages/gateway-rust/src/runtime/tools_mount.rs": "b14428aa9e8fa0f3642838bbaf697dcf66a654b2a047291866527956e32acd04",
-      "packages/gateway-rust/src/services/floorplan.rs": "bdf91a209a9fffedc708696e9fd15d2078ba6f270cb404954826a2405770a1d4",
-      "packages/gateway-rust/tests/binary_floorplan.rs": "63174303e86abb1be56842309ea5d95e8fa4595993eb3d599db252875c975484"
+      "packages/gateway-rust/src/services/floorplan.rs": "92e7221c265d917ca989218855876cb9eadebc9ab196418856daa4760635abd9",
+      "packages/gateway-rust/tests/binary_floorplan.rs": "fd42e18620059769e454bc763502b95f4f8f62864f18fe3914efb7b8a2017494"
     }
   },
   {
@@ -105,14 +105,14 @@
     "item": "HTTP · POST /api/floorplan/api/flows",
     "advantage": "Concurrent Rust saves persist every distinct flow. In the offline TypeScript route fixture, concurrent saves read the same list and one successful save was lost.",
     "test": "floorplan_concurrent_flow_saves_preserve_all_distinct_ids",
-    "execution": "c7c35646-c842-4a0e-bcff-49613b374254",
+    "execution": "e5b51bef-0f49-4248-aef8-f365280e2f6a",
     "files": {
       "packages/gateway/src/routes/floorplan.ts": "610f52c7dd7f2e368d02255297c5147014bc877fce31af8ae39d4cc9bbb61b54",
       "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
       "packages/gateway/src/services/floorplan.ts": "d4cc5fd53becb3683796362faeafec1ad1b871ef01aedb9d089a1e973605448b",
       "packages/gateway-rust/src/routes/floorplan.rs": "af8aa512b57f1327b6988107f22fbfaf861eaaf23065807164cebd73cdda071f",
-      "packages/gateway-rust/src/services/floorplan.rs": "bdf91a209a9fffedc708696e9fd15d2078ba6f270cb404954826a2405770a1d4",
-      "packages/gateway-rust/tests/binary_floorplan.rs": "63174303e86abb1be56842309ea5d95e8fa4595993eb3d599db252875c975484",
+      "packages/gateway-rust/src/services/floorplan.rs": "92e7221c265d917ca989218855876cb9eadebc9ab196418856daa4760635abd9",
+      "packages/gateway-rust/tests/binary_floorplan.rs": "fd42e18620059769e454bc763502b95f4f8f62864f18fe3914efb7b8a2017494",
       "packages/gateway-rust/src/routes/auth.rs": "1ae6d62e730f5ecd1e62d711c1a245805c1a36db32faf477ac5b94eb403b401a"
     }
   },
@@ -120,14 +120,32 @@
     "item": "HTTP · POST /api/floorplan/refresh",
     "advantage": "A Rust refresh build can finish with its scan cache intact before a queued same-project scan starts. In the offline TypeScript fixture, a scan changed that cache during the build.",
     "test": "floorplan_refresh_build_excludes_same_project_scan",
-    "execution": "c7c35646-c842-4a0e-bcff-49613b374254",
+    "execution": "e5b51bef-0f49-4248-aef8-f365280e2f6a",
     "files": {
       "packages/gateway/src/routes/floorplan.ts": "610f52c7dd7f2e368d02255297c5147014bc877fce31af8ae39d4cc9bbb61b54",
       "packages/gateway/src/services/floorplan.ts": "d4cc5fd53becb3683796362faeafec1ad1b871ef01aedb9d089a1e973605448b",
       "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
       "packages/gateway-rust/src/routes/floorplan.rs": "af8aa512b57f1327b6988107f22fbfaf861eaaf23065807164cebd73cdda071f",
-      "packages/gateway-rust/src/services/floorplan.rs": "bdf91a209a9fffedc708696e9fd15d2078ba6f270cb404954826a2405770a1d4",
-      "packages/gateway-rust/tests/binary_floorplan.rs": "63174303e86abb1be56842309ea5d95e8fa4595993eb3d599db252875c975484",
+      "packages/gateway-rust/src/services/floorplan.rs": "92e7221c265d917ca989218855876cb9eadebc9ab196418856daa4760635abd9",
+      "packages/gateway-rust/tests/binary_floorplan.rs": "fd42e18620059769e454bc763502b95f4f8f62864f18fe3914efb7b8a2017494",
+      "packages/gateway-rust/src/routes/auth.rs": "1ae6d62e730f5ecd1e62d711c1a245805c1a36db32faf477ac5b94eb403b401a"
+    }
+  },
+  {
+    "item": "HTTP · GET /api/floorplan",
+    "advantage": "Rust reports when the current graph was built even after the HTML is copied. The offline TypeScript gateway reported the HTML copy time for that graph.",
+    "test": "floorplan_status_uses_recorded_graph_build_time",
+    "execution": "e5b51bef-0f49-4248-aef8-f365280e2f6a",
+    "files": {
+      "packages/gateway/src/services/floorplan.ts": "d4cc5fd53becb3683796362faeafec1ad1b871ef01aedb9d089a1e973605448b",
+      "packages/gateway/src/routes/floorplan.ts": "610f52c7dd7f2e368d02255297c5147014bc877fce31af8ae39d4cc9bbb61b54",
+      "packages/gateway/src/security/http-auth.ts": "45fee76c4f69f9df4ed5428ca3f8534d1345547f54959a837b91b90e2e2a51a9",
+      "packages/gateway/skills/floorplan/scripts/status.mjs": "0a217eb84510fb02894fbb452390fa2d906acd47f65e4791a16c62e0aa860fdb",
+      "packages/gateway/skills/floorplan/scripts/build.mjs": "8ccce14886a370b4aa3be475a5235059eef53760a3f9413acab7e070d7ace7a4",
+      "packages/gateway/skills/floorplan/scripts/lib/common.mjs": "0d107723f66b079414f04735fc27d8df8d2b190a191d6d0967f938c59ae0addc",
+      "packages/gateway-rust/src/services/floorplan.rs": "92e7221c265d917ca989218855876cb9eadebc9ab196418856daa4760635abd9",
+      "packages/gateway-rust/tests/binary_floorplan.rs": "fd42e18620059769e454bc763502b95f4f8f62864f18fe3914efb7b8a2017494",
+      "packages/gateway-rust/src/routes/floorplan.rs": "af8aa512b57f1327b6988107f22fbfaf861eaaf23065807164cebd73cdda071f",
       "packages/gateway-rust/src/routes/auth.rs": "1ae6d62e730f5ecd1e62d711c1a245805c1a36db32faf477ac5b94eb403b401a"
     }
   }

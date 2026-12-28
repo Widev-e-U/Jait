@@ -2071,3 +2071,86 @@ async fn floorplan_status_uses_recorded_graph_build_time() {
         assert_eq!(status["hasMap"], json!(has_map), "{contents}");
     }
 }
+
+#[tokio::test]
+async fn floorplan_status_accepts_one_utf8_byte_order_mark() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(45))
+        .build()
+        .unwrap();
+    let token = login(&client, &gateway).await;
+    let project = gateway.directory.join("marked-status-project");
+    let map = project.join("floorplan");
+    std::fs::create_dir_all(map.join(".cache")).unwrap();
+    std::fs::File::create(map.join("index.html"))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000))
+        .unwrap();
+    let status_url = format!("{}/api/floorplan?{}", gateway.base, encode(&project));
+    let graph_time = "2026-01-02T03:04:05.000Z";
+    let index_time = "2027-01-15T08:00:00.000Z";
+    let fixtures = [
+        (
+            ".cache/scan.json",
+            json!({"generatedAt": graph_time, "files": [{}], "routes": [{}, {}]}),
+        ),
+        (
+            "architecture.json",
+            json!({"title": "Test architecture", "modules": [{}, {}, {}]}),
+        ),
+        (
+            "graph.json",
+            json!({"generatedAt": graph_time, "risks": [{}]}),
+        ),
+    ];
+    let cases = [
+        ("", "", true),
+        ("\u{feff}", "", true),
+        ("\u{feff}\u{feff}", "", false),
+        ("\u{feff}", "invalid", false),
+        (" \u{feff}", "", false),
+    ];
+
+    for (prefix, suffix, present) in cases {
+        for (file, value) in &fixtures {
+            std::fs::write(map.join(file), format!("{prefix}{value}{suffix}")).unwrap();
+        }
+        let status: Value = client
+            .get(&status_url)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(status["hasScan"], present, "{status}");
+        assert_eq!(status["hasArchitecture"], present, "{status}");
+        assert_eq!(status["hasMap"], present, "{status}");
+        assert_eq!(
+            status["scanAt"],
+            json!(present.then_some(graph_time)),
+            "{status}"
+        );
+        assert_eq!(
+            status["title"],
+            json!(present.then_some("Test architecture")),
+            "{status}"
+        );
+        assert_eq!(
+            status["builtAt"],
+            if present { graph_time } else { index_time },
+            "{status}"
+        );
+        let expected = if present { [1, 2, 3, 1] } else { [0; 4] };
+        for (key, count) in ["files", "endpoints", "modules", "risks"]
+            .into_iter()
+            .zip(expected)
+        {
+            assert_eq!(status["counts"][key], count, "{status}");
+        }
+    }
+}

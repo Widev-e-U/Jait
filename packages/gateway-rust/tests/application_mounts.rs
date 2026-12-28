@@ -5215,23 +5215,23 @@ async fn team_rooms_are_stored_per_user_and_authenticated() {
         .await
         .unwrap();
     assert_eq!(bad_message.status(), 400);
-    // a persona agent the caller owns can anchor a room
-    let agent: serde_json::Value = client
-        .put(format!("{base}/api/persona-agents/lead"))
-        .bearer_auth(&token)
-        .json(&serde_json::json!({
-            "name": "Lead", "persona": "Help the owner", "avatar": "Nova", "providerId": "codex",
-            "requiresApproval": false, "paused": false, "repositoryIds": [], "skillIds": [],
-            "allowedTools": [], "schedule": { "kind": "adaptive", "rules": "" },
-            "notificationChannels": [], "notificationEvents": []
-        }))
-        .send()
-        .await
+    // Keep room tests independent of the host's installed provider adapters.
+    let agent_id = "lead";
+    let profile = serde_json::json!({
+        "id": agent_id, "name": "Lead", "persona": "Help the owner", "avatar": "Nova", "providerId": "jait",
+        "requiresApproval": false, "paused": false, "repositoryIds": [], "skillIds": [],
+        "allowedTools": [], "schedule": { "kind": "adaptive", "rules": "" },
+        "notificationChannels": [], "notificationEvents": []
+    });
+    let inserted = jait_gateway::db::open_database(&dir.join("gateway.sqlite"))
         .unwrap()
-        .json()
-        .await
+        .execute(
+            "INSERT INTO persona_agents (id,user_id,data,updated_at)
+             SELECT ?1,id,?2,'now' FROM users WHERE username='mounter'",
+            rusqlite::params![agent_id, profile.to_string()],
+        )
         .unwrap();
-    let agent_id = agent["id"].as_str().unwrap_or("lead").to_owned();
+    assert_eq!(inserted, 1);
     let rejected = client
         .post(format!("{base}/api/team-rooms"))
         .bearer_auth(&token)

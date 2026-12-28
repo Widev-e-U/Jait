@@ -315,7 +315,9 @@ test('command admission times out and an overdue command releases the queue', { 
 
   const next = start(root, touch, { ...fixtureEnv, MARKER: join(root, 'next') });
   t.after(() => next.child.kill('SIGTERM'));
-  assertTerminated(await holder.result, 'SIGKILL');
+  // timeout can report its own deadline status (124) or be killed with the group.
+  const outcome = await holder.result;
+  if (outcome.exit !== 124) assertTerminated(outcome, 'SIGKILL');
   assert.equal((await next.result).exit, 0);
   assert.ok(existsSync(join(root, 'next')));
 });

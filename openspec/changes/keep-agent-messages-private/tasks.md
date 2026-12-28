@@ -1,3 +1,3 @@
 ## 1. Private chat routing
 - [x] 1.1 Guard hierarchy creation and route individual messages privately.
-- [ ] 1.2 Verify direct and team behavior.
+- [x] 1.2 Verify direct and team behavior.

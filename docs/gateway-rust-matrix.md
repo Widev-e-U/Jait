@@ -2,7 +2,7 @@
 
 **754 of 756 interfaces have mapped Rust tests.** 2 remain open.
 
-**All-green goal · 9/1297 squares.** Each green square requires a completed, tested advantage over TypeScript. Source files, interfaces and comparisons overlap.
+**All-green goal · 10/1297 squares.** Each green square requires a completed, tested advantage over TypeScript. Source files, interfaces and comparisons overlap.
 
 **316 of 539 live TypeScript files (58.63%) have a verified ledger entry and an unchanged fingerprint.** The ledger covers 539 files and marks 316 verified. Review 0 changed references before counting them again.
 
@@ -51,12 +51,12 @@ Live TypeScript files grouped by directory. “Verified” is a [ledger label](.
 | security | 25 | 20 | 0 | 0 | 5 | 0 | 0 | 0 |
 | services | 159 | 93 | 0 | 2 | 60 | 1 | 3 | 0 |
 | sessions | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
-| skills | 40 | 10 | 0 | 0 | 8 | 22 | 0 | 0 |
+| skills | 40 | 10 | 0 | 0 | 9 | 21 | 0 | 0 |
 | surfaces | 15 | 8 | 0 | 0 | 5 | 2 | 0 | 0 |
 | tools | 125 | 76 | 0 | 0 | 45 | 0 | 4 | 0 |
 | voice | 2 | 0 | 0 | 0 | 2 | 0 | 0 | 0 |
 | voice-assistant | 4 | 2 | 0 | 0 | 2 | 0 | 0 | 0 |
-| **Total** | 539 | 316 | 0 | 8 | 172 | 28 | 15 | 0 |
+| **Total** | 539 | 316 | 0 | 8 | 173 | 27 | 15 | 0 |
 
 ## Where Rust improves on TypeScript
 
@@ -1042,6 +1042,13 @@ Cycle 6 coverage result — Exit 1. The contract audit found 1,043 verified decl
 - All 15 isolated Rust cases passed (`c7c35646`). The new POST refresh test extends its existing mapping. The refresh row earned green credit. Fresh comparisons restored five stale ownership, activity, and paired-node reviews and refreshed both Floorplan reviews from the prior cycle (`68d6e79e`). The matrix retains all 1,297 squares with nine green, 28 untranslated sources and 15 awaiting review.
 - All 98 inventory tests passed (`e80513c4`). The inventory retains 754 public mappings and both private exclusions. Both private events passed their isolated checks without broadcast credit. An independent team-message change subsequently edited two unrelated assertions in the thread fixture file.
 - Native preflight passed for 539 sources (`696200d0`). The separate contract inventory audit passed with 1,035 verified declarations. Strict contract parity still fails with 3,727 pending requirements (`339b6723`). The managed gateway stayed active, and UTCP manual writes remain disabled.
+
+### Cycle 124 · Report the recorded Floorplan build time
+
+- The authenticated Rust status route now reports the graph's recorded build time after the map HTML is copied. It prefers a legacy top-level string timestamp, then the current nested metadata timestamp, then the HTML modification time. The offline TypeScript gateway used the copy time for a current graph, while the bundled status script reported the recorded time. Eight offline cases covered timestamp precedence, invalid metadata and missing HTML (`7530711f`). The bundled status script source moved from absent to partial.
+- All eight isolated Rust cases passed, including both private event exclusions (`3a12f559`). Six Floorplan cases passed again after formatting (`e5b51bef`). The GET status row earned green credit. The final rerun and refreshed references also preserved the authorized project lookup, concurrent flow save and serialized refresh reviews.
+- The checked matrix retains all 1,297 squares with ten green, 27 untranslated sources and 15 awaiting review. The inventory retains all 754 public mappings and both private exclusions. The GET status regression extends its existing mapping. The two private events retain exclusion evidence without broadcast credit. The 89 inventory tooling checks and 27 progress and source review checks passed, covering all 98 entry checks (`20ea8777`, `d8fb7b01`).
+- Native preflight passed for all 539 sources after regenerating the API inventory (`062f7383`). The separate contract inventory audit and its retry flagged three concurrent TypeScript team-chat changes and reported 3,727 pending parity requirements (`89a3afc7`, `09617a51`). Gateway replacement remains blocked. The managed gateway was active, and UTCP manual writes remained disabled (`21da0bb7`).
 
 The [all-green counter](../packages/gateway-rust/docs/matrix-green.json) tracks tested advantages. The [mapping counter](../packages/gateway-rust/docs/matrix-progress.json) tracks interface test mappings. Run from the repository root. Regenerate after reviewed changes and use `--check` to detect a stale page. Keep failed gates visible in the log. Follow the [replacement gates](gateway-rust-replacement-board.md#coverage-claim-gate) before claiming coverage.
 
