@@ -106,6 +106,30 @@ function regexPlan(n){
  const expr=alternation();if(index!==body.length)throw Error('Unconsumed regex input');
  return {__jait_matcher:'textPattern',expr,flags};
 }
+// Early returns in these tables split mandatory assertions by input.
+function applyChatBranches(name, rules, binding) {
+ const requireSite = (slot, reached) => {
+  if (reached) delete rules[slot].conditional;
+  else rules[slot].conditional = true;
+ };
+ if (name === 'sends CLI completion alerts for user chats (%s)') {
+  if (rules.length !== 14) throw Error('Review completion alert assertion sites');
+  const kind = binding('chatKind');
+  const direct = kind === 'direct agent chat';
+  requireSite(2, !direct);
+  requireSite(3, kind === 'regular chat');
+  requireSite(4, !direct);
+  for (let slot = 5; slot < rules.length; slot++) requireSite(slot, direct);
+ }
+ if (name === 'handles a queued build without polling (review=$review, pause=$pause)') {
+  if (rules.length !== 20) throw Error('Review queued build assertion sites');
+  const pause = binding('pause');
+  requireSite(3, binding('review'));
+  requireSite(9, pause);
+  requireSite(10, pause);
+  for (let slot = 11; slot < rules.length; slot++) requireSite(slot, !pause);
+ }
+}
 function staticValue(n){
  if(!n)throw Error('no static expected');
  if(ts.isIdentifier(n)&&valueBindings.has(n.text))return staticValue(valueBindings.get(n.text));
@@ -458,6 +482,7 @@ for(const f of files){
     for(const s of setupNodes)if(typeof s!=='string'&&!s.__jait_hook)scan(s);
     for(const hook of [...before,...after])scan(hook.expression.arguments[0]);
     scan(fn.body);
+    applyChatBranches(currentName, rules, key => staticValue(environment.get(key)));
     if(rules.every(rule=>rule.optional||rule.conditional))rules.push({matcher:'toComplete',negate:false});
     function rewrite(node){if(typeof node==='string')return node;if(node.__jait_hook)return 'const '+hookName(node.__jait_hook)+' = '+rewrite(node.__jait_hook.expression.arguments[0])+';';let text=node.getText(sf);const start=node.getStart(sf);const all=[...replacements,...pathAdjustments.filter(a=>!replacements.some(r=>a.start>=r.start&&a.end<=r.end))];for(const r of all.filter(r=>r.start>=start&&r.end<=node.end).sort((a,b)=>b.start-a.start))text=text.slice(0,r.start-start)+r.text+text.slice(r.end-start);return text.replace(/^export\s+(?:default\s+)?/,'');}
     const id='tailstatic_'+f.path.replace(/[^a-zA-Z0-9]/g,'_')+'_'+line+'_'+(sf.getLineAndCharacterOfPosition(n.getStart(sf)).character+1)+suffix;
