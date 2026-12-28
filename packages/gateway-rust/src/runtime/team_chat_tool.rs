@@ -891,9 +891,15 @@ mod tests {
             "UPDATE persona_agents SET data=json_set(data,'$.providerId','codex') WHERE id='solo'",
         )
         .unwrap();
+        let consent = SessionService::new(&db)
+            .create(CreateSession {
+                user_id: Some(ctx.user_id.clone()),
+                ..Default::default()
+            })
+            .unwrap();
         let scope = Scope {
             allowed: Some(["team.chat", "file.read"].map(str::to_owned).into()),
-            consent_session: Some("original".into()),
+            consent_session: Some(consent.id.clone()),
             ..Default::default()
         };
         let slot = OnceLock::new();
@@ -903,15 +909,38 @@ mod tests {
         assert!(relay.valid(&db).unwrap());
         let grant = relay.grant.as_ref().unwrap();
         assert!(grant.requires_supervision());
-        assert_eq!(grant.consent_session_id, "original");
+        assert_eq!(grant.consent_session_id, consent.id);
         assert_eq!(grant.allowed_tools.as_deref().unwrap(), ["file.read"]);
+    }
+
+    #[test]
+    fn provider_change_invalidates_pending_relay_and_fresh_request_uses_new_provider() {
+        let (db, ctx) = fixture();
+        let input = solo(&db);
+        let prepare = || {
+            let slot = OnceLock::new();
+            let result =
+                execute_in_transaction(&db, &input, &ctx, Scope::default(), &slot).unwrap();
+            assert_eq!(result["ok"], true, "{result}");
+            slot.into_inner().unwrap()
+        };
+        let pending = prepare();
+        assert!(pending.valid(&db).unwrap());
+        db.execute(
+            "UPDATE persona_agents SET data=json_set(data,'$.providerId','codex') WHERE id='solo'",
+            [],
+        )
+        .unwrap();
+        assert!(!pending.valid(&db).unwrap());
+        let fresh = prepare();
+        assert_eq!(fresh.agent.provider_id, "codex");
+        assert!(fresh.valid(&db).unwrap());
     }
 
     #[test]
     fn solo_handoff_rechecks_cancellation_project_and_agent_before_start() {
         for change in [
             "UPDATE persona_agents SET data=json_set(data,'$.paused',json('true')) WHERE id='solo'",
-            "UPDATE persona_agents SET data=json_set(data,'$.providerId','external') WHERE id='solo'",
             "UPDATE sessions SET project_path='/elsewhere' WHERE id=(SELECT json_extract(data,'$.chatSessionId') FROM persona_agents WHERE id='solo')",
             "UPDATE sessions SET status='archived'",
         ] {
@@ -1164,7 +1193,8 @@ mod tests {
                 Some("/elsewhere"),
                 false,
             )
-            .is_ok()
+            .unwrap_err()
+            .contains("scoped to the source project")
         );
     }
 

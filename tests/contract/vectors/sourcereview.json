@@ -26075,6 +26075,11 @@
                 "session-fixture"
               ],
               [
+                "hierarchyMemberCount",
+                "user-fixture",
+                "lead-fixture"
+              ],
+              [
                 "ensure",
                 "user-fixture",
                 "lead-fixture",

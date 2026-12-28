@@ -2047,11 +2047,7 @@ async fn floorplan_status_uses_recorded_graph_build_time() {
             Some(graph_time),
             true,
         ),
-        (
-            json!({"meta": {"generatedAt": 17}}),
-            Some(index_time),
-            true,
-        ),
+        (json!({"meta": {"generatedAt": 17}}), Some(index_time), true),
         (json!({}), None, false),
     ];
 
