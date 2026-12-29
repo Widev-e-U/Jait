@@ -20,6 +20,7 @@ pub(super) struct ProjectCheck {
     pub base: Option<String>,
     pub consent_source: Option<String>,
     pub tools: Option<Vec<String>>,
+    pub assigned_tools: Option<super::assigned::Assignment>,
     pub evidence: Value,
     // Internal correlation only. Never copy a thread identifier into the decision prompt.
     pub interrupted_thread: Option<String>,
@@ -51,6 +52,8 @@ impl ProjectCheck {
 struct Assignments {
     outcomes: Vec<Value>,
     consent_source: Option<String>,
+    delivery_id: Option<String>,
+    tool_limited: bool,
 }
 
 fn current_assignments(
@@ -100,6 +103,8 @@ fn current_assignments(
     ])?;
     let mut outcomes = Vec::new();
     let mut consent_source = None;
+    let mut delivery_id = None;
+    let mut tool_limited = false;
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
         let delivery: String = row.get(1)?;
@@ -131,17 +136,20 @@ fn current_assignments(
         let restart = thread == "interrupted" && row.get::<_, bool>(5)? && delivery == "delivered";
         // Only inherit a persisted, unrestricted assignment grant. A thread mode
         // alone, indirect reports or a stale assignment do not confer access.
-        if id == agent
-            && delivery == "delivered"
-            && (restart || thread == "completed")
-            && row.get::<_, String>(7)? == "full-access"
-            && let Some(grant) =
-                team_handoff_authority::for_thread(db, owner, &row.get::<_, String>(6)?)?
-            && !grant.self_check
-            && !grant.requires_supervision()
-            && grant.allowed_tools.is_none()
-        {
-            consent_source = Some(grant.consent_session_id);
+        if id == agent {
+            let current: String = row.get(6)?;
+            if let Some(grant) = team_handoff_authority::for_thread(db, owner, &current)? {
+                tool_limited = grant.self_check || grant.allowed_tools.is_some();
+                if !tool_limited
+                    && !grant.requires_supervision()
+                    && delivery == "delivered"
+                    && (restart || thread == "completed")
+                    && row.get::<_, String>(7)? == "full-access"
+                {
+                    consent_source = Some(grant.consent_session_id);
+                }
+            }
+            delivery_id = Some(current);
         }
         let updated: String = row.get(4)?;
         outcomes.push(json!({
@@ -153,6 +161,8 @@ fn current_assignments(
     Ok(Some(Assignments {
         outcomes,
         consent_source,
+        delivery_id,
+        tool_limited,
     }))
 }
 
@@ -254,6 +264,8 @@ pub(super) fn project_check(
     let Some(Assignments {
         outcomes,
         consent_source,
+        delivery_id,
+        tool_limited,
     }) = current_assignments(
         db,
         owner,
@@ -292,6 +304,14 @@ pub(super) fn project_check(
             }))
         .then_some(id)
     });
+    let assigned_tools = if !tool_limited && tools.is_none() && !assigned.is_empty() {
+        Some(super::assigned::Assignment {
+            delivery_id,
+            criteria: assigned.iter().map(|m| m["criterion"].clone()).collect(),
+        })
+    } else {
+        None
+    };
     let evidence = json!({
         "lastProjectCheck":{"gatewayRestart":interrupted_thread.is_some()},
         "roomId":room.id,
@@ -322,6 +342,7 @@ pub(super) fn project_check(
         base: repo.map(|r| r.default_branch),
         consent_source: consent_source.filter(|_| !assigned.is_empty() && tools.is_none()),
         tools,
+        assigned_tools,
         evidence,
         interrupted_thread,
         prompt,
@@ -757,6 +778,106 @@ pub(super) mod tests {
         admission
     }
 
+    pub(crate) fn active_provider_check(
+        full: bool,
+    ) -> (
+        Connection,
+        String,
+        crate::services::input_requests::QuestionResume,
+    ) {
+        use crate::providers::contracts::RuntimeMode;
+        let db = assigned_worker();
+        if full {
+            db.execute_batch(
+                "UPDATE team_room_deliveries SET status='delivered';
+                UPDATE agent_threads SET runtime_mode='full-access',status='completed'",
+            )
+            .unwrap();
+            team_handoff_authority::ThreadHandoff::relay(true, None, "origin", None)
+                .store(&db, "u", "room", "message")
+                .unwrap();
+        }
+        let admission = record(&db);
+        let grant = team_handoff_authority::for_thread(&db, "u", "check")
+            .unwrap()
+            .unwrap();
+        let session: String = db
+            .query_row(
+                "SELECT session_id FROM agent_threads WHERE id='check'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let scope = crate::services::input_requests::QuestionResume {
+            project_id: Some(admission.project().unwrap().project.clone()),
+            project_root: "/repo".into(),
+            selection: crate::routes::chat::TurnSelection {
+                provider: Some("muse-code-local".into()),
+                handoff: Some(grant),
+                assigned_check: admission.assigned_check(),
+                runtime_mode: Some(if full {
+                    RuntimeMode::FullAccess
+                } else {
+                    RuntimeMode::Supervised
+                }),
+                ..Default::default()
+            },
+        };
+        db.execute_batch("UPDATE agent_threads SET status='running' WHERE id='check'")
+            .unwrap();
+        (db, session, scope)
+    }
+
+    #[test]
+    fn provider_tools_require_a_current_assignment_even_after_consent() {
+        let (db, session, scope) = active_provider_check(true);
+        let check = scope.selection.assigned_check.as_ref().unwrap();
+        let current = || check.current(&db, "u", &session).unwrap();
+        assert!(current());
+        assert!(!check.current(&db, "other", &session).unwrap());
+        assert!(!check.current(&db, "u", "other").unwrap());
+        for mutation in [
+            "UPDATE agent_threads SET status='interrupted' WHERE id='check'",
+            "UPDATE agent_threads SET persona_agent_id='lead' WHERE id='check'",
+            "UPDATE agent_threads SET working_directory='/elsewhere' WHERE id='check'",
+            "UPDATE sessions SET project_path='/elsewhere'",
+            "UPDATE projects SET node_id='remote'",
+            "UPDATE persona_agents SET data=json_set(data,'$.paused',json('true')) WHERE id='a'",
+            "UPDATE persona_agents SET data=json_set(data,'$.allowedTools',json_array('file.read')) WHERE id='a'",
+            "UPDATE persona_agents SET data=json_set(data,'$.providerId','other') WHERE id='a'",
+            "UPDATE team_rooms SET data=json_set(data,'$.goal.revision',7)",
+            "UPDATE team_rooms SET data=json_set(data,'$.goal.milestones[0].ownerId','lead')",
+            "UPDATE team_rooms SET data=json_set(data,'$.goal.status','completed')",
+            "UPDATE team_room_messages SET data=json_set(data,'$.handoffAuthority.runtimeMode','supervised') WHERE id='message'",
+            "UPDATE team_room_messages SET data=json_set(data,'$.handoffAuthority.allowedTools',json_array('file.read')) WHERE id='message'",
+            "UPDATE team_room_deliveries SET status='cancelled'",
+            "UPDATE team_room_deliveries SET status='queued'",
+            "DELETE FROM session_state WHERE session_id='check'",
+            "INSERT INTO agent_control(user_id,halted,updated_at) VALUES('u',1,'now')",
+        ] {
+            db.execute_batch("SAVEPOINT change").unwrap();
+            db.execute_batch(mutation).unwrap();
+            assert!(!current(), "{mutation}");
+            db.execute_batch("ROLLBACK TO change; RELEASE change")
+                .unwrap();
+        }
+        assert!(current());
+    }
+
+    #[test]
+    fn limited_delivery_cannot_open_an_unrestricted_provider_catalog() {
+        let db = assigned_worker();
+        team_handoff_authority::ThreadHandoff::relay(
+            false,
+            Some(vec!["file.read".into()]),
+            "origin",
+            None,
+        )
+        .store(&db, "u", "room", "message")
+        .unwrap();
+        assert!(record(&db).assigned_check().is_none());
+    }
+
     #[test]
     fn assigned_project_providers_keep_their_model_and_supervision() {
         for provider in ["muse-code-local", "mistral-vibe-local"] {
@@ -819,6 +940,7 @@ pub(super) mod tests {
         db.execute_batch(r#"UPDATE persona_agents SET data=json_set(data,'$.schedule',json('{"kind":"adaptive","rules":"Review issues only on weekdays"}')) WHERE id='a'"#).unwrap();
         let check = snapshot(&db).unwrap().project.unwrap();
         assert_eq!(check.evidence["sourceReviewOnly"], true);
+        assert!(check.assigned_tools.is_none());
         assert!(check.prompt.contains("only on weekdays"));
         assert!(!check.prompt.contains("Someone else's task"));
         db.execute_batch("UPDATE team_rooms SET data=json_set(data,'$.goal.status','completed')")
@@ -843,6 +965,7 @@ pub(super) mod tests {
                 workspace: None,
                 cancel: ProcessCancellation::default(),
             };
+            assert!(check.assigned_check().is_none());
             assert!(!check.matches_start("check", Some("muse-code-local"), None));
         }
     }

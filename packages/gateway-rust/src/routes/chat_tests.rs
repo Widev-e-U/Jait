@@ -1951,6 +1951,7 @@ async fn a_queued_send_keeps_its_id_and_choices_and_the_drain_replays_them() {
             routed_label: None,
             persona: persona::Choice::Clear,
             handoff: None,
+            assigned_check: None,
             runtime_mode: Some(crate::providers::contracts::RuntimeMode::Supervised),
         }
     );
@@ -5007,6 +5008,7 @@ async fn thread_send_with_new_provider_continues_the_same_thread() {
             routed_label: None,
             persona: Default::default(),
             handoff: None,
+            assigned_check: None,
             runtime_mode: None,
         })
     );

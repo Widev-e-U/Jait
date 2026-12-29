@@ -1413,7 +1413,7 @@ pub(crate) fn enforce_session_authority(
     auth: crate::routes::auth::AuthState,
     default_root: std::path::PathBuf,
 ) {
-    enforce_project_authority(executor, auth, default_root, None);
+    enforce_project_authority(executor, auth, default_root, None, None);
 }
 
 pub(crate) fn enforce_project_authority(
@@ -1421,12 +1421,14 @@ pub(crate) fn enforce_project_authority(
     auth: crate::routes::auth::AuthState,
     default_root: std::path::PathBuf,
     pinned_project: Option<String>,
+    assigned_check: Option<Arc<crate::services::persona_self_check::AssignedCheck>>,
 ) {
     let executor = Arc::get_mut(executor).expect("new executor must be uniquely owned");
     executor.set_effect_authority(project_session_authority(
         auth.clone(),
         default_root,
         pinned_project,
+        assigned_check,
     ));
     executor.set_agent_scope(Arc::new(move |ctx| {
         let auth = auth.clone();
@@ -1506,16 +1508,18 @@ pub(crate) fn session_effect_authority(
     auth: crate::routes::auth::AuthState,
     default_root: std::path::PathBuf,
 ) -> crate::security::consent_executor::EffectAuthority {
-    project_session_authority(auth, default_root, None)
+    project_session_authority(auth, default_root, None, None)
 }
 
 pub(crate) fn project_session_authority(
     auth: crate::routes::auth::AuthState,
     default_root: std::path::PathBuf,
     pinned_project: Option<String>,
+    assigned_check: Option<Arc<crate::services::persona_self_check::AssignedCheck>>,
 ) -> crate::security::consent_executor::EffectAuthority {
     Arc::new(move |ctx| {
         let pinned_project = pinned_project.clone();
+        let assigned_check = assigned_check.clone();
         let auth = auth.clone();
         let owner = ctx.user_id.clone();
         let id = ctx.session_id.clone();
@@ -1537,6 +1541,11 @@ pub(crate) fn project_session_authority(
                         .unwrap_or(default_root.as_path());
                     if current_root != root
                         || (pinned_project.is_some() && session.project_id != pinned_project)
+                    {
+                        return Ok(false);
+                    }
+                    if let Some(check) = &assigned_check
+                        && !check.current(db, &owner, &id)?
                     {
                         return Ok(false);
                     }

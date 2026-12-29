@@ -145,6 +145,9 @@ pub struct TurnSelection {
     /// from a request body, so an inherited handoff cannot widen its own tools.
     #[serde(skip)]
     pub(crate) handoff: Option<crate::services::team_handoff_authority::ThreadHandoff>,
+    /// Only the scheduler can bind a local provider to a live, assigned project check.
+    #[serde(skip)]
+    pub(crate) assigned_check: Option<Arc<crate::services::persona_self_check::AssignedCheck>>,
     /// Effective provider posture for this turn (`supervised` or `full-access`), resolved by
     /// the route from the request, the session's saved preference and any handoff authority.
     /// Server-owned only; never taken from request JSON.
@@ -1495,6 +1498,7 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
             routed_label: None,
             persona,
             handoff: None,
+            assigned_check: None,
             runtime_mode,
         },
         display_segments,
@@ -5564,6 +5568,7 @@ async fn admit_thread_turn_inner(
                 routed_label: None,
                 persona: Default::default(),
                 handoff: handoff.clone(),
+                assigned_check: None,
                 runtime_mode: Some(crate::providers::contracts::RuntimeMode::FullAccess),
             };
             let repository_device = match (selection.provider.as_ref(), directory.as_deref()) {
@@ -5628,6 +5633,7 @@ async fn admit_thread_turn_inner(
         {
             return response(403, json!({"error":"SELF_CHECK_SCOPE_CHANGED"}));
         }
+        selection.assigned_check = admission.assigned_check();
         // Never substitute the operator's default CLI for a tool-free native check.
         selection.provider = effective_provider.clone();
         selection.runtime_mode = Some(

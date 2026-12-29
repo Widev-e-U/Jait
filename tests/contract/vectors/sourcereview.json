@@ -26611,7 +26611,15 @@
             "task_done"
           ]
         },
-        "inspect": true
+        "inspect": true,
+        "history": [
+          {
+            "at": 1800000000000,
+            "trigger": "gateway startup",
+            "status": "idle",
+            "summary": "No safe next step was due."
+          }
+        ]
       },
       {
         "op": "sourcereview.personaTool",
@@ -26717,6 +26725,14 @@
                   "notificationChannels": [],
                   "notificationEvents": [
                     "task_done"
+                  ],
+                  "checkHistory": [
+                    {
+                      "at": 1800000000000,
+                      "trigger": "gateway startup",
+                      "status": "idle",
+                      "summary": "No safe next step was due."
+                    }
                   ]
                 }
               }
@@ -26724,6 +26740,11 @@
             "calls": [
               [
                 "get",
+                "profile-fixture",
+                "user-fixture"
+              ],
+              [
+                "history",
                 "profile-fixture",
                 "user-fixture"
               ]

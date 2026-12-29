@@ -33,18 +33,19 @@ pub(crate) fn session_tool(tool: &str, terminal: bool, attachments: bool, loops:
         || scripted_tool(tool, terminal, attachments, loops)
 }
 
-/// Parity with the TS gateway: every provider session — native Muse,
-/// account ACP, or the `--operator-acp` host adapter alike — may use the
-/// chat terminal in an ordinary turn (still consent-gated per command at
-/// execution). Which provider/adapter it is never shrinks the catalog.
-/// Only user-selected restricted modes that apply identically to every
-/// provider exclude it: the internal question branch, persona chats,
-/// ask-only mode, and handoffs.
-fn terminal_allowed(branch: bool, scope: &QuestionResume) -> bool {
+// Settings, uploads and live chat mode changes belong to ordinary turns only.
+fn ordinary_turn(branch: bool, scope: &QuestionResume) -> bool {
     !branch
-        && scope.selection.persona.id().is_none()
         && !scope.selection.ask_mode
         && scope.selection.handoff.is_none()
+        && scope.selection.assigned_check.is_none()
+}
+
+fn terminal_allowed(branch: bool, scope: &QuestionResume) -> bool {
+    if let Some(check) = &scope.selection.assigned_check {
+        return !branch && check.matches_turn(scope);
+    }
+    ordinary_turn(branch, scope) && scope.selection.persona.id().is_none()
 }
 
 pub(crate) fn scope_descriptor(
@@ -97,14 +98,9 @@ pub(crate) struct Grant {
 }
 
 impl Grant {
-    /// Full project catalog for this turn. Provider/adapter identity
-    /// (operator ACP, channel origin, projectless session) never shrinks
-    /// it; only the mode gates folded into `attachments` (question branch,
-    /// ask-only, handoff) and persona chats do, as in TS.
+    /// A scheduler binding permits project tools without opening personal chat services.
     pub(crate) fn project_tools(&self) -> bool {
-        self.attachments
-            && self.scope.selection.persona.id().is_none()
-            && !self.scope.project_root.trim().is_empty()
+        self.terminal && !self.scope.project_root.trim().is_empty()
     }
 }
 
@@ -154,9 +150,7 @@ impl Grants {
             .0
             .settings_key
             .as_ref()
-            .filter(|_| {
-                !question_branch && !scope.selection.ask_mode && scope.selection.handoff.is_none()
-            })
+            .filter(|_| ordinary_turn(question_branch, &scope))
             .and_then(|key| {
                 crate::security::mcp_settings_access::sign(
                     key,
@@ -172,9 +166,7 @@ impl Grants {
                 settings: settings_signature.is_some(),
                 owner,
                 session: session.clone(),
-                attachments: !question_branch
-                    && !scope.selection.ask_mode
-                    && scope.selection.handoff.is_none(),
+                attachments: ordinary_turn(question_branch, &scope),
                 terminal: terminal_allowed(question_branch, &scope),
                 scope,
                 active: true,
@@ -210,7 +202,11 @@ impl Grants {
     ) {
         let mut active = self.0.active.lock().unwrap_or_else(|e| e.into_inner());
         for grant in active.values_mut() {
-            if grant.session == session && grant.active && grant.project_tools() {
+            if grant.session == session
+                && grant.active
+                && grant.attachments
+                && grant.project_tools()
+            {
                 grant.scope.selection.runtime_mode = Some(mode);
             }
         }
@@ -235,8 +231,7 @@ impl Lease {
         let next = ProcessCancellation::default();
         *self.revoked.lock().unwrap() = next.clone();
         if let Some(grant) = self.grants.0.active.lock().unwrap().get_mut(&self.token) {
-            grant.attachments =
-                !question_branch && !scope.selection.ask_mode && scope.selection.handoff.is_none();
+            grant.attachments = ordinary_turn(question_branch, &scope);
             // The original proof is scoped to one owner, root and mode.
             // A restricted turn cannot inherit its settings permission.
             grant.settings = self.settings_signature.is_some() && grant.attachments;
@@ -259,7 +254,12 @@ impl Lease {
             grant.terminal && tools.terminal,
             full && tools.terminal,
         )?;
-        Some(super::chat_instructions::external(full, &surface, tools))
+        let mut instructions =
+            super::chat_instructions::external(full && grant.attachments, &surface, tools);
+        if full && grant.scope.selection.assigned_check.is_some() {
+            instructions.push_str("\nUse Jait tools for this assignment in its project worktree. The provider scratchpad does not contain the checkout. Use team.chat only within the assigned team. Preserve the existing consent limits.");
+        }
+        Some(instructions)
     }
     pub(crate) fn servers(&self) -> Vec<Value> {
         let base = format!("http://{}/mcp", self.endpoint);
@@ -600,6 +600,79 @@ mod tests {
         drop(lease);
         assert!(second.revoked.is_cancelled());
         assert!(grants.lookup(&token).is_none());
+    }
+
+    #[test]
+    fn assigned_check_project_tools_do_not_grant_chat_or_account_access() {
+        use crate::providers::contracts::RuntimeMode;
+        let grants = Grants::with_settings_key(Arc::new("fixture".into()));
+        grants.set_endpoint("127.0.0.1:1234".parse().unwrap());
+        for full in [false, true] {
+            let (db, session, scope) =
+                crate::services::persona_self_check::active_provider_check(full);
+            let check = scope.selection.assigned_check.as_ref().unwrap();
+            assert!(check.current(&db, "u", &session).unwrap());
+            let lease = grants
+                .issue("u".into(), session.clone(), scope.clone(), false)
+                .unwrap();
+            let current = || grants.lookup(&lease.token).unwrap();
+            assert!(current().project_tools());
+            assert!(current().terminal);
+            assert!(!current().settings && !current().attachments);
+            assert!(lease.settings_signature.is_none());
+            let tools = super::super::chat_instructions::WorkflowTools {
+                terminal: true,
+                ..Default::default()
+            };
+            for provider in ["muse-code", "mistral-vibe"] {
+                let prompt = lease.instructions(provider, tools).unwrap();
+                assert!(prompt.contains("jait.terminal"), "{provider}: {prompt}");
+                assert!(prompt.contains("team.chat"));
+                assert!(!prompt.contains("chat.attachment.list"));
+                assert!(
+                    !lease
+                        .instructions(provider, Default::default())
+                        .unwrap()
+                        .contains("jait.terminal")
+                );
+            }
+            grants.set_session_runtime_mode(
+                &session,
+                if full {
+                    RuntimeMode::Supervised
+                } else {
+                    RuntimeMode::FullAccess
+                },
+            );
+            assert_eq!(
+                current().scope.selection.runtime_mode,
+                scope.selection.runtime_mode
+            );
+            // This authority never survives serialization or a change in turn scope.
+            let wire = serde_json::to_value(&scope.selection).unwrap();
+            assert!(wire.get("assigned_check").is_none());
+            assert!(wire.get("assignedCheck").is_none());
+            lease.pause_turn();
+            lease.resume_turn(scope.clone(), true);
+            assert!(!current().project_tools());
+            for case in ["plain", "root", "mode", "provider", "ask", "grant", "plan"] {
+                let mut other = scope.clone();
+                match case {
+                    "plain" => other.selection.assigned_check = None,
+                    "root" => other.project_root = "/other".into(),
+                    "mode" => other.selection.runtime_mode = None,
+                    "provider" => other.selection.provider = Some("other".into()),
+                    "ask" => other.selection.ask_mode = true,
+                    "grant" => other.selection.handoff = None,
+                    _ => other.selection.plan_mode = true,
+                }
+                lease.resume_turn(other, false);
+                assert!(!current().project_tools() && !current().terminal, "{case}");
+                assert!(!current().settings && !current().attachments, "{case}");
+            }
+            lease.resume_turn(scope, false);
+            assert!(current().project_tools());
+        }
     }
 
     #[test]

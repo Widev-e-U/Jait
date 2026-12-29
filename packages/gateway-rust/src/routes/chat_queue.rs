@@ -416,6 +416,7 @@ mod tests {
             routed_label: None,
             persona: Default::default(),
             handoff: None,
+            assigned_check: None,
             runtime_mode: None,
         };
         let segments = json!([{"type": "text", "text": "again"}]);

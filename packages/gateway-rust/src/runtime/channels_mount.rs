@@ -1553,6 +1553,13 @@ impl McpBearerAuth {
                     && root == std::path::Path::new(&scope.scope.project_root)
                     && UserService::new(db).find_by_id(&scope.owner)?.is_some()
                     && session.allows_local_execution(db, &scope.owner)?;
+                if let Some(check) = &scope.scope.selection.assigned_check
+                    && (!allowed
+                        || !check.matches_turn(&scope.scope)
+                        || !check.current(db, &scope.owner, &scope.session)?)
+                {
+                    return Ok((false, false, false, false, false, false));
+                }
                 let uploads = allowed
                     && scope.attachments
                     && super::chat_attachments::available(db, &scope.session)?;
@@ -1564,11 +1571,7 @@ impl McpBearerAuth {
                         &scope.session,
                     )
                     .is_some();
-                // Provider/adapter identity never shrinks the catalog: any
-                // verified local session (operator, channel-origin,
-                // projectless, assigned) gets the same tools as an ordinary
-                // personal chat. Only mode gates inside `project_tools()`
-                // (question branch / ask-only / handoff / persona) apply.
+                // Project access does not imply access to personal services or saved loops.
                 let loops =
                     allowed && scope.attachments && scope.scope.selection.persona.id().is_none();
                 Ok((
@@ -1756,6 +1759,32 @@ fn allows_project_chat(ctx: &crate::routes::mcp_server::McpToolContext) -> bool 
             .is_some_and(|grant| !grant.is_cancelled())
 }
 
+// The same filter applies to direct discovery, scripts and nested registry calls.
+fn assigned_project_tool(name: &str, terminals: bool) -> bool {
+    match name {
+        "terminal.run" | "jait.terminal" | "terminal.execution" => terminals,
+        CREATE | CONTROL | super::utcp::LIST => false,
+        _ => {
+            !personal_chat_tool(name)
+                && !account_name(name)
+                && !name.starts_with("chat.attachment.")
+                && !crate::tools::loop_tools::is_loop_tool(name)
+        }
+    }
+}
+
+// A scheduled project turn gets the gateway's own project tools only.
+fn allows_external_tools(ctx: &crate::routes::mcp_server::McpToolContext) -> bool {
+    ctx.paired_grant.is_none()
+        && ctx.session_id.is_some()
+        && !ctx.session_id_inferred
+        && (ctx.acp_revoked.is_none() || ctx.acp_project_tools)
+        && ctx
+            .question_resume
+            .as_ref()
+            .is_none_or(|scope| scope.selection.assigned_check.is_none())
+}
+
 impl ProjectMcpTools {
     fn manual_listing_allowed(ctx: &crate::routes::mcp_server::McpToolContext) -> bool {
         ctx.user_id.is_some()
@@ -1770,6 +1799,14 @@ impl ProjectMcpTools {
         name: &str,
         ctx: &crate::routes::mcp_server::McpToolContext,
     ) -> bool {
+        if ctx.acp_project_tools
+            && ctx
+                .question_resume
+                .as_ref()
+                .is_some_and(|scope| scope.selection.assigned_check.is_some())
+        {
+            return assigned_project_tool(name, self.services.chat_terminals.is_some());
+        }
         if matches!(name, CREATE | CONTROL) {
             return allows_project_chat(ctx) && self.services.team_tools.chat_reviewer().is_some();
         }
@@ -1929,11 +1966,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 terminal.name = "jait.terminal".into();
                 additional.push(terminal);
             }
-            if ctx.paired_grant.is_none()
-                && (ctx.acp_revoked.is_none() || ctx.acp_project_tools)
-                && ctx.session_id.is_some()
-                && !ctx.session_id_inferred
-            {
+            if allows_external_tools(ctx) {
                 additional.extend(
                     self.services
                         .external_mcp
@@ -2024,11 +2057,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             } else {
                 name
             };
-            let external = if ctx.paired_grant.is_none()
-                && (ctx.acp_revoked.is_none() || ctx.acp_project_tools)
-                && ctx.session_id.is_some()
-                && !ctx.session_id_inferred
-            {
+            let external = if allows_external_tools(&ctx) {
                 self.services
                     .external_mcp
                     .tools(ctx.user_id.as_deref().unwrap_or_default())
@@ -2195,6 +2224,10 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     });
                 }
             }
+            let assigned_check = ctx
+                .question_resume
+                .as_ref()
+                .and_then(|scope| scope.selection.assigned_check.clone());
             let handoff_scope = ctx
                 .question_resume
                 .as_ref()
@@ -2222,6 +2255,15 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             let supervised_handoff =
                 handoff_scope.is_some_and(|grant| grant.requires_supervision());
             let mut disabled_tools = self.disabled_tools(&user_id).await?;
+            if assigned_check.is_some() {
+                let terminals = self.services.chat_terminals.is_some();
+                disabled_tools.extend(
+                    self.descriptors
+                        .iter()
+                        .filter(|tool| !assigned_project_tool(&tool.name, terminals))
+                        .map(|tool| tool.name.clone()),
+                );
+            }
             if personal_discovery {
                 // Personal services share a registry with manual and account tools.
                 // Discovery must honor their separate access rules.
@@ -2312,6 +2354,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     self.auth.clone(),
                     self.project_root.clone(),
                     pinned_project,
+                    assigned_check,
                 );
             }
             use crate::security::consent_executor::ExecutionOrigin;
@@ -2443,6 +2486,99 @@ pub(crate) fn mcp_routes(
 mod project_chat_tests {
     use super::*;
     use crate::routes::mcp_server::McpToolContext;
+
+    #[test]
+    fn assigned_catalog_excludes_private_tools_and_requires_a_terminal_host() {
+        for name in [
+            "file.read",
+            "file.write",
+            "tools.search",
+            "tools.execute",
+            "team.chat",
+            "jait.catalog",
+        ] {
+            assert!(assigned_project_tool(name, false), "{name}");
+        }
+        for name in ["terminal.run", "jait.terminal", "terminal.execution"] {
+            assert!(assigned_project_tool(name, true));
+            assert!(!assigned_project_tool(name, false));
+        }
+        for name in [
+            CREATE,
+            CONTROL,
+            super::super::account_tools::GET,
+            "chat.attachment.list",
+            "loop.status",
+        ] {
+            assert!(!assigned_project_tool(name, true), "{name}");
+        }
+        for tool in personal_chat_definitions() {
+            assert!(!assigned_project_tool(tool["name"].as_str().unwrap(), true));
+        }
+    }
+
+    #[tokio::test]
+    async fn assigned_project_lease_rechecks_the_worker_at_discovery_and_dispatch() {
+        use crate::security::consent_executor::{ExecutionOrigin, ToolExecutionContext};
+        let (db, session, scope) =
+            crate::services::persona_self_check::active_provider_check(false);
+        let auth =
+            crate::routes::auth::AuthState::new(db, "assigned-project-test-signing-key".repeat(2))
+                .unwrap();
+        let resolver = McpBearerAuth {
+            auth: auth.clone(),
+            project_root: "/fallback".into(),
+            acp: super::super::acp_mcp::Grants::default(),
+            paired: None,
+        };
+        resolver.acp.set_endpoint("127.0.0.1:1234".parse().unwrap());
+        let lease = resolver
+            .acp
+            .issue("u".into(), session.clone(), scope.clone(), false)
+            .unwrap();
+        let servers = lease.servers();
+        let token = servers[0]["headers"][0]["value"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("Bearer ")
+            .unwrap();
+        let headers = axum::http::HeaderMap::new();
+        let query = std::collections::HashMap::new();
+        let ctx = resolver.resolve_acp(token, &headers, &query).await.unwrap();
+        assert!(ctx.acp_project_tools && ctx.acp_terminal);
+        assert_eq!(ctx.project_root.as_deref(), Some("/repo"));
+        assert!(
+            !ctx.acp_personal_chat
+                && !ctx.settings_access
+                && !ctx.acp_attachments
+                && !ctx.acp_loops
+        );
+        assert!(!allows_project_chat(&ctx) && !allows_external_tools(&ctx));
+        let effect = super::super::chat_tools::project_session_authority(
+            auth.clone(),
+            "/fallback".into(),
+            scope.project_id.clone(),
+            scope.selection.assigned_check.clone(),
+        );
+        let execution = ToolExecutionContext {
+            user_id: "u".into(),
+            session_id: session,
+            project_root: "/repo".into(),
+            origin: ExecutionOrigin::Mcp,
+            runtime_mode: crate::security::consent_executor::RuntimeMode::Supervised,
+            action_id: "test".into(),
+            cancellation: Default::default(),
+            on_output: None,
+            on_nested_event: None,
+        };
+        assert!(effect(&execution).await.is_ok());
+        auth.with_database(|db| {
+            db.execute("UPDATE persona_agents SET data=json_set(data,'$.paused',json('true')) WHERE id='a'",[])?;
+            Ok(())
+        }).await.unwrap();
+        assert!(resolver.resolve_acp(token, &headers, &query).await.is_err());
+        assert!(effect(&execution).await.is_err());
+    }
 
     #[test]
     fn project_chat_catalog_includes_each_reviewed_action_once() {

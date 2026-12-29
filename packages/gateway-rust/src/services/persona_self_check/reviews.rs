@@ -16,7 +16,7 @@ pub(super) struct Review {
 }
 
 impl ProjectCheck {
-    fn scope(&self) -> Option<(&str, u64)> {
+    pub(super) fn scope(&self) -> Option<(&str, u64)> {
         Some((
             self.evidence["roomId"].as_str()?,
             self.evidence["teamGoal"]["revision"].as_u64()?,

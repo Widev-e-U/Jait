@@ -1,0 +1,5 @@
+- [x] Bind local provider access to the scheduler's admitted milestone and worktree.
+- [x] Use the binding for project discovery, provider guidance and dispatch.
+- [x] Test live assignment changes, permission boundaries and provider behavior.
+- [ ] Verify owner-only check history in the reference and native profile contracts.
+- [x] Validate the change and check deployment evidence.

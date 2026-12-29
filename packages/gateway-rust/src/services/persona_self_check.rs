@@ -1,8 +1,12 @@
 //! Periodic saved-agent self-checks (`personaSelfCheck` parity).
 //! Mirrors `packages/gateway/src/services/persona-self-check.ts`.
+mod assigned;
 mod project;
 mod reviews;
+pub(crate) use assigned::AssignedCheck;
 use futures_util::StreamExt;
+#[cfg(test)]
+pub(crate) use project::tests::active_provider_check;
 use reviews::Review;
 pub(crate) const PROJECT_REVIEW_TICK_MS: u64 = reviews::TICK_MS;
 use crate::{

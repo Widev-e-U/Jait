@@ -22,6 +22,7 @@ fn reference(call: Value) -> Value {
         .clone()
 }
 struct ScriptedPort {
+    inspect: bool,
     steps: Vec<Value>,
     events: Vec<Value>,
     cursor: usize,
@@ -46,7 +47,13 @@ impl PersonaPort for ScriptedPort {
         self.call("listPersonaAgents", json!([user]))
     }
     fn get(&mut self, id: &str, user: &str) -> Result<Value, HostError> {
-        self.call("getPersonaAgent", json!([id, user]))
+        // The mounted database adapter composes the owner-scoped inspection
+        // inside get. Record both reference service calls in the same order.
+        let mut profile = self.call("getPersonaAgent", json!([id, user]))?;
+        if self.inspect && !profile.is_null() {
+            profile["checkHistory"] = self.call("personaCheckHistory", json!([id, user]))?;
+        }
+        Ok(profile)
     }
     fn delete(&mut self, id: &str, user: &str) -> Result<(), HostError> {
         self.call("deletePersonaAgent", json!([id, user]))
@@ -65,14 +72,16 @@ fn compare(cases: Vec<Value>) {
         let expected = reference(json!({"op":"nativepersonatools.run","cases":batch}));
         let mut actual = vec![];
         for case in batch {
+            let inspect = case["inspect"].as_bool().unwrap_or(false);
             let mut port = ScriptedPort {
+                inspect,
                 steps: case["steps"].as_array().unwrap().clone(),
                 events: vec![],
                 cursor: 0,
             };
             let result = execute_with_id(
                 &mut port,
-                case["inspect"].as_bool().unwrap_or(false),
+                inspect,
                 &case["input"],
                 case["user"].as_str(),
                 || "019f0000-0000-7000-8000-000000000001".into(),
@@ -129,7 +138,15 @@ fn authentication_inspection_scope_id_bounds_and_foreign_profiles_match() {
             vec![step("getPersonaAgent", Value::Null)],
         ));
     }
-    cases.push(json!({"inspect":true,"user":"owner","input":{"action":"get","id":"a"},"steps":[step("getPersonaAgent",base())]}));
+    cases.push(case(
+        json!({"action":"get","id":"a"}),
+        vec![step("getPersonaAgent", base())],
+    ));
+    cases.push(json!({"inspect":true,"user":"owner","input":{"action":"get","id":"foreign"},"steps":[step("getPersonaAgent",Value::Null)]}));
+    cases.push(json!({"inspect":true,"user":"owner","input":{"action":"get","id":"a"},"steps":[
+        step("getPersonaAgent",base()),
+        step("personaCheckHistory",json!([{"at":1800000000000_i64, "trigger":"gateway startup","status":"idle"}]))
+    ]}));
     compare(cases);
 }
 #[test]
@@ -314,6 +331,7 @@ fn shared_schema_utf16_array_limits_and_large_profile_refinement_match() {
 #[test]
 fn native_default_identity_is_v7_and_not_input_controlled() {
     let mut port = ScriptedPort {
+        inspect: false,
         steps: vec![
             step("providerAvailable", json!(true)),
             step("savePersonaAgent", base()),
