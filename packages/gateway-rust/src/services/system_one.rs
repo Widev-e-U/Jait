@@ -45,11 +45,8 @@ pub fn resolve_system_one(keys: Option<&HashMap<String, String>>) -> Option<Syst
     let model = nonempty(keys, "SYSTEM_ONE_MODEL")
         .or_else(|| nonempty(keys, "JEV_MODEL"))
         .unwrap_or(if base_url.is_some() { "" } else { "jev-latest" });
-    let configured = nonempty(keys, "SYSTEM_ONE_TIMEOUT_MS").and_then(parse_int);
-    let timeout_ms = configured
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .map(|n| n.min(120_000.0) as u64)
-        .unwrap_or(if base_url.is_some() { 20_000 } else { 1_500 });
+    let timeout_ms =
+        configured_timeout_ms(keys).unwrap_or(if base_url.is_some() { 20_000 } else { 1_500 });
     Some(SystemOneEndpoint {
         key: key.into(),
         model: model.into(),
@@ -57,6 +54,13 @@ pub fn resolve_system_one(keys: Option<&HashMap<String, String>>) -> Option<Syst
         timeout_ms,
     })
 }
+pub(crate) fn configured_timeout_ms(keys: Option<&HashMap<String, String>>) -> Option<u64> {
+    nonempty(keys, "SYSTEM_ONE_TIMEOUT_MS")
+        .and_then(parse_int)
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(|n| n.min(120_000.0) as u64)
+}
+
 fn parse_int(text: &str) -> Option<f64> {
     let text = js_trim(text);
     let (negative, tail) = if let Some(s) = text.strip_prefix('-') {

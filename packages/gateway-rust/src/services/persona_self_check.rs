@@ -15,7 +15,7 @@ use crate::{
     services::{
         agent_control::AgentControlService,
         provider_reset_windows::parse_iso,
-        system_one::{self, Cancellation, HttpDecisionTransport, SystemOne},
+        system_one::{self, Cancellation, DecisionError, HttpDecisionTransport, SystemOne},
         users::UserService,
     },
     time::{Clock, default_clock, iso},
@@ -37,6 +37,7 @@ pub(crate) const CHECK_SOURCE: &str = "thread.personaCheckConsentSource";
 pub(crate) const SUPERVISED_SELF_CHECK: &str = "thread.supervisedPersonaSelfCheck";
 pub const DEFAULT_INTERVAL_MS: u64 = 30 * 60_000;
 const DECISION_TIMEOUT_MS: u64 = 60_000;
+const BACKGROUND_DECISION_TIMEOUT_MS: u64 = 20_000;
 /// TS `PERSONA_SELF_CHECK_SCOPE`: session-state key for recorded self-check
 /// scopes, stored as a JSON tool array or `true` (unrestricted). The team
 /// handoff authority reader keys on this exact row.
@@ -52,6 +53,20 @@ pub enum SelfCheckChoice {
     Wait15,
     WaitHour,
     WaitDay,
+}
+
+impl SelfCheckChoice {
+    fn from_decision(answer: &str, project: bool) -> Option<Self> {
+        match answer.trim().to_ascii_lowercase().as_str() {
+            "idle" => Some(Self::Idle),
+            "work" => Some(Self::Work),
+            "update" if !project => Some(Self::Update),
+            "wait_15m" if project => Some(Self::Wait15),
+            "wait_1h" if project => Some(Self::WaitHour),
+            "wait_1d" if project => Some(Self::WaitDay),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -413,7 +428,7 @@ impl PersonaSelfCheck {
                 "failed",
                 match error.as_str() {
                     "Self-check decision unavailable" => {
-                        "Check the System One connection and retry."
+                        "System One and the saved agent model could not finish this check."
                     }
                     "Project self-check workspace unavailable" => {
                         "Could not prepare the project workspace."
@@ -548,14 +563,57 @@ impl PersonaSelfCheck {
         let choice = if let Some(ref decider) = self.decider {
             decider(user_id.to_owned(), prompt_state, cancel.clone()).await
         } else {
-            self.decide_with_system_one(
-                user_id,
-                &prompt_state,
-                before.project.is_some(),
-                cancel.clone(),
-            )
-            .await
-            .ok_or_else(|| "Self-check decision unavailable".to_owned())?
+            match self
+                .decide_with_system_one(
+                    user_id,
+                    &prompt_state,
+                    before.project.is_some(),
+                    cancel.clone(),
+                )
+                .await
+            {
+                Ok(choice) => choice,
+                Err(error) => {
+                    if cancel.is_cancelled() {
+                        return Ok(json!({"status":"skipped"}));
+                    }
+                    eprintln!(
+                        "Agent self-check System One decision failed agent={agent_id:?} code={} status={:?}",
+                        error.code, error.status
+                    );
+                    let expected = before.clone();
+                    let expected_review = pending.clone();
+                    let clock = self.clock.clone();
+                    let still_current = self
+                        .db
+                        .run(move |db| {
+                            let Some(current) = build_snapshot(
+                                db,
+                                &expected.user_id,
+                                &expected.agent_id,
+                                clock(),
+                                cooldown_ms,
+                            )?
+                            else {
+                                return Ok(false);
+                            };
+                            Ok(current == expected
+                                && Review::read(db, &current)? == expected_review)
+                        })
+                        .await
+                        .map_err(|_| "Self-check storage operation failed")?;
+                    if !still_current || cancel.is_cancelled() {
+                        return Ok(json!({"status":"skipped"}));
+                    }
+                    let Some(choice) = self
+                        .decide_with_profile(&before, &prompt_state, &cancel)
+                        .await?
+                    else {
+                        return Ok(json!({"status":"skipped"}));
+                    };
+                    choice
+                }
+            }
         };
         if cancel.is_cancelled() {
             return Ok(json!({"status":"skipped"}));
@@ -768,15 +826,67 @@ impl PersonaSelfCheck {
         Ok(result)
     }
 
+    async fn decide_with_profile(
+        &self,
+        snapshot: &SelfCheckSnapshot,
+        state: &str,
+        cancel: &ProcessCancellation,
+    ) -> Result<Option<SelfCheckChoice>, &'static str> {
+        let project = snapshot.project.is_some();
+        let choices = if project {
+            "idle, work, wait_15m, wait_1h, wait_1d"
+        } else {
+            "idle, work, update"
+        };
+        let instruction = format!("{POLICY}\nReturn only one of these choices: {choices}.");
+        let unavailable = "Self-check decision unavailable";
+        let request = async {
+            if snapshot.provider_id == "jait" {
+                let request_id = uuidv7().to_string();
+                crate::services::agent_work::complete(
+                    &self.db,
+                    snapshot.user_id.clone(),
+                    snapshot.model.clone(),
+                    &request_id,
+                    &instruction,
+                    state,
+                    cancel,
+                )
+                .await
+                .map_err(|_| unavailable)
+            } else {
+                let review = self.private_review.as_ref().ok_or(unavailable)?;
+                review(
+                    snapshot.user_id.clone(),
+                    snapshot.provider_id.clone(),
+                    snapshot.model.clone(),
+                    format!("{instruction}\n\nEvidence:\n{state}"),
+                )
+                .await
+                .map_err(|_| unavailable)
+            }
+        };
+        let answer = tokio::select! {
+            biased;
+            _ = cancel.wait_cancelled() => return Ok(None),
+            result = tokio::time::timeout(Duration::from_millis(DECISION_TIMEOUT_MS), request) => {
+                result.map_err(|_| unavailable)??
+            }
+        };
+        SelfCheckChoice::from_decision(&answer, project)
+            .map(Some)
+            .ok_or(unavailable)
+    }
+
     async fn decide_with_system_one(
         &self,
         user_id: &str,
         state: &str,
         project: bool,
         cancel: ProcessCancellation,
-    ) -> Option<SelfCheckChoice> {
+    ) -> Result<SelfCheckChoice, DecisionError> {
         let uid = user_id.to_owned();
-        let keys: HashMap<String, String> = match self
+        let mut keys: HashMap<String, String> = self
             .db
             .run(move |db| {
                 let users = UserService::new(db);
@@ -784,16 +894,19 @@ impl PersonaSelfCheck {
                 Ok(settings.api_keys.into_iter().collect())
             })
             .await
-        {
-            Ok(keys) => keys,
-            Err(_) => return None,
-        };
-        if !system_one::system_one_enabled(Some(&keys)) || cancel.is_cancelled() {
-            return None;
+            .map_err(|_| DecisionError::new("unavailable"))?;
+        if cancel.is_cancelled() {
+            return Err(DecisionError::new("cancelled"));
         }
-        let Ok(transport) = HttpDecisionTransport::new(1 << 20) else {
-            return None;
-        };
+        if !system_one::system_one_enabled(Some(&keys)) {
+            return Err(DecisionError::new("not_configured"));
+        }
+        let timeout_ms = system_one::configured_timeout_ms(Some(&keys))
+            .unwrap_or(BACKGROUND_DECISION_TIMEOUT_MS)
+            .min(DECISION_TIMEOUT_MS);
+        keys.insert("SYSTEM_ONE_TIMEOUT_MS".to_owned(), timeout_ms.to_string());
+        let transport =
+            HttpDecisionTransport::new(1 << 20).map_err(|_| DecisionError::new("unavailable"))?;
         let system_one = SystemOne::new(Arc::new(transport));
         let s1_cancel = Cancellation::default();
         let s1_cancel_task = s1_cancel.clone();
@@ -832,22 +945,11 @@ impl PersonaSelfCheck {
         )
         .await;
         abort_watcher.abort();
-        let Ok(Ok(res)) = evaluated else {
-            return None;
-        };
-        match res["answers"]["next"]["choice"]
+        let res = evaluated.map_err(|_| DecisionError::new("timeout"))??;
+        res["answers"]["next"]["choice"]
             .as_str()
-            .map(|s| s.trim().to_ascii_lowercase())
-            .as_deref()
-        {
-            Some("wait_15m") if project => Some(SelfCheckChoice::Wait15),
-            Some("wait_1h") if project => Some(SelfCheckChoice::WaitHour),
-            Some("wait_1d") if project => Some(SelfCheckChoice::WaitDay),
-            Some("work") => Some(SelfCheckChoice::Work),
-            Some("update") if !project => Some(SelfCheckChoice::Update),
-            Some("idle") => Some(SelfCheckChoice::Idle),
-            _ => None,
-        }
+            .and_then(|answer| SelfCheckChoice::from_decision(answer, project))
+            .ok_or_else(|| DecisionError::new("invalid_response"))
     }
 }
 
@@ -1412,6 +1514,67 @@ mod private_tests {
         runner.close();
         assert!(other.cancel.is_cancelled());
         assert!(runner.reserve("v", "d").is_none());
+    }
+
+    #[tokio::test]
+    async fn unavailable_system_one_uses_the_saved_model_without_starting_work() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute(
+            "INSERT INTO persona_agents VALUES('a','u',?,'v1')",
+            [
+                json!({"name":"Agent","providerId":"saved-account","model":"saved-model"})
+                    .to_string(),
+            ],
+        )
+        .unwrap();
+        let db = DatabaseWorker::new(db, std::num::NonZeroU16::new(4).unwrap()).unwrap();
+        let runner = PersonaSelfCheck::new(db.clone()).with_private_review(Arc::new(
+            |owner, account, model, input| {
+                assert_eq!(owner, "u");
+                assert_eq!(account, "saved-account");
+                assert_eq!(model.as_deref(), Some("saved-model"));
+                assert!(input.contains("Return only one of these choices: idle, work, update."));
+                Box::pin(async { Ok(" Idle\n".to_owned()) })
+            },
+        ));
+        let decision = runner
+            .assess(
+                "u",
+                "a",
+                ProcessCancellation::default(),
+                CheckTrigger::Manual,
+            )
+            .await
+            .unwrap();
+        assert_eq!(decision["status"], "idle");
+
+        let runner = runner.with_private_review(Arc::new(|_, _, _, _| {
+            Box::pin(async { Ok("wait_15m".to_owned()) })
+        }));
+        let error = runner
+            .assess(
+                "u",
+                "a",
+                ProcessCancellation::default(),
+                CheckTrigger::Manual,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error, "Self-check decision unavailable");
+        let (threads, statuses) = db
+            .run(|db| {
+                let threads = db.query_row("SELECT count(*) FROM agent_threads", [], |row| {
+                    row.get::<_, i64>(0)
+                })?;
+                let statuses = history(db, "u", "a")?;
+                Ok((threads, statuses))
+            })
+            .await
+            .unwrap();
+        assert_eq!(threads, 0);
+        assert_eq!(statuses[0]["status"], "failed");
+        assert_eq!(statuses[1]["status"], "idle");
     }
 
     #[tokio::test]
