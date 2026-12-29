@@ -48,3 +48,4 @@
 - [ ] Check the full template catalog, generated tasks and invalid parameters against the reference.
 - [ ] Compare offline Matrix command effects and rerun the real Messenger bundling contract.
 - [ ] Compare Teams account projection and verify cached and forced responses with isolated fixtures.
+- [ ] Verify the shell asset command from an unrelated working directory, including default and explicit package selection.

@@ -519,3 +519,8 @@ The gateway SHALL project only supported status, account and tenant fields from 
 #### Scenario: A cached status is refreshed
 - **WHEN** an authenticated client fetches status and requests an explicit refresh
 - **THEN** the refresh reads the fixture again without making any other account changes
+
+#### Scenario: An offline shell asset build checks its gateway package
+- **WHEN** a checkout uses the native adapter for an explicit source package or its own sibling package
+- **THEN** the generated module and missing, current and stale check results SHALL match the Node generator
+- **AND** check mode SHALL leave both packages untouched and reject a relative override

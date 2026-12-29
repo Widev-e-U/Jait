@@ -12,7 +12,10 @@ use crate::{
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::time::timeout;
 
-fn runtime(registry: ProviderRegistry, settings: Value) -> (AuthState, MeetingProvider, String) {
+fn runtime(
+    registry: ProviderRegistry,
+    settings: Value,
+) -> (AuthState, MeetingProvider, String, Arc<RegistryRuntime>) {
     let db = rusqlite::Connection::open_in_memory().unwrap();
     crate::db::migrate_database(&db).unwrap();
     let users = UserService::new(&db);
@@ -37,8 +40,8 @@ fn runtime(registry: ProviderRegistry, settings: Value) -> (AuthState, MeetingPr
         ),
         config: JaitModelsConfig::default(),
     });
-    let factory = provider(auth.clone(), runtime, ConsentManager::default());
-    (auth, factory, owner)
+    let factory = provider(auth.clone(), runtime.clone(), ConsentManager::default());
+    (auth, factory, owner, runtime)
 }
 
 fn messages(text: &str) -> Vec<Value> {
@@ -71,7 +74,7 @@ async fn meeting_summary_pins_one_model_and_rechecks_authority_before_each_chunk
         ),
     );
     let server = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
-    let (auth, factory, owner) = runtime(
+    let (auth, factory, owner, _) = runtime(
         ProviderRegistry::default(),
         json!({
             "chatProvider":"jait","jaitBackend":"openai","selectedModel":"local-model",
@@ -127,7 +130,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
   if(method==="session/cancel")return process.exit(0);
   if(method!=="session/prompt")return;
   const text=params.prompt.map(x=>x.text).join("");
-  if(!isolated || !text.includes("Never use tools.") || !text.includes("Only transcript facts."))process.exit(3);
+  if(!isolated || !text.includes("Never use tools.") || !(text.includes("Only transcript facts.") || text.includes("Review the authorized work privately.")))process.exit(3);
   const chunk=text=>update({sessionUpdate:"agent_message_chunk",content:{type:"text",text}});
   chunk("Fri");
   if(text.includes("tool-request")){
@@ -147,7 +150,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
 async fn meeting_cli_uses_private_supervised_turns_and_discards_tool_and_partial_output() {
     let registry = ProviderRegistry::default();
     registry.register(peer());
-    let (_auth, factory, owner) = runtime(
+    let (_auth, factory, owner, _) = runtime(
         registry.clone(),
         json!({"chatProvider":"meeting-account","selectedModel":"old-backend-model"}),
     );
@@ -178,7 +181,7 @@ async fn disabled_or_unregistered_cli_never_falls_back_to_another_provider() {
         json!({"chatProvider":"meeting-account","disabledTools":["acp.meeting-account"]}),
         json!({"chatProvider":"not-installed"}),
     ] {
-        let (_auth, selection, owner) = runtime(registry.clone(), settings);
+        let (_auth, selection, owner, _) = runtime(registry.clone(), settings);
         assert!(selection(owner)(messages("private"), false).await.is_none());
     }
 }
@@ -199,4 +202,16 @@ fn meeting_cli_prompt_keeps_transcript_as_data_and_rejects_privileged_roles() {
         assert!(prompt(&list).is_none());
     }
     assert!(prompt(&[]).is_none());
+}
+
+#[tokio::test]
+async fn private_review_ignores_chat_default_and_rejects_tools_or_missing_account() {
+    let registry = ProviderRegistry::default();
+    registry.register(peer());
+    let (auth, _, owner, rt) = runtime(registry, json!({"chatProvider":"jait"}));
+    let review = private_review(auth, rt, ConsentManager::default());
+    let run = |id: &str, state: &str| review(owner.clone(), id.into(), None, state.into());
+    assert_eq!(run("meeting-account", "review").await.unwrap(), "Friday");
+    assert!(run("meeting-account", "tool-request").await.is_err());
+    assert!(run("missing-account", "review").await.is_err());
 }

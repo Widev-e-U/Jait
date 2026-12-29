@@ -2049,6 +2049,11 @@ impl Application {
         );
         let persona_self_check = Arc::new(
             crate::services::persona_self_check::PersonaSelfCheck::new(auth.worker())
+                .with_private_review(super::meeting_provider::private_review(
+                    auth.clone(),
+                    provider_runtime.clone(),
+                    consent.clone(),
+                ))
                 .with_chat(chat.clone()),
         );
         let provider_updates =

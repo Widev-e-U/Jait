@@ -65,3 +65,5 @@ Compare all built-in plan templates with the live TypeScript implementation befo
 Recheck the optional Matrix stack CLI and Messenger bundle adapter against the shipped JavaScript commands without invoking a real container runtime or modifying an installed gateway.
 
 Connect the existing Teams status parser to the Messenger route. The current route returns unfiltered probe data and the existing binary test expects normalized account sign-in addresses.
+
+Verify the build-time shell asset command through its source-checkout adapter. Leave the production Node build and migration gates in place.

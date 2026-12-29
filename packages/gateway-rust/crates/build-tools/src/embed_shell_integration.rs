@@ -163,6 +163,18 @@ mod tests {
             .nth(4)
             .unwrap()
     }
+    fn fixture(name: &str) -> std::path::PathBuf {
+        let disposable = repository_root().join(".jait/artifacts/disposable");
+        let parent = std::env::var_os("JAIT_DISPOSABLE_DIR")
+            .and_then(|path| fs::canonicalize(path).ok())
+            .filter(|dir| dir.parent() == Some(disposable.as_path()))
+            .unwrap_or(disposable);
+        fs::create_dir_all(&parent).unwrap();
+        let root = parent.join(format!("{name}-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        root
+    }
+
     #[test]
     fn quoting_and_utf16_length_match_js() {
         let out = render(["😀\t\"\\\u{1}\n", "", ""]);
@@ -171,9 +183,7 @@ mod tests {
     }
     #[test]
     fn malformed_utf8_is_replaced_and_check_outcomes_are_reported() {
-        let root = repository_root()
-            .join(".jait/artifacts/gateway-rust")
-            .join(format!("embed-test-{}", std::process::id()));
+        let root = fixture("embed-test");
         let source = root.join("src/surfaces/shell-integration");
         fs::create_dir_all(&source).unwrap();
         fs::write(source.join("bash.sh"), b"bad\xff").unwrap();
@@ -190,9 +200,7 @@ mod tests {
     }
     #[test]
     fn source_and_output_errors_identify_operation_and_path() {
-        let root = repository_root()
-            .join(".jait/artifacts/gateway-rust")
-            .join(format!("embed-error-test-{}", std::process::id()));
+        let root = fixture("embed-error-test");
         let source = root.join("src/surfaces/shell-integration");
         fs::create_dir_all(&source).unwrap();
         let error = run(&root, true).unwrap_err();
@@ -217,9 +225,7 @@ mod tests {
     fn node_generator_matches_fixture_and_check_results() {
         use std::process::Command;
         let project = repository_root();
-        let root = project
-            .join(".jait/artifacts/gateway-rust")
-            .join(format!("embed-differential-{}", std::process::id()));
+        let root = fixture("embed-differential");
         let scripts = root.join("scripts");
         let source = root.join("src/surfaces/shell-integration");
         fs::create_dir_all(&scripts).unwrap();
@@ -258,6 +264,82 @@ mod tests {
         fs::write(&output, b"stale").unwrap();
         assert!(!node(true).status.success());
         assert_eq!(run(&root, true).unwrap(), Outcome::OutOfDate);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn checkout_adapter_matches_node_from_an_unrelated_directory() {
+        use std::{ffi::OsStr, process::Command};
+
+        let project = repository_root();
+        let root = fixture("embed-cli");
+        let gateway = root.join("gateway source");
+        let scripts = gateway.join("scripts");
+        let source = gateway.join("src/surfaces/shell-integration");
+        let output = gateway.join("src/surfaces/shell-integration-assets.ts");
+        fs::create_dir_all(&scripts).unwrap();
+        fs::create_dir_all(&source).unwrap();
+        let node = scripts.join("embed-shell-integration.mjs");
+        fs::copy(
+            project.join("packages/gateway/scripts/embed-shell-integration.mjs"),
+            &node,
+        )
+        .unwrap();
+        fs::write(source.join("bash.sh"), "prompt 😀\r\n").unwrap();
+        fs::write(source.join("zsh.sh"), b"q\"\\\n\xff").unwrap();
+        fs::write(source.join("pwsh.ps1"), "").unwrap();
+        let adapter = project.join("packages/gateway-rust/scripts/embed-shell-integration.sh");
+        let native = |package: Option<&OsStr>, check: bool| {
+            let mut cmd = Command::new("sh");
+            cmd.current_dir(&root)
+                .arg(&adapter)
+                .env_remove("JAIT_GATEWAY_PACKAGE_ROOT");
+            if let Some(value) = package {
+                cmd.env("JAIT_GATEWAY_PACKAGE_ROOT", value);
+            }
+            if check {
+                cmd.arg("--check");
+            }
+            cmd.output().unwrap()
+        };
+        let compare = |check: bool, success: bool| {
+            let before = fs::read(&output).ok();
+            let mut cmd = Command::new("node");
+            cmd.current_dir(&root).arg(&node);
+            if check {
+                cmd.arg("--check");
+            }
+            let expected = cmd.output().unwrap();
+            assert_eq!(expected.status.success(), success, "{expected:?}");
+            let bytes = fs::read(&output).ok();
+            if check {
+                assert_eq!(bytes, before);
+            } else {
+                assert!(before.is_none());
+                fs::remove_file(&output).unwrap();
+            }
+            let actual = native(Some(gateway.as_os_str()), check);
+            assert_eq!(actual.status.code(), expected.status.code(), "{actual:?}");
+            assert_eq!(actual.stdout, expected.stdout);
+            assert_eq!(actual.stderr, expected.stderr);
+            assert_eq!(fs::read(&output).ok(), bytes);
+        };
+        compare(true, false);
+        compare(false, true);
+        compare(true, true);
+        fs::write(&output, "stale").unwrap();
+        compare(true, false);
+
+        let default_check = native(None, true);
+        assert!(default_check.status.success(), "{default_check:?}");
+        let denied = native(Some(OsStr::new("gateway source")), false);
+        assert!(!denied.status.success());
+        assert_eq!(
+            denied.stderr,
+            b"JAIT_GATEWAY_PACKAGE_ROOT must be an absolute path\n"
+        );
+        assert_eq!(fs::read(output).unwrap(), b"stale");
         fs::remove_dir_all(root).unwrap();
     }
 
