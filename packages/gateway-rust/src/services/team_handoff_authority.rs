@@ -231,7 +231,7 @@ pub(crate) fn for_thread(
     let mut rows = statement.query(params![thread_id, owner])?;
     let mut handoff: Option<ThreadHandoff> = None;
     // A recorded self-check scope seeds authority before delivery grants intersect.
-    // Checks created by this gateway require supervision; older rows still use
+    // Checks without an inherited grant require supervision. Older rows still use
     // the TypeScript authority format with a JSON tool array or `true`.
     let seed: Option<(String, bool)> = db
         .query_row(
@@ -269,6 +269,13 @@ pub(crate) fn for_thread(
                 "team handoff self-check scope is malformed",
             )));
         };
+        let source: Option<String> = db
+            .query_row(
+                "SELECT value FROM session_state WHERE session_id=?1 AND key=?2",
+                params![thread_id, super::persona_self_check::CHECK_SOURCE],
+                |row| row.get(0),
+            )
+            .optional()?;
         handoff = Some(ThreadHandoff {
             runtime_mode: if supervised {
                 RuntimeMode::Supervised
@@ -276,7 +283,7 @@ pub(crate) fn for_thread(
                 RuntimeMode::FullAccess
             },
             allowed_tools,
-            consent_session_id: thread_id.to_owned(),
+            consent_session_id: source.unwrap_or_else(|| thread_id.to_owned()),
             self_check: true,
         });
     }

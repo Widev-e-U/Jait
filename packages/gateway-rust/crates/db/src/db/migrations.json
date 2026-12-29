@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "source_sha256": "5c5a4123b0d6ea204897476c01770febeec2c7511beaf8735c6f960ea8be0a2f",
+  "source_sha256": "17cfff876e0cd28a563f7e24b8321fdea084943e707e2a3afc528107586714dc",
   "repair_source_sha256": "f5f227422e0d9e23f05afcced86f15581b6fc8611b021d007540b3f0b5563ea5",
   "repairs": {
     "agent_threads": {
@@ -2026,6 +2026,17 @@
         {
           "kind": "sql",
           "sql": "\n        CREATE TABLE IF NOT EXISTS agent_project_reviews (\n          user_id TEXT NOT NULL,\n          agent_id TEXT NOT NULL REFERENCES persona_agents(id) ON DELETE CASCADE,\n          room_id TEXT NOT NULL REFERENCES team_rooms(id) ON DELETE CASCADE,\n          goal_revision INTEGER NOT NULL,\n          token TEXT NOT NULL,\n          reason TEXT NOT NULL,\n          due_ms INTEGER NOT NULL,\n          attempts INTEGER NOT NULL DEFAULT 0,\n          PRIMARY KEY(user_id,agent_id,room_id)\n        );\n        CREATE INDEX IF NOT EXISTS agent_project_reviews_due ON agent_project_reviews(due_ms);\n      ",
+          "ignore_errors": false
+        }
+      ]
+    },
+    {
+      "id": 103,
+      "name": "agent_check_history",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "\n        CREATE TABLE IF NOT EXISTS agent_check_history (\n          id INTEGER PRIMARY KEY,\n          user_id TEXT NOT NULL,\n          agent_id TEXT NOT NULL REFERENCES persona_agents(id) ON DELETE CASCADE,\n          outcome TEXT NOT NULL\n        );\n        CREATE INDEX IF NOT EXISTS agent_check_recent ON agent_check_history(user_id,agent_id,id);\n      ",
           "ignore_errors": false
         }
       ]

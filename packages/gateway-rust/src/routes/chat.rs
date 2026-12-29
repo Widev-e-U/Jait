@@ -5630,7 +5630,16 @@ async fn admit_thread_turn_inner(
         }
         // Never substitute the operator's default CLI for a tool-free native check.
         selection.provider = effective_provider.clone();
-        selection.runtime_mode = Some(crate::providers::contracts::RuntimeMode::Supervised);
+        selection.runtime_mode = Some(
+            if handoff
+                .as_ref()
+                .is_some_and(|grant| !grant.requires_supervision())
+            {
+                crate::providers::contracts::RuntimeMode::FullAccess
+            } else {
+                crate::providers::contracts::RuntimeMode::Supervised
+            },
+        );
     } else if let Some(grant) = &handoff {
         if grant.requires_supervision() {
             return response(

@@ -1,0 +1,3 @@
+- [x] Distinguish restart evidence and preserve project grant limits.
+- [x] Record check outcomes and render them on Runs.
+- [ ] Test restart, authorization and diagnostics. Verify UI and local deployment.

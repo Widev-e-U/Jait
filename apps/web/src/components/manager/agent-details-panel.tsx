@@ -165,6 +165,24 @@ export function AgentDetailsPanel({
   const [internalBusy, setInternalBusy] = useState(false)
   const [selfCheckingAgentId, setSelfCheckingAgentId] = useState<string | null>(null)
   const selfChecking = selfCheckingAgentId === agent.id
+  const [lastChecks, setLastChecks] = useState<Pick<PersonaAgentDraft, 'id' | 'checkHistory'>>()
+  useEffect(() => {
+    if (tab !== 'runs' || selfChecking) return
+    let cancelled = false
+    const refresh = async () => {
+      try {
+        const profile = (await agentsApi.listPersonaAgents()).find(item => item.id === agent.id)
+        if (!cancelled && profile) setLastChecks({ id: profile.id, checkHistory: profile.checkHistory })
+      } catch {
+        if (!cancelled) setLastChecks(undefined)
+      }
+    }
+    void refresh()
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh() }, 60_000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [agent.id, tab, selfChecking])
+  const recent = lastChecks?.id === agent.id ? lastChecks.checkHistory : undefined
+  const checkHistory = (recent?.[0]?.at ?? 0) > (agent.checkHistory?.[0]?.at ?? 0) ? recent : agent.checkHistory
   const busy = externalBusy || internalBusy
   const [deleteAnchor, setDeleteAnchor] = useState<ConfirmationAnchor | null>(null)
   const [deleteName, setDeleteName] = useState('')
@@ -321,7 +339,7 @@ export function AgentDetailsPanel({
       } else if (result.status === 'paused') {
         toast.message(`${targetName} is paused`)
       } else {
-        toast.message(`Self-check skipped because ${targetName}’s state changed`)
+        toast.message(result.reason ?? (result.status === 'waiting' ? `${targetName} is waiting for a dependency` : `Self-check skipped because ${targetName}’s state changed`))
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not run self-check')
@@ -425,6 +443,7 @@ export function AgentDetailsPanel({
               {tab === 'runs' && (
                 <div className="space-y-6">
                   <AgentRunsOverview
+                    checkHistory={checkHistory}
                     key={agent.id}
                     agent={agent}
                     threads={threads}

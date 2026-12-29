@@ -91,3 +91,14 @@ describe('AgentRunsOverview', () => {
     expect(html).toContain('Discuss')
   })
 })
+
+it('shows scheduled decisions even when no work thread was created', () => {
+  const html = renderToStaticMarkup(<AgentRunsOverview agent={agent} threads={[]} onOpenThread={vi.fn()} checkHistory={[
+    { at: 1800000000000, trigger: 'scheduled', status: 'skipped', summary: 'Thread recovery is pending.' },
+    { at: 1799998200000, trigger: 'project review', status: 'started', summary: 'Started project work with Full Access.', threadId: 'work' },
+  ]} />)
+  expect(html).toContain('Thread recovery is pending.')
+  expect(html).toContain('Earlier checks')
+  expect(html).toContain('Full Access')
+  expect(html.match(/Open thread/g)).toHaveLength(1)
+})

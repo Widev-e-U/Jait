@@ -1502,6 +1502,11 @@ async fn list_persona_agents(State(state): State<ThreadRoutes>, request: Request
                 waiting |= runtime.state == "waiting";
                 queued |= runtime.state == "queued";
             }
+            agent["checkHistory"] = json!(crate::services::persona_self_check::history(
+                conn,
+                &user_id,
+                agent["id"].as_str().unwrap_or_default()
+            )?);
             agent["activeTasks"] = json!(active_tasks);
             agent["liveState"] = json!(match (waiting, active_tasks, queued) {
                 (true, _, _) => "waiting",

@@ -2294,4 +2294,18 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    id: 103, name: "agent_check_history",
+    run(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS agent_check_history (
+          id INTEGER PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          agent_id TEXT NOT NULL REFERENCES persona_agents(id) ON DELETE CASCADE,
+          outcome TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS agent_check_recent ON agent_check_history(user_id,agent_id,id);
+      `);
+    },
+  },
 ];

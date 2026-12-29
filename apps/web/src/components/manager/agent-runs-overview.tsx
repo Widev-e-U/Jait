@@ -10,6 +10,7 @@ import type { PersonaAgentDraft } from '@/lib/persona-agents'
 
 export function AgentRunsOverview({
   agent,
+  checkHistory = agent.checkHistory,
   threads,
   onOpenThread,
   onChat,
@@ -18,6 +19,7 @@ export function AgentRunsOverview({
   defaultHistoryOpen = false,
 }: {
   agent: PersonaAgentDraft
+  checkHistory?: PersonaAgentDraft['checkHistory']
   threads: AgentThread[]
   onOpenThread: (id: string) => void
   onChat?: () => void
@@ -84,9 +86,39 @@ export function AgentRunsOverview({
       {chatUnavailable && !chatRunning && <p role="status" className="ui-meta">Chat activity is unavailable.{onChat && <> <button type="button" className="underline" onClick={onChat}>Open chat</button></>}</p>}
       {!current.length && !chatRunning && !chatChecking && !chatUnavailable && <p className="py-2 text-sm text-muted-foreground">No work running right now.{onChat ? <> Start a saved task or <button type="button" className="text-foreground underline" onClick={onChat}>ask in chat</button>.</> : ' Start a saved task or ask in chat.'}</p>}
     </section>
+    {checkHistory && <section aria-labelledby="agent-self-checks" className="space-y-2">
+      <h2 id="agent-self-checks" className="ui-workspace-heading">Self-checks</h2>
+      {checkHistory.length === 0 ? <p className="ui-meta">No checks recorded yet.</p> : <>
+        <CheckRow check={checkHistory[0]} onOpenThread={onOpenThread} />
+        {checkHistory.length > 1 && <details>
+          <summary className="cursor-pointer py-1 text-sm text-muted-foreground">Earlier checks ({checkHistory.length - 1})</summary>
+          <ol className="divide-y">{checkHistory.slice(1).map((check, index) =>
+            <li key={`${check.at}-${index}`}><CheckRow check={check} onOpenThread={onOpenThread} /></li>)}</ol>
+        </details>}
+      </>}
+    </section>}
     <details className="border-y py-2" open={(defaultHistoryOpen && history.length > 0) || history.some(thread => thread.status === 'error' || thread.status === 'interrupted')}>
       <summary className="cursor-pointer py-1 text-sm font-medium">Run history <span className="ml-1 text-muted-foreground">({history.length})</span></summary>
       {history.length ? <ul aria-label="Past runs" className="mt-1 space-y-0.5">{history.map(renderRun)}</ul> : <p className="ui-meta py-2">No past runs yet.</p>}
     </details>
   </>
+}
+
+function CheckRow({ check, onOpenThread }: {
+  check: NonNullable<PersonaAgentDraft['checkHistory']>[number]
+  onOpenThread: (id: string) => void
+}) {
+  const { threadId } = check
+  const time = new Date(check.at)
+  return <div className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+    <div className="min-w-0 space-y-1">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <span className={check.status === 'failed' ? 'text-compact-label capitalize text-destructive' : 'text-compact-label capitalize'}>{check.status}</span>
+        <span className="ui-meta capitalize">{check.trigger}</span>
+        <time className="ui-meta" dateTime={time.toISOString()}>{time.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time>
+      </div>
+      <p className="text-sm text-muted-foreground">{check.summary}</p>
+    </div>
+    {threadId && <Button variant="outline" size="sm" onClick={() => onOpenThread(threadId)}>Open thread</Button>}
+  </div>
 }

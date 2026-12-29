@@ -279,7 +279,8 @@ export type PersonaSelfCheckResult =
   | { status: 'busy' }
   | { status: 'in_progress' }
   | { status: 'paused' }
-  | { status: 'skipped' }
+  | { status: 'waiting'; reason?: string }
+  | { status: 'skipped'; reason?: string }
 
 export interface PersonaSelfCheckAllResult {
   status: 'started'
@@ -594,7 +595,7 @@ export class AgentsApi {
 
   async savePersonaAgent(agent: PersonaAgentDraft): Promise<PersonaAgentDraft> {
     const res = await fetch(`${API_URL}/api/persona-agents/${encodeURIComponent(agent.id)}`, {
-      method: 'PUT', headers: this.getHeaders(true), body: JSON.stringify(agent),
+      method: 'PUT', headers: this.getHeaders(true), body: JSON.stringify({ ...agent, checkHistory: undefined }),
     })
     if (!res.ok) throw new Error((await res.json().catch(() => ({})) as { error?: string }).error || `Failed to save agent: ${res.statusText}`)
     return res.json() as Promise<PersonaAgentDraft>

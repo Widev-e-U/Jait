@@ -1171,6 +1171,8 @@ impl Application {
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             crate::services::thread_recovery::queue_restart_recovery(&mut database, &now)
                 .map_err(|error| format!("Thread startup recovery failed: {error}"))?;
+            crate::services::persona_self_check::recover_checks(&mut database, &now)
+                .map_err(|error| format!("Self-check recovery failed: {error}"))?;
             // Run before either the execution worker or new team posts can claim a delivery.
             super::team_chat_mount::recover_deliveries(&mut database)
                 .map_err(|error| format!("Team chat startup recovery failed: {error}"))?;
@@ -3131,7 +3133,7 @@ impl Application {
         let self_check_runner = self.persona_self_check.clone();
         let self_check_interval_ms = self_check_runner.interval().as_millis().max(1) as u64;
         let mut persona_self_check_sweep =
-            PeriodicSweepOwner::start(self_check_interval_ms, move || {
+            PeriodicSweepOwner::start_now(self_check_interval_ms, move || {
                 let runner = self_check_runner.clone();
                 Box::pin(async move {
                     runner.sweep().await;

@@ -11,7 +11,16 @@ export interface PersonaTask {
   repositoryId?: string
 }
 
+export interface AgentCheckOutcome {
+  at: number
+  status: string
+  trigger: string
+  summary: string
+  threadId?: string | null
+}
+
 export interface PersonaAgentDraft {
+  checkHistory?: AgentCheckOutcome[]
   id: string
   name: string
   role?: string
