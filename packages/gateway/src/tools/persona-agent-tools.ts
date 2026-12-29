@@ -10,9 +10,9 @@ interface ProfileInput {
   profile?: Record<string, unknown>;
 }
 export function createPersonaAgentInspectTool(deps: Parameters<typeof createPersonaAgentTool>[0]): ToolDefinition<ProfileInput> {
-  const tool = createPersonaAgentTool(deps);
+  const tool = createPersonaAgentTool(deps, { includeCheckHistory: true });
   return { ...tool, name: "agent.profiles.inspect", displayName: "Inspect Jait agents",
-    description: "List or inspect the current user's persistent Agents-page profiles, roles, and reporting relationships. Read-only; use agent.profiles to change a team.",
+    description: "List your saved agents and reporting relationships. Use get with a profile ID to inspect its last ten self-check outcomes, including startup, idle and skipped checks. Use agent.profiles to change a team.",
     risk: "low", defaultConsentLevel: "none",
     parameters: { type: "object", properties: {
       action: { type: "string", enum: ["list", "get"] }, id: { type: "string" },
@@ -28,7 +28,7 @@ const strings: ToolPropertySchema = { type: "array", items: { type: "string" } }
 export function createPersonaAgentTool(deps: {
   threadService: ThreadService;
   providerAvailable: (providerId: string, userId: string) => boolean;
-}): ToolDefinition<ProfileInput> {
+}, options: { includeCheckHistory?: boolean } = {}): ToolDefinition<ProfileInput> {
   return {
     name: "agent.profiles", displayName: "Manage Jait agents", page: "agents",
     description: "Manage persistent people and teams on Jait's Agents page. List/get/create/update/delete saved profiles, roles, reporting lines, personas, provider/model, skills, repositories, tool preferences, notifications, and pause state. This does not spawn temporary workers. Updates preserve omitted fields. Before creating a profile, tell the user that saved agents work independently and run scheduled tasks. Jait requests individual approval for recognized outgoing actions such as sending email. Scripts and provider tools may access the network directly. Saving schedule/task preferences does not create executable jobs: use cron tools and thread.control with personaAgentId for execution.",
@@ -58,7 +58,12 @@ export function createPersonaAgentTool(deps: {
       if (input.action !== "create" && (!input.id || input.id.length > 100)) return { ok: false, message: "A valid agent profile id is required." };
       const existing = input.id ? service.getPersonaAgent(input.id, userId) : null;
       if (input.action !== "create" && !existing) return { ok: false, message: "Agent profile not found." };
-      if (input.action === "get") return { ok: true, message: `Agent: ${existing!.name}`, data: { agent: existing } };
+      if (input.action === "get") {
+        const agent = options.includeCheckHistory
+          ? { ...existing, checkHistory: service.personaCheckHistory(input.id!, userId) }
+          : existing;
+        return { ok: true, message: `Agent: ${existing!.name}`, data: { agent } };
+      }
       if (input.action === "delete") {
         service.deletePersonaAgent(input.id!, userId);
         return { ok: true, message: "Agent deleted; direct reports and thread references were detached.", data: { id: input.id } };

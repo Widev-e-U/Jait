@@ -1,0 +1,5 @@
+- [x] Replace competing startup sweeps and record startup outcomes.
+- [x] Wake eligible interrupted work without disturbing cooldowns or explicit waits.
+- [x] Expose bounded check history during read-only profile inspection.
+- [x] Exercise restart, isolation, scheduling and admission scenarios.
+- [x] Validate the change and prepare checks for the running release and each agent.

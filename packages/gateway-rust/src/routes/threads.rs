@@ -2814,6 +2814,7 @@ impl ThreadRoutes {
         use crate::tools::persona_agents::PersonaPort;
         struct DbPersonaPort<'a> {
             conn: &'a Connection,
+            inspect: bool,
             provider_check: Option<&'a ProviderCheck>,
             plan_worker: Option<&'a crate::services::plan_worker::PlanWorker>,
         }
@@ -2825,11 +2826,14 @@ impl ThreadRoutes {
                 ))
             }
             fn get(&mut self, id: &str, user: &str) -> Result<Value, HostError> {
-                Ok(
+                let profile = if self.inspect {
+                    crate::services::persona_profiles::inspect(self.conn, id, user)
+                } else {
                     crate::services::persona_profiles::select(self.conn, id, user)
-                        .map_err(|error| HostError::Error(error.to_string()))?
-                        .unwrap_or(Value::Null),
-                )
+                };
+                Ok(profile
+                    .map_err(|error| HostError::Error(error.to_string()))?
+                    .unwrap_or(Value::Null))
             }
             fn delete(&mut self, id: &str, user: &str) -> Result<(), HostError> {
                 crate::services::persona_profiles::delete(self.conn, user, id, now_iso())
@@ -2870,6 +2874,7 @@ impl ThreadRoutes {
             .with_database(move |db| {
                 let mut port = DbPersonaPort {
                     conn: db,
+                    inspect,
                     provider_check: provider_check.as_ref(),
                     plan_worker: plan_worker.as_ref(),
                 };

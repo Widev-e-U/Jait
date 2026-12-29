@@ -110,6 +110,8 @@ function CheckRow({ check, onOpenThread }: {
 }) {
   const { threadId } = check
   const time = new Date(check.at)
+  const review = typeof check.reviewAt === 'number' ? new Date(check.reviewAt) : null
+  const showReview = review && Number.isFinite(review.getTime())
   return <div className="flex flex-wrap items-center justify-between gap-2 py-1.5">
     <div className="min-w-0 space-y-1">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -117,7 +119,9 @@ function CheckRow({ check, onOpenThread }: {
         <span className="ui-meta capitalize">{check.trigger}</span>
         <time className="ui-meta" dateTime={time.toISOString()}>{time.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time>
       </div>
-      <p className="text-sm text-muted-foreground">{check.summary}</p>
+      <p className="text-sm text-muted-foreground">
+        {showReview ? <>Project review due <time dateTime={review.toISOString()}>{review.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time>.</> : check.summary}
+      </p>
     </div>
     {threadId && <Button variant="outline" size="sm" onClick={() => onOpenThread(threadId)}>Open thread</Button>}
   </div>

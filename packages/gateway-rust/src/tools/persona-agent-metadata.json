@@ -174,7 +174,7 @@
     "name": "agent.profiles.inspect",
     "displayName": "Inspect Jait agents",
     "page": "agents",
-    "description": "List or inspect the current user's persistent Agents-page profiles, roles, and reporting relationships. Read-only; use agent.profiles to change a team.",
+    "description": "List your saved agents and reporting relationships. Use get with a profile ID to inspect its last ten self-check outcomes, including startup, idle and skipped checks. Use agent.profiles to change a team.",
     "tier": "standard",
     "category": "agent",
     "source": "builtin",

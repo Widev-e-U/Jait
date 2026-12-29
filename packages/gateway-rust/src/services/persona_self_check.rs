@@ -2,6 +2,7 @@
 //! Mirrors `packages/gateway/src/services/persona-self-check.ts`.
 mod project;
 mod reviews;
+use futures_util::StreamExt;
 use reviews::Review;
 pub(crate) const PROJECT_REVIEW_TICK_MS: u64 = reviews::TICK_MS;
 use crate::{
@@ -47,6 +48,25 @@ pub enum SelfCheckChoice {
     Wait15,
     WaitHour,
     WaitDay,
+}
+
+#[derive(Clone, Copy)]
+enum CheckTrigger<'a> {
+    Manual,
+    Startup(Option<&'a str>),
+    Scheduled,
+    ProjectReview(&'a str),
+}
+
+impl CheckTrigger<'_> {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Startup(_) => "gateway startup",
+            Self::Scheduled => "scheduled",
+            Self::ProjectReview(_) => "project review",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,6 +127,7 @@ pub struct PersonaSelfCheck {
     interval_ms: u64,
     active: Reservations,
     sweeping: AtomicBool,
+    first_sweep: AtomicBool,
     closed: AtomicBool,
     decider: Option<SelfCheckDecider>,
     private_review: Option<PrivateReview>,
@@ -126,6 +147,7 @@ impl PersonaSelfCheck {
             interval_ms,
             active: Arc::new(Mutex::new(HashMap::new())),
             sweeping: AtomicBool::new(false),
+            first_sweep: AtomicBool::new(true),
             closed: AtomicBool::new(false),
             decider: None,
             private_review: None,
@@ -235,7 +257,7 @@ impl PersonaSelfCheck {
             }
             if single {
                 return self
-                    .check_agent(&user, &agent, guard.cancel.clone(), true)
+                    .assess(&user, &agent, guard.cancel.clone(), CheckTrigger::Manual)
                     .await;
             }
             queue.push(guard);
@@ -252,7 +274,12 @@ impl PersonaSelfCheck {
                         continue;
                     }
                     let _ = runner
-                        .check_agent(&user, &guard.key.1, guard.cancel.clone(), true)
+                        .assess(
+                            &user,
+                            &guard.key.1,
+                            guard.cancel.clone(),
+                            CheckTrigger::Manual,
+                        )
                         .await;
                 }
             });
@@ -293,28 +320,57 @@ impl PersonaSelfCheck {
     }
 
     async fn sweep_inner(&self) -> Result<(), String> {
-        let agents: Vec<(String, String)> = self
+        let startup = self.first_sweep.load(Ordering::SeqCst);
+        let now = (self.clock)();
+        let agents: Vec<(String, String, Option<String>)> = self
             .db
-            .run(|db| {
-                let mut stmt =
-                    db.prepare("SELECT id, user_id FROM persona_agents ORDER BY id ASC")?;
+            .run(move |db| {
+                // A restart signal can only wake its own project. Admission below
+                // compares the token with the live room, goal and assignment.
+                let mut stmt = db.prepare(
+                    "SELECT p.id, p.user_id,
+                        (SELECT w.token FROM agent_project_reviews w
+                         WHERE ?1 AND w.user_id=p.user_id AND w.agent_id=p.id
+                           AND w.reason='restart' AND w.due_ms<=?2
+                         ORDER BY w.due_ms,w.room_id LIMIT 1)
+                     FROM persona_agents p ORDER BY p.id",
+                )?;
                 let rows = stmt
-                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .query_map(params![startup, now], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
                 Ok(rows)
             })
             .await
             .map_err(|e| e.to_string())?;
-        for (agent_id, user_id) in agents {
-            if self.closed.load(Ordering::SeqCst) {
-                break;
-            }
-            if let Some(guard) = self.reserve(&user_id, &agent_id) {
-                let _ = self
-                    .check_agent(&user_id, &agent_id, guard.cancel.clone(), false)
+        self.first_sweep.store(false, Ordering::SeqCst);
+        // A slow decision or private provider must not stall every other profile.
+        // Manual and event checks share the same per-owner, per-agent reservation.
+        futures_util::stream::iter(agents)
+            .for_each_concurrent(4, |(agent, owner, token)| async move {
+                let cause = if startup {
+                    CheckTrigger::Startup(token.as_deref())
+                } else {
+                    CheckTrigger::Scheduled
+                };
+                if let Some(guard) = self.reserve(&owner, &agent) {
+                    let _ = self
+                        .assess(&owner, &agent, guard.cancel.clone(), cause)
+                        .await;
+                } else if !self.closed.load(Ordering::SeqCst) {
+                    self.record_outcome(
+                        &owner,
+                        &agent,
+                        cause.label(),
+                        &Ok(json!({
+                            "status":"busy", "reason":"A self-check is already in progress."
+                        })),
+                    )
                     .await;
-            }
-        }
+                }
+            })
+            .await;
         Ok(())
     }
 
@@ -336,16 +392,6 @@ impl PersonaSelfCheck {
             .run(move |db| Ok(build_snapshot(db, &uid, &aid, now_ms, cooldown_ms)?))
             .await
             .map_err(|e| e.to_string())
-    }
-
-    async fn check_agent(
-        &self,
-        user_id: &str,
-        agent_id: &str,
-        cancel: ProcessCancellation,
-        manual: bool,
-    ) -> Result<Value, String> {
-        self.assess(user_id, agent_id, cancel, manual, None).await
     }
 
     async fn record_outcome(
@@ -389,7 +435,12 @@ impl PersonaSelfCheck {
                 (status, summary, value["threadId"].as_str())
             }
         };
-        let row = json!({"at": now,"trigger":trigger,"status":status,"summary":summary,"threadId":thread});
+        let mut row = json!({"at": now,"trigger":trigger,"status":status,"summary":summary,"threadId":thread});
+        if let Ok(value) = result
+            && let Some(due) = value["reviewAt"].as_i64()
+        {
+            row["reviewAt"] = json!(due);
+        }
         if self
             .db
             .run_mut(move |db| {
@@ -410,20 +461,19 @@ impl PersonaSelfCheck {
         user_id: &str,
         agent_id: &str,
         cancel: ProcessCancellation,
-        manual: bool,
-        token: Option<&str>,
+        cause: CheckTrigger<'_>,
     ) -> Result<Value, String> {
+        let token = match cause {
+            CheckTrigger::Startup(token) => token,
+            CheckTrigger::ProjectReview(token) => Some(token),
+            _ => None,
+        };
+        let manual = matches!(cause, CheckTrigger::Manual);
         let result = self
             .assess_inner(user_id, agent_id, cancel.clone(), manual, token)
             .await;
         if !cancel.is_cancelled() {
-            let trigger = if manual {
-                "manual"
-            } else if token.is_some() {
-                "project review"
-            } else {
-                "scheduled"
-            };
+            let trigger = cause.label();
             if let Err(reason) = &result {
                 eprintln!("Agent self-check failed agent={agent_id:?} trigger={trigger}: {reason}");
             }
@@ -472,10 +522,13 @@ impl PersonaSelfCheck {
             Ok(pair) => pair,
             Err(reason) => return Ok(json!({"status":"skipped","reason":reason})),
         };
-        if token.is_some_and(|id| pending.as_ref().is_none_or(|p| p.token != id))
-            || (!manual && pending.as_ref().is_some_and(|p| p.due > now))
-        {
+        if token.is_some_and(|id| pending.as_ref().is_none_or(|p| p.token != id)) {
             return Ok(json!({"status":"skipped","reason":"The project review was rescheduled."}));
+        }
+        if !manual && let Some(review) = pending.as_ref().filter(|p| p.due > now) {
+            return Ok(json!({
+                "status":"waiting", "reason":"A project review is pending.", "reviewAt":review.due
+            }));
         }
         let reason = if manual {
             "manual"
@@ -824,6 +877,9 @@ pub(crate) fn recover_checks(db: &mut Connection, now: &str) -> rusqlite::Result
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (owner, agent, id) in rows {
         crate::services::thread_recovery::clear_recovery(&tx, &id)?;
+        if let Some(at) = parse_iso(now) {
+            reviews::queue_restart(&tx, &owner, &agent, &id, at)?;
+        }
         save_outcome(
             &tx,
             &owner,
@@ -866,6 +922,21 @@ fn outcomes_are_bounded_and_owner_scoped() {
     assert_eq!(rows.len(), 10);
     assert_eq!(rows[0]["n"], 11);
     assert!(history(&db, "other", "a").unwrap().is_empty());
+    use crate::services::persona_profiles;
+    let profile = persona_profiles::inspect(&db, "a", "u").unwrap().unwrap();
+    assert_eq!(profile["checkHistory"], json!(rows));
+    assert!(
+        persona_profiles::inspect(&db, "a", "other")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        persona_profiles::select(&db, "a", "u")
+            .unwrap()
+            .unwrap()
+            .get("checkHistory")
+            .is_none()
+    );
 }
 
 fn build_snapshot(
@@ -1361,7 +1432,12 @@ mod private_tests {
             }));
         assert_eq!(
             runner
-                .check_agent("u", "a", ProcessCancellation::default(), true)
+                .assess(
+                    "u",
+                    "a",
+                    ProcessCancellation::default(),
+                    CheckTrigger::Manual
+                )
                 .await
                 .unwrap_err(),
             "Saved provider disabled"
@@ -1373,7 +1449,12 @@ mod private_tests {
             Box::pin(async { Ok("Reviewed".to_owned()) })
         }));
         let result = runner
-            .check_agent("u", "a", ProcessCancellation::default(), true)
+            .assess(
+                "u",
+                "a",
+                ProcessCancellation::default(),
+                CheckTrigger::Manual,
+            )
             .await
             .unwrap();
         assert_eq!(result["choice"], "update");
@@ -1382,6 +1463,45 @@ mod private_tests {
             assert!(db.prepare("SELECT 1 FROM agent_threads WHERE provider_id='saved-account' AND model='saved-model' AND session_id IS NULL AND working_directory IS NULL AND status='completed'")?.exists([])?);
             Ok(())
         }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn startup_checks_independent_agents_and_reports_reserved_work() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        for name in ["a", "b", "c"] {
+            db.execute(
+                "INSERT INTO persona_agents VALUES(?1,'u',?2,'v1')",
+                params![name, json!({"name":name,"providerId":"jait"}).to_string()],
+            )
+            .unwrap();
+        }
+        let worker = DatabaseWorker::new(db, std::num::NonZeroU16::new(4).unwrap()).unwrap();
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+        let runner =
+            PersonaSelfCheck::new(worker.clone()).with_decider(Arc::new(move |_, _, _| {
+                let barrier = barrier.clone();
+                Box::pin(async move {
+                    barrier.wait().await;
+                    SelfCheckChoice::Idle
+                })
+            }));
+        let _held = runner.reserve("u", "b").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), runner.sweep())
+            .await
+            .unwrap();
+        worker
+            .run(|db| {
+                for (agent, status) in [("a", "idle"), ("b", "busy"), ("c", "idle")] {
+                    let rows = history(db, "u", agent)?;
+                    assert_eq!(rows.len(), 1);
+                    assert_eq!(rows[0]["status"], status);
+                    assert_eq!(rows[0]["trigger"], "gateway startup");
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
     }
 
     #[test]

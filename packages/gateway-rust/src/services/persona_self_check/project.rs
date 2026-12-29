@@ -21,6 +21,8 @@ pub(super) struct ProjectCheck {
     pub consent_source: Option<String>,
     pub tools: Option<Vec<String>>,
     pub evidence: Value,
+    // Internal correlation only. Never copy a thread identifier into the decision prompt.
+    pub interrupted_thread: Option<String>,
     pub prompt: String,
     // Compare the unabridged saved values across the decision and admission.
     goal: Value,
@@ -265,9 +267,9 @@ pub(super) fn project_check(
     };
     // Only the latest project check can still need progress verification.
     // Exclude the idle row inserted during admission.
-    let restart: Option<(bool, String)> = db
+    let restart: Option<(bool, String, String)> = db
         .query_row(
-            "SELECT t.status='interrupted' AND t.error IS ?4,t.updated_at
+            "SELECT t.status='interrupted' AND t.error IS ?4,t.updated_at,t.id
          FROM agent_threads t JOIN sessions s ON s.id=t.session_id AND s.user_id=t.user_id
          JOIN session_state c ON c.session_id=t.id AND c.key=?5
          WHERE t.user_id=?1 AND t.persona_agent_id=?2 AND s.project_id=?3 AND t.status<>'idle'
@@ -279,18 +281,19 @@ pub(super) fn project_check(
                 crate::services::thread_recovery::RESTART_ERROR,
                 PERSONA_SELF_CHECK_SCOPE
             ],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
-    let interrupted_check = restart.is_some_and(|(interrupted, at)| {
-        interrupted
+    let interrupted_thread = restart.and_then(|(interrupted, at, id)| {
+        (interrupted
             && !assigned.is_empty()
             && outcomes.iter().filter(|v| v["workerId"] == agent).all(|v| {
                 v["threadStatus"] == "completed" && parse_iso(&at) > v["updatedMs"].as_i64()
-            })
+            }))
+        .then_some(id)
     });
     let evidence = json!({
-        "lastProjectCheck":{"gatewayRestart":interrupted_check},
+        "lastProjectCheck":{"gatewayRestart":interrupted_thread.is_some()},
         "roomId":room.id,
         "currentAssignments":outcomes,
         "teamGoal":{"revision":goal["revision"],"description":excerpt(&goal["description"], 900),"status":"active"},
@@ -320,6 +323,7 @@ pub(super) fn project_check(
         consent_source: consent_source.filter(|_| !assigned.is_empty() && tools.is_none()),
         tools,
         evidence,
+        interrupted_thread,
         prompt,
         goal,
     }))
@@ -506,6 +510,124 @@ pub(super) mod tests {
             .project
             .unwrap();
         assert_eq!(next.evidence["lastProjectCheck"]["gatewayRestart"], true);
+    }
+
+    fn recently_started() -> Connection {
+        let db = fixture();
+        let admission = record(&db);
+        reviews::finish(&db, &admission.snapshot, NOW, SelfCheckChoice::Work).unwrap();
+        db.execute_batch(
+            "UPDATE agent_threads SET status='running' WHERE id='check';
+             UPDATE persona_agents SET data=json_set(data,'$.paused',json('true')) WHERE id='lead';",
+        ).unwrap();
+        db
+    }
+
+    fn restart(db: &mut Connection) {
+        let now = iso(NOW + 1000).unwrap();
+        crate::services::thread_recovery::queue_restart_recovery(db, &now).unwrap();
+        recover_checks(db, &now).unwrap();
+    }
+
+    fn pending(db: &Connection) -> Review {
+        let current = build_snapshot(db, "u", "a", NOW + 1000, 0)
+            .unwrap()
+            .unwrap();
+        Review::read(db, &current).unwrap().unwrap()
+    }
+
+    #[tokio::test]
+    async fn startup_rechecks_interrupted_work_once_inside_both_timers() {
+        use std::{num::NonZeroU16, sync::atomic::AtomicUsize};
+        let mut db = recently_started();
+        restart(&mut db);
+        let signal = pending(&db);
+        assert_eq!(signal.reason, "restart");
+        assert_eq!(signal.due, NOW + 1000);
+        restart(&mut db);
+        assert_eq!(pending(&db), signal);
+        assert!(
+            snapshot(&db).is_none(),
+            "ordinary cooldown must still apply"
+        );
+        let worker = DatabaseWorker::new(db, NonZeroU16::new(4).unwrap()).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let mut runner =
+            PersonaSelfCheck::new(worker.clone()).with_decider(Arc::new(move |_, state, _| {
+                assert!(state.contains("Review reason: restart"));
+                assert!(state.contains(r#""gatewayRestart":true"#));
+                counted.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { SelfCheckChoice::Idle })
+            }));
+        runner.clock = Arc::new(|| NOW + 1000);
+        runner.sweep().await;
+        runner.drain_reviews().await;
+        worker
+            .run(|db| {
+                let history = history(db, "u", "a")?;
+                assert_eq!(history.len(), 2);
+                assert_eq!(history[0]["trigger"], "gateway startup");
+                assert_eq!(history[0]["status"], "idle");
+                assert_eq!(history[1]["status"], "interrupted");
+                assert_eq!(pending(db).reason, "review");
+                assert_eq!(
+                    db.query_row("SELECT count(*) FROM agent_threads", [], |r| r
+                        .get::<_, i64>(0))?,
+                    2
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
+        runner.sweep().await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        worker
+            .run(|db| {
+                let recent = history(db, "u", "a")?;
+                assert_eq!(recent[0]["trigger"], "scheduled");
+                assert!(recent[0]["summary"].as_str().unwrap().contains("cooldown"));
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    #[test]
+    fn restart_preserves_completed_checks_waits_new_events_and_stops() {
+        for case in [
+            "completed",
+            "wait",
+            "handoff",
+            "stopped",
+            "paused",
+            "unassigned",
+            "claimed",
+        ] {
+            let mut db = recently_started();
+            match case {
+                "completed" => db.execute_batch("UPDATE agent_threads SET status='completed' WHERE id='check'").unwrap(),
+                "wait" => db.execute_batch("UPDATE agent_project_reviews SET reason='follow-up'").unwrap(),
+                "handoff" => db.execute_batch("UPDATE agent_project_reviews SET reason='handoff'").unwrap(),
+                "stopped" => db.execute_batch("UPDATE agent_threads SET status='interrupted',error='Stopped by owner' WHERE id='check'").unwrap(),
+                "paused" => db.execute_batch("UPDATE persona_agents SET data=json_set(data,'$.paused',json('true')) WHERE id='a'").unwrap(),
+                "unassigned" => db.execute_batch("UPDATE team_rooms SET data=json_set(data,'$.goal.milestones[0].ownerId','lead')").unwrap(),
+                "claimed" => db.execute_batch("UPDATE agent_project_reviews SET attempts=1").unwrap(),
+                _ => unreachable!(),
+            }
+            let token = |conn: &Connection| {
+                conn.query_row(
+                    "SELECT token FROM agent_project_reviews WHERE agent_id='a'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .unwrap()
+            };
+            let original = token(&db);
+            restart(&mut db);
+            assert_eq!(token(&db), original, "{case}");
+            assert!(snapshot(&db).is_none(), "{case}");
+        }
     }
 
     #[test]

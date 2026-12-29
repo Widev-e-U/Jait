@@ -3164,10 +3164,6 @@ impl Application {
             }
         });
         let private_shutdown = private_stop.clone();
-        let startup_self_check = self.persona_self_check.clone();
-        let startup_self_check_task = tokio::spawn(async move {
-            startup_self_check.sweep().await;
-        });
         // Bootstrap external services and remove stale sandbox state.
         let recovery_state_dir = self.state_dir.clone();
         let auto_start_channels = self.channels.clone();
@@ -3359,7 +3355,6 @@ impl Application {
         let _ = (&mut sandbox_maintenance.task).await;
         let _ = (&mut persona_self_check_sweep.task).await;
         let _ = (&mut project_reviews.task).await;
-        let _ = startup_self_check_task.await;
         if let Some(task) = startup_review {
             let _ = task.await;
         }

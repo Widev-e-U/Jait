@@ -42,6 +42,15 @@ pub fn select(conn: &Connection, id: &str, user_id: &str) -> rusqlite::Result<Op
     .optional()
 }
 
+/// Diagnostics are derived only for a single owner-scoped inspection.
+pub(crate) fn inspect(conn: &Connection, id: &str, user: &str) -> rusqlite::Result<Option<Value>> {
+    let Some(mut profile) = select(conn, id, user)? else {
+        return Ok(None);
+    };
+    profile["checkHistory"] = json!(super::persona_self_check::history(conn, user, id)?);
+    Ok(Some(profile))
+}
+
 /// Raw owner-scoped profiles in newest-first order. Callers may enrich live
 /// task fields without changing the persisted record.
 pub fn list(conn: &Connection, user_id: &str) -> rusqlite::Result<Vec<Value>> {
@@ -96,7 +105,7 @@ pub(crate) fn save(
     }
     profile =
         crate::services::persona_task_schedules::reconcile_task_schedules(&tx, user_id, &profile)?;
-    for runtime_field in ["activeTasks", "liveState"] {
+    for runtime_field in ["activeTasks", "liveState", "checkHistory"] {
         if let Some(fields) = profile.as_object_mut() {
             fields.remove(runtime_field);
         }

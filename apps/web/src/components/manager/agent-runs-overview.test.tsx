@@ -92,6 +92,20 @@ describe('AgentRunsOverview', () => {
   })
 })
 
+it('shows when a startup check deferred to a project review in local time', () => {
+  const review = new Date('2026-12-29T17:34:12Z')
+  const html = renderToStaticMarkup(<AgentRunsOverview agent={agent} threads={[]} onOpenThread={vi.fn()} checkHistory={[
+    { at: review.getTime() - 600000, trigger: 'gateway startup', status: 'waiting', summary: 'A project review is pending.', reviewAt: review.getTime() },
+    { at: review.getTime() - 800000, trigger: 'scheduled', status: 'idle', summary: 'No safe next step was due.' },
+  ]} />)
+  expect(html).toContain('gateway startup')
+  expect(html).toContain('Project review due')
+  expect(html).toContain(review.toISOString())
+  expect(html).toContain(review.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }))
+  expect(html).toContain('No safe next step was due.')
+  expect(html).not.toContain('Open thread')
+})
+
 it('shows scheduled decisions even when no work thread was created', () => {
   const html = renderToStaticMarkup(<AgentRunsOverview agent={agent} threads={[]} onOpenThread={vi.fn()} checkHistory={[
     { at: 1800000000000, trigger: 'scheduled', status: 'skipped', summary: 'Thread recovery is pending.' },

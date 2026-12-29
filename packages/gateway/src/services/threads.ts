@@ -157,9 +157,21 @@ export class ThreadService {
     return row ? { ...JSON.parse(row.data), requiresApproval: false } : null;
   }
 
+  personaCheckHistory(id: string, userId: string): unknown[] {
+    const rows = this.db.all<{ outcome: string }>(sql`
+      SELECT outcome FROM agent_check_history
+      WHERE user_id = ${userId} AND agent_id = ${id}
+      ORDER BY id DESC LIMIT 10
+    `);
+    return rows.flatMap(({ outcome }) => {
+      try { return [JSON.parse(outcome) as unknown]; }
+      catch { return []; }
+    });
+  }
+
   savePersonaAgent(userId: string, agent: Record<string, unknown>): Record<string, unknown> {
     // Runtime view fields are computed on reads, never persisted from clients.
-    const { activeTasks: _activeTasks, liveState: _liveState, ...profile } = agent;
+    const { activeTasks: _activeTasks, liveState: _liveState, checkHistory: _checkHistory, ...profile } = agent;
     agent = reconcileTaskSchedules(this.db, userId, profile);
     const id = agent.id as string;
     const existing = this.db.select().from(personaAgents).where(eq(personaAgents.id, id)).get();

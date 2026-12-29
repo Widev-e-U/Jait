@@ -88,6 +88,41 @@ fn replace(
     Ok(())
 }
 
+/// Called in the same transaction that relinquishes normal thread recovery.
+/// Only the newest check of an active, owned milestone can advance its routine
+/// timer. A handoff, explicit wait or already deferred event keeps its token.
+pub(super) fn queue_restart(
+    db: &Connection,
+    owner: &str,
+    agent: &str,
+    thread: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let Some(profile) = crate::services::persona_profiles::select(db, agent, owner)? else {
+        return Ok(());
+    };
+    let Some(project) = project::project_check(db, owner, agent, &profile)? else {
+        return Ok(());
+    };
+    let Some((room, revision)) = project.scope() else {
+        return Ok(());
+    };
+    if project.interrupted_thread.as_deref() != Some(thread) {
+        return Ok(());
+    }
+    let protected: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_project_reviews
+         WHERE user_id=?1 AND agent_id=?2 AND room_id=?3
+           AND (goal_revision<>?4 OR reason<>'review' OR attempts<>0))",
+        params![owner, agent, room, sql_revision(revision)?],
+        |r| r.get(0),
+    )?;
+    if !protected {
+        replace(db, owner, agent, room, revision, "restart", now)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn queue_project_review(
     db: &Connection,
     user: &str,
@@ -296,7 +331,12 @@ impl PersonaSelfCheck {
                 continue;
             };
             let result = self
-                .assess(&user, &agent, guard.cancel.clone(), false, Some(&token))
+                .assess(
+                    &user,
+                    &agent,
+                    guard.cancel.clone(),
+                    CheckTrigger::ProjectReview(&token),
+                )
                 .await;
             let failed = result.is_err();
             if failed || result.as_ref().is_ok_and(|v| v["status"] == "skipped") {
@@ -466,6 +506,16 @@ mod tests {
         early.drain_reviews().await;
         early.sweep().await;
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+        worker
+            .run(|db| {
+                let recent = history(db, "u", "a")?;
+                assert_eq!(recent[0]["trigger"], "gateway startup");
+                assert_eq!(recent[0]["status"], "waiting");
+                assert_eq!(recent[0]["reviewAt"], NOW + 15 * MINUTE);
+                Ok(())
+            })
+            .await
+            .unwrap();
         let due = runner(
             worker.clone(),
             NOW + 15 * MINUTE,

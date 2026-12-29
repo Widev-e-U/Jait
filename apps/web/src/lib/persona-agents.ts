@@ -13,6 +13,7 @@ export interface PersonaTask {
 
 export interface AgentCheckOutcome {
   at: number
+  reviewAt?: number
   status: string
   trigger: string
   summary: string

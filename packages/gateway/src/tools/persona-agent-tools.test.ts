@@ -34,6 +34,28 @@ describe("Agents-page tools", () => {
     const listed = await registry.execute("agent.profiles.inspect", { action: "list" }, owner);
     expect((listed.data as any).agents).toHaveLength(1);
   });
+  it("only exposes recent self-checks on an owner's individual inspection", async () => {
+    const { id } = await create(registry, "Developer");
+    const insert = opened.sqlite.prepare("INSERT INTO agent_check_history(user_id,agent_id,outcome) VALUES(?,?,?)");
+    for (let at = 0; at < 12; at++) {
+      insert.run("owner", id, JSON.stringify({ at, trigger: "gateway startup", status: "idle" }));
+    }
+    insert.run("other", id, JSON.stringify({ at: 12, status: "private" }));
+    const inspect = { action: "get", id };
+    const result = await registry.execute("agent.profiles.inspect", inspect, owner);
+    expect(result.ok).toBe(true);
+    const { agent } = result.data as { agent: { checkHistory: { at: number }[] } };
+    expect(agent.checkHistory.map(row => row.at)).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
+    const foreign = await registry.execute("agent.profiles.inspect", inspect, { ...owner, userId: "other" });
+    expect(foreign.ok).toBe(false);
+    expect(foreign.message).toMatch(/agent profile not found/i);
+    expect(foreign.data).not.toHaveProperty("agent");
+    expect(JSON.stringify(foreign.data)).not.toContain("checkHistory");
+    const listed = await registry.execute("agent.profiles.inspect", { action: "list" }, owner);
+    expect(JSON.stringify(listed.data)).not.toContain("checkHistory");
+    service.savePersonaAgent("owner", { ...service.getPersonaAgent(id, "owner"), checkHistory: [{ at: 99 }] });
+    expect(service.getPersonaAgent(id, "owner")).not.toHaveProperty("checkHistory");
+  });
   it("rejects foreign profiles, missing identity, unavailable providers, and invalid nested configuration", async () => {
     const agent = await create(registry, "Developer");
     for (const action of ["get", "update", "delete"]) {
