@@ -5,8 +5,8 @@ use crate::{
     execution::process_runner::ProcessCancellation,
     services::{
         jait_llm::{
-            JaitLlmConfig, ResolveJaitLlmOptions, call_private_jait_llm_completion,
-            resolve_jait_llm_config,
+            JaitLlmConfig, ResolveJaitLlmOptions, ResolvedJaitLlmConfig,
+            call_private_jait_llm_completion, resolve_jait_llm_config,
         },
         jait_models::JaitBackend,
         users::UserService,
@@ -157,12 +157,13 @@ fn finish_checked(
     let Ok(out) = serde_json::from_str::<Outcome>(answer) else {
         return Ok(false);
     };
+    // The outcome schema counts code points. The activity preview still uses UTF-16.
     let result = js_trim(&out.result);
     if result.is_empty()
         || result.contains('\0')
         || out.note.contains('\0')
-        || result.encode_utf16().count() > 12000
-        || out.note.encode_utf16().count() > 4000
+        || result.chars().count() > 12000
+        || out.note.chars().count() > 4000
         || out.questions.len() > 4
         || out.questions.iter().any(|q| q.question.contains('\0'))
     {
@@ -179,7 +180,7 @@ fn finish_checked(
                 .as_array()
                 .is_some_and(|peers| peers.contains(&json!(q.agent_id)))
             || question.is_empty()
-            || question.encode_utf16().count() > 1500
+            || question.chars().count() > 1500
             || tx
                 .query_row(
                     &SQL["ask"],
@@ -258,24 +259,41 @@ pub(crate) async fn complete(
     prompt: &str,
     cancel: &ProcessCancellation,
 ) -> Result<String, String> {
+    let llm = resolve_model(worker, user, model).await?;
+    submit(&llm, thread, instruction, prompt, cancel).await
+}
+
+async fn resolve_model(
+    worker: &DatabaseWorker,
+    user: String,
+    model: Option<String>,
+) -> Result<ResolvedJaitLlmConfig, String> {
     let settings = worker
         .run(move |db| Ok(UserService::new(db).get_settings(&user)?))
         .await
         .map_err(|e| e.to_string())?;
     let keys = settings.api_keys.into_iter().collect();
     let config = JaitLlmConfig::from_environment();
-    let llm = resolve_jait_llm_config(ResolveJaitLlmOptions {
+    resolve_jait_llm_config(ResolveJaitLlmOptions {
         config: &config,
         api_keys: &keys,
         requested_model: model.as_deref(),
         jait_backend: JaitBackend::parse(&settings.jait_backend),
         strict_model: true,
     })
-    .map_err(|e| e.to_string())?;
+}
+
+async fn submit(
+    llm: &ResolvedJaitLlmConfig,
+    thread: &str,
+    instruction: &str,
+    prompt: &str,
+    cancel: &ProcessCancellation,
+) -> Result<String, String> {
     tokio::time::timeout(
         Duration::from_secs(90),
         call_private_jait_llm_completion(
-            &llm,
+            llm,
             vec![
                 json!({"role":"system","content":instruction}),
                 json!({"role":"user","content":prompt}),

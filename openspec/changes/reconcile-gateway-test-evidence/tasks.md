@@ -40,3 +40,11 @@
 - [ ] Compare private work claims, outcomes, handoffs, reminders, jobs and memory evidence against live TypeScript fixtures.
 - [ ] Check subscription validation and disallowed Messenger rooms through the isolated gateway.
 - [ ] Exercise authorization changes, bounded reads, recovery, cancellation and retention with controlled private sources and loopback model responses.
+- [ ] Verify missing, pending, cancelled, failed and successful remote turns against the live provider implementation.
+- [ ] Check the native history, context, environment and watcher contracts with controlled inputs.
+- [ ] Check queue identity, catalog visibility and tools, owner-scoped GitHub fields and loop progress against TypeScript.
+- [ ] Compare execution checkpoints, command errors, coordination writes and telemetry with the current reference.
+- [ ] Verify non-Unicode transcription cases, Fish output and pre-view column repairs through the current schema.
+- [ ] Check the full template catalog, generated tasks and invalid parameters against the reference.
+- [ ] Compare offline Matrix command effects and rerun the real Messenger bundling contract.
+- [ ] Compare Teams account projection and verify cached and forced responses with isolated fixtures.

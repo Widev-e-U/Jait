@@ -173,14 +173,18 @@ impl<'a> SessionSearchService<'a> {
             ProjectMatches::Outside(project) => (Some(project), false),
         };
         let mut results = vec![];
+        // Snippets come from the index. Require the current source and the same
+        // text projection as the indexing triggers before applying either limit.
         if options.include_messages != Some(false) {
             let messages = rows(
                 self.db,
                 "SELECT m.id,m.session_id AS sessionId,s.name AS sessionName,m.role,m.content,
                         snippet(messages_fts,0,'[',']','...',24) AS snippet,m.created_at AS createdAt
                    FROM messages_fts JOIN messages m ON m.id=messages_fts.message_id
-                   JOIN sessions s ON s.id=m.session_id
+                   JOIN sessions s ON s.id=m.session_id AND s.id NOT GLOB 'thread-run-*'
                   WHERE messages_fts MATCH ?1 AND (?2 IS NULL OR s.user_id=?2)
+                    AND messages_fts.session_id=m.session_id AND messages_fts.role=m.role
+                    AND messages_fts.created_at=m.created_at AND messages_fts.body=m.content
                     AND (?3 IS NULL OR m.session_id=?3)
                     AND (?5 IS NULL OR (s.project_id IS ?5)=?6)
                   ORDER BY bm25(messages_fts),m.created_at DESC,m.id LIMIT ?4",
@@ -214,6 +218,11 @@ impl<'a> SessionSearchService<'a> {
                    JOIN agent_threads t ON t.id=a.thread_id
                   WHERE agent_thread_activities_fts MATCH ?1 AND a.kind IN ('message','tool.result','tool.error','error')
                     AND (?2 IS NULL OR t.user_id=?2) AND (?3 IS NULL OR t.session_id=?3)
+                    AND agent_thread_activities_fts.thread_id=a.thread_id
+                    AND agent_thread_activities_fts.kind=a.kind
+                    AND agent_thread_activities_fts.created_at=a.created_at
+                    AND agent_thread_activities_fts.body=(a.summary ||
+                         CASE WHEN a.payload IS NOT NULL AND a.payload != '' THEN ' ' || a.payload ELSE '' END)
                     AND (?4 IS NULL OR a.thread_id=?4)
                     AND (?6 IS NULL OR EXISTS(
                         SELECT 1 FROM sessions s

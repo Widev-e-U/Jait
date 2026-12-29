@@ -480,7 +480,8 @@ async fn mail_tools_require_exact_account_and_individual_change_approval() {
     }
     let dry=post("tools/execute").json(&json!({"sessionId":id,"tool":"email_send","dryRun":true,"input":{"to":"test@example.test","body":body}}))
         .send().await.unwrap().json::<Value>().await.unwrap();
-    assert_eq!(dry["data"]["requiresConsent"], true);
+    assert_eq!(dry["data"]["requiresConsent"], false);
+    assert_eq!(dry["data"]["requiresEmailConfirmation"], true);
     assert!(mock.writes.lock().unwrap().is_empty());
 
     for (name, input, decision) in [
@@ -509,9 +510,15 @@ async fn mail_tools_require_exact_account_and_individual_change_approval() {
             tokio::spawn(
                 async move { request.send().await.unwrap().json::<Value>().await.unwrap() },
             );
+        let sending = name == "email_send";
+        let endpoint = if sending {
+            "user-questions/requests"
+        } else {
+            "consent/pending"
+        };
         let Some(prompt) = tokio::time::timeout(Duration::from_secs(8), async {
             loop {
-                let pending = get("consent/pending")
+                let pending = get(endpoint)
                     .send()
                     .await
                     .unwrap()
@@ -531,60 +538,84 @@ async fn mail_tools_require_exact_account_and_individual_change_approval() {
         .unwrap() else {
             panic!("No review for {name}: {}", running.await.unwrap());
         };
-        assert_eq!(prompt["sessionId"], id);
-        assert_eq!(prompt["individualApproval"], true);
-        assert_ne!(prompt["canApproveForever"], true);
-        assert_eq!(prompt["toolName"], name);
-        assert_eq!(prompt["preview"]["accountId"], account_id);
-        assert_eq!(
-            prompt["preview"]["mailbox"]["email"],
-            "refresh-owner@gmail.example"
-        );
-        if name == "email_draft" && decision == "approve" {
+        if sending {
+            let text = prompt["questions"][0]["question"].as_str().unwrap();
+            let preview: Value = serde_json::from_str(text.split_once("\n\n").unwrap().1).unwrap();
+            assert_eq!(prompt["sessionId"], id);
+            assert_eq!(preview["accountId"], account_id);
+            assert_eq!(preview["to"], input["to"]);
+            assert_eq!(preview["body"], body);
+            assert_eq!(mock.writes.lock().unwrap().len(), before);
+            let choice = if decision == "approve" {
+                "Send"
+            } else {
+                "Cancel"
+            };
+            let target = format!(
+                "user-questions/requests/{}/submit",
+                prompt["id"].as_str().unwrap()
+            );
+            assert!(
+                post(&target)
+                    .json(&json!({"answers":{"delivery":{"selected":[choice]}}}))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status()
+                    .is_success()
+            );
+        } else {
+            assert_eq!(prompt["sessionId"], id);
+            assert_eq!(prompt["individualApproval"], true);
+            assert_ne!(prompt["canApproveForever"], true);
+            assert_eq!(prompt["toolName"], name);
+            assert_eq!(prompt["preview"]["accountId"], account_id);
             assert_eq!(
-                prompt["preview"]["body"],
-                format!("{body}\n\n-- \nFixture signature")
+                prompt["preview"]["mailbox"]["email"],
+                "refresh-owner@gmail.example"
+            );
+            if name == "email_draft" && decision == "approve" {
+                assert_eq!(
+                    prompt["preview"]["body"],
+                    format!("{body}\n\n-- \nFixture signature")
+                );
+            }
+            let target = format!("consent/{}", prompt["id"].as_str().unwrap());
+            assert_eq!(
+                post(&format!("{target}/approve-all"))
+                    .json(&json!({}))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                409
+            );
+            if decision == "change" {
+                let update = http
+                    .patch(addr(&format!("email/accounts/{account_id}")))
+                    .bearer_auth(&owner)
+                    .json(&json!({"signature":"Fixture signature","signatureEnabled":true}))
+                    .send()
+                    .await
+                    .unwrap();
+                assert!(update.status().is_success());
+            }
+            assert_eq!(mock.writes.lock().unwrap().len(), before);
+            let verb = if decision == "reject" {
+                "reject"
+            } else {
+                "approve"
+            };
+            assert_eq!(
+                post(&format!("{target}/{verb}"))
+                    .json(&json!({}))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                200
             );
         }
-        if name == "email_send" {
-            assert_eq!(prompt["preview"]["to"], input["to"]);
-            assert_eq!(prompt["preview"]["body"], body);
-        }
-        let target = format!("consent/{}", prompt["id"].as_str().unwrap());
-        assert_eq!(
-            post(&format!("{target}/approve-all"))
-                .json(&json!({}))
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            409
-        );
-        if decision == "change" {
-            let update = http
-                .patch(addr(&format!("email/accounts/{account_id}")))
-                .bearer_auth(&owner)
-                .json(&json!({"signature":"Fixture signature","signatureEnabled":true}))
-                .send()
-                .await
-                .unwrap();
-            assert!(update.status().is_success());
-        }
-        assert_eq!(mock.writes.lock().unwrap().len(), before);
-        let verb = if decision == "reject" {
-            "reject"
-        } else {
-            "approve"
-        };
-        assert_eq!(
-            post(&format!("{target}/{verb}"))
-                .json(&json!({}))
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            200
-        );
         let reply = running.await.unwrap();
         assert_eq!(reply["ok"], decision == "approve", "{name} {reply}");
         if decision == "change" {

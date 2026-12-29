@@ -112,7 +112,7 @@ if (parallelWorker || reviewWorker) {
     cwd: root,
     stdio: run ? ['inherit', 'pipe', 'pipe'] : 'inherit',
     env: { ...buildEnv, CARGO_TARGET_DIR: buildArtifacts, CARGO_BUILD_JOBS: buildJobs, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
-  }, audit ? 'contract-audit' : mode === 'clippy' ? 'compile-only' : mode !== 'fmt')
+  }, mode === 'translated-report' ? mode : audit ? 'contract-audit' : mode === 'clippy' ? 'compile-only' : mode !== 'fmt')
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal))
   if (run) {
     process.exitCode = await finishRun(run, child, started)

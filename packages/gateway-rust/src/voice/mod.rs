@@ -196,24 +196,20 @@ pub fn normalize_transcript(text: &str) -> String {
             ),
         ]
     });
-    static MISHEARD: LazyLock<Regex> = LazyLock::new(|| {
-        pattern(
-            r"\b(?:jade|jaid|jate|jayd|jayit|jayt|jayed|jayett|jeid|jäit|dschaid|tscheit|dscheit|tschait|tschäd|jäd|chait)\b",
-            "i",
-        )
+    // The final JS expression uses /gi without /u. Its word boundaries
+    // and ASCII letters must not fold long s into s, but ä still matches Ä.
+    static MISHEARD: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i-u)\b(?:jade|jaid|jate|jayd|jayit|jayt|jayed|jayett|jeid|j(?u:ä)it|dschaid|tscheit|dscheit|tschait|tsch(?u:ä)d|j(?u:ä)d|chait)\b",
+        ).expect("static whole-word voice pattern")
     });
 
-    fn names<'a>(input: &'a str, regex: &Regex, keep_uppercase: bool) -> Cow<'a, str> {
+    fn spelled_names(input: &str) -> Cow<'_, str> {
         let mut out = String::new();
         let mut end = 0;
-        for m in regex.find_iter(input) {
+        for m in SPELLED.find_iter(input) {
             out.push_str(&input[end..m.start()]);
-            let word = &input[m.start()..m.end()];
-            out.push_str(if keep_uppercase && word == word.to_uppercase() {
-                "JAIT"
-            } else {
-                "Jait"
-            });
+            out.push_str("Jait");
             end = m.end();
         }
         if end == 0 {
@@ -223,7 +219,7 @@ pub fn normalize_transcript(text: &str) -> String {
         Cow::Owned(out)
     }
 
-    let mut out = names(text, &SPELLED, false);
+    let mut out = spelled_names(text);
     if js_trim(&out).eq_ignore_ascii_case("j") {
         return "Jait".to_owned();
     }
@@ -234,7 +230,14 @@ pub fn normalize_transcript(text: &str) -> String {
             break;
         }
     }
-    match names(&out, &MISHEARD, true) {
+    match MISHEARD.replace_all(&out, |captures: &regex::Captures<'_>| {
+        let word = &captures[0];
+        if word == word.to_uppercase() {
+            "JAIT"
+        } else {
+            "Jait"
+        }
+    }) {
         Cow::Borrowed(_) => out.into_owned(),
         Cow::Owned(normalized) => normalized,
     }
@@ -531,6 +534,10 @@ mod tests {
         assert_eq!(normalize_transcript("\u{feff}J"), "Jait");
         assert_eq!(normalize_transcript("Hey J, help"), "Hey Jait, help");
         assert_eq!(normalize_transcript("J.A.I.T.ß"), "Jait.ß");
+        assert_eq!(
+            normalize_transcript("tſchait ſJÄIT TSCHÄD jäd"),
+            "tſJait ſJAIT JAIT Jait"
+        );
         assert_eq!(normalize_transcript("OK\u{feff}J."), "OK\u{feff}Jait");
     }
 

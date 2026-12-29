@@ -2,9 +2,9 @@
 
 **756 of 756 interfaces have mapped Rust tests.** 754 public mappings and 2 private exclusions. Exclusion tests verify that private events stay off the socket.
 
-**All-green goal · 9/1298 squares.** Each green square requires a completed, tested advantage over TypeScript. Source files, interfaces and comparisons overlap.
+**All-green goal · 8/1298 squares.** Each green square requires a completed, tested advantage over TypeScript. Source files, interfaces and comparisons overlap.
 
-**328 of 540 live TypeScript files (60.74%) have a verified ledger entry and an unchanged fingerprint.** The ledger covers 540 files and marks 328 verified.
+**337 of 540 live TypeScript files (62.41%) have a verified ledger entry and an unchanged fingerprint.** The ledger covers 540 files and marks 337 verified.
 
 Test mappings and source reviews measure different things. Neither proves tests pass, measures lines translated or establishes readiness to switch gateways.
 
@@ -36,7 +36,7 @@ Live TypeScript files grouped by directory. “Verified” is a [ledger label](.
 
 | Area | Live | Verified | Changed | Implemented | Partial | Absent | Unreviewed | Unmapped |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Top level | 12 | 4 | 0 | 0 | 8 | 0 | 0 | 0 |
+| Top level | 12 | 5 | 0 | 0 | 7 | 0 | 0 | 0 |
 | bin | 12 | 1 | 0 | 0 | 11 | 0 | 0 | 0 |
 | channels | 6 | 5 | 0 | 0 | 1 | 0 | 0 | 0 |
 | clawhub | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -53,14 +53,14 @@ Live TypeScript files grouped by directory. “Verified” is a [ledger label](.
 | scheduler | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
 | scripts | 8 | 3 | 0 | 0 | 5 | 0 | 0 | 0 |
 | security | 25 | 21 | 0 | 0 | 4 | 0 | 0 | 0 |
-| services | 160 | 99 | 0 | 2 | 59 | 0 | 0 | 0 |
+| services | 160 | 102 | 0 | 2 | 56 | 0 | 0 | 0 |
 | sessions | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | skills | 40 | 13 | 0 | 0 | 27 | 0 | 0 | 0 |
 | surfaces | 15 | 8 | 0 | 0 | 7 | 0 | 0 | 0 |
-| tools | 125 | 76 | 0 | 0 | 49 | 0 | 0 | 0 |
+| tools | 125 | 81 | 0 | 0 | 44 | 0 | 0 | 0 |
 | voice | 2 | 0 | 0 | 0 | 2 | 0 | 0 | 0 |
 | voice-assistant | 4 | 2 | 0 | 0 | 2 | 0 | 0 | 0 |
-| **Total** | 540 | 328 | 0 | 7 | 205 | 0 | 0 | 0 |
+| **Total** | 540 | 337 | 0 | 7 | 196 | 0 | 0 | 0 |
 
 ## Where Rust improves on TypeScript
 

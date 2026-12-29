@@ -35,3 +35,13 @@ Execution `6d65d664-653b-48da-90d8-1da159094eb1` on `term-01a2c066-39e4-75fd-b5e
 ## Current integrated queue controls
 
 Execution `cac6fe8c-c757-4fd2-b4e4-535f906ff398` on `term-01a2c066-39e4-75fd-b5e5-7423527fb7e2` passed [156 gateway library tests](../../../.jait/artifacts/bible-reminders-01a2bd25/targets/library.log). All 60 selected inputs matched before and after the run. This supersedes the earlier snapshot mismatch for the selected worker input. The cases include attachment identity and order, failed promotion, stale controller denial, queued resumption, duplicate submission, held siblings, the supervised default and explicit runtime mode choices. Isolated binary replay remains open.
+
+## Isolated gateway results
+
+Busy admission, selected-message order and stored choices passed. Inspection `776ddb48-34d9-4b46-b136-8381f5d47fcd` found a subsequent change to comparison of a stored non-string persona. Updated controls are pending.
+
+- [busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/007-binary_thread_turns.log)
+- [stop_and_send_runs_the_selected_queued_message_next_through_the_binary](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/009-binary_thread_turns.log)
+- [queued_web_send_replays_its_choices_through_the_binary](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/010-binary_thread_turns.log)
+
+See the [shared run and its limits](../use-scheduler-zones-for-mobile-routines/verification.md#initial-gateway-run). Only the listed cases are counted here.

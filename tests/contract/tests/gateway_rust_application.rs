@@ -810,9 +810,22 @@ async fn native_history_tool_previews_match_typescript_and_keep_full_details() {
     assert_eq!(status, 200, "{summary}");
     assert_eq!(headers["cache-control"], "private, no-store");
     let work_dir = work();
-    let step = json!({"version":1,"calls":[{"op":"nativehistory.toolPreview","tools":calls}]});
+    // Keep the full-size tools, including both threshold cases. Each reference
+    // request has a 64 KiB limit and the summaries are independent.
+    let groups = calls.as_array().unwrap().clone();
     let expected = tokio::task::spawn_blocking(move || {
-        internal_driver::call(&root(), &work_dir, step, &|| false).unwrap()[0].clone()
+        let mut previews = Vec::new();
+        for (index, group) in groups.chunks(4).enumerate() {
+            let step =
+                json!({"version":1,"calls":[{"op":"nativehistory.toolPreview","tools":group}]});
+            let batch =
+                internal_driver::call(&root(), &work_dir.join(index.to_string()), step, &|| false)
+                    .unwrap();
+            let results = batch[0].as_array().unwrap();
+            assert_eq!(results.len(), group.len());
+            previews.extend_from_slice(results);
+        }
+        Value::Array(previews)
     })
     .await
     .unwrap();
@@ -1198,7 +1211,7 @@ async fn chat_reuses_provider_catalogue_limits_without_a_chat_path_probe() {
             let catalogues = Arc::clone(&catalogues);
             move || async move {
                 catalogues.fetch_add(1, Ordering::SeqCst);
-                Json(json!({"data":[{"id":"fixture-model","context_length":14000,"max_model_len":8192}]}))
+                Json(json!({"data":[{"id":"fixture-model","context_length":256000,"max_model_len":131072}]}))
             }
         }))
         .route("/v1/chat/completions", post({
@@ -1208,7 +1221,7 @@ async fn chat_reuses_provider_catalogue_limits_without_a_chat_path_probe() {
             async move {
             if body["stream"] == true && requests.fetch_add(1, Ordering::SeqCst) == 0 {
                 return (axum::http::StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"error":{
-                    "message":"Maximum model context length is 4,096. The prompt contains 6,144 input tokens."
+                    "message":"Maximum model context length is 65,536. The prompt contains 98,304 input tokens."
                 }}))).into_response();
             }
             if body["stream"] == true {
@@ -1285,9 +1298,11 @@ async fn chat_reuses_provider_catalogue_limits_without_a_chat_path_probe() {
             .any(|entry| entry["id"] == "fixture-model"),
         "{list}"
     );
+    // Both windows must fit the current system prompt and tool definitions
+    // before the model can reject the first request with its actual limit.
     for (content, limit) in [
-        ("Use the configured model", 8192),
-        ("Use the observed limit", 4096),
+        ("Use the configured model", 131_072),
+        ("Use the observed limit", 65_536),
     ] {
         let stream = client
             .post(format!("{base}/api/chat"))
@@ -1312,10 +1327,10 @@ async fn chat_reuses_provider_catalogue_limits_without_a_chat_path_probe() {
         assert_eq!(usage["limit"], limit, "{stream}");
         assert_eq!(
             stream.contains("A fixture answer."),
-            limit == 4096,
+            limit == 65_536,
             "{stream}"
         );
-        if limit == 8192 {
+        if limit == 131_072 {
             let id = session["id"].as_str().unwrap();
             let history: Value = client
                 .get(format!("{base}/api/sessions/{id}/messages"))

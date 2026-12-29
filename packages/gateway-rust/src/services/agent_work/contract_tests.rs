@@ -144,6 +144,66 @@ fn prompts_outcomes_and_atomic_handoffs_match_the_live_service() {
 }
 
 #[test]
+fn responsibility_outcome_limits_count_unicode_code_points() {
+    let (mut db, w) = initial();
+    let result = "😀".repeat(12_000);
+    let note = "😀".repeat(4_000);
+    let question = "😀".repeat(1_500);
+    let valid = json!({
+        "result":format!(" {result} "), "note":note,
+        "questions":[{"agentId":"scheduler","question":format!(" {question} ")}]
+    });
+    let too_long = format!("{}e\u{301}", "😀".repeat(1_499));
+    for rejected in [
+        json!({"note":"","result":format!("{result}x")}),
+        json!({"note":format!("{note} "),"result":"ok"}),
+        json!({"note":"","result":"ok","questions":[
+            {"agentId":"scheduler","question":"First"},
+            {"agentId":"accounts","question":too_long}
+        ]}),
+        json!({"note":"","result":"ok","questions":[
+            {"agentId":"unavailable","question":question}
+        ]}),
+    ] {
+        assert!(!finish(&mut db, &w, &rejected.to_string(), NOW).unwrap());
+        assert!(current(&db, &w, NOW).unwrap());
+        let unchanged: bool = db
+            .query_row(
+                "SELECT note=?2 AND note_revision=?3 AND result IS NULL
+             AND NOT EXISTS(SELECT 1 FROM agent_work WHERE parent_id=?1)
+             AND NOT EXISTS(SELECT 1 FROM agent_thread_activities)
+             FROM agent_work WHERE id=?1",
+                params![w.id, w.note, w.note_revision],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(unchanged);
+    }
+    assert!(finish(&mut db, &w, &valid.to_string(), NOW).unwrap());
+    assert!(!finish(&mut db, &w, &valid.to_string(), NOW).unwrap());
+    let saved: bool = db
+        .query_row(
+            "SELECT result=?2 AND note=?3 AND note_revision=?4
+         AND (SELECT count(*) FROM agent_work WHERE parent_id=?1)=1
+         AND (SELECT request FROM agent_work WHERE parent_id=?1)=?5
+         AND (SELECT count(*) FROM agent_thread_activities)=1
+         AND (SELECT summary FROM agent_thread_activities)=?6
+         FROM agent_work WHERE id=?1",
+            params![
+                w.id,
+                result,
+                note,
+                w.note_revision + 1,
+                question,
+                "😀".repeat(250)
+            ],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(saved);
+}
+
+#[test]
 fn stale_and_cancelled_completions_cannot_publish_partial_work() {
     let (mut db, old) = initial();
     let later = NOW + 121_000;

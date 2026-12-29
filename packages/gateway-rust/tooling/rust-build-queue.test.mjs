@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { rustcQueueEnv, spawnRustCommand } from './rust-build-queue.mjs';
+import { rustBuildCommand, rustcQueueEnv, spawnRustCommand } from './rust-build-queue.mjs';
 import { cgroupLimitGiB, incrementalOverride, nativeBuildDefaults } from './rust-build-resources.mjs';
 
 const artifacts = fileURLToPath(new URL('../../../.jait/artifacts/disposable/', import.meta.url));
@@ -405,6 +405,33 @@ test('Git worktrees and frozen copies share one queue and cancellation releases 
   assertTerminated(await holder.result, 'SIGTERM');
   assert.equal((await pending.result).exit, 0);
   assert.ok(existsSync(join(root, 'pending')));
+});
+
+test('a queue handoff extends the default interval once, with a hard cap', {
+  skip: process.platform !== 'linux' || !existsSync('/usr/bin/python3'), timeout: 10000,
+}, async t => {
+  const root = fixture(t);
+  const marker = join(root, 'started');
+  const env = { ...fixtureEnv, MARKER: marker };
+  delete env.JAIT_RUST_QUEUE_WAIT_SECONDS;
+  const holder = start(root, touch + 'setInterval(() => {}, 1000)', env);
+  t.after(() => holder.child.kill('SIGTERM'));
+  await waitFor(marker);
+  const { program, args } = rustBuildCommand(root, 'true', [], env);
+  // Compress the two 15-minute intervals to one second each.
+  const index = args.indexOf('900');
+  assert.deepEqual(args.slice(index, index + 2), ['900', '1800']);
+  const lock = args[index - 1];
+  args.splice(index, 2, '1', '2');
+  const waiter = spawn(program, args, { env });
+  let log = '';
+  waiter.stderr.on('data', chunk => { log += chunk; });
+  const result = new Promise(resolve => waiter.once('close', resolve));
+  await delay(400);
+  // Simulate the timestamp written on admission, keeping the lock busy.
+  writeFileSync(lock, 'progress');
+  assert.equal(await result, 75);
+  assert.match(log, /another job was admitted/);
 });
 
 test('command admission times out and an overdue command releases the queue', { skip: process.platform !== 'linux', timeout: 10000 }, async t => {

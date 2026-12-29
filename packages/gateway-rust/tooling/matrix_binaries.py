@@ -463,9 +463,12 @@ def run(root, work, cases, requested):
     copied = build(root, work, suites)
     build_stats = json.loads((work / "build-stats.json").read_text())
     build_stats["worker_ms"] = round((time.monotonic() - build_start) * 1000)
-    print(f'Cargo reused {build_stats["fresh"]}/{build_stats["artifacts"]} outputs '
-          f'in {build_stats["cargo_ms"] / 1000:.2f}s '
-          f'({build_stats["worker_ms"] / 1000:.2f}s including queue, checks and copies).', flush=True)
+    if build_stats.get("shared"):
+        print(f'Shared a concurrent build ({build_stats["worker_ms"] / 1000:.2f}s including queue and copies).', flush=True)
+    else:
+        print(f'Cargo reused {build_stats["fresh"]}/{build_stats["artifacts"]} outputs '
+              f'in {build_stats["cargo_ms"] / 1000:.2f}s '
+              f'({build_stats["worker_ms"] / 1000:.2f}s including queue, checks and copies).', flush=True)
     verify_copies(work, copied)
     git_digest = copy_git(work) if GIT_REQUIRED.intersection(cases) else None
     voice = voice_reference(root, work, hashes) if VOICE_CASES.intersection(cases) else None

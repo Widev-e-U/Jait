@@ -286,7 +286,7 @@ impl Workspace {
         snapshot: &SelfCheckSnapshot,
         check: &ProjectCheck,
     ) -> rusqlite::Result<()> {
-        let session = SessionService::new(db).create_with_runtime_mode(
+        let session = SessionService::new(db).create_thread_execution(
             CreateSession {
                 user_id: Some(snapshot.user_id.clone()),
                 project_id: Some(check.project.clone()),
@@ -513,6 +513,12 @@ pub(super) mod tests {
             )
             .unwrap();
             let check = record(&db);
+            assert!(
+                SessionService::new(&db)
+                    .list(Default::default())
+                    .unwrap()
+                    .is_empty()
+            );
             assert!(check.snapshot.has_work);
             assert!(check.snapshot.state.contains("Ship the fix"));
             assert!(!check.snapshot.state.contains("Someone else's task"));
@@ -521,7 +527,7 @@ pub(super) mod tests {
             assert!(!check.matches_start("check", Some("other"), Some("/repo")));
             assert!(db.prepare("SELECT 1 FROM agent_threads t JOIN sessions s ON s.id=t.session_id WHERE t.id='check'
                 AND t.runtime_mode='supervised' AND t.model='selected' AND t.provider_id=?1
-                AND s.project_path='/repo' AND s.project_id IS NOT NULL AND t.provider_session_id IS NULL")
+                AND s.id GLOB 'thread-run-*' AND s.project_path='/repo' AND s.project_id IS NOT NULL AND t.provider_session_id IS NULL")
                 .unwrap().exists([provider]).unwrap());
         }
     }

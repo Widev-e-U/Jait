@@ -205,7 +205,7 @@
     "source": "builtin",
     "name": "loop.check",
     "displayName": "Check loop goal",
-    "description": "Evaluate the active goal before ending each turn. Also call this during a turn as soon as you verify a new milestone and before moving on, with outcome=continue and the updated completedMilestones count. On continuation, report concrete new progress and supporting evidence, including integrated code, a passing focused regression, or a resolved blocker even if overall completion counts are unchanged. Distinguish provider capacity failures from work blockers. Continue with a concrete next message, wait for user input, or report verified completion with one evidence entry per criterion. Accepted completion marks the loop completed and stops automatic continuation; rejected or unconfirmed completion keeps it running. To stop before completion, use loop.pause with the current revision. The waiting outcome requires a pending user.ask request; the gateway can also choose a brief automatic wait between turns. Pass the revision from loop.status; stale checks cannot restart a paused or changed goal. The gateway uses configured System One to review reported evidence, may reject completion, and pauses automatic retries after two unsuccessful attempts on the same local source and evidence. Inspect the returned status and monitor.",
+    "description": "Evaluate the active goal before ending each turn. Use outcome=continue during a turn to publish a substantial step when it starts and revise its Progress updates row as its status changes, even when the completedMilestones count stays the same. Use a distinct progressId per step and reuse it for that step’s result. Report the observed result before moving on, including after a terminal wait. Update completedMilestones as soon as you verify a milestone. On continuation, report concrete new progress and supporting evidence, including integrated code, a passing focused regression, or a resolved blocker even if overall completion counts are unchanged. Distinguish provider capacity failures from work blockers. Continue with a concrete next message, wait for user input, or report verified completion with one evidence entry per criterion. Accepted completion marks the loop completed and stops automatic continuation; rejected or unconfirmed completion keeps it running. To stop before completion, use loop.pause with the current revision. The waiting outcome requires a pending user.ask request; the gateway can also choose a brief automatic wait between turns. Pass the revision from loop.status; stale checks cannot restart a paused or changed goal. The gateway uses configured System One to review reported evidence, may reject completion, and pauses automatic retries after two unsuccessful attempts on the same local source and evidence. Inspect the returned status and monitor.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -309,6 +309,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 8000
+        },
+        "progressId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$",
+          "description": "Use a distinct stable ID per substantial step, such as batch-157. Reuse the same ID when updating that step with a failure, a passing result, or a resolved blocker. Use a new ID for the next step or omit it for a one-off entry."
         },
         "nextMessage": {
           "type": "string",

@@ -474,7 +474,7 @@ fn prepare(
         if dir != work.room.project_path {
             return Ok(None);
         }
-        let s = SessionService::new(&tx).create_with_runtime_mode(
+        let s = SessionService::new(&tx).create_thread_execution(
             CreateSession {
                 user_id: Some(work.owner.clone()),
                 project_id: work.room.project_id.clone(),

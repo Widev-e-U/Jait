@@ -50,6 +50,14 @@ pub struct LoopToolResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<Option<ChatLoop>>,
 }
+// Keep the full history in storage and owner views. Tool results include
+// only the five most recent updates to bound the next provider request.
+fn tool_view(mut state: ChatLoop) -> ChatLoop {
+    let remove = state.progress_updates.len().saturating_sub(5);
+    state.progress_updates.drain(..remove);
+    state
+}
+
 fn clip(text: &str) -> String {
     // Mirrors the reference `text.length > 240 ? text.slice(0, 239)…` on
     // UTF-16 code units, not Unicode scalar values.
@@ -270,7 +278,7 @@ pub fn execute(
                 }
                 message
             },
-            data: Some(data),
+            data: Some(data.map(tool_view)),
         },
         Err(message) => LoopToolResult {
             ok: false,
@@ -362,7 +370,7 @@ impl MonitoredLoopTools {
             Ok(state) => LoopToolResult {
                 ok: true,
                 message: describe_loop(name, Some(&state)),
-                data: Some(Some(state)),
+                data: Some(Some(tool_view(state))),
             },
             Err(message) => LoopToolResult {
                 ok: false,

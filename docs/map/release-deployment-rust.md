@@ -191,10 +191,23 @@ The frozen runner tests the ledger's differential targets by default. Pass
 
 On Linux, build and test commands through the two Node runners use `flock` to
 queue against the main checkout, including linked worktrees and frozen copies.
-Each admission wait ends after 15 minutes with exit 75 if the queue is still busy.
+Admission times out with exit 75 after 15 minutes. On hosts with
+`/usr/bin/python3`, a handoff to another job during that interval allows one
+additional interval (30 minutes total). Explicit `JAIT_RUST_QUEUE_WAIT_SECONDS`
+limits stay fixed. The compiler queue is separate and keeps its own deadline.
 An admitted command has a 60-minute deadline. The terminal prints the admission
-time and the deadline. The queue stays held during tests
-that can launch binaries from a shared Cargo target. Native `check` and both
+time and the deadline.
+
+On those Python-equipped Linux hosts, a top-level `translated-report` copies
+`tail_static` before releasing the lock for discovery and execution. Native
+filtered gateway library tests also run private copies by default. Set
+`JAIT_RUST_ISOLATE_FILTERS=0` for tests that need Cargo's runtime environment
+or exclusive fixtures. Nested commands preserve their caller's lock.
+
+Overlapping matrix requests for the same checkout, suite list, input hashes
+and build environment can share the latest completed build. Each request
+checks its own inputs and executable copies. Later requests still invoke Cargo.
+The queue stays held during tests that can launch binaries from a shared Cargo target. Native `check` and both
 runners' `clippy` commands can proceed during that test-execution wait: they emit
 metadata, not replacement test/gateway executables. Their heavyweight compiler
 processes still use the same one-at-a-time compiler queue. This also applies

@@ -325,12 +325,20 @@ fn migration_failure_is_not_recorded_and_schema_repairs_are_idempotent() {
     assert!(error.to_string().contains("not recorded as applied"));
     assert_eq!(db::schema_version(&db), 0);
     db.execute_batch("DROP TABLE sessions").unwrap();
-    db::migrate_database(&db).unwrap();
+    // Migration 100 creates agent_authorized_work, which reads disabled_tools.
+    // Reproduce a missing column on an older database before it has that view.
+    db::apply_migrations_through(&db, 99).unwrap();
+    assert_eq!(db::verify_schema(&db).unwrap(), 0);
     db.execute_batch("ALTER TABLE agent_threads DROP COLUMN reasoning_effort; ALTER TABLE user_settings DROP COLUMN disabled_tools").unwrap();
     assert_eq!(db::verify_schema(&db).unwrap(), 2);
     assert_eq!(db::verify_schema(&db).unwrap(), 0);
     db::migrate_database(&db).unwrap();
     assert_eq!(db::schema_version(&db), reference_schema_version());
+    assert_eq!(db::verify_schema(&db).unwrap(), 0);
+    assert_eq!(
+        query(&db, "SELECT * FROM agent_authorized_work LIMIT 1"),
+        json!([])
+    );
 }
 #[test]
 fn native_wal_transactions_backup_and_typescript_reopen_preserve_committed_state() {

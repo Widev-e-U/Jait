@@ -71,3 +71,13 @@ The review check in execution `e73f1f09-7e7f-4cb2-b2f0-7a53702a6a4e` exited 1. I
 Execution `017fd6ce-8201-46d7-8a87-c5ab82c55a5c` on `term-01a2c066-39e4-75fd-b5e5-7423527fb7e2` passed [all three targets](../../../.jait/artifacts/bible-contracts-current-01a2bd25.log). Ten selected service and contract inputs matched the snapshot before and after the run. The [input suite](../../../tests/contract/tests/gateway_rust_input.rs) passed 14 cases including owner filtering, preview removal, legacy rows, eviction and question ownership. The [mobile suite](../../../tests/contract/tests/gateway_rust_mobile_push.rs) passed seven cases including the three payload comparisons. Each of these targets included four driver controls.
 
 Inspection `312b106d-d5f9-4be4-839f-f867875c37ff` confirmed that the [socket test](../../../tests/contract/tests/notification_sync.rs) calls the [reference driver](../../../tests/contract/drivers/notification-sync.ts). It verified exactly one owner dismissal, no foreign delivery, preservation of a newer unread reply after a stale read, duplicate suppression, reconnect reconciliation and anonymous denial. The Rust binary and registry require separate runs.
+
+## Isolated gateway results
+
+Read clearing, reconnect ownership and the general mobile case passed. The separate routine test stopped on named zone validation. The earlier deterministic races cover the point immediately after commit.
+
+- [completed_chat_turn_notifies_and_notification_read_clears_it_through_the_binary](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/004-binary_thread_turns.log)
+- [thread_completion_notification_survives_reconnect_and_is_owned_by_the_runner](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/006-binary_thread_turns.log)
+- [mobile_routes_through_the_binary](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/011-binary_mobile_routes.log)
+
+See the [shared run and its limits](../use-scheduler-zones-for-mobile-routines/verification.md#initial-gateway-run). Only the listed cases are counted here.

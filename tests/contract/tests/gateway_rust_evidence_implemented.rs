@@ -595,6 +595,14 @@ fn file_change_coalescing_reproduces_reference_transitions() {
 fn project_watcher_defaults_match_reference_thresholds() {
     let options = ProjectWatcherOptions::default();
     assert_eq!(options.coalesce, std::time::Duration::from_millis(150));
+    // Inotify delivers changes on Linux. Only a fallback scan uses this
+    // longer interval. Other platforms poll as their primary event source.
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        options.reconcile_interval,
+        std::time::Duration::from_secs(30)
+    );
+    #[cfg(not(target_os = "linux"))]
     assert_eq!(
         options.reconcile_interval,
         std::time::Duration::from_secs(2)

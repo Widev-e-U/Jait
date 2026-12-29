@@ -2326,6 +2326,9 @@ fn build_project_tools(
                 .map(|definition| borrowed_turn_tool(definition, "")),
         );
     }
+    let mail_questions = personal_tools
+        .as_ref()
+        .map(|tools| tools.mail_questions.clone());
     let question_context = crate::tools::user_ask::AskContext {
         session_id: session_id.to_owned(),
         user_id: Some(user_id.to_owned()),
@@ -3238,6 +3241,7 @@ fn build_project_tools(
     .with_mcp_reviewer(mcp_reviewer)
     .with_chat_reviewer(chat_reviewer)
     .with_personal_reviewer(personal_reviewer)
+    .with_mail_questions(mail_questions)
     .with_web_reviewer(web_reviewer)
     .with_device_reviewer(device_reviewer)
     .with_external_tools(external_names)

@@ -330,6 +330,46 @@ fn translated_build_command(root: &Path) -> Command {
     build
 }
 
+// The outer cargo run and timeout share this open file description. Only
+// a top-level report owns it. Nested runs must leave the caller's lock alone.
+struct PrivateTest(PathBuf);
+
+impl Drop for PrivateTest {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn isolate(root: &Path, executable: &Path) -> Result<Option<PrivateTest>> {
+    let Some(fd) = std::env::var_os("JAIT_TRANSLATED_LOCK_FD") else {
+        return Ok(None);
+    };
+    let fd: u32 = fd.to_str().context("invalid queue descriptor")?.parse()?;
+    let lock =
+        PathBuf::from(std::env::var_os("JAIT_RUST_BUILD_QUEUE_HELD").context("missing lock")?);
+    ensure!(
+        fd > 2 && fs::read_link(format!("/proc/self/fd/{fd}"))? == lock,
+        "unexpected translated queue descriptor"
+    );
+    let parent = root.join(".jait/artifacts/disposable");
+    fs::create_dir_all(&parent)?;
+    ensure!(parent.canonicalize()? == parent, "unexpected scratch path");
+    let path = parent.join(format!("translated-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&path)?;
+    let private = PrivateTest(path);
+    fs::copy(executable, private.0.join("tail_static"))?;
+    ensure!(
+        Command::new("flock")
+            .arg("--unlock")
+            .arg(fd.to_string())
+            .status()?
+            .success(),
+        "cannot release translated build queue"
+    );
+    eprintln!("[rust queue] released before translated tests");
+    Ok(Some(private))
+}
+
 fn suite(root: &Path, directory: &Path, profile: Profile) -> Result<(Vec<Value>, bool)> {
     let build = translated_build_command(root);
     let (built, output) = execute(build, directory, "build", Duration::from_secs(600))?;
@@ -338,13 +378,25 @@ fn suite(root: &Path, directory: &Path, profile: Profile) -> Result<(Vec<Value>,
         "translated test build failed; see build logs"
     );
     let executable = compiled_test(&output)?;
-    let mut list = Command::new(&executable);
+    let private = isolate(root, &executable)?;
+    let command = || {
+        if let Some(copy) = &private {
+            let mut child = Command::new(copy.0.join("tail_static"));
+            child
+                .env_remove("JAIT_RUST_BUILD_QUEUE_HELD")
+                .env_remove("JAIT_TRANSLATED_LOCK_FD");
+            child
+        } else {
+            Command::new(&executable)
+        }
+    };
+    let mut list = command();
     list.current_dir(root).args(["--list", "--format", "terse"]);
     let (listed, listing) = execute(list, directory, "list", Duration::from_secs(30))?;
     ensure!(listed.success(), "translated test listing failed");
     let available = test_inventory(&listing)?;
     let expected = profile.inventory(&available)?;
-    let mut tests = Command::new(executable);
+    let mut tests = command();
     tests
         .current_dir(root)
         .args(["--format", "pretty", "--color", "never"]);

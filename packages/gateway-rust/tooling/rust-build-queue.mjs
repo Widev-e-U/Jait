@@ -56,8 +56,41 @@ printf '[rust queue] acquired after %s ms (command deadline %ss)\\n' "$((now - s
 exec timeout --verbose --signal=KILL "$limit"s "$@"
 `;
 
-// flock execs the job in place. The kernel releases the lock on exit even if
-// the terminal wrapper disappears before it can record the result.
+// Keep the same PID through admission and timeout so cancelling a waiter never
+// leaves an orphan. A new admission updates mtime on the locked inode. Only
+// extend a default wait when another command actually got through.
+const progressAdmission = String.raw`
+import fcntl, os, signal, sys, time
+lock, interval, cap, release, *command = sys.argv[1:]
+fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+def expired(*_):
+    raise TimeoutError
+signal.signal(signal.SIGALRM, expired)
+end = time.monotonic() + int(cap)
+stamp = os.fstat(fd).st_mtime_ns
+while True:
+    remaining = end - time.monotonic()
+    if remaining <= 0:
+        sys.exit(75)
+    signal.setitimer(signal.ITIMER_REAL, min(int(interval), remaining))
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        break
+    except TimeoutError:
+        current = os.fstat(fd).st_mtime_ns
+        if current == stamp or time.monotonic() >= end:
+            sys.exit(75)
+        stamp = current
+        print('[rust queue] another job was admitted, extending wait', file=sys.stderr)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+os.utime(fd)
+os.set_inheritable(fd, True)
+if release == 'translated-report':
+    os.environ['JAIT_TRANSLATED_LOCK_FD'] = str(fd)
+os.execvp(command[0], command)
+`;
+
 export function rustBuildCommand(root, program, args, env = process.env, scope = true) {
   if (process.platform !== 'linux') return { program, args };
   // Only these runners use dedicated targets. Serialize writers to each target
@@ -71,11 +104,18 @@ export function rustBuildCommand(root, program, args, env = process.env, scope =
   if (file && !file.isFile()) throw new Error('Rust build queue lock must be a regular file');
   const wait = deadlineSeconds(env, 'JAIT_RUST_QUEUE_WAIT_SECONDS', 900);
   const limit = deadlineSeconds(env, 'JAIT_RUST_COMMAND_TIMEOUT_SECONDS', 3600);
-  console.error(`[rust queue] waiting up to ${wait}s for ${lock} (exit 75 if still busy)`);
+  const command = ['sh', '-c', announceAdmission, 'jait-rust-build', lock, String(Date.now()), limit, program, ...args];
+  const progress = existsSync('/usr/bin/python3');
+  const cap = progress && env.JAIT_RUST_QUEUE_WAIT_SECONDS === undefined ? '1800' : wait;
+  console.error(`[rust queue] waiting up to ${cap}s for ${lock} (${wait}s per interval, exit 75 if still busy)`);
+  if (progress) return {
+    program: '/usr/bin/python3',
+    args: ['-I', '-S', '-c', progressAdmission, lock, wait, cap,
+      scope === 'translated-report' ? scope : '-', ...command],
+  };
   return {
     program: 'flock',
-    args: ['--exclusive', '--no-fork', '--timeout', wait, '--conflict-exit-code', '75',
-      lock, 'sh', '-c', announceAdmission, 'jait-rust-build', lock, String(Date.now()), limit, program, ...args],
+    args: ['--exclusive', '--no-fork', '--timeout', wait, '--conflict-exit-code', '75', lock, ...command],
   };
 }
 

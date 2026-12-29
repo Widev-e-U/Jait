@@ -9,7 +9,7 @@ use crate::{
             ConsentAwareExecutor, ConsentExecutorOptions, ExecutionOrigin, RuntimeMode,
             ToolExecutionContext, ToolTrust,
         },
-        consent_manager::{ConsentManager, ConsentManagerOptions, ConsentRequest, DecisionVia},
+        consent_manager::{ConsentManager, ConsentManagerOptions, ConsentRequest},
     },
     services::{user_secrets::UserSecretService, users::UserService},
 };
@@ -71,6 +71,7 @@ struct ReviewFixture {
     auth: AuthState,
     executor: ConsentAwareExecutor,
     consent: ConsentManager,
+    questions: crate::services::input_requests::UserQuestionService,
     pending: mpsc::UnboundedReceiver<ConsentRequest>,
     mailbox: Arc<MailboxFixture>,
     context: ToolExecutionContext,
@@ -157,6 +158,7 @@ impl ReviewFixture {
             })),
             ..Default::default()
         });
+        let questions = crate::services::input_requests::UserQuestionService::default();
         let executor = ConsentAwareExecutor::new(
             ConsentExecutorOptions {
                 user_id: owner.clone(),
@@ -170,12 +172,14 @@ impl ReviewFixture {
             Arc::new(Untrusted),
             Arc::new(|_, _, _, _| panic!("unreviewed mail delegate")),
         )
+        .with_mail_questions(Some(questions.clone()))
         .with_personal_reviewer(Some(mail.reviewer()));
         Self {
             auth,
             executor,
             consent,
             pending,
+            questions,
             mailbox,
             account,
             foreign_account,
@@ -206,38 +210,47 @@ impl ReviewFixture {
     async fn review(
         &mut self,
         input: Value,
-        decide: impl FnOnce(&ConsentRequest, &MailboxFixture) -> bool,
+        decide: impl FnOnce(&Value, &MailboxFixture) -> bool,
     ) -> crate::security::consent_executor::ToolResult {
         self.context.action_id = uuid::Uuid::new_v4().to_string();
         let execution =
             self.executor
                 .execute("email_send", &input, &self.context, Default::default());
         tokio::pin!(execution);
-        let prompt = tokio::select! {
-            result = &mut execution => panic!("Email ended before consent review: {:?}", result),
-            prompt = tokio::time::timeout(Duration::from_secs(3), self.pending.recv()) => {
-                prompt.expect("review was not requested").expect("consent channel closed")
-            }
+        let owner = Some(self.context.user_id.as_str());
+        let request = tokio::select! {
+            result = &mut execution => panic!("Email ended before question: {:?}", result),
+            _ = self.pending.recv() => panic!("Unexpected approval dialog"),
+            question = tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    if let Some(request) = self.questions.list_pending(Some("session"), owner).pop() {
+                        break request;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            }) => question.expect("email question missing"),
         };
         assert!(self.mailbox.sent.lock().unwrap().is_empty());
-        assert_eq!(prompt.individual_approval, Some(true));
-        assert_eq!(prompt.preview["mailbox"]["email"], "user@example.com");
-        assert_eq!(prompt.preview["cc"], "copy@example.test");
-        assert_eq!(prompt.preview["bcc"], "hidden@example.test");
-        assert!(
-            !Value::Object(prompt.preview.clone())
-                .to_string()
-                .contains("Original private message")
-        );
-        if decide(&prompt, &self.mailbox) {
-            assert!(
-                self.consent
-                    .approve(&prompt.id, Some(DecisionVia::Click), None)
-                    .unwrap()
-            );
+        let text = request.details["questions"][0]["question"]
+            .as_str()
+            .unwrap();
+        let preview: Value = serde_json::from_str(text.split_once("\n\n").unwrap().1).unwrap();
+        assert_eq!(preview["mailbox"]["email"], "user@example.com");
+        assert_eq!(preview["cc"], "copy@example.test");
+        assert_eq!(preview["bcc"], "hidden@example.test");
+        assert!(!text.contains("Original private message"));
+        let choice = if decide(&preview, &self.mailbox) {
+            "Send"
         } else {
-            assert!(self.consent.reject(&prompt.id, None, None).unwrap());
-        }
+            "Cancel"
+        };
+        let answer = json!({"answers":{"delivery":{"selected":[choice],"skipped":false}}});
+        assert!(
+            !self
+                .questions
+                .submit(&request.id, answer.clone(), Some("other"))
+        );
+        assert!(self.questions.submit(&request.id, answer, owner));
         let result = execution.await;
         assert_eq!(self.consent.pending_count(), 0);
         result.unwrap()
@@ -285,9 +298,9 @@ async fn imap_review_shows_and_sends_the_same_effective_reply() {
         let mut reviewed_body = String::new();
         let result = fixture
             .review(input, |prompt, _| {
-                assert_eq!(prompt.preview["to"], expected_to);
-                assert_eq!(prompt.preview["subject"], expected_subject);
-                reviewed_body = prompt.preview["body"].as_str().unwrap().to_owned();
+                assert_eq!(prompt["to"], expected_to);
+                assert_eq!(prompt["subject"], expected_subject);
+                reviewed_body = prompt["body"].as_str().unwrap().to_owned();
                 assert!(reviewed_body.contains("Fixture signature"));
                 true
             })
@@ -440,7 +453,7 @@ async fn imap_review_rechecks_chat_tool_and_mailbox_after_smtp_resolution() {
         let mut approved_body = String::new();
         let result = fixture
             .review(input, |prompt, _| {
-                approved_body = prompt.preview["body"].as_str().unwrap().to_owned();
+                approved_body = prompt["body"].as_str().unwrap().to_owned();
                 true
             })
             .await;

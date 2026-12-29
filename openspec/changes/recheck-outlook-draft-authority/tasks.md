@@ -11,4 +11,4 @@
 ## 3. Verify
 
 - [x] 3.1 Compare the old and corrected provider paths and inspect cancellation, redaction and retry behavior.
-- [ ] 3.2 Run authenticated tool and provider cases and record remaining limits.
+- [x] 3.2 Run authenticated tool and provider cases and record remaining limits.

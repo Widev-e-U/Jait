@@ -11,4 +11,4 @@
 ## 3. Verify
 
 - [x] 3.1 Compare the old and corrected storage paths and inspect rollback and error handling.
-- [ ] 3.2 Run authenticated binary scenarios and update the compliance map.
+- [x] 3.2 Run authenticated binary scenarios and update the compliance map.

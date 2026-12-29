@@ -228,15 +228,18 @@ fn bind(
             repo.name,
             todo.message.chars().take(100).collect::<String>()
         );
-        let session = SessionService::new(&tx).create(CreateSession {
-            user_id: Some(owner.into()),
-            project_id: project_id(&tx, &repo, owner)?,
-            project_path: Some(path.clone()),
-            name: Some(title.clone()),
-            metadata: json!({"todoDelivery": {"allowedTools": profile["allowedTools"] }})
-                .as_object()
-                .cloned(),
-        })?;
+        let session = SessionService::new(&tx).create_thread_execution(
+            CreateSession {
+                user_id: Some(owner.into()),
+                project_id: project_id(&tx, &repo, owner)?,
+                project_path: Some(path.clone()),
+                name: Some(title.clone()),
+                metadata: json!({"todoDelivery": {"allowedTools": profile["allowedTools"] }})
+                    .as_object()
+                    .cloned(),
+            },
+            Some("supervised"),
+        )?;
         tx.execute("INSERT INTO agent_threads (id,user_id,session_id,persona_agent_id,title,provider_id,model,
             runtime_mode,kind,working_directory,branch,pr_base_branch,status,created_at,updated_at)
             VALUES (?1,?2,?3,?4,?5,?6,?7,'supervised','delivery',?8,?9,?10,'idle',?11,?11)",

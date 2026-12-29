@@ -53,3 +53,15 @@ Recheck account settings integrations, profile setup, and provider moves against
 Record successful account email and channel updates in the same transaction as the settings change. Link to the existing session history view without storing submitted values.
 
 Reconcile private responsibility subscriptions, snapshot authorization and checkpoint handling with the TypeScript implementation. Keep the existing opt-in and fail closed on inaccessible or inconsistent source data.
+
+Restore the two remote turn deadlines. Compare the current progress history, catalog, account status, queue claims and tool metadata with their TypeScript implementations. Fix test fixtures that exceed the input limit, depend on host settings, or assume polling on every platform.
+
+Restore the execution guard comparison for split command output, retry accounting, progress evidence and provider telemetry. Keep this review at the deterministic component boundary and leave live tool authorization and dispatch unchanged.
+
+Correct the voice substitution and Fish prompt boundary comparisons. Check missing settings columns before the migration that makes them a dependency of the authorization view.
+
+Compare all built-in plan templates with the live TypeScript implementation before updating their source review.
+
+Recheck the optional Matrix stack CLI and Messenger bundle adapter against the shipped JavaScript commands without invoking a real container runtime or modifying an installed gateway.
+
+Connect the existing Teams status parser to the Messenger route. The current route returns unfiltered probe data and the existing binary test expects normalized account sign-in addresses.

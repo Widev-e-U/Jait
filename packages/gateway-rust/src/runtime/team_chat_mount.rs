@@ -684,6 +684,25 @@ impl SessionLookup for SqlSessions<'_> {
     }
 }
 
+// Automated delivery can reuse a direct conversation the owner opened,
+// but it has no authority to create or restore one.
+fn existing_profile_chat(
+    db: &Connection,
+    owner: &str,
+    agent: &str,
+) -> rusqlite::Result<Option<SessionRecord>> {
+    let id: Option<String> = db.query_row(
+        "SELECT json_extract(data,'$.chatSessionId') FROM persona_agents WHERE id=?1 AND user_id=?2",
+        params![agent, owner], |r| r.get(0),
+    ).optional()?.flatten();
+    let Some(id) = id.filter(|id| !id.starts_with("thread-run-")) else {
+        return Ok(None);
+    };
+    Ok(SessionService::new(db)
+        .get(&id, Some(owner))?
+        .filter(|s| s.status.as_deref() == Some("active")))
+}
+
 fn profile_chat(
     db: &Connection,
     user_id: &str,
@@ -717,7 +736,9 @@ fn profile_chat_in_transaction(
     };
 
     let sessions = SessionService::new(tx);
-    if let Some(session_id) = profile["chatSessionId"].as_str()
+    if let Some(session_id) = profile["chatSessionId"]
+        .as_str()
+        .filter(|id| !id.starts_with("thread-run-"))
         && let Some(session) = sessions.get(session_id, Some(user_id))?
         && session.status.as_deref() == Some("active")
     {

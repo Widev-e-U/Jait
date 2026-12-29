@@ -2,6 +2,7 @@
 //! Teams bridge status, and Teams re-authentication (`packages/gateway/src/routes/messenger.ts`).
 mod assistant;
 mod attachment;
+mod bridge_status;
 mod collage;
 mod reactions;
 mod room_state;
@@ -2728,7 +2729,7 @@ impl NativeMessengerService {
             .map(Duration::from_millis)
             .unwrap_or(Duration::from_secs(60));
         let configured =
-            std::env::var("JAIT_TEAMS_STATUS_CMD").is_ok_and(|cmd| !cmd.trim().is_empty());
+            std::env::var("JAIT_TEAMS_STATUS_CMD").is_ok_and(|cmd| !js_trim(&cmd).is_empty());
         let start = tokio::time::Instant::now() + period;
         let mut ticks = tokio::time::interval_at(start, period);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -2781,57 +2782,14 @@ impl NativeMessengerService {
                 return cached.bridges.clone();
             }
         }
-        let checked_at = now_iso();
+        // Project the known status fields before either caching or broadcasting.
+        // A probe cannot supply the platform, timestamp, or reauthentication command.
         let status = match std::env::var("JAIT_TEAMS_STATUS_CMD") {
-            Ok(cmd) if !cmd.trim().is_empty() => match teams_host::probe(cmd.trim()).await {
-                Ok(stdout) => {
-                    let parsed = serde_json::from_slice::<Value>(&stdout).ok();
-                    if let Some(mut val) = parsed {
-                        if val.is_object() {
-                            if val.get("platform").is_none() {
-                                val["platform"] = json!("teams");
-                            }
-                            if val.get("label").is_none() {
-                                val["label"] = json!("Microsoft Teams");
-                            }
-                            if val.get("checkedAt").is_none() {
-                                val["checkedAt"] = json!(checked_at);
-                            }
-                            val
-                        } else {
-                            json!({
-                                "platform": "teams",
-                                "label": "Microsoft Teams",
-                                "state": "unknown",
-                                "checkedAt": checked_at,
-                                "detail": "Bridge probe returned non-object payload."
-                            })
-                        }
-                    } else {
-                        json!({
-                            "platform": "teams",
-                            "label": "Microsoft Teams",
-                            "state": "error",
-                            "checkedAt": checked_at,
-                            "detail": "Bridge probe returned invalid JSON."
-                        })
-                    }
-                }
-                _ => json!({
-                    "platform": "teams",
-                    "label": "Microsoft Teams",
-                    "state": "error",
-                    "checkedAt": checked_at,
-                    "detail": "Teams bridge status probe failed."
-                }),
+            Ok(cmd) if !js_trim(&cmd).is_empty() => match teams_host::probe(js_trim(&cmd)).await {
+                Ok(stdout) => bridge_status::from_probe(&stdout),
+                Err(()) => bridge_status::fallback("error", "Teams bridge status probe failed."),
             },
-            _ => json!({
-                "platform": "teams",
-                "label": "Microsoft Teams",
-                "state": "unknown",
-                "checkedAt": checked_at,
-                "detail": "No Teams bridge probe configured."
-            }),
+            _ => bridge_status::fallback("unknown", "No Teams bridge probe configured."),
         };
         let bridges = vec![status];
         let mut guard = self.bridge_cache.lock().unwrap_or_else(|e| e.into_inner());

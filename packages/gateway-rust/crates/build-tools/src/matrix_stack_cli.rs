@@ -897,6 +897,141 @@ mod tests {
         assert!(out.contains("ghcr.io/element-hq/synapse@sha256:pinned"));
     }
 
+    // The test adapter records the requested Docker arguments. Neither
+    // implementation starts a container or contacts a homeserver.
+    fn compare_reference(project: &TempProject, argv: &[&str], replies: &[Option<&str>]) {
+        use serde_json::{Value, json};
+        let root = project.0.to_str().unwrap();
+        let mut args = argv.to_vec();
+        args.extend(["--project-root", root]);
+        let fixture = FakeRuntime::new();
+        for reply in replies {
+            fixture.push(Ok(reply.map(str::to_owned)));
+        }
+        let output = Command::new("node")
+            .current_dir(&project.0)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("MATRIX_FIXTURE_REPLIES", json!(replies).to_string())
+            .args([
+                "--input-type=module",
+                "-e",
+                r#"
+                import child from 'node:child_process';
+                import { syncBuiltinESMExports } from 'node:module';
+                import { pathToFileURL } from 'node:url';
+                import assert from 'node:assert/strict';
+                // Also make external programs unavailable if the reference changes.
+                process.env.PATH = process.cwd();
+                const replies = JSON.parse(process.env.MATRIX_FIXTURE_REPLIES);
+                const calls = [], out = [], err = [];
+                child.spawnSync = (name, args, options) => {
+                    assert.equal(name, 'docker');
+                    assert.equal(options.cwd, process.cwd());
+                    assert.ok(replies.length);
+                    calls.push(args);
+                    const reply = replies.shift();
+                    return {status:reply === null ? 1 : 0, stdout:reply ?? ''};
+                };
+                syncBuiltinESMExports();
+                globalThis.fetch = async url => {
+                    assert.equal(url, 'http://127.0.0.1:18008/_matrix/client/versions');
+                    return {ok:true};
+                };
+                // The mock runtime has the same synthetic user and group as Rust.
+                process.getuid = () => 1000;
+                process.getgid = () => 1001;
+                console.log = text => out.push(text + '\n');
+                console.error = text => err.push(text + '\n');
+                await import(pathToFileURL(process.argv[1]));
+                assert.equal(replies.length, 0);
+                process.stdout.write(JSON.stringify({
+                    code:process.exitCode ?? 0, calls, out:out.join(''), err:err.join('')
+                }));
+                process.exitCode = 0;
+            "#,
+                "--",
+            ])
+            .arg(crate::gateway_workspace_root().join("../gateway/bin/matrix-stack.mjs"))
+            .args(&args)
+            .output()
+            .expect("Node is required for the Matrix CLI reference");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let expected: Value = serde_json::from_slice(&output.stdout).unwrap();
+        // Recreate the same initial conditions for the two writing commands.
+        let data = project.0.join(".jait/artifacts/matrix");
+        let settings = data.join("runtime.json");
+        let expected_settings = (argv[0] == "init" && expected["code"] == 0).then(|| {
+            let bytes = fs::read(&settings).unwrap();
+            fs::remove_file(&settings).unwrap();
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        });
+        let registration = data.join("appservices/fixture.yaml");
+        let expected_registration =
+            (argv[0] == "register-bridge" && expected["code"] == 0).then(|| {
+                let bytes = fs::read(&registration).unwrap();
+                fs::remove_file(&registration).unwrap();
+                bytes
+            });
+        let (code, out, err) = invoke(&args, &fixture);
+        assert!(fixture.responses.borrow().is_empty());
+        assert_eq!(
+            json!({"code":code,"calls":*fixture.calls.borrow(),"out":out,"err":err}),
+            expected,
+            "{argv:?}"
+        );
+        if let Some(expected) = expected_settings {
+            let saved: Value = serde_json::from_slice(&fs::read(settings).unwrap()).unwrap();
+            assert_eq!(saved, expected);
+        }
+        if let Some(expected) = expected_registration {
+            assert_eq!(fs::read(registration).unwrap(), expected);
+            assert!(!out.contains("id: sample"));
+        }
+    }
+
+    #[test]
+    fn matrix_commands_match_the_node_cli_on_disposable_settings() {
+        let project = TempProject::new();
+        compare_reference(&project, &["--help"], &[]);
+        compare_reference(&project, &["init", "--port", "80"], &[]);
+        compare_reference(&project, &["init", "--server-name", "_bad"], &[]);
+        compare_reference(
+            &project,
+            &[
+                "init",
+                "--port",
+                "18008",
+                "--server-name",
+                "chat.example.test",
+            ],
+            &[
+                Some(""),
+                Some("[\"ghcr.io/element-hq/synapse@sha256:pinned\"]"),
+                Some(""),
+                Some(""),
+            ],
+        );
+        compare_reference(&project, &["init"], &[]);
+        compare_reference(&project, &["start"], &[None, None, Some(""), Some("")]);
+        compare_reference(&project, &["start"], &[Some("exited"), Some("")]);
+        compare_reference(&project, &["status"], &[Some("running")]);
+        for command in ["restart", "logs", "stop", "register"] {
+            compare_reference(&project, &[command], &[Some("")]);
+        }
+        compare_reference(&project, &["register", "unexpected"], &[]);
+        fs::write(project.0.join("fixture.yaml"), "id: sample\n").unwrap();
+        compare_reference(
+            &project,
+            &["register-bridge", "fixture", "fixture.yaml"],
+            &[Some("")],
+        );
+    }
+
     #[test]
     fn help_and_missing_root_match_contract() {
         let runtime = FakeRuntime::new();

@@ -11,4 +11,4 @@
 ## 3. Verify
 
 - [x] 3.1 Check owner isolation, capacity, reset, serial reuse, changed usage and optional denial.
-- [ ] 3.2 Exercise the isolated review route, inspect request and release boundaries and update the compliance map.
+- [x] 3.2 Exercise the isolated review route, inspect request and release boundaries and update the compliance map.

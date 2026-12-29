@@ -21,6 +21,8 @@ use tokio::sync::oneshot;
 
 pub(crate) const START_SESSION_TIMEOUT: Duration = Duration::from_secs(90);
 pub(crate) const STOP_SESSION_TIMEOUT: Duration = Duration::from_secs(15);
+const TURN_COMPLETION_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const TURN_REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60 + 30);
 
 pub type OperationFuture<'a> = Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
 pub type RemoteEventHandler = Arc<dyn Fn(&str, Value) + Send + Sync>;
@@ -258,12 +260,6 @@ impl State {
     }
 }
 
-struct AbortTimer(tokio::task::JoinHandle<()>);
-impl Drop for AbortTimer {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
 struct TemporarySessionCleanup {
     provider: RemoteCliProvider,
     session_id: String,
@@ -753,21 +749,43 @@ impl RemoteCliProvider {
         if let Some(attachments) = attachments.filter(|a| !a.is_empty()) {
             params["attachments"] = json!(attachments);
         }
-        let result = self
-            .transport
-            .operation(&self.node_id, "send-turn", params, None)
-            .await?;
-        if result.get("completed").is_some_and(truthy) {
-            let pending = self.state.lock().unwrap().completions.remove(&key);
-            if pending.is_some() {
-                emit(
+        // A provider can stream its final event before the transport acknowledges
+        // the request. Start both deadlines now and drop both futures on cancellation.
+        let completion = tokio::time::timeout(TURN_COMPLETION_TIMEOUT, receive);
+        let request = async {
+            let result = self
+                .transport
+                .operation(
+                    &self.node_id,
+                    "send-turn",
+                    params,
+                    Some(TURN_REQUEST_TIMEOUT),
+                )
+                .await?;
+            if result.get("completed").is_some_and(truthy) {
+                emit_if_pending(
                     &self.state,
                     json!({"type":"turn.completed","sessionId":session_id}),
+                    Some(key),
                 );
-                return Ok(());
             }
-        }
-        let _ = receive.await;
+            Ok::<_, String>(())
+        };
+        let wait_for_event = async {
+            if completion.await.is_err() {
+                emit_if_pending(
+                    &self.state,
+                    json!({
+                        "type":"session.error",
+                        "sessionId":session_id,
+                        "error":format!("Remote {} turn timed out waiting for completion", self.id)
+                    }),
+                    Some(key),
+                );
+            }
+            Ok(())
+        };
+        tokio::try_join!(request, wait_for_event)?;
         Ok(())
     }
     pub async fn stop_session(&self, id: &str) -> Result<(), String> {
@@ -829,8 +847,17 @@ impl Drop for State {
 }
 
 fn emit(state: &Arc<Mutex<State>>, event: Value) {
+    emit_if_pending(state, event, None);
+}
+
+fn emit_if_pending(state: &Arc<Mutex<State>>, event: Value, turn: Option<u64>) {
     let (listeners, completed) = {
         let mut state = state.lock().unwrap();
+        // Claim the waiter under the same lock as streamed completions. A late
+        // response must never settle a subsequent turn on the same session.
+        if turn.is_some_and(|key| !state.completions.contains_key(&key)) {
+            return;
+        }
         let completed = if matches!(
             event["type"].as_str(),
             Some("turn.completed" | "session.completed" | "session.error")

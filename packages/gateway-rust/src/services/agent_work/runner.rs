@@ -36,44 +36,55 @@ async fn read_current(worker: &DatabaseWorker, work: &Work) -> Option<Value> {
 }
 
 async fn request(
-    sources: &Sources,
     worker: &DatabaseWorker,
     work: &Work,
     stop: &ProcessCancellation,
+    source: impl Fn() -> Option<Value>,
+    send: impl AsyncFnOnce(&ResolvedJaitLlmConfig, &str, &ProcessCancellation) -> Result<String, String>,
 ) -> Option<Completion> {
     let local = read_current(worker, work).await?;
-    let external = sources.evidence(work)?;
-    let input = prompt(
-        work,
-        if external.is_null() {
-            &local
-        } else {
-            &external
-        },
-    );
+    let external = source()?;
     let cancel = TurnCancellation(ProcessCancellation::default());
-    let request = complete(
-        worker,
-        work.user.clone(),
-        work.model.clone(),
-        &work.thread,
-        &SQL["instruction"],
-        &input,
-        &cancel.0,
-    );
-    tokio::pin!(request);
-    loop {
-        tokio::select! {
-            biased;
-            _ = stop.wait_cancelled() => return None,
-            result = &mut request => return Some(Completion {answer:result.ok()?,local,external}),
-            _ = tokio::time::sleep(Duration::from_millis(500)) => {
-                if read_current(worker,work).await? != local || sources.evidence(work)? != external {
-                    return None;
+    let unchanged =
+        async || Some(read_current(worker, work).await? == local && source()? == external);
+    let request = async {
+        let llm = resolve_model(worker, work.user.clone(), work.model.clone())
+            .await
+            .ok()?;
+        // A pause, revocation or source edit can commit while settings are queued.
+        if !unchanged().await? || stop.is_cancelled() {
+            return None;
+        }
+        let input = prompt(
+            work,
+            if external.is_null() {
+                &local
+            } else {
+                &external
+            },
+        );
+        send(&llm, &input, &cancel.0).await.ok()
+    };
+    let answer = {
+        tokio::pin!(request);
+        loop {
+            tokio::select! {
+                biased;
+                _ = stop.wait_cancelled() => return None,
+                result = &mut request => break result?,
+                _ = tokio::time::sleep(Duration::from_millis(500)) => {
+                    if !unchanged().await? {
+                        return None;
+                    }
                 }
             }
         }
-    }
+    };
+    Some(Completion {
+        answer,
+        local,
+        external,
+    })
 }
 
 async fn execute(
@@ -84,7 +95,15 @@ async fn execute(
 ) {
     let result = tokio::time::timeout(
         Duration::from_secs(90),
-        request(sources, worker, &work, stop),
+        request(
+            worker,
+            &work,
+            stop,
+            || sources.evidence(&work),
+            async |llm, input, cancel| {
+                submit(llm, &work.thread, &SQL["instruction"], input, cancel).await
+            },
+        ),
     )
     .await
     .ok()
@@ -182,6 +201,125 @@ pub(crate) async fn agent_responsibility_runner(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn pending_reminder(change: &str) -> (DatabaseWorker, Work) {
+        let mut db = super::super::contract_tests::team();
+        let now = default_clock()();
+        db.execute_batch(
+            r#"
+            UPDATE persona_agents SET data=json_set(data,'$.model','fixture') WHERE id='manager';
+            INSERT INTO reminders(id,user_id,content,created_at,updated_at)
+                VALUES('r','owner','Before','now','now');
+        "#,
+        )
+        .unwrap();
+        db.execute(
+            &SQL["create"],
+            params![
+                "sub",
+                "owner",
+                "manager",
+                "reminder",
+                "r",
+                json!({"purpose":"Watch","source":"reminder","resource":"r","dailyRuns":8,
+                   "leadMinutes":30,"peers":[]})
+                .to_string(),
+                now,
+                None::<String>
+            ],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE reminders SET content='Private reminder' WHERE id='r'",
+            [],
+        )
+        .unwrap();
+        let work = claim(&mut db, default_clock()() + 1000).unwrap().unwrap();
+        // The first settings lookup inserts defaults. Commit the change inside that
+        // lookup, after admission and before the worker hands the settings back.
+        db.execute_batch(&format!(
+            "CREATE TEMP TRIGGER during_settings AFTER INSERT ON user_settings
+            BEGIN UPDATE user_settings SET jait_backend='ollama' WHERE user_id=NEW.user_id;
+            {change} END;"
+        ))
+        .unwrap();
+        (
+            DatabaseWorker::new(db, 8.try_into().unwrap()).unwrap(),
+            work,
+        )
+    }
+
+    #[tokio::test]
+    async fn responsibility_dispatch_checks_permissions_and_evidence_after_settings() {
+        for change in [
+            "",
+            "UPDATE agent_subscriptions SET paused=1;",
+            "UPDATE user_settings SET disabled_tools='[\"memory.search\"]';",
+            "UPDATE agent_work SET generation=generation+1;",
+            "UPDATE agent_work SET lease_ms=0;",
+            "UPDATE agent_work SET note_revision=note_revision+1;",
+            "UPDATE agent_subscriptions SET revision=revision+1;",
+            "UPDATE persona_agents SET updated_at='v2' WHERE id='manager';",
+            "UPDATE reminders SET content='Changed';",
+            "SELECT RAISE(ABORT,'Private failure');",
+        ] {
+            let (worker, work) = pending_reminder(change);
+            let stop = ProcessCancellation::default();
+            let mut calls = 0;
+            let result = request(
+                &worker,
+                &work,
+                &stop,
+                || Some(Value::Null),
+                async |llm, input, cancel| {
+                    calls += 1;
+                    assert_eq!(llm.openai_model, "fixture");
+                    assert!(!cancel.is_cancelled());
+                    assert_eq!(
+                        serde_json::from_str::<Value>(input).unwrap()["evidence"],
+                        "Private reminder"
+                    );
+                    Ok("answer".into())
+                },
+            )
+            .await;
+            assert_eq!(calls, usize::from(change.is_empty()), "{change}");
+            assert_eq!(
+                result.map(|v| v.answer),
+                change.is_empty().then(|| "answer".to_string()),
+                "{change}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn responsibility_dispatch_checks_connector_and_stop_at_handoff() {
+        for case in ["changed", "missing", "stopped"] {
+            let (worker, work) = pending_reminder("");
+            let stop = ProcessCancellation::default();
+            let reads = std::cell::Cell::new(0);
+            let result = request(
+                &worker,
+                &work,
+                &stop,
+                || {
+                    reads.set(reads.get() + 1);
+                    if reads.get() > 1 {
+                        match case {
+                            "changed" => return Some(json!("replacement")),
+                            "missing" => return None,
+                            _ => stop.cancel(),
+                        }
+                    }
+                    Some(json!("original"))
+                },
+                async |_, _, _| panic!("stale prompt reached provider"),
+            )
+            .await;
+            assert!(result.is_none());
+            assert!(reads.get() >= 2);
+        }
+    }
+
     #[test]
     fn cleanup_preserves_pending_events_and_recent_usage() {
         let (mut db, w) = super::super::contract_tests::initial();

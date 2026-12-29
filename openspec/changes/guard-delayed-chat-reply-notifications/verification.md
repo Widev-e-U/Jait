@@ -24,3 +24,14 @@ Execution `76f567d6-5f92-4459-a887-0253e0a02d0a` ran 32 passing library tests. T
 ## Integrated library scenarios
 
 Execution `3c315965-f4f1-4427-a440-3ebb2ac4a1bb` on terminal `term-01a2c066-39e4-75fd-b5e5-7423527fb7e2` passed [96 Rust gateway tests](../../../.jait/artifacts/bible-current-batch-01a2bd25.log). All 29 selected files matched the snapshot before and after the batch. The delayed reply test covered a current turn, later requests, ownership, assignment, project, queue and goal changes, and failed lifecycle lookup. The release-before-notification route test also passed. This run preceded the saved execution wait change and excludes isolated binaries.
+
+## Isolated gateway results
+
+The owner received and cleared the ordinary alert. A busy turn drained queued work. Goal changes and a team assignment suppressed the alert. The earlier delayed storage tests cover the recheck at commit. A later change to stored queue persona comparison is tracked separately.
+
+- [completed_chat_turn_notifies_and_notification_read_clears_it_through_the_binary](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/004-binary_thread_turns.log)
+- [busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/007-binary_thread_turns.log)
+- [goal_changes_during_chat_turn_suppress_completion_notifications](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/003-binary_thread_turns.log)
+- [team_assignment_during_a_reply_suppresses_the_ordinary_alert](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/005-binary_thread_turns.log)
+
+See the [shared run and its limits](../use-scheduler-zones-for-mobile-routines/verification.md#initial-gateway-run). Only the listed cases are counted here.

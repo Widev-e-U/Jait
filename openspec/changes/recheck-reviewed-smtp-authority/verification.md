@@ -31,3 +31,11 @@ Execution `04bb094b-82a9-4155-9e3e-b673d2d4df1e` on `term-01a2c066-39e4-75fd-b5e
 Execution `7434c41d-bccf-438c-9153-1305711c8484` passed the seven wire cases and stopped because the local tool harness missed the tests directory. After correcting that fixture path, `deeac63c-3558-4f67-a62d-7549edb4241e` on `term-01a2c1b8-d52d-7e72-8aee-ddf04534b936` passed the [applied dispatcher comparison](../../../.jait/artifacts/bible-smtp-01a2bd25/applied-tool2.log). Each of the three changes blocked submission and a fresh authorized review allowed one send to the recording host. This harness injects the caller check. Verification through the mounted consent executor remains open.
 
 Execution `29394405-d2ec-453c-88ad-4339a572b875` on `term-01a2c066-39e4-75fd-b5e5-7423527fb7e2` passed [gateway compilation with tests](../../../.jait/artifacts/bible-smtp-01a2bd25/smtpcheck1.log) with warnings before the Outlook change. All 47 focused inputs matched manifest `b87549b12de91fa05f71fa7980ce3995bf15d93af99a4ee3a65d69b5ab72af82` before and after compilation. This step did not execute the tests.
+
+## Isolated gateway results
+
+The gateway required individual review for the selected mailbox. Rejection, dry run and foreign reads caused no unauthorized effects. This fixture exercises shared consent with a simulated Graph mailbox. The SMTP resolver and wire require their own tests.
+
+- [mail_tools_require_exact_account_and_individual_change_approval](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/031-binary_email_refresh.log)
+
+See the [shared run and its limits](../use-scheduler-zones-for-mobile-routines/verification.md#initial-gateway-run). Only the listed cases are counted here.

@@ -342,11 +342,36 @@ async fn binding_cannot_transfer_another_users_session() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn environment_status_and_bounded_recent_models_match_actual_server() {
-    scenario("",false,None,json!([
+    // Match the reference driver's empty settings environment. Never mutate
+    // process-wide variables in this multi-threaded test executable.
+    let keys = jait_gateway::routes::auth::ENV_KEYS;
+    if keys.iter().any(|key| std::env::var_os(key).is_some()) {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        for key in keys {
+            child.env_remove(key);
+        }
+        let isolated = child
+            .args([
+                "--exact",
+                "environment_status_and_bounded_recent_models_match_actual_server",
+            ])
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&isolated.stdout);
+        assert!(
+            isolated.status.success() && log.contains("1 passed"),
+            "{log}"
+        );
+        return;
+    }
+    let (results, _) = scenario("",false,None,json!([
         {"method":"GET","path":"/api/auth/settings/env-status","user":"owner"},
         {"method":"PATCH","path":"/api/auth/settings","user":"owner","body":{"recent_models":(0..25).map(|i|format!("model-{i}")).collect::<Vec<_>>()}},
         {"method":"GET","path":"/api/auth/settings","user":"owner"}
     ])).await;
+    let flags = results[0]["body"]["env_set"].as_object().unwrap();
+    assert_eq!(flags.len(), keys.len());
+    assert!(flags.values().all(|flag| flag == false));
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn registration_consumes_valid_invitation_once_and_rejects_expired_tokens() {

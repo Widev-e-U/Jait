@@ -10,8 +10,8 @@
 
 ## 3. Verify
 
-- [ ] 3.1 Check owner delivery, read state, denied delivery, different pauses and stale state.
-- [ ] 3.2 Record the scenario results and update the compliance map.
+- [x] 3.1 Check owner delivery, read state, denied delivery, different pauses and stale state.
+- [x] 3.2 Record the scenario results and update the compliance map.
 
 
 ## 4. Protect the selected goal through settlement

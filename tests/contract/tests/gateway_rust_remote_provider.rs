@@ -395,6 +395,10 @@ async fn missing_completion_times_out_at_reference_deadline_and_can_run_another_
     assert_eq!(events.lock().unwrap().len(), 1);
     tokio::time::advance(Duration::from_secs(1)).await;
     flush().await;
+    assert!(
+        task.is_finished(),
+        "missing turn completion did not time out"
+    );
     task.await.unwrap().unwrap();
     assert_eq!(
         events.lock().unwrap()[1],
@@ -494,6 +498,7 @@ async fn independent_completion_timer_fires_while_request_pending_and_abort_rele
     let task = tokio::spawn(async move { worker.send_turn(&id, "pending", None).await });
     flush().await;
     assert_eq!(peer.0.lock().unwrap().pending_operations, 1);
+    assert_eq!(peer.0.lock().unwrap().operations[1]["timeoutMs"], 1_830_000);
     tokio::time::advance(Duration::from_secs(1799)).await;
     flush().await;
     assert_eq!(events.lock().unwrap().len(), 1);

@@ -645,6 +645,23 @@ async fn push_devices_and_routines_are_owner_scoped_through_the_binary() {
     );
     let routine_id = routine["id"].as_str().unwrap().to_owned();
 
+    for zone in ["Europe//Berlin", "../Europe/Berlin", "Mars/Base"] {
+        let (status, reply) = call(
+            M::PUT,
+            "/api/mobile/routines/morning",
+            &owner,
+            Some(json!({"time": "03:00", "timeZone": zone})),
+        )
+        .await;
+        assert_eq!((status, &reply["error"]), (400, &json!("Invalid timeZone")));
+    }
+    let (status, unchanged) = call(M::GET, "/api/mobile/routines", &owner, None).await;
+    assert_eq!(status, 200);
+    let saved = &unchanged["routines"][0];
+    assert_eq!(saved["id"], routine_id.as_str());
+    assert_eq!(saved["cron"], "45 06 * * *");
+    assert_eq!(saved["input"]["__jaitJobMeta"]["timeZone"], "Europe/Berlin");
+
     let (status, updated) = call(
         M::PUT,
         "/api/mobile/routines/morning",
@@ -656,6 +673,10 @@ async fn push_devices_and_routines_are_owner_scoped_through_the_binary() {
     assert_eq!(updated["routine"]["id"], routine_id.as_str(), "{updated}");
     assert_eq!(updated["routine"]["cron"], "30 07 * * *", "{updated}");
     assert_eq!(updated["routine"]["enabled"], false, "{updated}");
+    assert_eq!(
+        updated["routine"]["input"]["__jaitJobMeta"]["timeZone"],
+        "UTC"
+    );
 
     let (status, listed) = call(M::GET, "/api/mobile/routines", &owner, None).await;
     assert_eq!(status, 200);

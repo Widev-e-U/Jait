@@ -1654,6 +1654,7 @@ impl Application {
         );
         let utcp_review = super::utcp::PendingReview::default();
         let personal_tools = super::tools_mount::PersonalTools {
+            mail_questions: questions.clone(),
             utcp_review: utcp_review.clone(),
             utcp_dir: state_dir.clone(),
             account: account_tools,

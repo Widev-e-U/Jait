@@ -769,10 +769,37 @@ mod tests {
         json!({"action":"send","agentId":"solo","content":"Review the project."})
     }
 
+    fn solo_with_chat(db: &Connection, ctx: &ToolExecutionContext) -> Value {
+        let input = solo(db);
+        let source = SessionService::new(db)
+            .get(&ctx.session_id, Some("owner"))
+            .unwrap()
+            .unwrap();
+        super::super::profile_chat_in_transaction(db, "owner", "solo", Some(&source))
+            .unwrap()
+            .unwrap();
+        input
+    }
+
+    #[test]
+    fn relay_cannot_create_a_direct_chat() {
+        let (db, ctx) = fixture();
+        let input = solo(&db);
+        let slot = OnceLock::new();
+        let result = execute_in_transaction(&db, &input, &ctx, Scope::default(), &slot).unwrap();
+        assert_eq!(result["ok"], false);
+        assert!(slot.get().is_none());
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM sessions", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+
     #[test]
     fn agent_only_message_stays_private_when_the_agent_has_reports() {
         let (db, ctx) = fixture();
-        let input = solo(&db);
+        let input = solo_with_chat(&db, &ctx);
         db.execute(
             "UPDATE persona_agents SET data=json_set(data,'$.reportsToId','solo') WHERE id='worker'",
             [],
@@ -796,7 +823,7 @@ mod tests {
     #[test]
     fn solo_recipient_reuses_a_private_chat_and_inherits_the_narrower_grant() {
         let (db, ctx) = fixture();
-        let input = solo(&db);
+        let input = solo_with_chat(&db, &ctx);
         let scope = Scope {
             allowed: Some(["team.chat", "file.read"].map(str::to_owned).into()),
             ..Default::default()
@@ -886,7 +913,7 @@ mod tests {
     #[test]
     fn direct_relay_to_external_provider_preserves_allowlist_and_consent() {
         let (db, ctx) = fixture();
-        let input = solo(&db);
+        let input = solo_with_chat(&db, &ctx);
         db.execute_batch(
             "UPDATE persona_agents SET data=json_set(data,'$.providerId','codex') WHERE id='solo'",
         )
@@ -916,7 +943,7 @@ mod tests {
     #[test]
     fn provider_change_invalidates_pending_relay_and_fresh_request_uses_new_provider() {
         let (db, ctx) = fixture();
-        let input = solo(&db);
+        let input = solo_with_chat(&db, &ctx);
         let prepare = || {
             let slot = OnceLock::new();
             let result =
@@ -945,7 +972,7 @@ mod tests {
             "UPDATE sessions SET status='archived'",
         ] {
             let (db, ctx) = fixture();
-            let input = solo(&db);
+            let input = solo_with_chat(&db, &ctx);
             let slot = OnceLock::new();
             let value = execute_in_transaction(&db, &input, &ctx, Scope::default(), &slot).unwrap();
             assert_eq!(value["ok"], true, "{value}");

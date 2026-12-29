@@ -38,6 +38,7 @@ struct ToolsState {
 
 #[derive(Clone)]
 pub(crate) struct PersonalTools {
+    pub mail_questions: crate::services::input_requests::UserQuestionService,
     pub utcp_dir: PathBuf,
     pub utcp_review: super::utcp::PendingReview,
     pub account: super::account_tools::AccountTools,

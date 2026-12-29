@@ -258,11 +258,17 @@ impl Fixture {
             tokio::spawn(
                 async move { request.send().await.unwrap().json::<Value>().await.unwrap() },
             );
+        let sending = name == "email_draft_send";
+        let endpoint = if sending {
+            "user-questions/requests"
+        } else {
+            "consent/pending"
+        };
         let pending = tokio::time::timeout(Duration::from_secs(12), async {
             loop {
                 let pending = self
                     .http
-                    .get(format!("{}/api/consent/pending", self.gw.base))
+                    .get(format!("{}/api/{endpoint}", self.gw.base))
                     .bearer_auth(&self.owner)
                     .send()
                     .await
@@ -284,25 +290,50 @@ impl Fixture {
         let Some(prompt) = pending else {
             panic!("No review for {name} {}", running.await.unwrap())
         };
-        assert_eq!(prompt["sessionId"], self.session);
-        assert_eq!(prompt["toolName"], name);
-        assert_eq!(prompt["individualApproval"], true);
-        assert_ne!(prompt["canApproveForever"], true);
-        assert_eq!(prompt["preview"]["accountId"], self.account);
-        assert_eq!(prompt["preview"]["mailbox"]["email"], ADDRESS);
-        before(&prompt["preview"]);
-        assert_eq!(self.graph.writes.lock().unwrap().len(), count);
-        let action = if approve { "approve" } else { "reject" };
-        let applied = self
-            .post(&format!(
-                "consent/{}/{action}",
+        if sending {
+            let text = prompt["questions"][0]["question"].as_str().unwrap();
+            let preview: Value = serde_json::from_str(text.split_once("\n\n").unwrap().1).unwrap();
+            assert_eq!(prompt["sessionId"], self.session);
+            assert_eq!(preview["accountId"], self.account);
+            assert_eq!(preview["mailbox"]["email"], ADDRESS);
+            before(&preview);
+            assert_eq!(self.graph.writes.lock().unwrap().len(), count);
+            let choice = if approve { "Send" } else { "Cancel" };
+            let target = format!(
+                "user-questions/requests/{}/submit",
                 prompt["id"].as_str().unwrap()
-            ))
-            .json(&json!({}))
-            .send()
-            .await
-            .unwrap();
-        assert!(applied.status().is_success());
+            );
+            assert!(
+                self.post(&target)
+                    .json(&json!({"answers":{"delivery":{"selected":[choice]}}}))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status()
+                    .is_success()
+            );
+        } else {
+            assert_eq!(prompt["sessionId"], self.session);
+            assert_eq!(prompt["toolName"], name);
+            assert_eq!(prompt["individualApproval"], true);
+            assert_ne!(prompt["canApproveForever"], true);
+            assert_eq!(prompt["preview"]["accountId"], self.account);
+            assert_eq!(prompt["preview"]["mailbox"]["email"], ADDRESS);
+            before(&prompt["preview"]);
+            assert_eq!(self.graph.writes.lock().unwrap().len(), count);
+            let action = if approve { "approve" } else { "reject" };
+            let applied = self
+                .post(&format!(
+                    "consent/{}/{action}",
+                    prompt["id"].as_str().unwrap()
+                ))
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap();
+            assert!(applied.status().is_success());
+        }
+
         let result = running.await.unwrap();
         assert_eq!(self.graph.unauthorized.load(Ordering::SeqCst), 0);
         for secret in [

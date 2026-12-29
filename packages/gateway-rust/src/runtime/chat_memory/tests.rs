@@ -867,6 +867,87 @@ mod history {
         assert!(result.data.is_none());
     }
 
+    fn inconsistent_index() -> Connection {
+        let db = history_fixture();
+        // Simulate an outdated derived copy without changing the source records.
+        db.execute_batch(r#"
+            UPDATE messages_fts SET body='obsolete migration' WHERE message_id='old';
+            UPDATE agent_thread_activities_fts SET body='obsolete activity' WHERE activity_id='outside-activity';
+            INSERT INTO messages(id,session_id,role,content,created_at)
+                VALUES ('misbound','session','user','misbound','2025');
+            UPDATE messages_fts SET session_id='private' WHERE message_id='misbound';
+            INSERT INTO agent_thread_activities(id,thread_id,kind,summary,payload,created_at) VALUES
+                ('missing','outside','message','projection',NULL,'2021'),
+                ('empty','outside','message','projection','','2022'),
+                ('filled','outside','tool.result','projection','{"field":"searchable"}','2023'),
+                ('wrong-thread','outside','message','misbound',NULL,'2024'),
+                ('changed','outside','tool.result','projection','{"field":"current"}','2025');
+            UPDATE agent_thread_activities_fts SET thread_id='elsewhere' WHERE activity_id='wrong-thread';
+            UPDATE agent_thread_activities_fts SET body='projection {"field":"obsolete"}' WHERE activity_id='changed';
+        "#).unwrap();
+        db
+    }
+
+    #[tokio::test]
+    async fn native_history_search_requires_current_index_sources() {
+        let db = inconsistent_index();
+        let caller = SessionService::new(&db)
+            .get("session", Some("owner"))
+            .unwrap()
+            .unwrap();
+        let worker = DatabaseWorker::new(db, std::num::NonZeroU16::new(8).unwrap()).unwrap();
+        let call = history_tools(&worker, "session", Binding::local(&caller), false);
+        for query in [
+            json!({"query":"obsolete"}),
+            json!({"query":"misbound"}),
+            json!({"query":"obsolete","sessionId":"sibling"}),
+            json!({"query":"obsolete","threadId":"outside","includeMessages":false}),
+        ] {
+            let result = call("session.search", query).await;
+            assert!(result.ok);
+            assert!(!result.message.contains("obsolete"));
+            assert!(!result.message.contains("misbound"));
+            assert_eq!(result.data.unwrap()["results"], json!([]));
+        }
+        let current = call(
+            "session.search",
+            json!({"query":"migration","limit":1,"userId":"other"}),
+        )
+        .await;
+        assert!(current.ok);
+        assert!(current.message.contains("[migration]"));
+        let data = current.data.unwrap();
+        assert_eq!(data["results"][0]["id"], "new");
+        assert_eq!(data["results"].as_array().unwrap().len(), 1);
+        let activities = call(
+            "session.search",
+            json!({"query":"projection","threadId":"outside","includeMessages":false}),
+        )
+        .await;
+        assert!(activities.ok);
+        assert!(!activities.message.contains("obsolete"));
+        let data = activities.data.unwrap();
+        let mut ids = data["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        ids.sort_unstable();
+        assert_eq!(ids, ["empty", "filled", "missing"]);
+        let payload = call(
+            "session.search",
+            json!({"query":"searchable","includeMessages":false}),
+        )
+        .await;
+        assert_eq!(payload.data.unwrap()["results"][0]["id"], "filled");
+        assert_eq!(
+            call("chat.traces", exact()).await.data.unwrap()["toolCall"]["output"],
+            "saved evidence"
+        );
+        worker.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn native_history_registry_rechecks_the_origin_even_for_an_explicit_target() {
         let db = history_fixture();

@@ -10,8 +10,8 @@
 
 ## 3. Verify
 
-- [ ] 3.1 Exercise failure, read synchronization, privacy, authorization and suppression scenarios.
-- [ ] 3.2 Inspect the delivery path and update the compliance map with verified evidence.
+- [x] 3.1 Exercise failure, read synchronization, privacy, authorization and suppression scenarios.
+- [x] 3.2 Inspect the delivery path and update the compliance map with verified evidence.
 
 ## 4. Preserve newer results after an earlier failure
 

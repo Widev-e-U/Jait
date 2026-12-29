@@ -929,6 +929,9 @@ fn dispatch(
     let remainder = path.trim_start_matches("/api/sessions/");
     let (encoded, operation) = remainder.split_once('/').unwrap_or((remainder, ""));
     let id = percent_encoding::percent_decode_str(encoded).decode_utf8_lossy();
+    if id.starts_with("thread-run-") {
+        return Ok(missing("Session"));
+    }
     if id == "messages" && operation.is_empty() && method == Method::GET {
         return Ok(response(404, json!({"error":"Not Found"})));
     }

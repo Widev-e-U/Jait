@@ -11,5 +11,5 @@
 ## 3. Verify
 
 - [x] 3.1 Exercise current, superseded, reassigned, denied and unreadable cases.
-- [ ] 3.2 Run isolated reply, queue, goal and team scenarios and record inspection findings.
-- [ ] 3.3 Update the compliance map and reassess the next adopted requirement.
+- [x] 3.2 Run isolated reply, queue, goal and team scenarios and record inspection findings.
+- [x] 3.3 Update the compliance map and reassess the next adopted requirement.

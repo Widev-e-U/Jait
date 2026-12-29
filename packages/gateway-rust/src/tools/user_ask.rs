@@ -185,6 +185,49 @@ async fn wait_for_answer(
     }
 }
 
+/// Wait on the owner's chat question while the caller holds the prepared mail action.
+pub(crate) async fn confirm_email(
+    service: &UserQuestionService,
+    session_id: &str,
+    user_id: &str,
+    preview: &serde_json::Map<String, Value>,
+) -> bool {
+    if user_id.is_empty() || session_id.is_empty() {
+        return false;
+    }
+    let details = serde_json::to_string_pretty(preview).expect("JSON email preview");
+    let input = UserAskInput {
+        title: Some("Send this email?".into()),
+        questions: vec![AskQuestion {
+            id: "delivery".into(),
+            header: "Email".into(),
+            question: format!("Send this email?\n\n{details}"),
+            allow_freeform_input: Some(false),
+            options: Some(
+                ["Cancel", "Send"]
+                    .map(|label| AskOption {
+                        label: label.into(),
+                        ..Default::default()
+                    })
+                    .to_vec(),
+            ),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let context = AskContext {
+        session_id: session_id.into(),
+        user_id: Some(user_id.into()),
+        ..Default::default()
+    };
+    let result = execute(service, input, &context).await;
+    let answer = &result["data"]["answers"]["delivery"];
+    result["ok"] == true
+        && answer["selected"] == json!(["Send"])
+        && answer["skipped"] == false
+        && answer["freeText"].is_null()
+}
+
 #[cfg(test)]
 mod cancellation_tests {
     use super::*;

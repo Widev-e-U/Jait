@@ -26,7 +26,21 @@ fn compare(cases: Vec<Value>) -> Value {
   let checkpoint=c.get("checkpoint").map(|v|serde_json::from_value::<ExecutionCheckpoint>(v.clone()).unwrap());
   let mut guard=ExecutionGuard::new(checkpoint,c["maxCalls"].as_u64().unwrap_or(120),c["windowSize"].as_u64().unwrap_or(20));
   c["steps"].as_array().unwrap().iter().map(|s|{
-   let reason=match s["op"].as_str().unwrap(){"before"=>guard.before_call(),"record"=>{let r=&s["result"];guard.record(s["tool"].as_str().unwrap(),r["ok"].as_bool().unwrap(),r["message"].as_str().unwrap(),r.get("data"))},_=>None};
+   let reason = match s["op"].as_str().unwrap() {
+       "telemetry" => return json!({"internal": jait_gateway::services::execution_guard::is_internal_telemetry_tool(s["tool"].as_str().unwrap(), s["callId"].as_str())}),
+       "before" => guard.before_call(),
+       "record" => {
+           let result = &s["result"];
+           guard.record_with_changes(
+               s["tool"].as_str().unwrap(),
+               result["ok"].as_bool().unwrap(),
+               result["message"].as_str().unwrap(),
+               result.get("data"),
+               result["changeFields"].as_array().is_some_and(|fields| !fields.is_empty()),
+           )
+       }
+       _ => None,
+   };
    json!({"reason":reason,"stopReason":guard.stop_reason(),"checkpoint":guard.snapshot()})
   }).collect::<Vec<_>>()
  }).collect::<Vec<_>>();
@@ -151,6 +165,96 @@ fn regexes_preserve_javascript_case_folding_and_line_terminators() {
             record("execute",false,"unable to read\rfile git",Value::Null)
         ])}),
     ]);
+}
+
+#[test]
+fn command_streams_exit_aliases_and_independent_retry_counters_match() {
+    compare(vec![
+        json!({"windowSize":1,"steps":calls(vec![
+            record("execute",true,"ok",json!({"output":"","stdout":"first","stderr":"warning"})),
+            record("execute",true,"ok",json!({"output":"first\nwarning"}))
+        ])}),
+        json!({"windowSize":1,"steps":calls(vec![record("terminal.run",true,"unique",json!({"stdout":"","stderr":""}))])}),
+        json!({"steps":calls(vec![
+            record("jait.terminal",true,"done",json!({"output":"","stderr":"bash: rg: command not found","exit_code":0})),
+            record("terminal.run",true,"done",json!({"stdout":"fallback","stderr":"bash: rg: command not found","exit_code":127})),
+            record("execute",true,"done",json!({"exitCode":0,"exit_code":127,"stdout":"recovered"})),
+            record("execute",true,"done",json!({"exitCode":"0","exit_code":1})),
+            record("jait.terminal",true,"done",json!({"exit_code":1})),
+            record("terminal.run",true,"done",json!({"exitCode":1}))
+        ])}),
+        json!({"steps":calls(vec![
+            record("file.read",false,"retry 1",Value::Null),
+            record("file.write",false,"retry 2",Value::Null),
+            record("file.read",false,"retry 3",Value::Null),
+            record("file.read",true,"recovered",json!({"content":"new"})),
+            record("file.read",false,"retry 4",Value::Null),
+            record("file.write",false,"retry 5",Value::Null),
+            record("file.write",false,"retry 6",Value::Null)
+        ])}),
+    ]);
+}
+
+#[test]
+fn direct_and_wrapped_coordination_mutations_match_the_reference() {
+    let mut cases = vec![];
+    for (tool, payload) in [
+        ("team.chat", json!({"message":{"id":"ok"}})),
+        ("team.chat", json!({"message":null})),
+        (
+            "team.chat",
+            json!({"data":[],"message":"Milestone updated"}),
+        ),
+        ("thread.control", json!({"data":{"action":"resume"}})),
+        (
+            "thread.control",
+            json!({"threadId":"t","message":"Thread details"}),
+        ),
+        ("thread.control", json!({"thread":{},"message":"Started"})),
+        ("thread.control", json!({"prUrl":"local"})),
+        ("thread.control", json!({"action":"list"})),
+        ("agent.spawn", json!({"threadId":"new"})),
+        ("agent.message", json!({"delivered":true})),
+        ("agent.message", json!({"taskId":""})),
+        ("agent.profiles", json!({"message":"Agent created"})),
+        ("agent.profiles", json!({"message":"Agent listed"})),
+        ("agent.github", json!({"number":42})),
+        ("agent.github", json!({"updated":false})),
+        ("agent.edit", json!({"changeFields":["name"]})),
+    ] {
+        let wrapped = json!({"content":[null, 1, {}, {"text":"plain"}, {"text":"[]"}, {"text":"null"}, {"text":payload.to_string()}]});
+        for data in [payload, wrapped] {
+            let item = record(tool, true, "ok", data);
+            cases.push(json!({"windowSize":1,"steps":calls(vec![item.clone(),item])}));
+        }
+    }
+    let mut changed = record(
+        "functions.mcp__jait__team_chat",
+        true,
+        "ok",
+        json!({"revision":2}),
+    );
+    changed["result"]["changeFields"] = json!(["goal"]);
+    cases.push(json!({"windowSize":1,"steps":calls(vec![changed.clone(),changed])}));
+    compare(cases);
+}
+
+#[test]
+fn provider_telemetry_names_do_not_include_normal_tool_calls() {
+    let steps = [
+        ("unknown", "guardian_assessment:123"),
+        ("guardian_assessment", "id"),
+        ("guardian.assessment:review", "id"),
+        (" Context compacted ", "id"),
+        ("CONTEXT_compaction", "id"),
+        ("context:compacting", "id"),
+        ("context-compact", "id"),
+        ("context.read", "id"),
+        ("context compacted now", "id"),
+        ("team.chat", "id"),
+    ]
+    .map(|(tool, call_id)| json!({"op":"telemetry","tool":tool,"callId":call_id}));
+    compare(vec![json!({"steps":steps})]);
 }
 
 #[test]

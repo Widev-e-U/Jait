@@ -27,3 +27,13 @@ The [migrated store run](../recheck-plan-attempt-dependencies/verification.md#mi
 ## Integrated library scenarios
 
 Execution `3c315965-f4f1-4427-a440-3ebb2ac4a1bb` on terminal `term-01a2c066-39e4-75fd-b5e5-7423527fb7e2` passed [96 Rust gateway tests](../../../.jait/artifacts/bible-current-batch-01a2bd25.log). All 29 selected files matched the snapshot before and after the batch. The worker rechecked available capacity after claim and preserved cancellation. The native and external reservations stayed distinct. The suite also checked review scope and rejected malformed verdicts. This run preceded the saved execution wait change and excludes isolated binaries.
+
+## Isolated gateway results
+
+The isolated review worker held the required task under exhaustion, allowed independent checks and resumed after reset. It obeyed read limits and withheld private information. Dispatch, cancellation, supervised writes and profile revocation also passed. The test establishes the configured quota behavior only.
+
+- [worker_review::plan_check_only_reviews_follow_deterministic_checks_and_obey_their_read_scope](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/014-binary_plans_routes.log)
+- [approved_text_plan_dispatch_and_cancel_through_the_binary](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/013-binary_plans_routes.log)
+- [worker_acp::plan_tools_supervised_acp_writes_only_after_owner_consent_and_revokes_changed_profiles](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/015-binary_plans_routes.log)
+
+See the [shared run and its limits](../use-scheduler-zones-for-mobile-routines/verification.md#initial-gateway-run). Only the listed cases are counted here.

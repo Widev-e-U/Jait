@@ -238,6 +238,21 @@ impl<'a> SessionService<'a> {
     }
     pub fn create(&self, data: CreateSession) -> rusqlite::Result<SessionRecord> {
         let id = crate::db::identifiers::uuidv7().to_string();
+        self.insert(id, data)
+    }
+
+    /// The provider, tool authority and history share the sessions store.
+    /// Worker executions have a reserved identity that chat APIs cannot open.
+    pub(crate) fn create_thread_execution(
+        &self,
+        data: CreateSession,
+        runtime_mode: Option<&str>,
+    ) -> rusqlite::Result<SessionRecord> {
+        let id = format!("thread-run-{}", crate::db::identifiers::uuidv7());
+        self.insert_with_mode(id, data, runtime_mode)
+    }
+
+    fn insert(&self, id: String, data: CreateSession) -> rusqlite::Result<SessionRecord> {
         let now = self.now()?;
         let name = data.name.unwrap_or_else(|| "New Chat".into());
         let metadata = data.metadata.map(|v| Value::Object(v).to_string());
@@ -264,15 +279,28 @@ impl<'a> SessionService<'a> {
         data: CreateSession,
         runtime_mode: Option<&str>,
     ) -> rusqlite::Result<SessionRecord> {
+        self.insert_with_mode(
+            crate::db::identifiers::uuidv7().to_string(),
+            data,
+            runtime_mode,
+        )
+    }
+
+    fn insert_with_mode(
+        &self,
+        id: String,
+        data: CreateSession,
+        runtime_mode: Option<&str>,
+    ) -> rusqlite::Result<SessionRecord> {
         let Some(mode @ ("supervised" | "full-access")) = runtime_mode else {
-            return self.create(data);
+            return self.insert(id, data);
         };
         let tx = self
             .db
             .is_autocommit()
             .then(|| self.db.unchecked_transaction())
             .transpose()?;
-        let session = self.create(data)?;
+        let session = self.insert(id, data)?;
         super::json_state::SessionStateService::with_time(self.db, &session.created_at).set(
             &session.id,
             &Map::from_iter([("chat.providerRuntimeMode".into(), json!(mode))]),
@@ -291,7 +319,7 @@ impl<'a> SessionService<'a> {
                      ORDER BY m.created_at DESC, m.id DESC LIMIT 1)
              FROM persona_agents p
              JOIN sessions s ON s.id = json_extract(p.data, '$.chatSessionId')
-             WHERE p.user_id = ?1 AND s.user_id = ?1 AND s.status = 'active'",
+             WHERE s.id NOT GLOB 'thread-run-*' AND p.user_id = ?1 AND s.user_id = ?1 AND s.status = 'active'",
         )?;
         statement
             .query_map([user], |row| {
@@ -352,7 +380,7 @@ impl<'a> SessionService<'a> {
             }
         }
         let mut statement = self.db.prepare_cached(
-            "SELECT last_active_at,viewed_at,created_at,metadata FROM sessions WHERE user_id=?1 AND status='active'",
+            "SELECT last_active_at,viewed_at,created_at,metadata FROM sessions WHERE id NOT GLOB 'thread-run-*' AND user_id=?1 AND status='active'",
         )?;
         let mut rows = statement.query([user])?;
         let mut count = 0u64;
@@ -418,11 +446,13 @@ impl<'a> SessionService<'a> {
         match nonempty(status) {
             Some(status) => self
                 .db
-                .prepare_cached("SELECT count(*) FROM sessions WHERE status=?1")?
+                .prepare_cached(
+                    "SELECT count(*) FROM sessions WHERE id NOT GLOB 'thread-run-*' AND status=?1",
+                )?
                 .query_row([status], |r| r.get::<_, i64>(0).map(|n| n as u64)),
             None => self
                 .db
-                .prepare_cached("SELECT count(*) FROM sessions")?
+                .prepare_cached("SELECT count(*) FROM sessions WHERE id NOT GLOB 'thread-run-*'")?
                 .query_row([], |r| r.get::<_, i64>(0).map(|n| n as u64)),
         }
     }
@@ -436,11 +466,11 @@ impl<'a> SessionService<'a> {
         let user_id = nonempty(filter.user_id);
         // Dispatch common index-backed combinations directly so SQLite uses
         // idx_sessions_user_status(user_id, status, last_active_at DESC) without a temp sort.
-        const SQL_UID_ST: &str = "SELECT id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata,shared_with_project FROM sessions WHERE user_id=?1 AND status=?2 ORDER BY last_active_at DESC LIMIT ?3";
-        const SQL_UID_ST_PERSONAL: &str = "SELECT id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata,shared_with_project FROM sessions WHERE user_id=?1 AND status=?2 AND project_id IS NULL ORDER BY last_active_at DESC LIMIT ?3";
-        const SQL_UID: &str = "SELECT id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata,shared_with_project FROM sessions WHERE user_id=?1 ORDER BY last_active_at DESC LIMIT ?2";
-        const SQL_UID_ST_PID: &str = "SELECT id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata,shared_with_project FROM sessions WHERE user_id=?1 AND status=?2 AND project_id=?3 ORDER BY last_active_at DESC LIMIT ?4";
-        const SQL_GENERIC: &str = "SELECT id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata,shared_with_project FROM sessions WHERE (?1 IS NULL OR status=?1) AND (?2 IS NULL OR user_id=?2) AND (?3 IS NULL OR project_id=?3) AND (?4=0 OR project_id IS NULL) ORDER BY last_active_at DESC LIMIT ?5";
+        const SQL_UID_ST: &str = "SELECT id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata,shared_with_project FROM sessions WHERE id NOT GLOB 'thread-run-*' AND user_id=?1 AND status=?2 ORDER BY last_active_at DESC LIMIT ?3";
+        const SQL_UID_ST_PERSONAL: &str = "SELECT id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata,shared_with_project FROM sessions WHERE id NOT GLOB 'thread-run-*' AND user_id=?1 AND status=?2 AND project_id IS NULL ORDER BY last_active_at DESC LIMIT ?3";
+        const SQL_UID: &str = "SELECT id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata,shared_with_project FROM sessions WHERE id NOT GLOB 'thread-run-*' AND user_id=?1 ORDER BY last_active_at DESC LIMIT ?2";
+        const SQL_UID_ST_PID: &str = "SELECT id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata,shared_with_project FROM sessions WHERE id NOT GLOB 'thread-run-*' AND user_id=?1 AND status=?2 AND project_id=?3 ORDER BY last_active_at DESC LIMIT ?4";
+        const SQL_GENERIC: &str = "SELECT id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata,shared_with_project FROM sessions WHERE id NOT GLOB 'thread-run-*' AND (?1 IS NULL OR status=?1) AND (?2 IS NULL OR user_id=?2) AND (?3 IS NULL OR project_id=?3) AND (?4=0 OR project_id IS NULL) ORDER BY last_active_at DESC LIMIT ?5";
         match (user_id, status, filter.project_id, filter.personal_only) {
             (Some(uid), Some(st), None, false) => {
                 let mut stmt = self.db.prepare_cached(SQL_UID_ST)?;

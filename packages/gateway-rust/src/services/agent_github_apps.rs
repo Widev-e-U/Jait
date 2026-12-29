@@ -1791,8 +1791,6 @@ impl AgentGithubAppService {
         let token = js_string(&minted["token"]);
         let mut summary = json!({
             "ok": true,
-            "botLogin": stored.get("botLogin").cloned().unwrap_or(Value::Null),
-            "accountLogin": stored.get("accountLogin").cloned().unwrap_or(Value::Null),
             "repositoryCount": count,
             "sampleRepositories": sample,
             "permissions": minted.get("permissions").cloned().unwrap_or(Value::Null),
@@ -1803,6 +1801,13 @@ impl AgentGithubAppService {
             "tokenExpiresAt": minted.get("expiresAt").cloned().unwrap_or(Value::Null),
             "tokenPrefix": format!("{}…", token.chars().take(4).collect::<String>()),
         });
+        // A legacy connection may omit these fields. Preserve an explicit
+        // null, but do not turn an absent property into a null wire value.
+        for key in ["botLogin", "accountLogin"] {
+            if let Some(value) = stored.get(key) {
+                summary[key] = value.clone();
+            }
+        }
         if data.get("total_count").is_none() {
             summary
                 .as_object_mut()

@@ -1,6 +1,6 @@
 //! An owner notification is a persisted profile-chat message. Both the chat
 //! briefing and the inbox receipt commit before any WebSocket or push event.
-use super::super::{chrono_now, profile_chat_in_transaction, with_service};
+use super::super::{chrono_now, existing_profile_chat, with_service};
 use super::{TeamTools, failed};
 use crate::{
     routes::{chat::ChatRoutes, threads},
@@ -210,8 +210,26 @@ fn deliver(db: &Connection, input: &Value, ctx: &ToolExecutionContext) -> Result
         }
         (session, content)
     } else {
-        let Some(session) = profile_chat_in_transaction(&tx, owner, agent_id, None)? else {
-            return Ok(error(UNAVAILABLE));
+        let Some(session) = existing_profile_chat(&tx, owner, agent_id)? else {
+            // No direct conversation exists. Keep the notification on the worker.
+            let encoded: String = url::form_urlencoded::byte_serialize(thread.as_bytes()).collect();
+            let href = format!("/threads?threadId={encoded}");
+            notification["id"] = json!(id);
+            notification["threadId"] = json!(thread);
+            notification["title"] = json!(header);
+            notification["body"] = json!(body);
+            notification["link"] = json!(href);
+            let published = notification_delivery::publish(&tx, owner, &id, &notification)?;
+            if ctx.cancellation.is_cancelled() {
+                return Ok(error("Cancelled"));
+            }
+            tx.commit()?;
+            return Ok(Delivery {
+                result: json!({"ok":true,"message":if published {"Thread notification queued."} else {"Thread notification already queued."},
+                    "data":{"id":id,"destinationLinks":[{"href":href,"label":"Open thread"}]}}),
+                notification: published.then_some(notification),
+                reply: None,
+            });
         };
         if !private_chat(&tx, &session, &source, agent_id)? {
             return Ok(error(UNAVAILABLE));
@@ -308,6 +326,27 @@ mod tests {
     use super::*;
 
     fn worker() -> (Connection, ToolExecutionContext) {
+        let (db, ctx) = worker_without_chat();
+        super::super::super::profile_chat(&db, "owner", "solo")
+            .unwrap()
+            .unwrap();
+        (db, ctx)
+    }
+
+    #[test]
+    fn notification_without_chat_stays_on_thread() {
+        let (db, ctx) = worker_without_chat();
+        let item = deliver(&db, &json!({"message":"Ready"}), &ctx).unwrap();
+        assert_eq!(item.notification.unwrap()["link"], "/threads?threadId=t");
+        assert!(item.reply.is_none());
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM sessions", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+
+    fn worker_without_chat() -> (Connection, ToolExecutionContext) {
         let (db, ctx) = fixture();
         solo(&db);
         db.execute("UPDATE persona_agents SET data=json_set(data,'$.allowedTools',json('[]')) WHERE id='solo'",[]).unwrap();
@@ -380,7 +419,7 @@ mod tests {
         assert_eq!(
             db.query_row("SELECT count(*) FROM sessions", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            1
+            2
         );
         ctx.cancellation.cancel();
         assert_eq!(deliver(&db, &input, &ctx).unwrap().result["ok"], false);

@@ -1,6 +1,6 @@
 //! A direct relay carries its private permissions only into the admitted turn.
 //! It cannot create a team room or enter the ordinary, unscoped chat queue.
-use super::super::{profile_chat_in_transaction, with_service};
+use super::super::{existing_profile_chat, with_service};
 use super::{Host, ResultValue, Scope, error, invalid};
 use crate::{
     execution::process_runner::ProcessCancellation,
@@ -140,7 +140,7 @@ impl Host<'_> {
             .get(&self.ctx.session_id, Some(owner))
             .map_err(invalid)?
             .ok_or_else(|| error(UNAVAILABLE))?;
-        let session = profile_chat_in_transaction(self.db, owner, id, Some(&source))
+        let session = existing_profile_chat(self.db, owner, id)
             .map_err(invalid)?
             .ok_or_else(|| error(UNAVAILABLE))?;
         if session.id == source.id

@@ -10,5 +10,5 @@
 
 ## 3. Verify
 
-- [ ] 3.1 Run coordinator, route and isolated gateway checks with the notification scenarios.
-- [ ] 3.2 Inspect the dispatch and authority paths and record the results against decision 30.
+- [x] 3.1 Run coordinator, route and isolated gateway checks with the notification scenarios.
+- [x] 3.2 Inspect the dispatch and authority paths and record the results against decision 30.

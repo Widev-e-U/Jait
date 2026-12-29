@@ -300,6 +300,111 @@ fn validate_filled_fields(task: &Value, issues: &mut Vec<Value>) {
 mod tests {
     use super::*;
 
+    // Each case carries the exact input the production reference received.
+    // Instantiation validates tasks but never runs their commands.
+    static REFERENCE: LazyLock<Value> = LazyLock::new(|| {
+        let output = std::process::Command::new("bun")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .args(["--no-env-file", "-e", r#"
+                import {PLAN_TEMPLATES, instantiatePlanTemplate, PlanTemplateError}
+                    from '../gateway/src/services/orchestration/templates.ts';
+                const cases = [];
+                function run(id, params) {
+                    let result;
+                    try { result = instantiatePlanTemplate(id, params); }
+                    catch (e) {
+                        if (!(e instanceof PlanTemplateError)) throw e;
+                        result = {error:e.message, issues:e.issues};
+                    }
+                    cases.push({id, params, result});
+                }
+                const values = {
+                    source:' src/{{target}}.ts ', target:'src/new.rs', testCommand:'test $1',
+                    sourceDir:'src', feature:'Add CSV export', testFile:'tests/export.ts',
+                    bug:'Empty input throws', question:'Why now? 🌟', codeDir:'src/api', doc:'docs/api.md'
+                };
+                for (const {id,parameters} of PLAN_TEMPLATES) {
+                    const required = Object.fromEntries(parameters.filter(p=>p.default===undefined).map(p=>[p.name,values[p.name]]));
+                    run(id,required);
+                    run(id,{...required,unknown:'extra'});
+                    for (const p of parameters) {
+                        const name = p.name;
+                        for (const value of [null, 3, ' \t ', '\uFEFFsafe/value\uFEFF', '😀'.repeat(1001)]) {
+                            run(id,{...required,[name]:value});
+                        }
+                        if (p.default===undefined) {
+                            const missing = {...required}; delete missing[name]; run(id,missing);
+                        }
+                    }
+                }
+                for (const doc of ['../outside','/root','src','./src/.','dir\\file','docs/*','name:report','.', 'd'.repeat(79)+'😀'+'d'.repeat(161)]) {
+                    run('docs-update',{doc, codeDir:'src'});
+                }
+                run('code-migration',{source:'lib',target:'lib',testCommand:'test'});
+                run('code-migration',{source:'lib',target:'name:writer',testCommand:'test'});
+                run('code-migration',{source:'lib',target:'src/ok',testCommand:'😀'.repeat(1000)});
+                run('absent',{});
+                console.log(JSON.stringify({templates:PLAN_TEMPLATES,cases}));
+            "#])
+            .output()
+            .expect("Bun is required for the plan template comparison");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).expect("plan template reference data")
+    });
+
+    #[test]
+    fn embedded_template_catalog_matches_the_current_typescript_definitions() {
+        let embedded: Value = serde_json::from_str(CATALOG_JSON).unwrap();
+        assert_eq!(embedded["templates"], REFERENCE["templates"]);
+    }
+
+    #[test]
+    fn every_template_preserves_defaults_literals_and_proposed_tasks() {
+        let mut ids = std::collections::BTreeSet::new();
+        for case in REFERENCE["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|case| case["result"].get("tasks").is_some())
+        {
+            let id = case["id"].as_str().unwrap();
+            let tasks = instantiate(id, case["params"].as_object().unwrap()).unwrap();
+            assert_eq!(tasks, case["result"], "{id}");
+            assert!(
+                tasks["tasks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|task| task["status"] == "proposed")
+            );
+            ids.insert(id);
+        }
+        assert_eq!(ids.len(), CATALOG.templates.len());
+    }
+
+    #[test]
+    fn invalid_template_fields_preserve_reference_issues_and_order() {
+        let mut rejected = 0;
+        for case in REFERENCE["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|case| case["result"].get("error").is_some())
+        {
+            let id = case["id"].as_str().unwrap();
+            let error = instantiate(id, case["params"].as_object().unwrap()).unwrap_err();
+            assert_eq!(error, case["result"], "{} {:?}", id, case["params"]);
+            rejected += 1;
+        }
+        assert!(rejected > 75);
+    }
+
     #[test]
     fn template_defaults_apply_only_to_omitted_parameters() {
         let mut params = Map::from_iter([

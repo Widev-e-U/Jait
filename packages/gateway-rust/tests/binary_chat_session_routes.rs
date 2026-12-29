@@ -467,6 +467,18 @@ async fn restart_from_deletes_the_edited_message_and_everything_after_it() {
         "a refused restart deletes nothing"
     );
 
+    // A refused second delete must leave the entire suffix available for retry.
+    db.execute_batch(
+        "CREATE TRIGGER refuse_edit BEFORE DELETE ON messages WHEN OLD.id='r4'
+         BEGIN SELECT RAISE(IGNORE); END;",
+    )
+    .unwrap();
+    let (status, body) = restart(&owner, json!({"messageIndex": 2})).await;
+    assert_eq!(status, 500, "{body}");
+    assert_eq!(remaining(), ["r1", "r2", "r3", "r4"]);
+    assert!(!body.to_string().contains("second"));
+    db.execute_batch("DROP TRIGGER refuse_edit").unwrap();
+
     // Index 3 is an assistant row, so the restart falls back to the user message before it.
     let (status, body) = restart(
         &owner,

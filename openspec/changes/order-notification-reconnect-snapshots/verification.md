@@ -17,3 +17,12 @@ The earlier frozen mobile library batch predates this change. Its results cannot
 ## Integrated library scenarios
 
 Execution `3c315965-f4f1-4427-a440-3ebb2ac4a1bb` on terminal `term-01a2c066-39e4-75fd-b5e5-7423527fb7e2` passed [96 Rust gateway tests](../../../.jait/artifacts/bible-current-batch-01a2bd25.log). All 29 selected files matched the snapshot before and after the batch. The suspended subscription ordered the snapshot before later clears. The socket kept its original identity and handled lookup failure, timeout, cancellation and full queues. This run preceded the saved execution wait change and excludes isolated binaries.
+
+## Isolated gateway results
+
+The running user's completion survived reconnect. Other users could not take the receipt. Read synchronization passed. The suspended subscription test above covers the precise ordering race.
+
+- [thread_completion_notification_survives_reconnect_and_is_owned_by_the_runner](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/006-binary_thread_turns.log)
+- [completed_chat_turn_notifies_and_notification_read_clears_it_through_the_binary](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/004-binary_thread_turns.log)
+
+See the [shared run and its limits](../use-scheduler-zones-for-mobile-routines/verification.md#initial-gateway-run). Only the listed cases are counted here.

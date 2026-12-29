@@ -381,6 +381,47 @@ fn measurement(value: &Value) -> Option<LoopMeasurement> {
     })
 }
 
+const PROGRESS_UPDATE_LIMIT: usize = 1000;
+
+fn valid_progress_id(id: &str) -> bool {
+    id.len() <= 64
+        && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn progress_updates(doc: &JsonDocument, id: usize) -> Option<Vec<LoopProgressUpdate>> {
+    let JsonValue::Array(items) = &doc.nodes[id] else {
+        return None;
+    };
+    if items.len() > PROGRESS_UPDATE_LIMIT {
+        return None;
+    }
+    items
+        .iter()
+        .map(|&item| {
+            let get = |key| field(doc, item, key);
+            let progress_id = match get("progressId") {
+                Some(id) => {
+                    let name = String::from_utf16(&doc.string(id)?.0).ok()?;
+                    if !valid_progress_id(&name) {
+                        return None;
+                    }
+                    Some(name)
+                }
+                None => None,
+            };
+            Some(LoopProgressUpdate {
+                revision: integer(doc, get("revision")?, 0.0)?,
+                progress_id,
+                summary: text(doc, get("summary")?, 1, 8000, false)?,
+                updated_at: text(doc, get("updatedAt")?, 0, usize::MAX, false)?,
+            })
+        })
+        .collect()
+}
+
 fn parse_at(doc: &JsonDocument, id: usize) -> Option<ChatLoop> {
     let get = |key| field(doc, id, key);
     let status = text(doc, get("status")?, 0, usize::MAX, false)?;
@@ -435,9 +476,10 @@ fn parse_at(doc: &JsonDocument, id: usize) -> Option<ChatLoop> {
         summary: text(doc, get("summary")?, 0, 8000, false)?,
         next_message: text(doc, get("nextMessage")?, 0, 8000, false)?,
         evidence: texts(doc, get("evidence")?, 0, 20, 0, 2000, false)?,
-        progress_updates: get("progressUpdates")
-            .and_then(|v| serde_json::from_str(&doc.stringify_value(v)).ok())
-            .unwrap_or_default(),
+        progress_updates: match get("progressUpdates") {
+            Some(id) => progress_updates(doc, id)?,
+            None => Vec::new(),
+        },
         wait_for_execution: match get("waitForExecution") {
             Some(wait) => Some(LoopExecutionWait {
                 terminal_id: text(doc, field(doc, wait, "terminalId")?, 1, 200, false)?,
@@ -2008,9 +2050,7 @@ impl<'a> ChatLoopService<'a> {
                 summary: Utf16Text(vec![]),
                 next_message: Utf16Text(vec![]),
                 evidence: vec![],
-                progress_updates: old
-                    .as_ref()
-                    .map_or_else(Vec::new, |s| s.progress_updates.clone()),
+                progress_updates: Vec::new(),
                 wait_for_execution: None,
                 execution_criteria: Some(tracked),
                 execution_evidence: None,
@@ -2508,6 +2548,11 @@ impl<'a> ChatLoopService<'a> {
                 .filter(|value| *value < count || outcome == "complete")
                 .ok_or("Provide a valid completed milestone count. Finishing the last milestone requires outcome=complete.")
         }).transpose()?;
+        if let Some(value) = input.get("progressId")
+            && !value.as_str().is_some_and(valid_progress_id)
+        {
+            return Err("Use a progress ID of 1–64 letters, numbers, dots, underscores or hyphens, starting with a letter or number".into());
+        }
         let mut issues = vec![];
         if let Some(value) = input
             .get("nextMessage")
@@ -2752,22 +2797,21 @@ impl<'a> ChatLoopService<'a> {
                 state
                     .progress_updates
                     .iter()
-                    .find(|u| u.progress_id.as_deref() == Some(pid))
-                    .cloned()
+                    .position(|u| u.progress_id.as_deref() == Some(pid))
             });
-            if let Some(pid) = &progress_id {
-                state
-                    .progress_updates
-                    .retain(|u| u.progress_id.as_deref() != Some(pid.as_str()));
-            }
-            let revision = previous.map_or(state.revision + 1.0, |p| p.revision);
+            let revision = previous.map_or(state.revision + 1.0, |index| {
+                state.progress_updates.remove(index).revision
+            });
             state.progress_updates.push(LoopProgressUpdate {
                 revision,
                 progress_id,
                 summary: Utf16Text(summary.encode_utf16().collect()),
                 updated_at: Utf16Text::from(iso((self.runtime.clock)())?),
             });
-            let excess = state.progress_updates.len().saturating_sub(1000);
+            let excess = state
+                .progress_updates
+                .len()
+                .saturating_sub(PROGRESS_UPDATE_LIMIT);
             if excess > 0 {
                 state.progress_updates.drain(..excess);
             }
@@ -3094,6 +3138,9 @@ fn milestone_lines(s: &ChatLoop) -> Vec<Utf16Text> {
         ),
         Utf16Text::from(
             "Prefer loop.progress with a project JSON ledger or a file containing completed, total and unit. With automatic tracking omit measurement. Otherwise for a known workload, report measurement on loop.check at real checkpoints. Use a stable workId, short unit, observed completed count and known total. Prefer whole-loop counts; include zero-based milestone only for the current step. Never estimate from time or milestones. Send null to clear obsolete counts. A full count does not verify completion.",
+        ),
+        Utf16Text::from(
+            "Keep Progress updates current throughout the loop, even when the milestone count stays the same. Use loop.check with outcome=continue and a distinct stable progressId for each substantial step, such as a batch. Publish the step when it starts. As its status changes, reuse that ID to update its row. When a pending check or blocker changes, report the observed result before moving on, including after resuming from a terminal wait. Carry forward the current completedMilestones count until a milestone is verified.",
         ),
         Utf16Text::from(
             "As soon as you verify a new milestone, call loop.check with outcome=continue and the updated completedMilestones count before starting the next milestone or waiting on a command, even in the middle of a turn. Include a short summary of what you verified and what comes next. Use the latest revision for each check; this updates the visible progress card and you can keep working in the same turn. Report the count of consecutive milestones finished from the start on every check. Finishing the last milestone requires an accepted outcome=complete check.",

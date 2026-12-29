@@ -113,6 +113,8 @@ pub fn call_request(
     let bun = std::env::var("JAIT_CONTRACT_BUN").unwrap_or_else(|_| "bun".into());
     let mut command = Command::new(bun);
     command
+        // Bun otherwise imports workspace credentials after env_clear().
+        .arg("--no-env-file")
         .arg(root.join("tests/contract/drivers/internals.ts"))
         .current_dir(root)
         .env_clear()

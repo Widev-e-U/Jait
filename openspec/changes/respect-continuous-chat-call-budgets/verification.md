@@ -21,3 +21,12 @@ Execution `76f567d6-5f92-4459-a887-0253e0a02d0a` ran 32 passing library tests. T
 ## Integrated library scenarios
 
 Execution `3c315965-f4f1-4427-a440-3ebb2ac4a1bb` on terminal `term-01a2c066-39e4-75fd-b5e5-7423527fb7e2` passed [96 Rust gateway tests](../../../.jait/artifacts/bible-current-batch-01a2bd25.log). All 29 selected files matched the snapshot before and after the batch. The coordinator renewed continuous deadlines and call allowances without losing bounded, nested, cancellation or revocation controls. A limited HTTP turn still offered continuation without an alert. This run preceded the saved execution wait change and excludes isolated binaries.
+
+## Isolated gateway results
+
+The settings-backed gateway completed six model requests with a two-round interval. It sent the final alert once and replayed the same terminal result. The ordinary completion and read control also passed.
+
+- [continuous_chat_notifies_only_after_the_final_answer](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/002-binary_thread_turns.log)
+- [completed_chat_turn_notifies_and_notification_read_clears_it_through_the_binary](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/004-binary_thread_turns.log)
+
+See the [shared run and its limits](../use-scheduler-zones-for-mobile-routines/verification.md#initial-gateway-run). Only the listed cases are counted here.

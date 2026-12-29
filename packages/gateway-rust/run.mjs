@@ -91,8 +91,8 @@ const cargoArgs = mode === 'fmt'
   : [mode, '--locked', '--manifest-path', manifest, ...args];
 const tracked = mode !== 'fmt' && mode !== 'run';
 const run = tracked ? startRun(root, 'cargo-runs', { mode, args }) : null;
-// Trial for native, filtered unit tests only. Nested callers own their lock.
-const isolated = process.platform === 'linux' && process.env.JAIT_RUST_ISOLATE_FILTERS === '1'
+// Isolate native, filtered unit tests only. Nested callers own their lock.
+const isolated = process.platform === 'linux' && process.env.JAIT_RUST_ISOLATE_FILTERS !== '0'
   && !process.env.JAIT_RUST_BUILD_QUEUE_HELD && !process.env.CARGO_BUILD_TARGET
   && !Object.keys(process.env).some(key => /^CARGO_TARGET_.*_RUNNER$/.test(key))
   && mode === 'test' && ['-p', '--package'].includes(args[0]) && args[1] === 'jait-gateway'

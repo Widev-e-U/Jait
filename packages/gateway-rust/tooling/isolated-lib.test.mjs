@@ -22,9 +22,9 @@ test('filtered gateway tests reuse Cargo output outside admission', {
     'rust-build-resources.mjs', 'isolated-lib.mjs', 'rustc-queue.sh']) {
     copyFileSync(new URL(name, import.meta.url), join(crate, 'tooling', name));
   }
-  const env = { ...process.env, JAIT_RUST_ISOLATE_FILTERS: '1', CARGO_NET_OFFLINE: 'true',
+  const env = { ...process.env, CARGO_NET_OFFLINE: 'true',
     JAIT_RUST_COMMAND_TIMEOUT_SECONDS: '20', TMPDIR: root, CARGO_BUILD_JOBS: '1' };
-  for (const key of ['JAIT_RUST_BUILD_QUEUE_ROOT', 'JAIT_RUST_BUILD_QUEUE_HELD',
+  for (const key of ['JAIT_RUST_ISOLATE_FILTERS', 'JAIT_RUST_BUILD_QUEUE_ROOT', 'JAIT_RUST_BUILD_QUEUE_HELD',
     'JAIT_RUSTC_QUEUE_LOCK', 'RUSTC_WRAPPER', 'CARGO_BUILD_BUILD_DIR', 'CARGO_TARGET_DIR']) delete env[key];
   env.JAIT_RUSTC_QUEUE_LOCK = join(root, 'fixture.lock');
   const manifest = join(crate, 'Cargo.toml');
@@ -47,9 +47,9 @@ test('filtered gateway tests reuse Cargo output outside admission', {
 `;
   writeFileSync(source, code);
   execFileSync('cargo', ['generate-lockfile', '--manifest-path', manifest], { cwd: root, env });
-  async function run(filter, isolated = '1') {
+  async function run(filter, isolated) {
     const child = spawn(process.execPath, [join(crate, 'run.mjs'), 'test', '-p', 'jait-gateway',
-      '--lib', '--', filter], { cwd: root, env: { ...env, JAIT_RUST_ISOLATE_FILTERS: isolated } });
+      '--lib', '--', filter], { cwd: root, env: isolated ? { ...env, JAIT_RUST_ISOLATE_FILTERS: isolated } : env });
     let log = '';
     for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { log += chunk; });
     const [exit] = await once(child, 'close');

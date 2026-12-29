@@ -181,6 +181,57 @@ mod tests {
     }
 
     #[test]
+    fn teams_accounts_match_the_reference_for_missing_fields_and_tenant_limits() {
+        let tenants = (0..205)
+            .map(|i| {
+                json!({
+                    "id":format!("aaaaaaaa-aaaa-aaaa-aaaa-{i:012x}"),
+                    "name":format!("  Tenant {i}  "),
+                    "connected":i % 2 == 0,
+                })
+            })
+            .collect::<Vec<_>>();
+        let accounts = json!([
+            null, false, {}, {"id":5}, {"id":""},
+            {"id":"a","name":"legacy@example.org","state":"expired","tenantError":"x".repeat(220),
+                "signInEmail":"bad","tenants":tenants,"unexpected":"private"},
+            {"id":"b","state":"connected","signInEmail":"sam+work@example.com","tenants":[
+                {"id":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","name":"Team","state":"disconnected","connected":true},
+                {"id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","name":"Duplicate"},
+                {"id":"22222222-2222-2222-2222-222222222222","name":"\u{feff} Unknown \u{feff}","state":"invalid","connected":true},
+                {"id":"33333333-3333-3333-3333-333333333333","name":"🦊".repeat(101),"state":"connected"},
+                {"id":"44444444-4444-4444-4444-444444444444","name":"Guest","state":"expired","connected":true},
+                {"id":"55555555-5555-5555-5555-555555555555","name":"Active","state":"connected","connected":false}
+            ]},
+            {"id":"c","name":"Guest","signInEmail":"example#EXT#@tenant.example.com","tenants":null},
+            {"id":"d","name":"D","detail":"Waiting","expiresAt":"later","signInEmail":"x..y@example.com"}
+        ]);
+        let child = std::process::Command::new("bun")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("ACCOUNTS_FIXTURE", accounts.to_string())
+            .args(["--no-env-file", "-e", r#"
+                import {normaliseAccounts} from "../gateway/src/services/bridge-status.ts";
+                console.log(JSON.stringify(normaliseAccounts(JSON.parse(process.env.ACCOUNTS_FIXTURE))));
+            "#])
+            .output()
+            .expect("Bun is required for the Teams status comparison");
+        assert!(
+            child.status.success(),
+            "{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        let expected: Value = serde_json::from_slice(&child.stdout).unwrap();
+        let actual = normalize(&json!({"state":"connected","accounts":accounts}));
+        assert_eq!(actual["accounts"], expected);
+        assert_eq!(
+            actual["accounts"][0]["tenants"].as_array().unwrap().len(),
+            MAX_TENANTS
+        );
+    }
+
+    #[test]
     fn teams_status_falls_back_on_unsuitable_probe_output() {
         assert_eq!(from_probe(b"[]")["state"], "unknown");
         assert_eq!(from_probe(b"invalid")["state"], "error");

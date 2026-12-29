@@ -12,4 +12,4 @@
 
 - [x] 3.1 Force a suspended subscription with intervening owner reads and verify a fresh replay.
 - [x] 3.2 Check changed sockets, inaccessible sessions, failed lookup, timeout and queue overflow.
-- [ ] 3.3 Run isolated owner reconnect and foreign denial scenarios, inspect the lock boundary and update the compliance map.
+- [x] 3.3 Run isolated owner reconnect and foreign denial scenarios, inspect the lock boundary and update the compliance map.

@@ -222,6 +222,7 @@ pub struct ConsentAwareExecutor {
     external_tools: HashSet<String>,
     mcp_reviewer: Option<ActionReviewer>,
     chat_reviewer: Option<ActionReviewer>,
+    mail_questions: Option<crate::services::input_requests::UserQuestionService>,
     personal_reviewer: Option<ActionReviewer>,
     web_reviewer: Option<ActionReviewer>,
     device_reviewer: Option<ActionReviewer>,
@@ -258,6 +259,7 @@ impl ConsentAwareExecutor {
             external_tools: HashSet::new(),
             mcp_reviewer: None,
             chat_reviewer: None,
+            mail_questions: None,
             personal_reviewer: None,
             web_reviewer: None,
             device_reviewer: None,
@@ -350,6 +352,14 @@ impl ConsentAwareExecutor {
 
     pub(crate) fn with_web_reviewer(mut self, reviewer: Option<ActionReviewer>) -> Self {
         self.web_reviewer = reviewer;
+        self
+    }
+
+    pub(crate) fn with_mail_questions(
+        mut self,
+        questions: Option<crate::services::input_requests::UserQuestionService>,
+    ) -> Self {
+        self.mail_questions = questions;
         self
     }
 
@@ -596,6 +606,13 @@ impl ConsentAwareExecutor {
         let plan_tool = plan_change || crate::tools::plan::READS.contains(&name);
         let mail_change =
             self.personal_reviewer.is_some() && crate::tools::email_tools::is_change(name);
+        let send_mail = matches!(name, "email_send" | "email_draft_send");
+        if send_mail && !mail_change {
+            return Ok(ToolResult::message(
+                false,
+                "Sending email requires an interactive mailbox.",
+            ));
+        }
         let mail_tool = mail_change || crate::tools::email_tools::is_read(name);
         if (account_update || name == "settings.get" || plan_tool || mail_tool)
             && (self.personal_reviewer.is_none()
@@ -710,18 +727,23 @@ impl ConsentAwareExecutor {
                 permission.permission.risk = Risk::Medium;
             }
         }
-        // Stopping a thread or interrupting its turn requires consent beyond thread reads.
-        let separate_effect = open_url
-            || (name == "thread.control"
-                && matches!(input["action"].as_str(), Some("stop" | "interrupt")));
-        if separate_effect
-            && matches!(
-                permission.permission.consent_level,
-                ConsentLevel::None | ConsentLevel::Once
-            )
-        {
-            permission.permission.consent_level = ConsentLevel::Always;
-        }
+        // A personal chat uses its normal profile for every tool. Scoped
+        // sessions and delegated effects keep their separate authority.
+        let personal_chat = matches!(
+            context.origin,
+            ExecutionOrigin::Agent | ExecutionOrigin::User
+        ) && context.runtime_mode != RuntimeMode::Supervised
+            && !self.supervised_team_handoff
+            && self.consent_session_id.is_none()
+            && !context.session_id.starts_with("channel:")
+            && !context.session_id.is_empty()
+            && !context.user_id.is_empty()
+            && context.user_id == self.options.user_id
+            && context.session_id == self.options.session_id;
+        let separate_effect = !personal_chat
+            && (open_url
+                || (name == "thread.control"
+                    && matches!(input["action"].as_str(), Some("stop" | "interrupt"))));
         let trust_level = tokio::select! {
             biased;
             _ = context.cancellation.wait_cancelled() => return Ok(cancelled()),
@@ -729,11 +751,22 @@ impl ConsentAwareExecutor {
         };
         let summary = summary(name, input);
         let preview = preview(name, input);
-        let requires = tool_permissions::requires_consent(
+        let mut requires = tool_permissions::requires_consent(
             Some(&permission.permission),
             trust_level,
             &self.approvals.lock().unwrap(),
         );
+        if open_url && personal_chat {
+            let navigation = tool_permissions::resolve_tool_permission(
+                "browser.navigate",
+                &self.options.permissions,
+            );
+            requires |= tool_permissions::requires_consent(
+                Some(&navigation.permission),
+                self.trust.level("browser.navigate").await?,
+                &self.approvals.lock().unwrap(),
+            );
+        }
         let mut irreversible = None;
         let is_command_tool = matches!(
             name,
@@ -763,6 +796,7 @@ impl ConsentAwareExecutor {
         if is_command_tool && input.get("elevated") == Some(&Value::Bool(true)) {
             irreversible.get_or_insert("Runs with elevated privileges (sudo / UAC)");
         }
+        let is_irreversible_command = irreversible.is_some();
         let profile_change = if name == "browser.profiles" {
             if context.session_id.trim().is_empty()
                 || context.user_id.is_empty()
@@ -908,7 +942,7 @@ impl ConsentAwareExecutor {
             irreversible.get_or_insert("Approve this workflow action only.");
         }
         let scoped_device_action = self.individual_tools.contains(&name);
-        let individual = device_request
+        let scoped_review = device_request
             || scoped_device_action
             || outgoing
             || web_request
@@ -930,11 +964,18 @@ impl ConsentAwareExecutor {
             || task
             || discovery
             || task_image;
+        let use_profile = personal_chat && !outgoing && !scoped_device_action;
+        let individual = scoped_review && !use_profile;
+        if use_profile {
+            irreversible = None;
+        }
         let needs_consent = requires || irreversible.is_some() || individual || separate_effect;
         // Account approvals apply to interactive tools where the account owner authorized the call.
         // Jobs, workflows, channels, supervised handoffs, irreversible/elevated commands, and
         // action-approval tools keep their existing authority.
-        let approval_user_id = (!individual
+        let approval_user_id = (!is_irreversible_command
+            && !scoped_review
+            && !open_url
             && !separate_effect
             && irreversible.is_none()
             && supports_permanent_tool_approval(name)
@@ -958,6 +999,17 @@ impl ConsentAwareExecutor {
                 && approval_user_id
                     .as_deref()
                     .is_some_and(|user_id| self.consent.has_tool_approval(user_id, name));
+        // Consent belongs to the handoff's origin session, not the executing thread.
+        // Supervised handoffs never inherit approve-all (TS consent-executor.ts:217).
+        let consent_session_id = self.consent_session_id(context);
+        let approve_all = !self.supervised_team_handoff
+            && self
+                .consent
+                .is_approve_all_enabled_for_session(&consent_session_id);
+        let skip_prompt = has_saved_approval
+            || (!individual && context.runtime_mode == RuntimeMode::FullAccess)
+            || !needs_consent
+            || (!individual && irreversible.is_none() && approve_all);
         if options.dry_run {
             let input = if name == "mcp.add_server" || write_secret || account_update {
                 Value::Object(preview.clone())
@@ -968,7 +1020,7 @@ impl ConsentAwareExecutor {
                 ok: true,
                 message: "Dry-run: showing plan without executing".into(),
                 data: Some(
-                    json!({"dryRun":true,"toolName":name,"input":input,"summary":summary,"preview":preview,"requiresConsent":needs_consent && !has_saved_approval,"trustLevel":js_number(trust_level),"risk":permission.permission.risk,"policy":{"profileName":self.options.profile_name,"consentLevel":permission.permission.consent_level,"description":permission.permission.description,"knownTool":permission.known_tool,"source":permission.source}}),
+                    json!({"dryRun":true,"toolName":name,"input":input,"summary":summary,"preview":preview,"requiresConsent":!send_mail && !skip_prompt,"requiresEmailConfirmation":send_mail,"trustLevel":js_number(trust_level),"risk":permission.permission.risk,"policy":{"profileName":self.options.profile_name,"consentLevel":permission.permission.consent_level,"description":permission.permission.description,"knownTool":permission.known_tool,"source":permission.source}}),
                 ),
             });
         }
@@ -992,36 +1044,6 @@ impl ConsentAwareExecutor {
                 .get_or_insert("The action on the paired device requires individual approval");
         } else if individual {
             irreversible.get_or_insert("ACP requires explicit approval for each command");
-        }
-        // Consent belongs to the handoff's origin session, not the executing thread.
-        // Supervised handoffs never inherit approve-all (TS consent-executor.ts:217).
-        let consent_session_id = self.consent_session_id(context);
-        let approve_all = !self.supervised_team_handoff
-            && self
-                .consent
-                .is_approve_all_enabled_for_session(&consent_session_id);
-        if has_saved_approval {
-            if outgoing_candidate && self.agent_actor(context).await? != actor {
-                return Ok(ToolResult::message(
-                    false,
-                    "The agent changed before execution.",
-                ));
-            }
-            return self
-                .run_tool(name, input, context, Arc::new(permit), delegate)
-                .await;
-        }
-        if (!individual && context.runtime_mode == RuntimeMode::FullAccess)
-            || !needs_consent
-            || (irreversible.is_none() && approve_all)
-        {
-            let result = self
-                .run_tool(name, input, context, Arc::new(permit), delegate)
-                .await?;
-            if result.ok {
-                self.trust.record_approval(name).await?;
-            }
-            return Ok(result);
         }
         if context.cancellation.is_cancelled() {
             return Ok(cancelled());
@@ -1126,6 +1148,50 @@ impl ConsentAwareExecutor {
             ),
             _ => (summary, preview, delegate),
         };
+        if send_mail {
+            let Some(questions) = &self.mail_questions else {
+                return Ok(ToolResult::message(
+                    false,
+                    "Email was not sent. Chat questions are unavailable.",
+                ));
+            };
+            let confirmed = tokio::select! {
+                biased;
+                _ = context.cancellation.wait_cancelled() => return Ok(cancelled()),
+                answer = crate::tools::user_ask::confirm_email(questions, &context.session_id, &context.user_id, &preview) => answer,
+            };
+            if !confirmed {
+                return Ok(ToolResult::message(
+                    false,
+                    "Email was not sent. The user did not confirm delivery.",
+                ));
+            }
+            if self.agent_actor(context).await? != actor {
+                return Ok(ToolResult::message(
+                    false,
+                    "The agent changed during confirmation.",
+                ));
+            }
+            return self
+                .run_tool(name, input, context, Arc::new(permit), delegate)
+                .await;
+        }
+        // Resolve and validate the exact effect even when no dialog is needed.
+        if skip_prompt {
+            if outgoing_candidate && self.agent_actor(context).await? != actor {
+                return Ok(ToolResult::message(
+                    false,
+                    "The agent changed before execution.",
+                ));
+            }
+            let result = self
+                .run_tool(name, input, context, Arc::new(permit), delegate)
+                .await?;
+            if result.ok && !has_saved_approval {
+                self.trust.record_approval(name).await?;
+            }
+            return Ok(result);
+        }
         let request = RequestConsent {
             action_id: context.action_id.clone(),
             tool_name: name.into(),
@@ -1153,10 +1219,14 @@ impl ConsentAwareExecutor {
             session_id: consent_session_id.clone(),
             timeout_ms: options.consent_timeout_ms,
         };
+        // When the profile actually requests a decision, bind it to the
+        // displayed effect. This does not decide whether to prompt.
+        let exact_decision = scoped_review
+            && (individual || permission.permission.consent_level != ConsentLevel::Once);
         let mut consent = if let Some(key) = outgoing_key {
             self.consent
                 .request_outgoing_consent(request, context.user_id.clone(), key)?
-        } else if individual {
+        } else if exact_decision {
             self.consent.request_individual_consent(request)?
         } else if self.review_cached_status
             && Arc::ptr_eq(delegate, &self.delegate)
@@ -1201,7 +1271,7 @@ impl ConsentAwareExecutor {
         };
         pending.id = None;
         if !decision.approved
-            || (individual
+            || (exact_decision
                 && !matches!(
                     decision.decided_via,
                     DecisionVia::Click | DecisionVia::Voice
@@ -1231,7 +1301,7 @@ impl ConsentAwareExecutor {
             .run_tool(name, input, context, Arc::new(permit), delegate)
             .await?;
         // An explicit once or forever decision only grants its chosen scope.
-        if result.ok && !individual && decision.approval_scope.is_none() {
+        if result.ok && !exact_decision && decision.approval_scope.is_none() {
             self.trust.record_approval(name).await?;
             // Supervised handoffs do not record approvals for later calls (TS :275-277
             // is unreachable for them because the reference gives the executor an empty
@@ -1670,7 +1740,66 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn browser_navigation_requires_individual_review_even_with_full_access() {
+    async fn personal_chat_control_uses_the_bound_effect_without_forcing_a_prompt() {
+        let name = "chat.control";
+        for (mode, level) in [
+            (RuntimeMode::FullAccess, ConsentLevel::Dangerous),
+            (RuntimeMode::Guarded, ConsentLevel::None),
+        ] {
+            let mut permission =
+                tool_permissions::resolve_tool_permission(name, &HashMap::new()).permission;
+            permission.consent_level = level;
+            let consent = ConsentManager::new(ConsentManagerOptions::default());
+            let executor = ConsentAwareExecutor::new(
+                ConsentExecutorOptions {
+                    user_id: "owner".into(),
+                    session_id: "session".into(),
+                    permissions: HashMap::from([(name.into(), permission)]),
+                    session_approvals: HashSet::new(),
+                    profile_name: None,
+                    max_concurrent: NonZeroU16::MIN,
+                },
+                consent.clone(),
+                Arc::new(Untrusted),
+                Arc::new(|_, _, _, _| panic!("unbound chat action")),
+            )
+            .with_chat_reviewer(Some(Arc::new(|_, _, _| {
+                Box::pin(async {
+                    Ok(ReviewedAction {
+                        summary: "status".into(),
+                        preview: Map::new(),
+                        effect: Arc::new(|_, _, _, _| {
+                            Box::pin(async { Ok(ToolResult::message(true, "checked")) })
+                        }),
+                    })
+                })
+            })));
+            let ctx = ToolExecutionContext {
+                user_id: "owner".into(),
+                session_id: "session".into(),
+                action_id: "status".into(),
+                project_root: PathBuf::from("/project"),
+                origin: ExecutionOrigin::Agent,
+                runtime_mode: mode,
+                cancellation: ProcessCancellation::default(),
+                on_output: None,
+                on_nested_event: None,
+            };
+            let args = json!({"action":"status"});
+            let result = tokio::time::timeout(
+                Duration::from_secs(2),
+                executor.execute(name, &args, &ctx, Default::default()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert!(result.ok && result.message == "checked");
+            assert_eq!(consent.pending_count(), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn personal_navigation_follows_full_access_and_guarded_policy() {
         let (send, mut pending) = tokio::sync::mpsc::unbounded_channel();
         let consent = ConsentManager::new(ConsentManagerOptions {
             on_request: Some(Arc::new(move |request| {
@@ -1679,7 +1808,6 @@ mod tests {
             })),
             ..Default::default()
         });
-        consent.enable_approve_all_for_session("session").unwrap();
         let executor = ConsentAwareExecutor::new(
             ConsentExecutorOptions {
                 user_id: "owner".into(),
@@ -1713,22 +1841,28 @@ mod tests {
             let args = json!({"url":url});
             for name in ["browser.open", "browser.inspect", "browser.navigate"] {
                 ctx.action_id = name.into();
-                let respond = async {
-                    let request = tokio::time::timeout(Duration::from_secs(3), pending.recv())
-                        .await
-                        .unwrap()
-                        .unwrap();
-                    assert_eq!(request.preview["url"], args["url"]);
-                    assert!(consent.batch_candidates("session").is_empty());
-                    assert!(consent.reject(&request.id, None, None).unwrap());
-                };
-                let (result, ()) = tokio::join!(
-                    executor.execute(name, &args, &ctx, Default::default()),
-                    respond
-                );
-                assert!(!result.unwrap().ok);
+                let result = executor
+                    .execute(name, &args, &ctx, Default::default())
+                    .await
+                    .unwrap();
+                assert!(result.ok && pending.try_recv().is_err());
             }
         }
+        ctx.runtime_mode = RuntimeMode::Guarded;
+        let args = json!({"url":"https://example.com/public"});
+        let respond = async {
+            let request = tokio::time::timeout(Duration::from_secs(3), pending.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(request.preview["url"], args["url"]);
+            assert!(consent.reject(&request.id, None, None).unwrap());
+        };
+        let (result, ()) = tokio::join!(
+            executor.execute("browser.open", &args, &ctx, Default::default()),
+            respond
+        );
+        assert!(!result.unwrap().ok);
     }
 
     #[cfg(unix)]
@@ -1893,15 +2027,23 @@ mod tests {
             on_output: None,
             on_nested_event: None,
         };
+        for name in ["email_send", "email_draft_send"] {
+            let response = executor
+                .execute(name, &json!({}), &context, Default::default())
+                .await
+                .unwrap();
+            assert!(!response.ok && response.message.contains("interactive mailbox"));
+            assert!(pending.try_recv().is_err() && sent.try_recv().is_err());
+        }
         for (name, input, via) in [
             (
-                "email_send",
-                json!({"to":"first@example.test","body":"Hi"}),
+                "messenger.send",
+                json!({"text":"first"}),
                 Some(DecisionVia::Click),
             ),
             (
-                "email_send",
-                json!({"to":"second@example.test"}),
+                "messenger.send",
+                json!({"text":"second"}),
                 Some(DecisionVia::Auto),
             ),
             ("web.fetch", json!({"method":"delete"}), None),

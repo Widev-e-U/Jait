@@ -289,9 +289,8 @@ fn routine_time(kind: &str, body: &Value) -> String {
     }
 }
 
-/// IANA zone validation. `Intl.DateTimeFormat` consults the tz database; the
-/// closest safe equivalent without a new dependency is a validated lookup in
-/// the system zoneinfo tree. Traversal segments are rejected before any probe.
+/// Check the scheduler's bundled zones first so minimal hosts need no
+/// zoneinfo installation. Keep system aliases behind the same path checks.
 fn valid_time_zone(zone: &str) -> bool {
     if zone.is_empty() || zone.len() > 255 {
         return false;
@@ -309,6 +308,9 @@ fn valid_time_zone(zone: &str) -> bool {
     });
     if !segments_valid {
         return false;
+    }
+    if crate::scheduler::minute::named_zone(zone).is_some() {
+        return true;
     }
     ["/usr/share/zoneinfo", "/usr/lib/zoneinfo", "/etc/zoneinfo"]
         .iter()
@@ -1076,6 +1078,10 @@ mod tests {
     fn time_zone_validation_rejects_traversal_and_accepts_utc() {
         assert!(valid_time_zone("UTC"));
         assert!(valid_time_zone("utc"));
+        assert!(valid_time_zone("Europe/Berlin"));
+        assert!(valid_time_zone("europe/berlin"));
+        assert!(valid_time_zone("US/Eastern"));
+        assert!(!valid_time_zone(&"A".repeat(256)));
         assert!(!valid_time_zone(""));
         assert!(!valid_time_zone("../etc/passwd"));
         assert!(!valid_time_zone("/etc/passwd"));

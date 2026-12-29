@@ -72,6 +72,16 @@ async fn execute(
     fields: &[(&str, &str)],
     deadline: Duration,
 ) -> Result<Vec<u8>, ()> {
+    execute_bounded(cmd, stdin, fields, deadline, 1024 * 1024).await
+}
+
+async fn execute_bounded(
+    cmd: &str,
+    stdin: Option<Vec<u8>>,
+    fields: &[(&str, &str)],
+    deadline: Duration,
+    output_limit: usize,
+) -> Result<Vec<u8>, ()> {
     let mut environment = HashMap::new();
     for key in [
         "PATH",
@@ -96,7 +106,7 @@ async fn execute(
         environment,
         input: stdin,
         timeout: deadline,
-        output_limit: 1024 * 1024,
+        output_limit,
     };
     // Probe and removal admission are owned by the service. A cancelled
     // request closes only this child supervisor.
@@ -111,7 +121,7 @@ async fn execute(
 }
 
 pub(super) async fn probe(command: &str) -> Result<Vec<u8>, ()> {
-    execute(command, None, &[], Duration::from_secs(10)).await
+    execute_bounded(command, None, &[], Duration::from_secs(45), 64 * 1024).await
 }
 
 pub(super) async fn reauth(

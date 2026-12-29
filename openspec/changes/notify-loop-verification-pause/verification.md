@@ -52,3 +52,12 @@ Execution `76f567d6-5f92-4459-a887-0253e0a02d0a` ran 32 passing library tests. T
 ## Integrated library scenarios
 
 Execution `3c315965-f4f1-4427-a440-3ebb2ac4a1bb` on terminal `term-01a2c066-39e4-75fd-b5e5-7423527fb7e2` passed [96 Rust gateway tests](../../../.jait/artifacts/bible-current-batch-01a2bd25.log). All 29 selected files matched the snapshot before and after the batch. The selected turn could not advance a changed goal or owner. The storage test rechecked the owner and revision before replacing read state. Budget and ordinary turn completion retained their prior behavior. This run preceded the saved execution wait change and excludes isolated binaries.
+
+## Isolated gateway results
+
+An existing goal and a goal started during the turn produced an owner-only pause alert with read synchronization. Private retry and gate details stayed out of the alert. Goal transitions suppressed ordinary completion. The fixture injects the retry marker. The earlier mounted tests cover its creation.
+
+- [verification_pause_notifies_only_the_owner_once_through_the_binary](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/000-binary_thread_turns.log)
+- [goal_changes_during_chat_turn_suppress_completion_notifications](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/003-binary_thread_turns.log)
+
+See the [shared run and its limits](../use-scheduler-zones-for-mobile-routines/verification.md#initial-gateway-run). Only the listed cases are counted here.

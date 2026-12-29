@@ -40,3 +40,13 @@ Execution `f50eff13-2db0-4c50-957c-10fa52ec2b3f` on terminal `term-01a2c066-39e4
 ## Integrated library scenarios
 
 Execution `3c315965-f4f1-4427-a440-3ebb2ac4a1bb` on terminal `term-01a2c066-39e4-75fd-b5e5-7423527fb7e2` passed [96 Rust gateway tests](../../../.jait/artifacts/bible-current-batch-01a2bd25.log). All 29 selected files matched the snapshot before and after the batch. The delayed failure, private wording, authority, assignment, terminal persistence and continuation suppression checks passed. The transport tests remain separate. This run preceded the saved execution wait change and excludes isolated binaries.
+
+## Isolated gateway results
+
+Failure produced one owner alert, excluded private diagnostics and prompt text and synchronized the receipt. Cancellation and an active loop suppressed ordinary failure delivery. Separate goal and team controls passed.
+
+- [failed_chat_notifies_only_the_owner_without_provider_details](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/001-binary_thread_turns.log)
+- [goal_changes_during_chat_turn_suppress_completion_notifications](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/003-binary_thread_turns.log)
+- [team_assignment_during_a_reply_suppresses_the_ordinary_alert](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/005-binary_thread_turns.log)
+
+See the [shared run and its limits](../use-scheduler-zones-for-mobile-routines/verification.md#initial-gateway-run). Only the listed cases are counted here.

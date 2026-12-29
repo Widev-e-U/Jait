@@ -68,9 +68,9 @@ pub(crate) fn same_send(
     uploads: &crate::runtime::chat_attachments::Uploads,
     persona: Option<&str>,
 ) -> bool {
-    if entry["personaAgentId"].as_str() != persona
-        || !(entry["personaAgentId"].is_null() || entry["personaAgentId"].is_string())
-    {
+    // The reference queue parser omits non-string persona IDs. This only
+    // compares stored entries. A new send still validates explicit selections.
+    if entry["personaAgentId"].as_str() != persona {
         return false;
     }
     if persona.is_none() && uploads.is_empty() {
@@ -367,6 +367,13 @@ mod tests {
         for persona in [Value::Null, json!(42)] {
             let entry = json!({"content":"follow up","personaAgentId":persona});
             assert!(same_text(&entry, "follow up"));
+            assert!(same_send(&entry, "follow up", &Default::default(), None));
+            assert!(!same_send(
+                &entry,
+                "follow up",
+                &Default::default(),
+                Some("agent")
+            ));
         }
     }
 

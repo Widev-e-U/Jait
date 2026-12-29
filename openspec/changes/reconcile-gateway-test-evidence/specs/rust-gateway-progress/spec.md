@@ -411,3 +411,111 @@ The gateway SHALL check current owner, agent, room, source and model access duri
 #### Scenario: Expired events
 - **WHEN** hourly retention runs
 - **THEN** it limits deletion to old events without outstanding work and old usage days
+
+### Requirement: Bound remote turn waits
+
+The remote provider SHALL apply independent completion and transport deadlines and release abandoned waiters.
+
+#### Scenario: An accepted turn receives no completion
+- **WHEN** a completion has been missing for thirty minutes
+- **THEN** the gateway emits a single session error and keeps the session available for retry
+
+#### Scenario: A transport call is still pending
+- **WHEN** completion times out before a transport response arrives
+- **THEN** the transport retains its thirty-minute and thirty-second deadline and dropping the turn releases its waiter without another timeout
+
+#### Scenario: A turn finishes early
+- **WHEN** a terminal event, synchronous result, cancellation or failure ends a turn
+- **THEN** a late timer cannot publish a second result
+
+### Requirement: Compare current gateway contracts with isolated inputs
+
+The review SHALL compare the same synthetic inputs across implementations while preserving operational limits, permissions and session scope.
+
+#### Scenario: Reference history exceeds the driver limit
+- **WHEN** the combined history cases exceed the allowed input size
+- **THEN** compare bounded groups in order and preserve the original large values and threshold checks
+
+#### Scenario: Host configuration differs
+- **WHEN** tests exercise environment presence, provider limits or filesystem notification delivery
+- **THEN** use deterministic fixtures and assert the platform-specific fallback interval without disabling event-driven reconciliation
+
+#### Scenario: A user asks for tools or current work
+- **WHEN** a scoped registry is searched, a queue item is claimed, or a progress entry is revised
+- **THEN** preserve ownership, tool names, transport metadata and the reference update semantics across restarts
+
+### Requirement: Match execution checkpoint evidence
+
+The native guard SHALL use the same command output, exit code precedence, failure groups, coordination results and provider telemetry classification as the reference guard.
+
+#### Scenario: An apparently successful command reported an error
+- **WHEN** a result has an empty output field and reports a command failure in stderr or a nonzero numeric exit_code
+- **THEN** the guard records the failure and applies the same retry limit across terminal aliases
+
+#### Scenario: Recovery and new evidence
+- **WHEN** the same tool recovers, an independent tool repeats an error, or a coordination tool returns a read or a write
+- **THEN** only the recovered tool clears its own retries and only distinct successful observations or changes advance progress
+
+#### Scenario: Internal status events
+- **WHEN** a provider reports a Guardian assessment or a context compaction
+- **THEN** the event classifier distinguishes that telemetry from ordinary tool calls including context reads
+
+### Requirement: Preserve exact transcript, terminal and repair boundaries
+
+The gateway SHALL match the observable voice and shell boundaries of the reference and upgrade older databases with missing columns without losing the current views.
+
+#### Scenario: Mixed alphabet and uppercase spellings
+- **WHEN** a recognized spelling contains an umlaut or is preceded by a long s
+- **THEN** the gateway uses the reference word boundaries and capitalization for each substitution
+
+#### Scenario: A Windows path appears in Fish output
+- **WHEN** a line such as C:\work> occurs outside Command Prompt
+- **THEN** Fish retains it and the gateway continues to recognize shell-specific prompts
+
+#### Scenario: Required columns predate their dependent view
+- **WHEN** a database from before migration 100 lacks both reasoning_effort and disabled_tools
+- **THEN** repair both exactly once and verify that the final agent_authorized_work view is queryable after the upgrade
+
+### Requirement: Compare generated plans with the reference
+
+The gateway SHALL reproduce the current built-in templates, validate substituted parameters and keep generated tasks in proposed state.
+
+#### Scenario: An owner selects a template
+- **WHEN** a caller supplies valid parameters, including defaults, whitespace and literal placeholder syntax
+- **THEN** every generated field and proposed status matches TypeScript
+
+#### Scenario: Invalid fields after substitution
+- **WHEN** a caller supplies an unknown template, a missing value, a long string, a conflicting resource or an unsafe path
+- **THEN** the gateway returns the reference issue list and message without starting a worker
+
+### Requirement: Reproduce local Matrix setup effects without external services
+
+The optional native setup command SHALL preserve the reference command arguments, configuration fields, credential prompt boundary, project scope and loopback binding.
+
+#### Scenario: An owner initializes and starts a server
+- **WHEN** the local runtime returns a pinned image and reports no container
+- **THEN** the command creates a private configuration and proposes the same loopback-only server arguments
+
+#### Scenario: A previously configured server receives a control command
+- **WHEN** an owner asks for status, logs, restart, shutdown, user registration or bridge registration
+- **THEN** the command uses the selected project and returns the matching status and messages while keeping registration contents private
+
+#### Scenario: A package builder is configured
+- **WHEN** the Messenger adapter is bundled with a default, explicit, empty or failing build program
+- **THEN** the native and JavaScript adapters agree on the output bytes, external binding and failure code
+
+### Requirement: Return a normalized Teams bridge status
+
+The gateway SHALL project only supported status, account and tenant fields from a bounded Teams probe and generate the platform and timestamp itself.
+
+#### Scenario: An account lists several tenants
+- **WHEN** a result mixes expired, disconnected, legacy, malformed and repeated tenants
+- **THEN** the gateway uses the reference account naming, email rules, tenant limits, deduplication and connected flags
+
+#### Scenario: Unexpected host output
+- **WHEN** a host includes other fields, a fabricated timestamp, a reauthentication command or malformed JSON
+- **THEN** no unreviewed host fields or commands reach the client and a malformed result yields a bounded error state
+
+#### Scenario: A cached status is refreshed
+- **WHEN** an authenticated client fetches status and requests an explicit refresh
+- **THEN** the refresh reads the fixture again without making any other account changes

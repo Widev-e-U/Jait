@@ -3280,6 +3280,76 @@ async fn assert_messenger_event(socket: &mut MessengerSocket, kind: &str) {
 }
 
 #[tokio::test]
+async fn teams_status_projects_only_public_fields_and_refreshes_the_cache() {
+    let fixture = scratch_dir("teams-status-contract");
+    let status_file = fixture.join("status.json");
+    let log_file = fixture.join("calls");
+    let probe = json!({
+        "platform":"other", "label":"  Example Teams  ", "state":"expired",
+        "checkedAt":"untrusted", "reauth":{"command":"untrusted"},
+        "token":"private-fixture",
+        "accounts":[{"id":"a","name":"sam@example.com","state":"connected","raw":"private-fixture",
+            "tenants":[{"id":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","name":"  Example  ","connected":true,"state":"expired"}]}]
+    });
+    std::fs::write(&status_file, probe.to_string()).unwrap();
+    let gateway = Gateway::spawn(
+        "teams-status-cache",
+        &[(
+            "JAIT_TEAMS_STATUS_CMD",
+            format!(
+                "printf x >> '{}' && cat '{}'",
+                log_file.display(),
+                status_file.display()
+            ),
+        )],
+    )
+    .await;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let url = format!("{}/api/messenger/bridge-status", gateway.base);
+    assert_eq!(client.get(&url).send().await.unwrap().status(), 401);
+    assert!(!log_file.exists());
+    let (owner, _) = register_two_users(&client, &gateway.base).await;
+    let read = async |request: reqwest::RequestBuilder| {
+        let reply = request
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        assert_eq!(reply.headers()["cache-control"], "no-store");
+        let body: Value = reply.json().await.unwrap();
+        body["bridges"][0].clone()
+    };
+    let first = read(client.get(&url)).await;
+    assert_eq!(first["platform"], "teams");
+    assert_eq!(first["label"], "Example Teams");
+    assert_eq!(first["state"], "expired");
+    assert_eq!(first["accounts"][0]["signInEmail"], "sam@example.com");
+    assert_eq!(first["accounts"][0]["tenants"][0]["connected"], false);
+    assert!(first["reauth"]["hint"].is_string());
+    assert!(first["reauth"].get("command").is_none());
+    chrono::DateTime::parse_from_rfc3339(first["checkedAt"].as_str().unwrap()).unwrap();
+    assert!(!first.to_string().contains("private-fixture"));
+
+    std::fs::write(&status_file, r#"{"state":"connected"}"#).unwrap();
+    assert_eq!(read(client.get(&url)).await, first);
+    assert_eq!(std::fs::read_to_string(&log_file).unwrap(), "x");
+    let refreshed = read(client.post(&url)).await;
+    assert_eq!(refreshed["state"], "connected");
+    assert!(refreshed.get("reauth").is_none());
+    assert_eq!(std::fs::read_to_string(&log_file).unwrap(), "xx");
+    std::fs::write(&status_file, "private-fixture").unwrap();
+    let invalid = read(client.get(format!("{url}?refresh=1"))).await;
+    assert_eq!(invalid["state"], "error");
+    assert!(!invalid.to_string().contains("private-fixture"));
+    std::fs::remove_dir_all(fixture).unwrap();
+}
+
+#[tokio::test]
 async fn messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary() {
     let fixture = scratch_dir("batch4-teams-fixture");
     let signal_file = fixture.join("teams-reauth-done");

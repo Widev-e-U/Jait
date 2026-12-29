@@ -21,8 +21,7 @@ static CMD_PROMPT: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap()
 });
 static FISH_PROMPT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:~|/|\.{1,2}(?:/|$)|[A-Za-z]:[\\/]|[^@\s]+@[^:\s]+)[^\n\r\x{2028}\x{2029}]*>$")
-        .unwrap()
+    Regex::new(r"^(?:~|/|\.{1,2}(?:/|$)|[^@\s]+@[^:\s]+)[^\n\r\x{2028}\x{2029}]*>$").unwrap()
 });
 pub fn is_powershell_shell(shell: &str) -> bool {
     POWERSHELL.is_match(shell)
@@ -94,6 +93,9 @@ mod tests {
         assert!(is_shell_prompt_line("user@host ~/src>", "fish"));
         assert!(is_shell_prompt_line("/home/me/project>", "/usr/bin/fish"));
         assert!(!is_shell_prompt_line("<html>", "fish"));
+        assert!(!is_shell_prompt_line(r"C:\work>", "fish"));
+        assert!(is_shell_prompt_line(r"C:\work>", "cmd.exe"));
+        assert!(is_shell_prompt_line(r"C:\work$", "fish"));
         assert!(!is_shell_prompt_line("user@host ~/src>", "/bin/bash"));
     }
 

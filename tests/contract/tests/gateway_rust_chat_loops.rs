@@ -35,6 +35,9 @@ fn view(v: Value) -> Value {
 }
 fn loop_view(s: &ChatLoop) -> Value {
     let mut value = json!({"id":s.id.0,"goal":s.goal.0,"criteria":s.criteria.iter().map(|s|s.0.clone()).collect::<Vec<_>>(),"status":units(&s.status),"iteration":s.iteration,"revision":s.revision,"checkedIteration":s.checked_iteration,"summary":s.summary.0,"nextMessage":s.next_message.0,"evidence":s.evidence.iter().map(|s|s.0.clone()).collect::<Vec<_>>(),"updatedAt":s.updated_at.0});
+    if !s.progress_updates.is_empty() {
+        value["progressUpdates"] = view(json!(s.progress_updates));
+    }
     if let Some(milestones) = &s.milestones {
         value["milestones"] = json!(milestones.iter().map(|s| s.0.clone()).collect::<Vec<_>>());
     }
@@ -456,6 +459,29 @@ fn owner_scope_archival_no_goal_and_metadata_legacy_shapes_match_reference() {
     }
 }
 #[test]
+fn progress_updates_survive_restart_revise_rows_and_do_not_leak_into_new_goals() {
+    let mut steps = vec![goal()];
+    for index in 1..=6 {
+        steps.push(json!({"op":"check","user":"owner","input":{
+            "revision":index,"outcome":"continue","summary":format!("  step {index}  "),
+            "progressId":format!("batch-{index}"),"nextMessage":"Continue"
+        }}));
+    }
+    steps.extend([
+        json!({"op":"restart"}),
+        json!({"op":"advance","ms":1000}),
+        json!({"op":"check","user":"owner","input":{
+            "revision":7,"outcome":"continue","summary":"Updated","progressId":"batch-1","nextMessage":"Next"
+        }}),
+        json!({"op":"tool","name":"loop.status","context":{"sessionId":"chat","userId":"owner"}}),
+        json!({"op":"get","user":"owner"}),
+        goal(),
+        json!({"op":"get","user":"owner"}),
+    ]);
+    compare(json!({"steps":steps}));
+}
+
+#[test]
 fn invalid_goal_schema_and_completion_evidence_match_reference() {
     let inputs = [
         json!({}),
@@ -472,6 +498,9 @@ fn invalid_goal_schema_and_completion_evidence_match_reference() {
     }
     for input in [
         json!({"revision":1,"outcome":"other","summary":"progress"}),
+        json!({"revision":1,"outcome":"continue","summary":"progress","nextMessage":"next","progressId":"-invalid"}),
+        json!({"revision":1,"outcome":"continue","summary":"progress","nextMessage":"next","progressId":"k".repeat(65)}),
+        json!({"revision":1,"outcome":"continue","summary":"progress","nextMessage":"next","progressId":null}),
         json!({"revision":1,"outcome":"complete","summary":"ok","nextMessage":17}),
         json!({"revision":1,"outcome":"waiting","summary":"ok","nextMessage":17}),
         json!({"revision":1,"outcome":"continue","summary":"ok","nextMessage":17}),

@@ -17,6 +17,7 @@ impl Fixture {
     fn source(&self, name: &str) -> PathBuf {
         let root = self.0.join(name);
         fs::create_dir_all(root.join("tests/contract/drivers")).unwrap();
+        fs::write(root.join(".env"), "JAIT_DRIVER_DOTENV=must-not-load\n").unwrap();
         let padding = (0..16_384)
             .map(|number| number.to_string())
             .collect::<Vec<_>>()
@@ -52,6 +53,7 @@ process.stdout.write(JSON.stringify({
     ...observe(),
     pid: process.pid, home: process.env.HOME, temporary: process.env.TMPDIR,
     state, previous, cache: process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH,
+    loadedDotenv: process.env.JAIT_DRIVER_DOTENV !== undefined,
   })),
 }));
 "#,
@@ -92,6 +94,7 @@ fn shared_transpilation_keeps_process_home_temp_and_state_isolated_and_source_ed
         assert_ne!(first[key], second[key], "{key} must remain per process");
     }
     for result in [&first, &second] {
+        assert_eq!(result["loadedDotenv"], false);
         assert_eq!(result["previous"], false);
         assert_eq!(result["count"], 1);
         assert_eq!(result["revision"], "one");

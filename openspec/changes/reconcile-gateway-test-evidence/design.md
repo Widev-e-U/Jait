@@ -109,3 +109,19 @@ The approved settings delegate writes an audit summary after applying the closed
 ## Responsibility subscriptions and private work
 
 Check the mounted source and the current Messenger room membership before admitting a rule. Validate whole numeric values, including equivalent JSON number representations, and use JavaScript whitespace and UTF-16 limits for names, evidence and results. Keep the existing rejection of embedded NULs and conflicting snapshots. Use the same SQL for owner checks, grants, coalescing, handoffs, recovery and retention. Keep the runtime owned by the opt-in service, allowing at most four independent turns and four reads. No model request holds the database lock. Refresh access before publishing a cursor, recheck snapshots while the provider runs and before committing, and cancel outstanding work on shutdown. No private content enters a failure log.
+
+## Differential contract recovery
+
+Start a completion deadline at dispatch. The transport has its own longer request deadline. Both event delivery and a synchronous completion response settle a pending turn once. A missing completion emits a session error while leaving the session available for retry. A dropped or failed request must release its waiter. Use virtual time and local peers.
+
+Use bounded history batches without changing the existing payload ceiling. Test the reference and the native server with the same synthetic environment and explicit model windows. Check the Linux inotify reconciliation policy independently of polling on other platforms. Check source ownership before exposing names or access status. Preserve existing queue identity boundaries and compare progress state and updates at every step.
+
+Compare the native execution checkpoint with the TypeScript class after every local fixture event. Preserve call counts, retry ceilings, stop reasons and the existing checkpoint size bound. Test both direct results and JSON text envelopes. Check the telemetry classifier independently of provider dispatch.
+
+Use the reference's non-Unicode case rules for whole-word voice substitutions while retaining the Unicode spelling and address rules. Avoid discarding Windows paths ending in a greater-than sign in Fish. Exercise the original two-column repair against a pre-view schema, then migrate normally and query the view. Keep the production migration and authorization SQL intact.
+
+Check the full embedded catalog and the complete generated task graph. Compare all validation messages and issue lists for invalid parameter sets. Keep these tests free of worker dispatch and command execution.
+
+Use project-local disposable copies for settings and a registration with no credentials. Capture command arguments and diagnostics with injected Docker responses and a synthetic health check. Compare the native and JavaScript plan before and after registration. Keep the existing package commands in place.
+
+Use the same bounded Teams account projection for scheduled and requested results. Keep login and removal separate, keep authentication and project boundaries unchanged and keep host commands, environment values and raw errors out of client responses. Test only synthetic command output. Check the cache and a forced refresh through the isolated binary.

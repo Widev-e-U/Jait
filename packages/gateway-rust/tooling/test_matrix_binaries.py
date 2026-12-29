@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -611,6 +612,7 @@ class MatrixTests(unittest.TestCase):
         (crate / "run.mjs").write_text("""
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
+if (process.env.OVERLAP) await new Promise(resolve => setTimeout(resolve, 600));
 const lock = process.env.JAIT_RUST_BUILD_QUEUE_HELD;
 if (spawnSync('flock', ['-n', lock, 'true']).status !== 1) process.exit(23);
 const dir = '.jait/artifacts/gateway-rust-target/debug/';
@@ -629,6 +631,24 @@ if (process.env.DRIFT) writeFileSync('input','changed');
         env.pop("DRIFT", None)
         env["JAIT_MATRIX_INPUTS_SHA256"] = matrix.digest(checks)
         args = ["node", matrix.HERE / "matrix-build.mjs", "binary_a"]
+        # Both requests arrive before the first publication. Each must own a
+        # separate copy, and only one of them should have launched Cargo.
+        jobs = []
+        for name in ("left", "right"):
+            directory = self.work / name
+            directory.mkdir()
+            shutil.copyfile(checks, directory / "inputs.sha256")
+            jobs.append(sp.Popen(args, cwd=self.work, stdout=sp.PIPE, stderr=sp.PIPE,
+                                 env=env | {"JAIT_DISPOSABLE_DIR": str(directory), "OVERLAP": "1"}))
+        for job in jobs:
+            output, error = job.communicate(timeout=10)
+            self.assertEqual(job.returncode, 0, error)
+            self.assertEqual(len(output.splitlines()), 2)
+        copies = [self.work / name for name in ("left", "right")]
+        self.assertEqual(sum((d / "build.jsonl").exists() for d in copies), 1)
+        self.assertEqual(sum(bool(json.loads((d / "build-stats.json").read_text()).get("shared"))
+                             for d in copies), 1)
+        self.assertFalse((copies[0] / "bin/binary_a").samefile(copies[1] / "bin/binary_a"))
         result = sp.run(args, cwd=self.work, env=env, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.work / "bin/binary_a").read_text(), "binary_a")

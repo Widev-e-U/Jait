@@ -948,40 +948,6 @@ impl ChatRoutes {
             id: owner.to_owned(),
             username,
         };
-        // A thread created without a chat session gets one now (the TS
-        // runner creates the provider session at start); admission requires
-        // an owned chat session to run the turn on.
-        {
-            let (owner_db, id_db) = (owner.to_owned(), thread_id.to_owned());
-            let ensured = self
-                .auth
-                .with_database(move |db| -> Result<Option<String>, Box<dyn std::error::Error + Send + Sync>> {
-                    let thread = crate::routes::threads::select_owned_thread(db, &id_db, &owner_db)?;
-                    let Some(thread) = thread else {
-                        return Ok(None);
-                    };
-                    let existing = thread["sessionId"].as_str().filter(|id| !id.trim().is_empty());
-                    if let Some(id) = existing {
-                        return Ok(Some(id.to_owned()));
-                    }
-                    let session = SessionService::new(db).create(crate::services::sessions::CreateSession {
-                        user_id: Some(owner_db.clone()),
-                        project_id: None,
-                        name: thread["title"].as_str().filter(|title| !title.trim().is_empty()).map(str::to_owned),
-                        project_path: thread["workingDirectory"].as_str().map(str::to_owned),
-                        metadata: None,
-                    })?;
-                    db.execute(
-                        "UPDATE agent_threads SET session_id = ?2, updated_at = ?3 WHERE id = ?1 AND user_id = ?4",
-                        rusqlite::params![id_db, session.id, crate::routes::threads::now_iso(), owner_db],
-                    )?;
-                    Ok(Some(session.id))
-                })
-                .await;
-            if ensured.is_err() {
-                return Err("Could not prepare a chat session for this thread".into());
-            }
-        }
         let response = admit_thread_turn(
             self.clone(),
             user,
@@ -1694,7 +1660,8 @@ async fn admit_chat_input(state: &ChatRoutes, user: AuthUser, input: ChatBody) -
     // A turn that carries hidden system text does not need a user message: the reference allows
     // exactly this so an internal continuation can start a turn with no user bubble.
     let carries_notification = input.system_notification.is_some();
-    if !valid_session(&input.session_id)
+    if input.session_id.starts_with("thread-run-")
+        || !valid_session(&input.session_id)
         || (input.content.trim().is_empty() && !carries_notification && input.uploads.is_empty())
         || input.content.len() > 32 * 1024
     {
@@ -5448,6 +5415,29 @@ async fn admit_thread_turn_inner(
         .auth
         .with_database(move |db| {
             use rusqlite::OptionalExtension;
+            // All start paths use the same owner-checked binding. Never
+            // allocate a personal chat, including on concurrent starts.
+            if action == ThreadAction::Start {
+                let tx = db.unchecked_transaction()?;
+                let unbound = tx.query_row(
+                    "SELECT working_directory FROM agent_threads WHERE id=?1 AND user_id=?2
+                     AND session_id IS NULL AND status='idle' AND provider_session_id IS NULL",
+                    rusqlite::params![query_lookup,query_owner], |r| r.get::<_,Option<String>>(0),
+                ).optional()?;
+                if let Some(directory) = unbound {
+                    let execution = SessionService::new(&tx).create_thread_execution(
+                        crate::services::sessions::CreateSession {
+                            user_id: Some(query_owner.clone()), project_path: directory,
+                            name: Some("Thread execution".into()), ..Default::default()
+                        }, None,
+                    )?;
+                    if tx.execute("UPDATE agent_threads SET session_id=?2 WHERE id=?1 AND user_id=?3 AND session_id IS NULL AND status='idle'",
+                        rusqlite::params![query_lookup,execution.id,query_owner])? != 1 {
+                        return Ok(None);
+                    }
+                }
+                tx.commit()?;
+            }
             let row = db
                 .query_row(
                     "SELECT session_id, status, pr_state, provider_id, model, reasoning_effort, \
@@ -5936,7 +5926,7 @@ async fn admit_thread_turn_inner(
         return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
     }
     let Some(session_id) = session_id.filter(|s| valid_session(s)) else {
-        return response(409, json!({"error":"Thread has no chat session"}));
+        return response(409, json!({"error":"Thread has no execution session"}));
     };
     if restart
         .as_ref()
@@ -7665,12 +7655,9 @@ async fn session_retry_tool(
         Err(_) => auth::internal_error(),
     }
 }
-enum Restart {
-    NotFound,
-    NotUser,
-    Changed,
-    Done,
-}
+#[path = "chat_edit.rs"]
+mod edit;
+
 /// Resolves the edited user message against the persisted visible rows, then deletes it and every
 /// row after it. Mirrors Node's id/fromEnd/index resolution, user-row fallback and
 /// `expectedContent` re-anchoring.
@@ -7693,9 +7680,11 @@ async fn session_restart_from(
             json!({"error":"NOT_FOUND","details":"Session not found"}),
         );
     }
-    if let Err(error) = owned_session(&state, &user.id, &session).await {
-        return *error;
-    }
+    use edit::Restart;
+    let admitted = match owned_session(&state, &user.id, &session).await {
+        Ok(record) => record,
+        Err(error) => return *error,
+    };
     let message_id = value["messageId"].as_str().unwrap_or("").to_string();
     let number = |key: &str| {
         value[key]
@@ -7730,69 +7719,18 @@ async fn session_restart_from(
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     }
-    let target_session = session.clone();
+    let selection = edit::Selection {
+        message_id,
+        from_end,
+        index,
+        expected,
+    };
     let outcome = state
         .auth
-        .with_database(move |db| {
-            let mut statement = db.prepare(
-                "SELECT id, role, content FROM messages WHERE session_id = ?1 AND role != 'tool' ORDER BY created_at, id",
-            )?;
-            let visible: Vec<(String, String, String)> = statement
-                .query_map([&target_session], |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                    ))
-                })?
-                .collect::<Result<_, _>>()?;
-            let len = visible.len() as i64;
-            let mut target = (0..visible.len())
-                .find(|i| !message_id.is_empty() && format!("{target_session}-{i}") == message_id)
-                .map(|i| i as i64)
-                .unwrap_or(-1);
-            if target == -1 && (0..len).contains(&from_end) {
-                target = len - 1 - from_end;
-            }
-            if target == -1 && (0..len).contains(&index) {
-                target = index;
-            }
-            if target == -1 {
-                return Ok(Restart::NotFound);
-            }
-            if visible[target as usize].1 != "user" {
-                match (0..target as usize).rev().find(|i| visible[*i].1 == "user") {
-                    Some(i) => target = i as i64,
-                    None => return Ok(Restart::NotUser),
-                }
-            }
-            if let Some(expected) = &expected
-                && &visible[target as usize].2 != expected
-            {
-                let best = (0..visible.len())
-                    .filter(|i| visible[*i].1 == "user" && &visible[*i].2 == expected)
-                    .min_by_key(|i| (*i as i64 - target).abs());
-                match best {
-                    Some(i) => target = i as i64,
-                    None => return Ok(Restart::Changed),
-                }
-            }
-            let target_id = &visible[target as usize].0;
-            let mut all = db.prepare(
-                "SELECT id FROM messages WHERE session_id = ?1 ORDER BY created_at, id",
-            )?;
-            let ids: Vec<String> = all
-                .query_map([&target_session], |row| row.get(0))?
-                .collect::<Result<_, _>>()?;
-            if let Some(cut) = ids.iter().position(|id| id == target_id) {
-                for id in &ids[cut..] {
-                    db.execute("DELETE FROM messages WHERE id = ?1", [id])?;
-                }
-            }
-            Ok(Restart::Done)
-        })
+        .with_database(move |db| Ok(edit::truncate(db, &admitted, selection)?))
         .await;
     match outcome {
+        Ok(Restart::Unavailable) => response(404, json!({"error":"SESSION_NOT_FOUND"})),
         Ok(Restart::NotFound) => response(
             404,
             json!({"error":"NOT_FOUND","details":"Message not found"}),

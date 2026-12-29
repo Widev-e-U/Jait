@@ -817,7 +817,7 @@ impl<'a> ProjectService<'a> {
                 .unwrap_or(rusqlite::types::Value::Null),
         );
         let n = values.len();
-        self.db.query_row(&format!("SELECT count(*) FROM sessions WHERE project_id IN ({clause}) AND status='active' AND (?{n} IS NULL OR user_id=?{n})"),params_from_iter(values),|r|r.get::<_,i64>(0).map(|n|n as usize))
+        self.db.query_row(&format!("SELECT count(*) FROM sessions WHERE id NOT GLOB 'thread-run-*' AND project_id IN ({clause}) AND status='active' AND (?{n} IS NULL OR user_id=?{n})"),params_from_iter(values),|r|r.get::<_,i64>(0).map(|n|n as usize))
     }
     pub fn set_status(&self, id: &str, status: &str, user: Option<&str>) -> rusqlite::Result<()> {
         self.db.execute(
@@ -891,7 +891,7 @@ impl<'a> ProjectService<'a> {
         // Project visibility and session sharing must both hold in the same
         // database snapshot. Membership alone never exposes a private session.
         let mut statement = self.db.prepare(&format!(
-            "SELECT {} FROM sessions WHERE project_id IN ({clause}) AND status=?{status_param} AND (?{n} IS NULL OR (EXISTS (SELECT 1 FROM projects p WHERE p.id=sessions.project_id AND (p.user_id=?{n} OR (p.status='active' AND EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=?{n})))) AND (user_id=?{n} OR (shared_with_project=1 AND EXISTS (SELECT 1 FROM projects active_project WHERE active_project.id=sessions.project_id AND active_project.status='active'))))) ORDER BY last_active_at DESC",
+            "SELECT {} FROM sessions WHERE id NOT GLOB 'thread-run-*' AND project_id IN ({clause}) AND status=?{status_param} AND (?{n} IS NULL OR (EXISTS (SELECT 1 FROM projects p WHERE p.id=sessions.project_id AND (p.user_id=?{n} OR (p.status='active' AND EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=?{n})))) AND (user_id=?{n} OR (shared_with_project=1 AND EXISTS (SELECT 1 FROM projects active_project WHERE active_project.id=sessions.project_id AND active_project.status='active'))))) ORDER BY last_active_at DESC",
             super::sessions::COLUMNS
         ))?;
         statement
@@ -919,7 +919,7 @@ impl<'a> ProjectService<'a> {
     }
 
     pub fn active_session_counts(&self, user: &str) -> rusqlite::Result<BTreeMap<String, i64>> {
-        let mut statement=self.db.prepare("SELECT project_id,count(*) FROM sessions WHERE user_id=? AND status='active' GROUP BY project_id")?;
+        let mut statement=self.db.prepare("SELECT project_id,count(*) FROM sessions WHERE id NOT GLOB 'thread-run-*' AND user_id=? AND status='active' GROUP BY project_id")?;
         let counts = statement
             .query_map([user], |r| {
                 Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?))

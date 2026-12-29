@@ -23,3 +23,15 @@ The [authenticated fixture](../../../packages/gateway-rust/tests/email/outlook.r
 The [initial gateway build](../../../.jait/artifacts/bible-outlook-01a2bd25/outlook1-compile.log) stopped before library tests. The snapshot passed an unsigned revision to four SQLite statements in the Thread responsibilities route. All 55 focused inputs matched manifest `8ee560b21f17fe01470b590ff4368bdef35edc5f71ae02d3a3e0f30316911933` on both sides of that [failed check](../../../.jait/artifacts/bible-outlook-01a2bd25/outlook1.log). Inspection `e9dc3792-f790-4e99-ac10-8f4be0a42ce7` found a concurrent checked conversion to i64 in the working tree. The next snapshot includes that correction and the additional preview test. No Thread source was edited for the Outlook change.
 
 Execution `80ff7b6b-00dc-4138-81a2-09dfe2c7d56a` reused the same terminal for the [refreshed build](../../../.jait/artifacts/bible-outlook-01a2bd25/outlook3.log). Both compilers received SIGTERM after admission. The cause was undetermined. All 55 inputs matched manifest `b4a3a47b7afcafe23711b731a163461dc496d240c009540a638d24f066073033`. No library cases ran. Inspections `b0677e01-4bac-43d8-917b-9fadfbebf178` and `d09b9426-2e60-47c0-b9be-f61f79596f06` found separate build and compiler jobs holding the two shared locks. The latter inspection confirmed all 101 broader inputs and the names of all 32 requested binary cases.
+
+Execution `b2843760-3e67-42c6-a637-9cd44b1206e3` on `term-01a2c066-39e4-75fd-b5e5-7423527fb7e2` stopped with no exit code during [queue admission](../../../.jait/artifacts/bible-outlook-01a2bd25/outlook5-matrix.log). Inspection `419889c7-2aea-4ec9-9505-cde1c2753de9` found only an input manifest, no report and no remaining matrix process or build lock holder. All 101 inputs matched before the attempt. No test result was counted.
+
+## Isolated gateway results
+
+The personal tool denied submission on changes to tool availability, project binding, mailbox or chat during attachment lookup. Fresh authorization and unchanged reviews succeeded. Version and collection checks passed. The provider was a local fixture. No external message was sent.
+
+- [outlook::mail_tools_outlook_review_tracks_draft_versions_and_collection_scope](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/029-binary_email_refresh.log)
+- [outlook::mail_tools_outlook_rechecks_authority_before_submitting_a_reviewed_draft](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/030-binary_email_refresh.log)
+- [mail_tools_require_exact_account_and_individual_change_approval](../../../.jait/artifacts/gateway-rust/matrix-batch-xbje0bwb/031-binary_email_refresh.log)
+
+See the [shared run and its limits](../use-scheduler-zones-for-mobile-routines/verification.md#initial-gateway-run). Only the listed cases are counted here.
