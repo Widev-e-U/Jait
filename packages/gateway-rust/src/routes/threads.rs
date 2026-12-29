@@ -1186,8 +1186,16 @@ pub(crate) fn can_notify_thread_finish(
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM agent_threads t
          WHERE t.id = ?1 AND t.user_id = ?2 AND t.status = 'running'
-           AND NOT EXISTS (SELECT 1 FROM team_room_deliveries d WHERE d.session_id = t.id))",
-        params![id, owner],
+           AND NOT EXISTS (SELECT 1 FROM team_room_deliveries d WHERE d.session_id = t.id)
+           AND (?3 = 'error' OR NOT EXISTS (
+               SELECT 1 FROM session_state s WHERE s.session_id = t.id AND s.key = ?4
+           )))",
+        params![
+            id,
+            owner,
+            status,
+            crate::services::persona_self_check::PERSONA_SELF_CHECK_SCOPE
+        ],
         |row| row.get(0),
     )
 }
@@ -3980,6 +3988,31 @@ async fn thread_activity_detail(
 #[cfg(test)]
 mod thread_text_tests {
     use super::*;
+
+    #[test]
+    fn self_check_thread_only_notifies_on_error() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO agent_threads (id, user_id, title, provider_id, status, created_at, updated_at)
+             VALUES ('t', 'owner', 'Agent self-check', 'p', 'running', 'now', 'now')",
+        )
+        .unwrap();
+        let notify = |status| can_notify_thread_finish(&db, "t", "owner", status).unwrap();
+        assert!(notify("completed"));
+        assert!(notify("blocked"));
+
+        db.execute(
+            "INSERT INTO session_state (session_id, key, value, updated_at)
+             VALUES ('t', ?1, '[]', 'now')",
+            [crate::services::persona_self_check::PERSONA_SELF_CHECK_SCOPE],
+        )
+        .unwrap();
+        assert!(!notify("completed"));
+        assert!(!notify("blocked"));
+        assert!(notify("error"));
+        assert!(!can_notify_thread_finish(&db, "t", "other", "error").unwrap());
+    }
 
     #[test]
     fn thread_and_activity_reads_decode_invalid_sqlite_text() {
