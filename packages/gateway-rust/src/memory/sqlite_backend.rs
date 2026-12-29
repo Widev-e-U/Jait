@@ -4,6 +4,25 @@ use super::entries::{MemoryBackend, MemoryEntry, MemoryScope, MemorySource};
 use crate::services::storage::Storage;
 use rusqlite::{Connection, OptionalExtension, params};
 pub struct SqliteMemoryBackend<'a>(Storage<'a>);
+
+// Called inside the caller's transaction only after an authorized DELETE.
+// An AFTER trigger can restore the ID under a different source. Check the
+// primary key alone, without reading any content or retrying the deletion.
+pub(crate) fn verify_removal(db: &Connection, id: &str, removed: usize) -> rusqlite::Result<bool> {
+    if removed == 0 {
+        return Ok(false);
+    }
+    if removed != 1 {
+        return Err(rusqlite::Error::StatementChangedRows(removed));
+    }
+    db.query_row(
+        "SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM memories WHERE id=?1)",
+        [id],
+        |_| Ok(()),
+    )?;
+    Ok(true)
+}
+
 pub(crate) fn entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryEntry> {
     let scope: String = r.get(1)?;
     Ok(MemoryEntry {

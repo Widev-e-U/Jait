@@ -3,6 +3,8 @@
 mod integrations;
 mod preferences;
 mod schema;
+#[cfg(target_os = "linux")]
+mod speaker;
 pub(crate) use schema::{GET, UPDATE, definitions};
 
 use super::channels_host::NativeChannelHost;
@@ -28,6 +30,8 @@ use std::{collections::HashSet, path::PathBuf, sync::Arc};
 pub(crate) struct AccountTools {
     auth: AuthState,
     default_root: PathBuf,
+    #[cfg(target_os = "linux")]
+    state_dir: PathBuf,
     prompts: SecretInputService,
     vault: UserSecretService,
     channels: Arc<NativeChannelHost>,
@@ -88,6 +92,7 @@ impl AccountTools {
     pub fn new(
         auth: AuthState,
         default_root: PathBuf,
+        #[cfg(target_os = "linux")] state_dir: PathBuf,
         prompts: SecretInputService,
         vault: UserSecretService,
         channels: Arc<NativeChannelHost>,
@@ -95,6 +100,8 @@ impl AccountTools {
         Self {
             auth,
             default_root,
+            #[cfg(target_os = "linux")]
+            state_dir,
             prompts,
             vault,
             channels,
@@ -170,6 +177,15 @@ impl AccountTools {
         allowed: &HashSet<String>,
     ) -> Result<(Review, UserSettings), ToolResult> {
         let (settings, owner) = self.account(db, ctx, UPDATE)?;
+        #[cfg(target_os = "linux")]
+        if input.get("speakerSession").is_some() {
+            if !owner {
+                return Err(refused(
+                    "Only the gateway owner can renew the local speaker.",
+                ));
+            }
+            return Ok((self.speaker_review(db, ctx)?, settings));
+        }
         let review = if integration(input) {
             self.integration_review(db, &ctx.user_id, owner, input)?
         } else {
@@ -201,16 +217,20 @@ impl AccountTools {
                 if let Some(target) = &review.target {
                     preview.insert("destination".into(), json!(target));
                 }
-                let summary = format!(
-                    "Update account settings ({})",
-                    input
-                        .as_object()
-                        .ok_or_else(failed)?
-                        .keys()
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                );
+                let summary = if input.get("speakerSession").is_some() {
+                    "Give the local speaker a new seven-day Jait session with your account permissions".to_owned()
+                } else {
+                    format!(
+                        "Update account settings ({})",
+                        input
+                            .as_object()
+                            .ok_or_else(failed)?
+                            .keys()
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                };
                 let original = input.clone();
                 let (owner, session) = (ctx.user_id.clone(), ctx.session_id.clone());
                 let review = Arc::new(review);
@@ -301,8 +321,25 @@ impl AccountTools {
                 if current != *review || ctx.cancellation.is_cancelled() {
                     return Ok(Err(changed()));
                 }
+                #[cfg(target_os = "linux")]
+                if args.get("speakerSession").is_some() {
+                    // The transaction stabilizes owner and session membership.
+                    // Publishing the private file is the only external effect.
+                    return Ok(service.renew_speaker(&tx, &ctx, &review));
+                }
                 let saved = if integration(&args) {
-                    service.save_integration(&tx, &ctx.user_id, &args, secret)
+                    service
+                        .save_integration(&tx, &ctx.user_id, &args, secret)
+                        .and_then(|mut result| {
+                            integrations::record_change(
+                                &tx,
+                                &ctx.session_id,
+                                &ctx.action_id,
+                                &args,
+                                &mut result,
+                            )?;
+                            Ok(result)
+                        })
                 } else {
                     preferences::apply(&UserService::new(&tx), settings, &args, secret)
                 };

@@ -307,7 +307,8 @@ async fn smtp_multiline_reply_and_send_acceptance_and_bcc_privacy() {
             &data,
             &recipients,
             id.clone(),
-            &SendJournal::default()
+            &SendJournal::default(),
+            None
         )
         .await
         .unwrap(),
@@ -332,9 +333,17 @@ async fn smtp_disconnect_after_data_is_uncertain_and_never_retried() {
         }
         // Server may have committed delivery before losing the acknowledgement.
     });
-    let error = smtp_send(&mut wire, &message, &data, &[], id, &SendJournal::default())
-        .await
-        .unwrap_err();
+    let error = smtp_send(
+        &mut wire,
+        &message,
+        &data,
+        &[],
+        id,
+        &SendJournal::default(),
+        None,
+    )
+    .await
+    .unwrap_err();
     assert!(error.contains("outcome is uncertain"));
     assert!(error.contains("do not retry"));
     fixture.await.unwrap();
@@ -365,7 +374,8 @@ async fn smtp_recipient_rejection_stops_before_data_without_partial_send() {
             &data,
             &recipients,
             id,
-            &SendJournal::default()
+            &SendJournal::default(),
+            None
         )
         .await
         .unwrap_err(),
@@ -733,7 +743,7 @@ async fn smtp_cancellation_after_data_is_an_uncertain_effect() {
         }
         cancel.send(true).unwrap();
     });
-    let error = smtp_send(&mut wire, &m, &data, &[], id, &SendJournal::default())
+    let error = smtp_send(&mut wire, &m, &data, &[], id, &SendJournal::default(), None)
         .await
         .unwrap_err();
     assert!(error.contains("outcome is uncertain"));
@@ -763,7 +773,7 @@ async fn dropped_smtp_future_preserves_bounded_uncertain_evidence() {
     assert!(
         tokio::time::timeout(
             Duration::from_millis(30),
-            smtp_send(&mut wire, &m, &data, &[], id, &evidence)
+            smtp_send(&mut wire, &m, &data, &[], id, &evidence, None)
         )
         .await
         .is_err()
@@ -853,5 +863,119 @@ async fn draft_append_does_not_send_literal_on_rejection_or_authorization_loss()
         );
         assert!(client.wire.is_none());
         fixture.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn smtp_review_stops_before_envelope_next_recipient_or_message_content() {
+    for stage in ["envelope", "recipient", "content", "approved"] {
+        let (mut wire, mut server, _cancel) = pair();
+        let message = message();
+        let (data, recipients, id) = mime::compose(&message).unwrap();
+        let live = Arc::new(AtomicBool::new(stage != "envelope"));
+        let current = live.clone();
+        let review = SmtpReview(Arc::new(move || {
+            let current = current.clone();
+            Box::pin(async move { current.load(Ordering::SeqCst) })
+        }));
+        let evidence = SendJournal::default();
+        let fixture = tokio::spawn(async move {
+            if stage != "envelope" {
+                assert_eq!(
+                    read_line(&mut server).await,
+                    "MAIL FROM:<sender@example.com>\r\n"
+                );
+                server.write_all(b"250 ok\r\n").await.unwrap();
+                assert_eq!(read_line(&mut server).await, "RCPT TO:<to@example.com>\r\n");
+                if stage == "recipient" {
+                    live.store(false, Ordering::SeqCst);
+                }
+                server.write_all(b"250 ok\r\n").await.unwrap();
+                if stage != "recipient" {
+                    for address in ["cc@example.com", "secret@example.com"] {
+                        assert_eq!(
+                            read_line(&mut server).await,
+                            format!("RCPT TO:<{address}>\r\n")
+                        );
+                        server.write_all(b"250 ok\r\n").await.unwrap();
+                    }
+                    assert_eq!(read_line(&mut server).await, "DATA\r\n");
+                    if stage == "content" {
+                        live.store(false, Ordering::SeqCst);
+                    }
+                    server.write_all(b"354 continue\r\n").await.unwrap();
+                    if stage == "approved" {
+                        assert!(read_line(&mut server).await.starts_with("From: "));
+                        while read_line(&mut server).await != ".\r\n" {}
+                        server.write_all(b"250 queued\r\n").await.unwrap();
+                    }
+                }
+            }
+            let mut remaining = Vec::new();
+            server.read_to_end(&mut remaining).await.unwrap();
+            assert!(remaining.is_empty(), "unexpected bytes after {stage}");
+        });
+        let result = smtp_send(
+            &mut wire,
+            &message,
+            &data,
+            &recipients,
+            id.clone(),
+            &evidence,
+            Some(&review),
+        )
+        .await;
+        drop(wire);
+        fixture.await.unwrap();
+        if stage == "approved" {
+            assert_eq!(result.unwrap(), Some(id));
+            let entries = evidence.snapshot();
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].state, MailSendState::Accepted);
+        } else {
+            assert_eq!(
+                result.unwrap_err(),
+                "Email approval is no longer valid. Review the current message and try again."
+            );
+            assert!(evidence.snapshot().is_empty());
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn smtp_review_wait_honors_the_wire_deadline_and_cancellation() {
+    for cancelled in [false, true] {
+        let (mut wire, mut server, cancel) = pair();
+        let review = SmtpReview(Arc::new(move || {
+            if cancelled {
+                cancel.send(true).unwrap();
+            }
+            Box::pin(std::future::pending())
+        }));
+        let message = message();
+        let (data, recipients, id) = mime::compose(&message).unwrap();
+        let evidence = SendJournal::default();
+        let error = smtp_send(
+            &mut wire,
+            &message,
+            &data,
+            &recipients,
+            id,
+            &evidence,
+            Some(&review),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error,
+            if cancelled {
+                "Mail operation cancelled"
+            } else {
+                "Mail operation timed out"
+            }
+        );
+        drop(wire);
+        assert!(evidence.snapshot().is_empty());
+        assert_eq!(server.read(&mut [0]).await.unwrap(), 0);
     }
 }

@@ -66,11 +66,45 @@ pub(crate) fn restrict_to_session(
     Ok(())
 }
 
+// Detached adapter fixtures exercise ranking and recovery without a live registry.
+#[cfg(test)]
 pub(crate) enum ConversationScope {
     OwnerHistory { current_chat: Option<String> },
     CurrentChat(String),
 }
 
+pub(crate) async fn execute_bound(
+    db: &DatabaseWorker,
+    name: String,
+    mut input: Value,
+    owner: String,
+    session: String,
+    session_only: bool,
+    authorize: impl FnOnce(&Connection, &str, &str) -> rusqlite::Result<bool> + Send + 'static,
+) -> Result<MemoryToolResult, HostError> {
+    if session_only {
+        restrict_to_session(&name, &mut input, &session)
+            .map_err(|message| HostError::Error(message.into()))?;
+    }
+    db.run(move |conn| {
+        let read = conn.unchecked_transaction()?;
+        if !authorize(&read, &owner, &session)? {
+            return Err("Invalid history caller".into());
+        }
+        read_snapshot(
+            &read,
+            name,
+            input,
+            owner,
+            session_only,
+            (!session_only).then_some(session),
+        )
+    })
+    .await
+    .map_err(|_| HostError::Error("Could not read conversation history".into()))
+}
+
+#[cfg(test)]
 pub(crate) async fn execute_mounted(
     db: &DatabaseWorker,
     name: String,
@@ -92,49 +126,60 @@ pub(crate) async fn execute_mounted(
         ConversationScope::OwnerHistory { current_chat } => (false, current_chat),
     };
     db.run(move |conn| {
-        let context = ToolContext {
-            user_id: Some(owner),
-        };
-        match name.as_str() {
-            "session.search" => {
-                let options: SessionSearchOptions = serde_json::from_value(input)?;
-                let read = conn.unchecked_transaction()?;
-                let project = if let Some((session, owner)) =
-                    current_chat.as_deref().zip(context.user_id.as_deref())
-                    && options.session_id.is_none()
-                    && options.thread_id.is_none()
-                    && let Some(project_id) = SessionService::new(&read)
-                        .get(session, Some(owner))?
-                        .and_then(|chat| chat.project_id)
-                {
-                    ProjectService::new(&read).get_accessible(&project_id, owner)?
-                } else {
-                    None
-                };
-                let mut result = search_with_project(
-                    &read,
-                    options,
-                    &context,
-                    project.as_ref().map(|project| project.id.as_str()),
-                )?;
-                // The live registry uses JSON values and needs valid string boundaries.
-                for row in &mut result.data.results {
-                    row.content = Utf16Text::from(String::from_utf16_lossy(&row.content.0));
-                    row.snippet = Utf16Text::from(String::from_utf16_lossy(&row.snippet.0));
-                }
-                mounted_result(result)
-            }
-            "chat.traces" => mounted_result(scoped_traces(
-                conn,
-                serde_json::from_value(input)?,
-                &context,
-                session_only,
-            )?),
-            _ => Err("Unknown conversation tool".into()),
-        }
+        let read = conn.unchecked_transaction()?;
+        read_snapshot(&read, name, input, owner, session_only, current_chat)
     })
     .await
     .map_err(|_| HostError::Error("Could not read conversation history".into()))
+}
+
+fn read_snapshot(
+    read: &rusqlite::Transaction<'_>,
+    name: String,
+    input: Value,
+    owner: String,
+    session_only: bool,
+    current_chat: Option<String>,
+) -> Result<MemoryToolResult, OperationError> {
+    let context = ToolContext {
+        user_id: Some(owner),
+    };
+    match name.as_str() {
+        "session.search" => {
+            let options: SessionSearchOptions = serde_json::from_value(input)?;
+            let project = if let Some((session, owner)) =
+                current_chat.as_deref().zip(context.user_id.as_deref())
+                && options.session_id.is_none()
+                && options.thread_id.is_none()
+                && let Some(project_id) = SessionService::new(read)
+                    .get(session, Some(owner))?
+                    .and_then(|chat| chat.project_id)
+            {
+                ProjectService::new(read).get_accessible(&project_id, owner)?
+            } else {
+                None
+            };
+            let mut result = search_with_project(
+                read,
+                options,
+                &context,
+                project.as_ref().map(|project| project.id.as_str()),
+            )?;
+            // The live registry uses JSON values and needs valid string boundaries.
+            for row in &mut result.data.results {
+                row.content = Utf16Text::from(String::from_utf16_lossy(&row.content.0));
+                row.snippet = Utf16Text::from(String::from_utf16_lossy(&row.snippet.0));
+            }
+            mounted_result(result)
+        }
+        "chat.traces" => mounted_result(scoped_traces(
+            read,
+            serde_json::from_value(input)?,
+            &context,
+            session_only,
+        )?),
+        _ => Err("Unknown conversation tool".into()),
+    }
 }
 
 fn mounted_result<T: Serialize>(result: ToolResult<T>) -> Result<MemoryToolResult, OperationError> {

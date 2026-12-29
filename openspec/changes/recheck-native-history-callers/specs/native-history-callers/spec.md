@@ -31,3 +31,9 @@ The Rust gateway SHALL check the authenticated executing chat and its local or p
 
 - **WHEN** a previously authorized paired caller loses its grant before reading persisted history
 - **THEN** reject the read without falling back to gateway-local or unrestricted owner access
+
+#### Scenario: A paired chat moves within the same root
+
+- **WHEN** a paired chat moves to a sibling path after admission while the provider, project and workspace root stay unchanged
+- **THEN** deny queued search and trace requests from the old binding without disclosing history
+- **AND** allow a newly admitted authorized caller in the new path, preserving grant revocation checks

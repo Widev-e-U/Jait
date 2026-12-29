@@ -38,15 +38,15 @@ export function translationMap({ sources, items, read, escape }) {
     }
     const current = paths.every(path => createHash('sha256').update(read(path)).digest('hex') === files[path]);
     const privateEvent = route?.[2] === 'Private event';
-    const excluded = privateEvent && exclusionTest && exclusionTest !== test
-      && route[4].split('\n').some(entry => {
-        const [file, name] = entry.split(' · ');
-        const path = 'packages/gateway-rust/' + file;
-        return name === exclusionTest && Object.hasOwn(files, path)
-          && read(path).includes('fn ' + name + '(');
-      });
+    const mappedTest = expected => route[4].split('\n').some(entry => {
+      const [file, name, extra] = entry.split(' · ');
+      const path = 'packages/gateway-rust/' + file;
+      return extra === undefined && name === expected && file.startsWith('tests/')
+        && Object.hasOwn(files, path) && read(path).includes('fn ' + name + '(');
+    });
+    const excluded = privateEvent && exclusionTest && exclusionTest !== test && mappedTest(exclusionTest);
     const covered = (!source || (source[2] === 'verified' && files[source[1]]))
-      && (privateEvent ? excluded : !exclusionTest && (!route || (route[2] === 'Mapped' && route[4].includes(test))));
+      && (privateEvent ? excluded : !exclusionTest && (!route || (route[2] === 'Mapped' && mappedTest(test))));
     if (current && covered && paths.some(p => p.includes('/tests/') && read(p).includes('fn ' + test + '('))) {
       cell[2] = 'green';
       cell[3] = (privateEvent ? 'Private event · ' : '') + advantage + ' Verified by ' + test + ' · ' + execution;

@@ -19,6 +19,7 @@ pub struct MeetingWorker {
     client: reqwest::Client,
     ready: Arc<Notify>,
     stop: ProcessCancellation,
+    provider: Option<meeting_recordings::MeetingProvider>,
 }
 
 impl MeetingWorker {
@@ -29,7 +30,18 @@ impl MeetingWorker {
             client,
             ready: Arc::new(Notify::new()),
             stop: ProcessCancellation::default(),
+            provider: None,
         }
+    }
+
+    pub(crate) fn set_provider(&mut self, provider: meeting_recordings::MeetingProvider) {
+        self.provider = Some(provider);
+    }
+
+    pub(crate) fn completion(&self, owner: &str) -> Option<meeting_recordings::MeetingCompletion> {
+        self.provider
+            .as_ref()
+            .map(|provider| provider(owner.to_owned()))
     }
 
     pub fn wake(&self) {
@@ -92,7 +104,10 @@ impl MeetingWorker {
                 Some(configuration) => self.process(&row, configuration).await?,
                 None => None,
             };
-            let Some(next) = self.checkpoint(row, result).await? else {
+            let legacy = configuration
+                .as_ref()
+                .is_some_and(MeetingConfiguration::has_nemotron_endpoint);
+            let Some(next) = self.checkpoint(row, result, legacy).await? else {
                 return Ok(true);
             };
             row = next;
@@ -103,6 +118,7 @@ impl MeetingWorker {
         &self,
         row: Recording,
         result: Option<Checkpoint>,
+        legacy: bool,
     ) -> Result<Option<Recording>, DatabaseError> {
         self.db
             .run(move |db| {
@@ -127,7 +143,12 @@ impl MeetingWorker {
                     None => {
                         let reason = match row.stage.as_str() {
                             "transcribing" => "Parakeet could not transcribe this recording.",
-                            "summarizing" => "Nemotron could not summarize this transcript.",
+                            "summarizing" if legacy => {
+                                "Nemotron could not summarize this transcript."
+                            }
+                            "summarizing" => {
+                                "The meeting chat provider could not summarize this transcript."
+                            }
                             _ => "Jait Memory could not save the note.",
                         };
                         store.fail(&row, reason)?;
@@ -238,11 +259,14 @@ impl MeetingWorker {
         };
         if row.stage == "summarizing" {
             self.finish_audio(row, configuration).await?;
-            return Ok(
-                meeting_recordings::summarize(&self.client, configuration, transcript)
-                    .await
-                    .map(Checkpoint::Summary),
-            );
+            return Ok(meeting_recordings::summarize(
+                &self.client,
+                configuration,
+                transcript,
+                self.completion(&row.user_id).as_ref(),
+            )
+            .await
+            .map(Checkpoint::Summary));
         }
         let (Some(summary), Some(date)) = (row.summary.as_deref(), row.started_at.get(..10)) else {
             return Ok(None);

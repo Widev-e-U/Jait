@@ -1433,6 +1433,19 @@ async fn smtp_command(wire: &mut Wire, cmd: &str, code: u16) -> Result<Vec<Strin
     wire.write(format!("{cmd}\r\n").as_bytes()).await?;
     smtp_reply(wire, code).await
 }
+async fn check_smtp_review(wire: &mut Wire, review: Option<&SmtpReview>) -> Result<(), String> {
+    if let Some(review) = review {
+        control(
+            &wire.cancel,
+            wire.end,
+            wire.limits.socket_ms,
+            review.check(),
+        )
+        .await??;
+    }
+    Ok(())
+}
+
 async fn smtp_send(
     wire: &mut Wire,
     message: &SmtpMessage,
@@ -1440,13 +1453,17 @@ async fn smtp_send(
     recipients: &[String],
     id: String,
     journal: &SendJournal,
+    review: Option<&SmtpReview>,
 ) -> Result<Option<String>, String> {
+    check_smtp_review(wire, review).await?;
     smtp_command(wire, &format!("MAIL FROM:<{}>", message.from_address), 250).await?;
     // Sequential RCPT, no pipelining or partial-recipient success.
     for recipient in recipients {
+        check_smtp_review(wire, review).await?;
         smtp_command(wire, &format!("RCPT TO:<{recipient}>"), 250).await?;
     }
     smtp_command(wire, "DATA", 354).await?;
+    check_smtp_review(wire, review).await?;
     // Once any DATA may leave this socket, a dropped connection/cancel/deadline
     // is uncertain. The base64 MIME body cannot contain SMTP dot lines.
     journal.begin(&id)?;
@@ -1547,30 +1564,13 @@ async fn smtp_auth(
     }
     Ok(wire)
 }
-impl MailProtocolHost for NativeProtocolHost {
-    fn imap(
-        &self,
-        server: PinnedMailServer,
-        input: ProtocolLimits,
-    ) -> BoxFuture<'_, Result<Box<dyn ImapSession>, String>> {
-        Box::pin(async move {
-            let limits = limits(input);
-            let effect = self.effect(&server, "imap", "connect")?;
-            let wire = self.open(&server, effect.clone(), limits).await?;
-            let wire = imap_auth(wire, &server, &self.tls).await?;
-            Ok(Box::new(NativeImap {
-                wire: Some(wire),
-                effect,
-                authorize: self.authorize.clone(),
-                selected: None,
-            }) as Box<dyn ImapSession>)
-        })
-    }
-    fn smtp(
+impl NativeProtocolHost {
+    fn smtp_inner(
         &self,
         server: PinnedMailServer,
         input: ProtocolLimits,
         message: Option<SmtpMessage>,
+        review: Option<Arc<SmtpReview>>,
     ) -> BoxFuture<'_, Result<Option<String>, String>> {
         Box::pin(async move {
             let limits = limits(input);
@@ -1605,13 +1605,59 @@ impl MailProtocolHost for NativeProtocolHost {
                 )
                 .await?
                 .map_err(|_| "Email operation is not authorized")?;
-                smtp_send(&mut wire, &message, &data, &recipients, id, &self.sends).await
+                smtp_send(
+                    &mut wire,
+                    &message,
+                    &data,
+                    &recipients,
+                    id,
+                    &self.sends,
+                    review.as_deref(),
+                )
+                .await
             } else {
                 Ok(None)
             }
             // Socket is owned by this future and closes on every exit. QUIT failure
             // cannot turn an accepted SMTP send into an error and trigger a retry.
         })
+    }
+}
+impl MailProtocolHost for NativeProtocolHost {
+    fn imap(
+        &self,
+        server: PinnedMailServer,
+        input: ProtocolLimits,
+    ) -> BoxFuture<'_, Result<Box<dyn ImapSession>, String>> {
+        Box::pin(async move {
+            let limits = limits(input);
+            let effect = self.effect(&server, "imap", "connect")?;
+            let wire = self.open(&server, effect.clone(), limits).await?;
+            let wire = imap_auth(wire, &server, &self.tls).await?;
+            Ok(Box::new(NativeImap {
+                wire: Some(wire),
+                effect,
+                authorize: self.authorize.clone(),
+                selected: None,
+            }) as Box<dyn ImapSession>)
+        })
+    }
+    fn smtp(
+        &self,
+        server: PinnedMailServer,
+        input: ProtocolLimits,
+        message: Option<SmtpMessage>,
+    ) -> BoxFuture<'_, Result<Option<String>, String>> {
+        self.smtp_inner(server, input, message, None)
+    }
+    fn smtp_reviewed(
+        &self,
+        server: PinnedMailServer,
+        input: ProtocolLimits,
+        message: SmtpMessage,
+        review: Arc<SmtpReview>,
+    ) -> BoxFuture<'_, Result<Option<String>, String>> {
+        self.smtp_inner(server, input, Some(message), Some(review))
     }
     fn parse_mime(
         &self,

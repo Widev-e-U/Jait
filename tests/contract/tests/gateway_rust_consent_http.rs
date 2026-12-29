@@ -17,6 +17,21 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+// Use the real composition so private consent hooks retain their owner checks.
+// The reference driver supplies its own session lookup and decision log for
+// the individual and approve-all endpoints covered by these vectors.
+fn fixture_routes(auth: &AuthState, manager: ConsentManager) -> ConsentRoutes {
+    let mut routes = jait_gateway::runtime::consent_mount::composed_consent_routes(auth, manager);
+    routes.claim = None;
+    routes.batch_claim = None;
+    routes.scoped_claim = None;
+    routes.owns_workflow_session = None;
+    routes.origin_workflows = None;
+    routes.available_tools.clear();
+    routes.permissions.clear();
+    routes
+}
+
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -85,40 +100,30 @@ async fn compare(call: Value) {
     let ownership = call.clone();
     let log = events.clone();
     let current = active.clone();
-    let routes = ConsentRoutes {
-        auth: auth.clone(),
-        manager: manager.clone(),
-        claim: None,
-        batch_claim: None,
-        scoped_claim: None,
-        on_switch_to_full_access: None,
-        owns_workflow_session: None,
-        origin_workflows: None,
-        available_tools: Vec::new(),
-        lane: BlockingLane::new(NonZeroU16::new(1).unwrap()),
-        owns_session: Arc::new(move |s, u| {
-            if ownership["accessError"] == true {
-                return Err("ownership failed".into());
-            }
-            Ok(ownership["owners"][s] == u || ownership["threads"][s] == u)
-        }),
-        audit: Arc::new(move |mut event| {
-            let id = uuid::Uuid::parse_str(event["actionId"].as_str().unwrap()).unwrap();
-            assert_eq!(id.get_version_num(), 7);
-            event["actionId"] = json!("<audit-id>");
-            log.lock()
-                .unwrap()
-                .push(json!({"kind":"audit","value":event}));
-            if current.lock().unwrap()["throwAudit"] == true {
-                Err("audit failed".into())
-            } else {
-                Ok(())
-            }
-        }),
-        active_profile_name: call["profile"].as_str().map(str::to_owned),
-        permissions: serde_json::from_value(call.get("permissions").cloned().unwrap_or(json!([])))
-            .unwrap(),
-    };
+    let mut routes = fixture_routes(&auth, manager.clone());
+    routes.lane = BlockingLane::new(NonZeroU16::new(1).unwrap());
+    routes.owns_session = Arc::new(move |s, u| {
+        if ownership["accessError"] == true {
+            return Err("ownership failed".into());
+        }
+        Ok(ownership["owners"][s] == u || ownership["threads"][s] == u)
+    });
+    routes.audit = Arc::new(move |mut event| {
+        let id = uuid::Uuid::parse_str(event["actionId"].as_str().unwrap()).unwrap();
+        assert_eq!(id.get_version_num(), 7);
+        event["actionId"] = json!("<audit-id>");
+        log.lock()
+            .unwrap()
+            .push(json!({"kind":"audit","value":event}));
+        if current.lock().unwrap()["throwAudit"] == true {
+            Err("audit failed".into())
+        } else {
+            Ok(())
+        }
+    });
+    routes.active_profile_name = call["profile"].as_str().map(str::to_owned);
+    routes.permissions =
+        serde_json::from_value(call.get("permissions").cloned().unwrap_or(json!([]))).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let (send, stop) = tokio::sync::oneshot::channel();
@@ -294,28 +299,16 @@ async fn native_origin_deleted_user_and_closed_lane_deny_before_consent_effects(
     let manager = ConsentManager::default();
     let lane = BlockingLane::new(NonZeroU16::new(1).unwrap());
     lane.close();
-    let routes = ConsentRoutes {
-        auth: auth.clone(),
-        manager: manager.clone(),
-        claim: None,
-        batch_claim: None,
-        scoped_claim: None,
-        on_switch_to_full_access: None,
-        owns_workflow_session: None,
-        origin_workflows: None,
-        available_tools: Vec::new(),
-        lane,
-        owns_session: Arc::new(move |_, _| {
-            reads.fetch_add(1, Ordering::SeqCst);
-            Ok(true)
-        }),
-        audit: Arc::new(move |_| {
-            writes.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        }),
-        active_profile_name: None,
-        permissions: vec![],
-    };
+    let mut routes = fixture_routes(&auth, manager.clone());
+    routes.lane = lane;
+    routes.owns_session = Arc::new(move |_, _| {
+        reads.fetch_add(1, Ordering::SeqCst);
+        Ok(true)
+    });
+    routes.audit = Arc::new(move |_| {
+        writes.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!(
         "http://{}/api/consent/pending/s/approve-all",

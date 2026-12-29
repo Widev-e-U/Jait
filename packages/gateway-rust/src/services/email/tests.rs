@@ -301,11 +301,26 @@ impl imap::MailProtocolHost for TestProtocol {
             let Some(reply) = &self.reply else {
                 return Err("SMTP was not expected in this fixture".into());
             };
-            assert_eq!(_server.servername, "mail.example.com");
+            assert_eq!(_server.servername, "smtp.example.com");
             Ok(_message.map(|message| {
+                reply
+                    .submissions
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 reply.sent.lock().unwrap().push(message);
                 "fixture-sent".into()
             }))
+        })
+    }
+    fn smtp_reviewed(
+        &self,
+        server: connection::PinnedMailServer,
+        limits: imap::ProtocolLimits,
+        message: imap::SmtpMessage,
+        review: Arc<imap::SmtpReview>,
+    ) -> futures_util::future::BoxFuture<'_, Result<Option<String>, String>> {
+        Box::pin(async move {
+            review.check().await?;
+            self.smtp(server, limits, Some(message)).await
         })
     }
     fn parse_mime(

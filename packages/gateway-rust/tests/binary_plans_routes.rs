@@ -4,6 +4,8 @@
 mod file_gates;
 #[path = "plans/inert_workspaces.rs"]
 mod inert_workspaces;
+#[path = "plans/meeting_provider.rs"]
+mod meeting_provider;
 #[cfg(target_os = "linux")]
 #[path = "plans/worker_acp.rs"]
 mod worker_acp;

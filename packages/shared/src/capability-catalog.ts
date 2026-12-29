@@ -175,7 +175,9 @@ export const JAIT_PAGES = {
     description: "Configure Jait, providers, models, tool policies, skills, plugins, channels, and gateway services.",
     examples: ["Configure Jait", "Show tools", "Connect a provider", "Manage skills"],
     features: [
-      { id: "account", description: "Read and update account preferences, provider defaults, default chat access, tool availability, and API, voice, or meeting options.", toolRefs: ["settings.get", "settings.update"] },
+      { id: "account", description: "Read and update account preferences, provider defaults, default chat access, tool availability, and API, voice, or meeting options.",
+        examples: ["Renew my expired speaker session", "Reconnect my local voice bridge", "Speaker sign-in renewal", "Sprachbox erneut anmelden"],
+        toolRefs: ["settings.get", "settings.update"] },
       { id: "browser_profiles", href: "/settings?tab=browser", description: "Configure persistent Chromium profiles, Chrome extensions and Bitwarden for agents and Teams. Use private setup for secrets or approve agent assistance in chat.", toolRefs: ["browser.profiles"] },
       { id: "discovery", description: "Inspect available tools and the live product capability catalog.", toolRefs: ["jait.catalog", "tools.search", "tools.list"] },
     ],

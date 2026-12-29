@@ -11,6 +11,7 @@ use crate::{
         jait_models::JaitBackend,
         users::UserService,
     },
+    text::{js_trim, js_unsigned_integer, utf16_truncate},
     time::{default_clock, iso},
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -32,6 +33,7 @@ pub(crate) static SQL: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
     .map(|(key, lines)| (key, lines.join("\n")))
     .collect()
 });
+pub(crate) const INTERNAL_SOURCES: &[&str] = &["manual", "webhook", "memory", "reminder", "job"];
 pub(crate) const SOURCES: &[&str] = &[
     "manual",
     "webhook",
@@ -39,8 +41,8 @@ pub(crate) const SOURCES: &[&str] = &[
     "reminder",
     "job",
     "messenger",
-    "calendar",
     "email",
+    "calendar",
 ];
 
 #[derive(Clone, Deserialize)]
@@ -73,6 +75,7 @@ struct Work {
 struct Outcome {
     result: String,
     note: String,
+    #[serde(default, deserialize_with = "wait_minutes")]
     wait_minutes: Option<i64>,
     #[serde(default)]
     wait_for_event: bool,
@@ -84,6 +87,14 @@ struct Outcome {
 struct Question {
     agent_id: String,
     question: String,
+}
+
+fn wait_minutes<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<i64>, D::Error> {
+    let n = Value::deserialize(input)?;
+    js_unsigned_integer(&n)
+        .filter(|v| (5..=1440).contains(v))
+        .map(|v| Some(v as i64))
+        .ok_or_else(|| serde::de::Error::custom("Expected a whole wait between 5 and 1440 minutes"))
 }
 
 fn load(db: &Connection, id: &str, now: i64) -> rusqlite::Result<Option<Work>> {
@@ -103,13 +114,18 @@ fn current(db: &Connection, w: &Work, now: i64) -> rusqlite::Result<bool> {
             && x.peers == w.peers
     }))
 }
+#[cfg(test)]
 fn claim(db: &mut Connection, now: i64) -> rusqlite::Result<Option<Work>> {
+    claim_from(db, now, SOURCES)
+}
+
+fn claim_from(db: &mut Connection, now: i64, sources: &[&str]) -> rusqlite::Result<Option<Work>> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute(&SQL["recover"], params![now, now, now])?;
     let id = tx
         .query_row(
             &SQL["next"],
-            params![json!(SOURCES).to_string(), now, now, now, now, now],
+            params![json!(sources).to_string(), now, now, now, now, now],
             |r| r.get::<_, String>(0),
         )
         .optional()?;
@@ -126,11 +142,22 @@ fn claim(db: &mut Connection, now: i64) -> rusqlite::Result<Option<Work>> {
     tx.commit()?;
     Ok(work)
 }
+#[cfg(test)]
 fn finish(db: &mut Connection, w: &Work, answer: &str, now: i64) -> rusqlite::Result<bool> {
+    finish_checked(db, w, answer, now, |_| Ok(true))
+}
+
+fn finish_checked(
+    db: &mut Connection,
+    w: &Work,
+    answer: &str,
+    now: i64,
+    allowed: impl Fn(&Connection) -> rusqlite::Result<bool>,
+) -> rusqlite::Result<bool> {
     let Ok(out) = serde_json::from_str::<Outcome>(answer) else {
         return Ok(false);
     };
-    let result = out.result.trim();
+    let result = js_trim(&out.result);
     if result.is_empty()
         || result.contains('\0')
         || out.note.contains('\0')
@@ -138,25 +165,25 @@ fn finish(db: &mut Connection, w: &Work, answer: &str, now: i64) -> rusqlite::Re
         || out.note.encode_utf16().count() > 4000
         || out.questions.len() > 4
         || out.questions.iter().any(|q| q.question.contains('\0'))
-        || out.wait_minutes.is_some_and(|n| !(5..=1440).contains(&n))
     {
         return Ok(false);
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if !current(&tx, w, now)? {
+    if !current(&tx, w, now)? || !allowed(&tx)? {
         return Ok(false);
     }
     for q in &out.questions {
+        let question = js_trim(&q.question);
         if q.agent_id == w.agent
             || !w.rule["peers"]
                 .as_array()
                 .is_some_and(|peers| peers.contains(&json!(q.agent_id)))
-            || q.question.trim().is_empty()
-            || q.question.trim().encode_utf16().count() > 1500
+            || question.is_empty()
+            || question.encode_utf16().count() > 1500
             || tx
                 .query_row(
                     &SQL["ask"],
-                    params![q.agent_id, q.question.trim(), now, now, w.id, q.agent_id],
+                    params![q.agent_id, question, now, now, w.id, q.agent_id],
                     |_| Ok(()),
                 )
                 .optional()?
@@ -195,12 +222,15 @@ fn finish(db: &mut Connection, w: &Work, answer: &str, now: i64) -> rusqlite::Re
         params![
             uuidv7().to_string(),
             w.thread,
-            result.chars().take(500).collect::<String>(),
+            utf16_truncate(result, 500),
             json!({"role":"assistant","content":result,"workId":w.id,"through":w.through})
                 .to_string(),
             date
         ],
     )?;
+    if !allowed(&tx)? {
+        return Ok(false);
+    }
     tx.commit()?;
     Ok(true)
 }
@@ -259,96 +289,18 @@ pub(crate) async fn complete(
     .await
     .map_err(|_| "Agent turn timed out".to_string())?
 }
-async fn run(
-    sources: &Sources,
-    worker: &DatabaseWorker,
-    work: &Work,
-    stop: &ProcessCancellation,
-) -> Option<String> {
-    let w = work.clone();
-    let data = worker
-        .run(move |db| {
-            let now = default_clock()();
-            if !current(db, &w, now)? {
-                return Ok(None);
-            }
-            Ok(Some(evidence(db, &w, now)?))
-        })
-        .await
-        .ok()??;
-    let snapshot = sources.evidence(work)?;
-    let input = if snapshot.is_null() { &data } else { &snapshot };
-    let prompt=json!({"purpose":work.rule["purpose"],"persona":work.persona,"agentId":work.agent,
+fn prompt(work: &Work, evidence: &Value) -> String {
+    json!({"purpose":work.rule["purpose"],"persona":work.persona,"agentId":work.agent,
         "request":work.request,"peers":if work.depth<3 {work.peers.clone()} else {json!([])},
-        "answers":work.answers,"checkpoint":work.note,"changes":work.changes,"source":work.rule["source"],"evidence":input}).to_string();
-    let cancel = ProcessCancellation::default();
-    let request = complete(
-        worker,
-        work.user.clone(),
-        work.model.clone(),
-        &work.thread,
-        &SQL["instruction"],
-        &prompt,
-        &cancel,
-    );
-    tokio::pin!(request);
-    loop {
-        tokio::select! {
-            result=&mut request => {
-                if sources.evidence(work)?!=snapshot{return None}
-                let w=work.clone();
-                if worker.run(move|db|Ok(evidence(db,&w,default_clock()())?)).await.ok()?!=data{return None}
-                return result.ok()
-            },
-            _=tokio::time::sleep(Duration::from_millis(500))=>{
-                let w=work.clone();
-                if stop.is_cancelled() || !worker.run(move|db|Ok(current(db,&w,default_clock()())?)).await.unwrap_or(false) {
-                    cancel.cancel();
-                    return None
-                }
-            }
-        }
-    }
+        "answers":work.answers,"checkpoint":work.note,"changes":work.changes,"source":work.rule["source"],
+        "evidence":evidence}).to_string()
 }
-pub(crate) async fn sweep(worker: DatabaseWorker, stop: ProcessCancellation, sources: Sources) {
-    if stop.is_cancelled() {
-        return;
-    }
-    sources.sync(&worker).await;
-    if stop.is_cancelled() {
-        return;
-    }
-    let Ok(Some(work)) = worker.run_mut(|db| Ok(claim(db, default_clock()())?)).await else {
-        return;
-    };
-    let answer = run(&sources, &worker, &work, &stop).await;
-    if stop.is_cancelled() {
-        return;
-    }
-    if worker
-        .run_mut(move |db| {
-            let now = default_clock()();
-            if !finish(db, &work, answer.as_deref().unwrap_or(""), now)? {
-                db.execute(
-                    &SQL["fail"],
-                    params![
-                        "Source, model or checkpoint unavailable. Check access and retry.",
-                        now,
-                        now,
-                        work.id,
-                        work.generation,
-                        now
-                    ],
-                )?;
-            }
-            Ok(())
-        })
-        .await
-        .is_err()
-    {
-        eprintln!("Could not checkpoint private agent work")
-    }
-}
+
+mod runner;
+pub(crate) use runner::agent_responsibility_runner;
+
+#[cfg(test)]
+pub(crate) mod contract_tests;
 
 #[cfg(test)]
 mod tests {

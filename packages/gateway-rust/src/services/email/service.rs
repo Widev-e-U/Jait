@@ -250,6 +250,17 @@ pub(crate) struct MailboxWrite<'a> {
 }
 
 impl MailboxWrite<'_> {
+    pub(crate) fn require_smtp_review(
+        &mut self,
+        review: super::imap::SmtpReview,
+    ) -> Result<(), Error> {
+        let PreparedMailbox::Imap(client) = &mut self.client else {
+            return Err(fail("The reviewed mailbox is no longer an IMAP account."));
+        };
+        client.smtp_review = Some(Arc::new(review));
+        Ok(())
+    }
+
     pub(crate) async fn send(self, input: SendMessageInput) -> Result<SentMessage, Error> {
         let input = EmailService::with_signature(&self.account, input);
         Ok(self.client.send_message(&self.token, input).await?)

@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+suffix=/packages/gateway-rust/tests/fixtures/offline-commands/pr-conflict
+root=${0%"$suffix"/*}
+[ "$root" != "$0" ] && [ "$root" = "$(cd "$root" && pwd -P)" ] || exit 2
+fixture="$root/.jait/artifacts/disposable/pr-conflict"
+bare="$fixture/origin.git"
+[ "$bare" = "$(cd "$bare" && pwd -P)" ] || exit 2
+case "$*" in
+  "--version") echo "gh version 2.70.0" ;;
+  "api --hostname github.com user") printf '%s\n' '{"login":"octocat"}' ;;
+  "pr view 42 --repo github.com/octo/repo --json number,url,state,baseRefName,headRefName,baseRefOid,headRefOid,headRepository")
+    oid() {
+      [ ! -L "$1" ] && [ -f "$1" ] && [ "$(wc -c < "$1")" -eq 40 ] || return 2
+      value=$(cat "$1")
+      case "$value" in *[!0-9a-f]*) return 2 ;; esac
+      [ "${#value}" -eq 40 ] || return 2
+      printf '%s' "$value"
+    }
+    base=$(oid "$fixture/base.oid")
+    head=$(oid "$fixture/head.oid")
+    printf '{"number":42,"url":"https://github.com/octo/repo/pull/42","state":"OPEN","baseRefName":"main","headRefName":"feature","baseRefOid":"%s","headRefOid":"%s","headRepository":{"url":"https://github.com/octo/repo"}}\n' "$base" "$head"
+    ;;
+  *) exit 2 ;;
+esac

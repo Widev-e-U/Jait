@@ -278,6 +278,242 @@ fn scoped_memory_save_checks_the_persisted_row_and_rolls_back() {
     assert_eq!(records, original);
 }
 
+const RESTORE_MEMORY: &str = "CREATE TRIGGER blocked AFTER DELETE ON memories BEGIN
+    INSERT INTO memories(id,scope,content,source_type,source_id,source_surface,created_at,updated_at)
+    VALUES(OLD.id,'project','replacement','agent','private','chat','new','new'); END;";
+
+#[test]
+fn scoped_memory_forget_rejects_a_restored_id_and_retries() {
+    let db = fixture();
+    let mut before = rows(&db);
+    db.execute_batch(RESTORE_MEMORY).unwrap();
+    {
+        let tx = db.unchecked_transaction().unwrap();
+        let session = SessionService::new(&tx)
+            .get("session", Some("owner"))
+            .unwrap()
+            .unwrap();
+        assert!(
+            execute(
+                &tx,
+                "owner",
+                &session,
+                false,
+                "memory.forget",
+                &json!({"id":"allowed"})
+            )
+            .is_err()
+        );
+    }
+    assert_eq!(rows(&db), before);
+    db.execute_batch("DROP TRIGGER blocked").unwrap();
+    assert_eq!(
+        run(&db, "session", "memory.forget", json!({"id":"allowed"})),
+        true
+    );
+    before.retain(|(id, _, _)| id != "allowed");
+    assert_eq!(rows(&db), before);
+    assert_eq!(
+        run(&db, "session", "memory.forget", json!({"id":"allowed"})),
+        false
+    );
+}
+
+#[test]
+fn scoped_memory_preserves_distinct_project_audiences() {
+    let db = fixture();
+    db.execute(
+        "UPDATE sessions SET shared_with_project=1 WHERE id='sibling'",
+        [],
+    )
+    .unwrap();
+    let save = |session: &str, content: &str| {
+        run(
+            &db,
+            session,
+            "memory.save",
+            json!({"scope":"project","content":content}),
+        )
+    };
+    let project = save("session", "marker permitted result");
+    assert_ne!(project["id"], "allowed");
+    let corrected = save("session", "marker permitted result private detail");
+    assert_eq!(corrected["id"], project["id"]);
+    assert_eq!(corrected["createdAt"], project["createdAt"]);
+    let member_view = || {
+        let tx = db.unchecked_transaction().unwrap();
+        let other = SessionService::new(&tx)
+            .get("private", Some("other"))
+            .unwrap()
+            .unwrap();
+        execute(
+            &tx,
+            "other",
+            &other,
+            false,
+            "memory.search",
+            &json!({"query":"permitted","scope":"project"}),
+        )
+        .unwrap()
+    };
+    let visible = member_view();
+    assert_eq!(visible.as_array().unwrap().len(), 1);
+    assert_eq!(visible[0]["id"], "allowed");
+    assert_eq!(visible[0]["source"]["id"], "sibling");
+    assert_eq!(visible[0]["source"]["type"], "pre_compaction");
+    assert_eq!(visible[0]["content"], "marker permitted result");
+    assert!(!visible.to_string().contains("private detail"));
+    let repeated = save("sibling", "marker permitted result");
+    assert_ne!(repeated["id"], "allowed");
+    assert_eq!(member_view().as_array().unwrap().len(), 2);
+    let public = save("sibling", "shareable build convention");
+    db.execute(
+        "UPDATE memories SET expires_at='2999' WHERE id=?1",
+        [public["id"].as_str().unwrap()],
+    )
+    .unwrap();
+    assert!(
+        run(&db, "session", "memory.forget", json!({"id":project["id"]}))
+            .as_bool()
+            .unwrap()
+    );
+    let saved = save("session", "shareable build convention");
+    assert_ne!(saved["id"], public["id"]);
+    let preserved: (String, String, String) = db
+        .query_row(
+            "SELECT source_id,content,expires_at FROM memories WHERE id=?1",
+            [public["id"].as_str().unwrap()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        preserved,
+        (
+            "sibling".into(),
+            "shareable build convention".into(),
+            "2999".into()
+        )
+    );
+}
+
+#[test]
+fn scoped_memory_shared_save_never_reuses_a_private_source() {
+    let db = fixture();
+    db.execute(
+        "UPDATE sessions SET shared_with_project=1 WHERE id='sibling'",
+        [],
+    )
+    .unwrap();
+    let text = json!({"scope":"project","content":"agreed build setting for the current branch"});
+    let private = run(&db, "session", "memory.save", text.clone());
+    let shared = run(
+        &db,
+        "sibling",
+        "memory.save",
+        json!({"scope":"project","content":"agreed build setting for the current branch today"}),
+    );
+    assert_ne!(shared["id"], private["id"]);
+    assert_eq!(shared["source"]["id"], "sibling");
+    assert!(!shared.to_string().contains(private["id"].as_str().unwrap()));
+    assert!(
+        rows(&db)
+            .iter()
+            .any(|(id, source, _)| id == private["id"].as_str().unwrap() && source == "session")
+    );
+}
+
+#[test]
+fn scoped_memory_identical_preferences_preserve_sources_before_ranking() {
+    let db = fixture();
+    let pref = json!({"scope":"contact","content":"language preference"});
+    let saved = run(&db, "personal", "memory.save", pref);
+    assert_ne!(saved["id"], "pref");
+    let key = saved["id"].as_str().unwrap();
+    db.execute(
+        "UPDATE memories SET updated_at='2025-01-01T00:00:00.000Z' WHERE id='pref'",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE memories SET updated_at='2026-01-01T00:00:00.000Z' WHERE id=?1",
+        [key],
+    )
+    .unwrap();
+    let search = || {
+        run(
+            &db,
+            "session",
+            "memory.search",
+            json!({"query":"language","scope":"contact","limit":10}),
+        )
+    };
+    let before = rows(&db);
+    let first = search();
+    assert_eq!(first.as_array().unwrap().len(), 1);
+    assert_eq!(first[0]["id"], key);
+    assert_eq!(rows(&db), before);
+    db.execute(
+        "UPDATE memories SET updated_at='2026-01-01T00:00:00.000Z' WHERE id='pref'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(search()[0]["id"], key.min("pref"));
+    db.execute(
+        "UPDATE memories SET updated_at='2027-01-01T00:00:00.000Z' WHERE id='pref'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(search()[0]["id"], "pref");
+    assert_eq!(
+        run(&db, "session", "memory.forget", json!({"id":"pref"})),
+        true
+    );
+    assert_eq!(search()[0]["id"], key);
+    assert_eq!(rows(&db).len(), before.len() - 1);
+}
+
+#[test]
+fn scoped_memory_only_groups_compatible_preferences() {
+    let db = fixture();
+    db.execute_batch("UPDATE memories SET updated_at='2024-01-01T00:00:00.000Z' WHERE id='pref';
+      INSERT INTO memories(id,scope,content,source_type,source_id,source_surface,created_at,updated_at,expires_at)
+      VALUES ('repeat','contact','language preference','agent','personal','chat','07','2026-01-01T00:00:00.000Z',NULL),
+             ('unique','contact','language instruction','agent','sibling','chat','08','2025-01-01T00:00:00.000Z',NULL),
+             ('theirs','contact','language preference','agent','private','chat','09','2999',NULL);").unwrap();
+    let search = |limit| {
+        run(
+            &db,
+            "session",
+            "memory.search",
+            json!({"query":"language","scope":"contact","limit":limit}),
+        )
+    };
+    assert_eq!(search(10).as_array().unwrap().len(), 2);
+    let result = search(2);
+    let ids = result
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(ids.len(), 2);
+    assert!(ids.contains(&"unique"));
+    assert!(ids.contains(&"repeat"));
+    assert!(!ids.contains(&"theirs"));
+    db.execute(
+        "UPDATE memories SET expires_at='2999' WHERE id='repeat'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(search(10).as_array().unwrap().len(), 3);
+    db.execute(
+        "UPDATE memories SET expires_at=NULL,content='Language preference' WHERE id='repeat'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(search(10).as_array().unwrap().len(), 3);
+}
+
 // Mounted execution also checks that a prepared caller cannot keep using
 // memory after a move, archive, removal or change of ownership.
 #[tokio::test]
@@ -390,7 +626,7 @@ async fn scoped_memory_registry_keeps_the_executing_source_and_denies_foreign_id
     )
     .await;
     assert!(!skipped.ok);
-    assert_eq!(skipped.message, "Memory save failed");
+    assert_eq!(skipped.message, "database operation failed");
     assert!(skipped.data.is_none());
     assert_eq!(worker.run(|db| Ok(rows(db))).await.unwrap(), before);
     worker
@@ -409,8 +645,56 @@ async fn scoped_memory_registry_keeps_the_executing_source_and_denies_foreign_id
     let saved = save.data.unwrap();
     assert_eq!(saved["source"]["id"], "session");
     assert_ne!(saved["id"], "shared");
+    let stored = worker.run(|db| Ok(rows(db))).await.unwrap();
+    for trigger in [
+        RESTORE_MEMORY,
+        "CREATE TRIGGER blocked AFTER DELETE ON memories BEGIN SELECT RAISE(FAIL,'private reason'); END;",
+    ] {
+        worker
+            .run(move |db| {
+                db.execute_batch(trigger)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let failed = invoke("memory.forget", json!({"id":saved["id"]})).await;
+        assert!(!failed.ok);
+        assert_eq!(failed.message, "database operation failed");
+        assert!(failed.data.is_none());
+        assert_eq!(worker.run(|db| Ok(rows(db))).await.unwrap(), stored);
+        worker
+            .run(|db| {
+                db.execute_batch("DROP TRIGGER blocked")?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
     let deleted = invoke("memory.forget", json!({"id":saved["id"]})).await;
     assert!(deleted.ok, "{deleted:?}");
+    assert_eq!(worker.run(|db| Ok(rows(db))).await.unwrap(), before);
+
+    let duplicate = invoke(
+        "memory.save",
+        json!({"scope":"contact","content":"language preference"}),
+    )
+    .await;
+    assert!(duplicate.ok, "{duplicate:?}");
+    let duplicate = duplicate.data.unwrap();
+    assert_ne!(duplicate["id"], "pref");
+    assert_eq!(duplicate["source"]["id"], "session");
+    let search = invoke(
+        "memory.search",
+        json!({"query":"language","scope":"contact"}),
+    )
+    .await;
+    assert!(search.ok, "{search:?}");
+    assert_eq!(
+        search.data.unwrap()["memories"].as_array().unwrap().len(),
+        1
+    );
+    let removed = invoke("memory.forget", json!({"id":duplicate["id"]})).await;
+    assert!(removed.ok, "{removed:?}");
     assert_eq!(worker.run(|db| Ok(rows(db))).await.unwrap(), before);
 }
 
@@ -493,4 +777,275 @@ async fn scoped_memory_approval_does_not_follow_a_chat_to_another_project() {
     assert_eq!(result.message, "database operation failed");
     assert_eq!(consent.pending_count(), 0);
     assert_eq!(worker.run(|db| Ok(rows(db))).await.unwrap(), before);
+}
+
+mod history {
+    use super::*;
+    use crate::runtime::chat_tools::{ProjectToolOptions, project_tools_with_terminals};
+    use crate::security::{
+        consent_executor::{
+            ExecuteOptions, ExecutionOrigin, RuntimeMode, ToolExecutionContext, ToolResult,
+        },
+        consent_manager::ConsentManager,
+    };
+
+    fn history_fixture() -> Connection {
+        let db = fixture();
+        db.execute_batch(r#"
+            INSERT INTO messages(id,session_id,role,content,created_at,tool_calls) VALUES
+                ('old','sibling','assistant','migration guide','2024','[{"callId":"attempt","output":"saved evidence"}]'),
+                ('new','different','assistant','migration guide','2025',NULL),
+                ('foreign','private','assistant','migration guide','2026',NULL),
+                ('own','session','user','local notes','2024',NULL);
+            INSERT INTO agent_threads(id,user_id,session_id,title,provider_id,created_at,updated_at)
+                VALUES ('outside','owner','sibling','Other chat','fixture','old','old');
+            INSERT INTO agent_thread_activities(id,thread_id,kind,summary,created_at)
+                VALUES ('outside-activity','outside','message','hidden evidence','old');
+        "#).unwrap();
+        db
+    }
+
+    fn exact() -> Value {
+        json!({"chatId":"sibling","messageId":"old","callId":"attempt"})
+    }
+
+    fn history_tools(
+        worker: &DatabaseWorker,
+        session: &str,
+        binding: Binding,
+        restricted: bool,
+    ) -> impl Fn(&'static str, Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = ToolResult>>>
+    {
+        let allowed = std::collections::HashSet::from([
+            "session.search".to_owned(),
+            "chat.traces".to_owned(),
+        ]);
+        let (tools, executor) = project_tools_with_terminals(
+            "owner",
+            session,
+            ConsentManager::default(),
+            ProjectToolOptions {
+                conversation_db: Some((worker.clone(), binding)),
+                allowed_tools: restricted.then_some(&allowed),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for name in &allowed {
+            assert!(tools.iter().any(|tool| tool.name == name.as_str()));
+        }
+        assert!(!tools.iter().any(|tool| tool.name == "memory.save"));
+        let session = session.to_owned();
+        move |name, input| {
+            let executor = executor.clone();
+            let ctx = ToolExecutionContext {
+                user_id: "owner".into(),
+                session_id: session.clone(),
+                action_id: "history".into(),
+                project_root: "/a".into(),
+                origin: ExecutionOrigin::Agent,
+                runtime_mode: RuntimeMode::FullAccess,
+                cancellation: Default::default(),
+                on_output: None,
+                on_nested_event: None,
+            };
+            Box::pin(async move {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    executor.execute(name, &input, &ctx, ExecuteOptions::default()),
+                )
+                .await
+                .expect("history dispatch timed out")
+                .unwrap()
+            })
+        }
+    }
+
+    fn denied(result: ToolResult) {
+        assert!(!result.ok, "{result:?}");
+        assert_eq!(result.message, "Could not read conversation history");
+        assert!(result.data.is_none());
+    }
+
+    #[tokio::test]
+    async fn native_history_registry_rechecks_the_origin_even_for_an_explicit_target() {
+        let db = history_fixture();
+        let caller = SessionService::new(&db)
+            .get("session", Some("owner"))
+            .unwrap()
+            .unwrap();
+        let personal = SessionService::new(&db)
+            .get("personal", Some("owner"))
+            .unwrap()
+            .unwrap();
+        let worker = DatabaseWorker::new(db, std::num::NonZeroU16::new(8).unwrap()).unwrap();
+        let call = history_tools(&worker, "session", Binding::local(&caller), false);
+        let unscoped = history_tools(&worker, "personal", Binding::local(&personal), false);
+        let query = json!({"query":"migration guide","limit":1,"userId":"other"});
+        let preferred = call("session.search", query.clone()).await;
+        assert!(preferred.ok, "{preferred:?}");
+        assert_eq!(preferred.data.unwrap()["results"][0]["id"], "old");
+        let global = unscoped("session.search", query.clone()).await;
+        assert_eq!(global.data.unwrap()["results"][0]["id"], "new");
+        let recovered = call("chat.traces", exact()).await;
+        assert!(recovered.ok, "{recovered:?}");
+        assert_eq!(
+            recovered.data.unwrap()["toolCall"]["output"],
+            "saved evidence"
+        );
+        assert!(
+            !call("chat.traces", json!({"chatId":"private","userId":"other"}))
+                .await
+                .ok
+        );
+        for change in [
+            "UPDATE sessions SET project_path='/changed' WHERE id='session'",
+            "UPDATE sessions SET project_path='/a',project_id='b' WHERE id='session'",
+            "UPDATE sessions SET project_id='a' WHERE id='session'; UPDATE projects SET status='archived' WHERE id='a'",
+            "UPDATE projects SET status='active',user_id='other' WHERE id='a'",
+            "UPDATE projects SET user_id='owner' WHERE id='a'; UPDATE sessions SET status='archived' WHERE id='session'",
+            "UPDATE sessions SET status='active',user_id='other' WHERE id='session'",
+            "DELETE FROM sessions WHERE id='session'",
+        ] {
+            worker
+                .run(move |db| {
+                    db.execute_batch(change)?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            denied(call("session.search", query.clone()).await);
+            denied(
+                call(
+                    "session.search",
+                    json!({"sessionId":"sibling","query":"migration guide"}),
+                )
+                .await,
+            );
+            denied(call("chat.traces", exact()).await);
+            denied(call("chat.traces", json!({"chatId":"sibling"})).await);
+            assert!(unscoped("chat.traces", exact()).await.ok);
+        }
+        worker.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn native_history_restricted_worker_keeps_only_its_attached_chat() {
+        let db = history_fixture();
+        let caller = SessionService::new(&db)
+            .get("session", Some("owner"))
+            .unwrap()
+            .unwrap();
+        let worker = DatabaseWorker::new(db, std::num::NonZeroU16::new(8).unwrap()).unwrap();
+        let call = history_tools(&worker, "session", Binding::local(&caller), true);
+        let own = call("session.search", json!({"query":"notes"})).await;
+        assert_eq!(own.data.unwrap()["results"][0]["id"], "own");
+        assert!(call("chat.traces", json!({"chatId":"session"})).await.ok);
+        assert!(!call("chat.traces", exact()).await.ok);
+        assert!(
+            !call(
+                "session.search",
+                json!({"query":"guide","sessionId":"sibling"})
+            )
+            .await
+            .ok
+        );
+        let unrelated = call(
+            "session.search",
+            json!({"query":"hidden","threadId":"outside","includeMessages":false}),
+        )
+        .await;
+        assert_eq!(unrelated.data.unwrap()["results"], json!([]));
+        worker
+            .run(|db| {
+                db.execute(
+                    "UPDATE sessions SET status='archived' WHERE id='session'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        denied(call("session.search", json!({"query":"notes"})).await);
+        denied(call("chat.traces", json!({"chatId":"session"})).await);
+        worker.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn native_history_paired_caller_cannot_reuse_a_revoked_grant() {
+        let db = history_fixture();
+        db.execute_batch("
+            INSERT INTO nodes(node_id,user_id,first_seen_at,last_seen_at,created_at,updated_at)
+                VALUES ('node','owner','old','old','old','old');
+            INSERT INTO node_permissions(node_id,capability,granted,updated_at)
+                VALUES ('node','agent',1,'old');
+            UPDATE projects SET node_id='node' WHERE id='a';
+            UPDATE sessions SET project_path='/a/first' WHERE id='session';
+            INSERT INTO agent_threads(id,user_id,session_id,title,provider_id,provider_session_id,execution_node_id,status,created_at,updated_at)
+                VALUES ('thread','owner','session','Work','codex','provider-session','node','running','old','old');
+        ").unwrap();
+        let scope = crate::runtime::tools_mount::paired_mcp_scope(
+            &db,
+            "owner",
+            "thread",
+            "session",
+            "node",
+            "provider-session",
+        )
+        .unwrap()
+        .unwrap();
+        let grant = crate::providers::paired_mcp::Grant {
+            scope,
+            revoked: Default::default(),
+        };
+        let binding = Binding::paired(&db, grant.clone()).unwrap().unwrap();
+        let worker = DatabaseWorker::new(db, std::num::NonZeroU16::new(8).unwrap()).unwrap();
+        let call = history_tools(&worker, "session", binding, false);
+        let query = json!({"query":"migration guide"});
+        assert!(call("session.search", query.clone()).await.ok);
+        assert!(call("chat.traces", exact()).await.ok);
+        let candidate = grant.clone();
+        let fresh = worker
+            .run(move |db| {
+                db.execute(
+                    "UPDATE sessions SET project_path='/a/second' WHERE id='session'",
+                    [],
+                )?;
+                Ok(Binding::paired(db, candidate)?.unwrap())
+            })
+            .await
+            .unwrap();
+        denied(call("session.search", query.clone()).await);
+        denied(call("chat.traces", exact()).await);
+        let call = history_tools(&worker, "session", fresh, false);
+        assert!(call("session.search", query.clone()).await.ok);
+        assert!(call("chat.traces", exact()).await.ok);
+        worker
+            .run(|db| {
+                db.execute(
+                    "UPDATE node_permissions SET granted=0 WHERE node_id='node'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        denied(call("session.search", query.clone()).await);
+        denied(call("chat.traces", exact()).await);
+        worker
+            .run(|db| {
+                db.execute(
+                    "UPDATE node_permissions SET granted=1 WHERE node_id='node'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert!(call("chat.traces", exact()).await.ok);
+        grant.revoked.cancel();
+        denied(call("session.search", query).await);
+        denied(call("chat.traces", exact()).await);
+        worker.shutdown().await.unwrap();
+    }
 }

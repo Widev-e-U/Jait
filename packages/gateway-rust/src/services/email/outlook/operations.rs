@@ -279,7 +279,7 @@ impl OutlookClient {
         token: &str,
         name: &str,
         args: &Value,
-        reviewed: Option<&Value>,
+        reviewed: Option<super::DraftApproval<'_>>,
     ) -> Result<Value, String> {
         let cursor = args["cursor"].as_str();
         let id = || required(args, "id");
@@ -343,10 +343,13 @@ impl OutlookClient {
             "email_draft_update" => self.edit_draft(token, &id()?, &args["patch"]).await,
             "email_draft_send" => {
                 let id = id()?;
-                let expected =
+                let approval =
                     reviewed.ok_or("The current draft must be reviewed before sending.")?;
-                if &self.draft_review(token, &id).await? != expected {
+                if &self.draft_review(token, &id).await? != approval.snapshot {
                     return Err("The draft changed during approval. Review the current draft before sending.".into());
+                }
+                if !approval.authorize.await {
+                    return Err("Outlook send approval is no longer valid. Review the current draft before sending.".into());
                 }
                 self.request(token, &format!("{}/send", message(&id)?), "POST", None)
                     .await?;

@@ -466,6 +466,15 @@ pub struct ProviderAuthStatus {
     pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
+    /// End of a pending login. Only the account status response carries this.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_error: Option<String>,
+}
+
+impl ProviderAuthStatus {
+    pub fn login_finished(&self) -> bool {
+        self.authenticated == Some(true) || self.login_error.as_ref().is_some_and(|s| !s.is_empty())
+    }
 }
 
 /// Object-safe extension of the registry adapter, with no success-returning

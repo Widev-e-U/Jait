@@ -88,7 +88,11 @@ fn probe_gateway_provider(
                 row["available"] = Value::Bool(false);
                 row["unavailableReason"] = Value::String("Login required".into());
             }
-            row["auth"] = serde_json::json!(status);
+            // The picker advertises capabilities. Pending login errors belong
+            // only in the authenticated status response.
+            row["auth"] = serde_json::json!(crate::runtime::api_contracts::ProviderAuthInfo::from(
+                status
+            ));
         }
         (provider, row)
     })
@@ -303,6 +307,7 @@ mod tests {
                     authenticated,
                     detail: None,
                     username: None,
+                    login_error: None,
                 })
             }))
         }

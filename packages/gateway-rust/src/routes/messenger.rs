@@ -792,10 +792,31 @@ pub struct NativeMessengerService {
 }
 
 impl NativeMessengerService {
-    pub(crate) fn agent_snapshot(&self, user: &str, room: &str) -> Option<Value> {
+    fn agent_room(session: &PersistedSession, user: &str, account: &str, room: &str) -> bool {
+        session.owner_id == user
+            && session.user_id == account
+            && session.assistant_access
+            && session.sync_readiness == SyncReadiness::Ready
+            && session
+                .rooms
+                .iter()
+                .any(|r| r.id == room && r.joined && !r.hidden.unwrap_or_default())
+    }
+
+    /// Check only membership when admitting a responsibility. Do not construct
+    /// a timeline until the source actually needs the authorized messages.
+    pub(crate) fn agent_room_allowed(&self, user: &str, account: &str, room: &str) -> bool {
+        self.sessions.lock().is_ok_and(|sessions| {
+            sessions
+                .get(user)
+                .is_some_and(|s| Self::agent_room(s, user, account, room))
+        })
+    }
+
+    pub(crate) fn agent_snapshot(&self, user: &str, account: &str, room: &str) -> Option<Value> {
         let sessions = self.sessions.lock().ok()?;
         let session = sessions.get(user)?;
-        if !session.assistant_access {
+        if !Self::agent_room(session, user, account, room) {
             return None;
         }
         serde_json::to_value(messenger_snapshot(Some(session), Some(room))).ok()
@@ -3125,6 +3146,52 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>, baseli
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_snapshot_requires_a_ready_joined_room_on_the_same_owned_account() {
+        let service = NativeMessengerService::new(PathBuf::new(), Weak::new());
+        let mut session: PersistedSession = serde_json::from_value(json!({
+            "owner_id": "owner", "homeserver": "https://example.invalid",
+            "user_id": "matrix", "device_id": "fixture", "access_token": "fixture-secret",
+            "assistant_access": true,
+            "rooms": [{"id":"room","name":"Fixture","joined":true}]
+        }))
+        .unwrap();
+        session.sync_readiness = SyncReadiness::Ready;
+        let put = |session: &PersistedSession| {
+            service
+                .sessions
+                .lock()
+                .unwrap()
+                .insert("owner".to_owned(), session.clone());
+        };
+        put(&session);
+        assert!(service.agent_room_allowed("owner", "matrix", "room"));
+        let data = service.agent_snapshot("owner", "matrix", "room").unwrap();
+        assert!(!data.to_string().contains("fixture-secret"));
+        for (user, account, room) in [
+            ("foreign", "matrix", "room"),
+            ("owner", "other", "room"),
+            ("owner", "matrix", "unrelated"),
+        ] {
+            assert!(!service.agent_room_allowed(user, account, room));
+            assert!(service.agent_snapshot(user, account, room).is_none());
+        }
+        for change in 0..6 {
+            let mut changed = session.clone();
+            match change {
+                0 => changed.owner_id = "reassigned".into(),
+                1 => changed.assistant_access = false,
+                2 => changed.sync_readiness = SyncReadiness::AwaitingSync,
+                3 => changed.rooms[0].hidden = Some(true),
+                4 => changed.rooms[0].joined = false,
+                _ => changed.sync_readiness = SyncReadiness::Interrupted,
+            }
+            put(&changed);
+            assert!(!service.agent_room_allowed("owner", "matrix", "room"));
+            assert!(service.agent_snapshot("owner", "matrix", "room").is_none());
+        }
+    }
 
     #[test]
     fn sync_decrypts_room_key_to_device_and_timeline_event() {

@@ -301,6 +301,9 @@ async fn reminder_deletion_never_falls_through_after_a_matched_failure() {
     }));
     for failure in [
         "CREATE TRIGGER blocked BEFORE DELETE ON reminders BEGIN SELECT RAISE(IGNORE); END;",
+        "CREATE TRIGGER blocked AFTER DELETE ON reminders BEGIN
+         INSERT INTO reminders(id,user_id,content,created_at,updated_at)
+         VALUES(OLD.id,'other','changed','new','new'); END;",
         "CREATE TRIGGER blocked AFTER DELETE ON reminders BEGIN SELECT RAISE(FAIL,'private reason'); END;",
     ] {
         routes
@@ -347,8 +350,7 @@ async fn reminder_deletion_rolls_back_late_memory_failure_and_retries() {
     let routes = fixture().with_native_memory();
     routes.auth.with_database(|db| {
         db.execute_batch("INSERT INTO memories(id,scope,content,source_type,source_id,source_surface,created_at,updated_at)
-            VALUES('mine','project','saved','agent','s','chat','old','old');
-            CREATE TRIGGER blocked AFTER DELETE ON memories BEGIN SELECT RAISE(FAIL,'private reason'); END;")?;
+            VALUES('mine','project','saved','agent','s','chat','old','old');")?;
         Ok(())
     }).await.unwrap();
     let success = (200, json!({"ok":true}));
@@ -356,23 +358,38 @@ async fn reminder_deletion_rolls_back_late_memory_failure_and_retries() {
     let remaining = rows(&routes).await;
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0][0], "theirs");
-    let (status, error) = delete(&routes, "mine").await;
-    assert_eq!(status, 500);
-    assert_eq!(error["message"], "Memory service unavailable");
-    assert!(!error.to_string().contains("private reason"));
-    routes
-        .auth
-        .with_database(|db| {
-            let saved: String =
-                db.query_row("SELECT content FROM memories WHERE id='mine'", [], |row| {
-                    row.get(0)
-                })?;
-            assert_eq!(saved, "saved");
-            db.execute_batch("DROP TRIGGER blocked")?;
-            Ok(())
-        })
-        .await
-        .unwrap();
+    for trigger in [
+        "CREATE TRIGGER blocked AFTER DELETE ON memories BEGIN SELECT RAISE(FAIL,'private reason'); END;",
+        "CREATE TRIGGER blocked AFTER DELETE ON memories BEGIN
+         INSERT INTO memories(id,scope,content,source_type,source_id,source_surface,created_at,updated_at)
+         VALUES(OLD.id,'project','replacement','agent','missing','chat','new','new'); END;",
+    ] {
+        routes
+            .auth
+            .with_database(move |db| {
+                db.execute_batch(trigger)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let (status, error) = delete(&routes, "mine").await;
+        assert_eq!(status, 500);
+        assert_eq!(error["message"], "Memory service unavailable");
+        assert!(!error.to_string().contains("private reason"));
+        routes
+            .auth
+            .with_database(|db| {
+                let saved: String =
+                    db.query_row("SELECT content FROM memories WHERE id='mine'", [], |row| {
+                        row.get(0)
+                    })?;
+                assert_eq!(saved, "saved");
+                db.execute_batch("DROP TRIGGER blocked")?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
     assert_eq!(delete(&routes, "mine").await, success);
     assert_eq!(delete(&routes, "mine").await.0, 404);
     assert_eq!(rows(&routes).await, remaining);

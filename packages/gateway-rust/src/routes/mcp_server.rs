@@ -2032,15 +2032,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn code_mode_acp_project_chat_forwards_initial_message() {
-        let name = crate::routes::chat::actions::CREATE;
+    async fn code_mode_acp_forwards_reviewed_chat_actions() {
+        use crate::routes::chat::actions::{CONTROL, CREATE};
+
+        check_chat_action(
+            CREATE,
+            r#"return call("project.chat.create", #{projectId: "demo", message: "Check camera support"});"#,
+            json!({"projectId":"demo","message":"Check camera support"}),
+        )
+        .await;
+        check_chat_action(
+            CONTROL,
+            r#"return call("chat.control", #{action: "queue", sessionId: "other", message: "Restore green"});"#,
+            json!({"action":"queue","sessionId":"other","message":"Restore green"}),
+        )
+        .await;
+    }
+
+    async fn check_chat_action(name: &str, code: &str, args: Value) {
         let definition = crate::runtime::channels_mount::project_mcp_tool_definitions()
             .unwrap()
             .find(|tool| tool["name"] == name)
             .unwrap();
-        let mut create = McpToolDescriptor::new(name);
-        create.parameters = definition["parameters"].clone();
-        let mut fake = FakeTools::with(vec![McpToolDescriptor::new("tools.execute"), create]);
+        let mut action = McpToolDescriptor::new(name);
+        action.parameters = definition["parameters"].clone();
+        let mut fake = FakeTools::with(vec![McpToolDescriptor::new("tools.execute"), action]);
         fake.structured_results = true;
         let ctx = McpToolContext {
             acp_project_tools: true,
@@ -2049,9 +2065,7 @@ mod tests {
             ..session_ctx()
         };
         let mut request = call_request("tools_execute");
-        request["params"]["arguments"] = json!({
-            "code": r#"return call("project.chat.create", #{projectId: "demo", message: "Check camera support"});"#
-        });
+        request["params"]["arguments"] = json!({"code": code});
         let response = handle_request(
             &request,
             Some(&fake),
@@ -2064,10 +2078,7 @@ mod tests {
         let calls = fake.calls.lock().unwrap();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].0, name);
-        assert_eq!(
-            calls[0].1,
-            json!({"projectId":"demo","message":"Check camera support"})
-        );
+        assert_eq!(calls[0].1, args);
     }
 
     #[tokio::test]

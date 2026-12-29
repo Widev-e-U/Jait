@@ -34,16 +34,18 @@ async function fixture(t) {
   return root;
 }
 
-test('rustBuildCargoArgs defaults to release and allows debug override', () => {
-  const rel = rustBuildCargoArgs('/repo/packages/gateway-rust/Cargo.toml', {});
-  assert.equal(rel.profile, 'release');
-  assert(rel.args.includes('--release'));
-
-  const dbg = rustBuildCargoArgs('/repo/packages/gateway-rust/Cargo.toml', {
-    JAIT_RUST_BUILD_PROFILE: 'debug',
-  });
-  assert.equal(dbg.profile, 'debug');
-  assert(!dbg.args.includes('--release'));
+test('local Rust builds default to debug and always enable incremental compilation', () => {
+  const manifest = '/repo/packages/gateway-rust/Cargo.toml';
+  const defaults = rustBuildCargoArgs(manifest, {});
+  assert.equal(defaults.profile, 'debug');
+  assert.equal(defaults.cargoEnv.CARGO_INCREMENTAL, '1');
+  for (const profile of ['debug', 'release']) {
+    const env = { JAIT_RUST_BUILD_PROFILE: profile, CARGO_INCREMENTAL: '0' };
+    const build = rustBuildCargoArgs(manifest, env);
+    assert.equal(build.profile, profile);
+    assert.equal(build.args.includes('--release'), profile === 'release');
+    assert.equal(build.cargoEnv.CARGO_INCREMENTAL, '1');
+  }
 
   assert.throws(
     () => rustBuildCargoArgs('/repo/packages/gateway-rust/Cargo.toml', { JAIT_RUST_BUILD_PROFILE: 'bogus' }),

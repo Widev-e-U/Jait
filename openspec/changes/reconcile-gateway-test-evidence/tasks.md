@@ -25,3 +25,18 @@
 - [ ] Compare completed, blocked and failed reports with TypeScript and verify strict object shape, path handling, redaction and truncation.
 - [ ] Verify worker runtime limits, cancellation, nested caller identity, MCP alias collisions and permitted tool selection in local fixtures.
 - [ ] Run the isolated binary regressions with current provider, terminal, voice, and private profile fixtures and validate the captured inputs.
+- [ ] Compare Vibe root, linked child, rotation, incomplete line, duplicate and explicit account path behavior with the current reference and verify fail-closed reads.
+- [ ] Check agent delivery retries, owner boundaries and expiry on read and reconnect with the shared notification store.
+- [ ] Exercise the JavaScript startup fallback and native token readiness without a running gateway.
+- [ ] Compare the shared request and response types, including login outcomes and task options, with gateway serialization and storage tests.
+- [ ] Exercise delegated sign-in with local protocol peers, including invalid URLs, expiry, failure, cancellation and supersession.
+- [ ] Compare meeting settings, protected secrets, profile retention and provider visibility using disposable records.
+- [ ] Exercise owner-scoped meeting questions and summaries, including incomplete text, tool rejection, cancellation, provider changes and legacy local selection.
+- [ ] Compare the inert workspace test double on repeated scheduling, retry and recovery inputs.
+- [ ] Compare email and channel patch schemas, links, ordered results and secret handling with the reference and the production binary.
+- [ ] Check provider availability and project moves against the current session routes.
+- [ ] Exercise private profile setup, cleanup and retry with synthetic leases and isolated commands.
+- [ ] Verify recorded field names, linked history, rollback and session ownership for private channel and mail updates.
+- [ ] Compare private work claims, outcomes, handoffs, reminders, jobs and memory evidence against live TypeScript fixtures.
+- [ ] Check subscription validation and disallowed Messenger rooms through the isolated gateway.
+- [ ] Exercise authorization changes, bounded reads, recovery, cancellation and retention with controlled private sources and loopback model responses.

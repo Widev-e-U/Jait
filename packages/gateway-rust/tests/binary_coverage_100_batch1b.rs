@@ -333,7 +333,32 @@ fn run_git(cwd: &Path, args: &[&str]) -> String {
 
 #[tokio::test]
 async fn git_stacked_action_commit_push_pr_commit_flow_and_thread_create_pr_through_the_binary() {
-    let fixture = scratch_dir("batch1b-git-fixture");
+    let offline = std::env::var_os("JAIT_TEST_PR_COMMANDS");
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let commands = manifest.join("tests/fixtures/offline-commands/pr-stacked");
+    let fixture = if let Some(selected) = &offline {
+        assert_eq!(Path::new(selected), commands);
+        assert_eq!(commands.canonicalize().unwrap(), commands);
+        for program in ["git", "gh"] {
+            let path = commands.join(program);
+            assert_eq!(path.canonicalize().unwrap(), path);
+            assert_eq!(
+                std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                0o500
+            );
+        }
+        let root = manifest
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join(".jait/artifacts/disposable/pr-stacked");
+        std::fs::create_dir(&root).unwrap();
+        assert_eq!(root.canonicalize().unwrap(), root);
+        root
+    } else {
+        scratch_dir("batch1b-git-fixture")
+    };
     let bare = fixture.join("origin.git");
     let fake_bin = fixture.join("bin");
     let pr_state_file = fixture.join("pr-created.flag");
@@ -341,14 +366,17 @@ async fn git_stacked_action_commit_push_pr_commit_flow_and_thread_create_pr_thro
     std::fs::create_dir_all(&fake_bin).unwrap();
     run_git(&bare, &["init", "--bare", "-q"]);
 
-    let real_git = Command::new("which")
-        .arg("git")
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-        .unwrap();
+    let fake_bin = if offline.is_some() {
+        commands
+    } else {
+        let real_git = Command::new("which")
+            .arg("git")
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .unwrap();
 
-    let gh_script = format!(
-        r#"#!/bin/sh
+        let gh_script = format!(
+            r#"#!/bin/sh
 set -eu
 case "$*" in
   *"--version"*) echo "gh version 2.70.0"; exit 0 ;;
@@ -371,14 +399,14 @@ esac
 echo "unexpected gh args: $*" >&2
 exit 2
 "#,
-        flag = pr_state_file.display()
-    );
-    write_executable(&fake_bin.join("gh"), &gh_script);
+            flag = pr_state_file.display()
+        );
+        write_executable(&fake_bin.join("gh"), &gh_script);
 
-    // Thin git shim rewriting origin fetches/pushes to our offline local bare repo while keeping
-    // github.com/octo/widget.git as the configured remote URL for consent/forge verification.
-    let git_script = format!(
-        r#"#!/bin/sh
+        // Thin git shim rewriting origin fetches/pushes to our offline local bare repo while keeping
+        // github.com/octo/widget.git as the configured remote URL for consent/forge verification.
+        let git_script = format!(
+            r#"#!/bin/sh
 set -eu
 case "${{1:-}}" in
   fetch|pull|push)
@@ -389,10 +417,13 @@ case "${{1:-}}" in
     ;;
 esac
 "#,
-        real_git = real_git,
-        bare = bare.display()
-    );
-    write_executable(&fake_bin.join("git"), &git_script);
+            real_git = real_git,
+            bare = bare.display()
+        );
+        write_executable(&fake_bin.join("git"), &git_script);
+
+        fake_bin
+    };
 
     let gateway = Gateway::spawn("batch1b-git", Some(&fake_bin)).await;
     let client = reqwest::Client::builder()

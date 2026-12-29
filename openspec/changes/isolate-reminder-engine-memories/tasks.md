@@ -10,6 +10,6 @@
 
 ## 3. Verify
 
-- [ ] 3.1 Check ownership changes, denied targets, imported entries, expired rows and database failure with independent storage inspection.
+- [x] 3.1 Check ownership changes, denied targets, imported entries, expired rows and database failure with independent storage inspection.
 - [ ] 3.2 Run authenticated binary listing, deletion and restart scenarios plus the route contract.
-- [ ] 3.3 Inspect the management boundary and record limitations in the compliance map.
+- [x] 3.3 Inspect the management boundary and record limitations in the compliance map.

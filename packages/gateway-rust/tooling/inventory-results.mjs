@@ -9,12 +9,28 @@ function cargoResults(log) {
   let target;
   let suite;
   let diagnostics = false;
+  const failedNames = new Set();
   for (const raw of log.split(/\r?\n/)) {
     const line = raw.replaceAll('\\', '/');
-    if (line === 'failures:') diagnostics = true;
+    // libtest prints captured stdout between two failures: headings. It can
+    // contain a whole nested Cargo run. Only the original failure list and
+    // failed summary close this section, never a copied suite heading.
+    if (target && line === 'failures:') {
+      diagnostics = true;
+      failedNames.clear();
+      continue;
+    }
+    if (diagnostics) {
+      const failure = /^    ([\w:]+)$/.exec(line);
+      if (failure) failedNames.add(failure[1]);
+      if (!/^test result: FAILED\./.test(line) || !failedNames.size) continue;
+      const expected = [...suite].filter(([, state]) => state === 'FAILED');
+      if (expected.length !== failedNames.size
+          || expected.some(([key]) => !failedNames.has(key.slice(target.length + 2)))) continue;
+      diagnostics = false;
+    }
     const heading = /^\s*Running (tests\/[\w/-]+\.rs) \(/.exec(line);
     if (heading) {
-      diagnostics = false;
       target = heading[1];
       suite = new Map();
       continue;
@@ -28,7 +44,6 @@ function cargoResults(log) {
       target = undefined;
       continue;
     }
-    if (diagnostics) continue;
     const test = /^test ([\w:]+) \.\.\. (ok|FAILED|ignored)\b/.exec(line);
     if (test) {
       const key = `${target}::${test[1]}`;

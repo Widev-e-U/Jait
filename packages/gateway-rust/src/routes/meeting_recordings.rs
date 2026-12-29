@@ -56,6 +56,11 @@ impl MeetingRecordingRoutes {
         })
     }
 
+    pub(crate) fn with_provider(mut self, provider: meeting_recordings::MeetingProvider) -> Self {
+        self.worker.set_provider(provider);
+        self
+    }
+
     pub(crate) fn dictation(&self) -> MeetingDictation {
         MeetingDictation::new(
             self.auth.worker(),
@@ -122,6 +127,32 @@ impl MeetingRecordingRoutes {
         Ok(user.id)
     }
 
+    async fn public_setup(&self, owner: String, config: &MeetingConfiguration) -> Response {
+        let provider = self
+            .auth
+            .worker()
+            .run(move |db| {
+                let users = UserService::new(db);
+                if !users.is_owner(&owner)? {
+                    return Ok(None);
+                }
+                Ok(Some(users.get_settings(&owner)?.chat_provider))
+            })
+            .await;
+        match provider {
+            Ok(Some(provider)) => {
+                let mut setup = json!(config.setup());
+                setup["chatProvider"] = json!(provider);
+                response(200, setup)
+            }
+            Ok(None) => job_error(
+                403,
+                "Only the gateway owner can configure or use meeting recording.",
+            ),
+            Err(_) => internal_error(),
+        }
+    }
+
     async fn load(&self, owner: String) -> Result<MeetingConfiguration, Box<Response>> {
         let secrets = self.secrets.clone();
         self.auth
@@ -185,8 +216,8 @@ async fn settings(State(state): State<MeetingRecordingRoutes>, request: Request)
             Err(error) => return *error,
         };
     if method == Method::GET || method == Method::HEAD {
-        return match state.load(owner).await {
-            Ok(configuration) => response(200, json!(configuration.setup())),
+        return match state.load(owner.clone()).await {
+            Ok(configuration) => state.public_setup(owner, &configuration).await,
             Err(error) => *error,
         };
     }
@@ -205,14 +236,17 @@ async fn settings(State(state): State<MeetingRecordingRoutes>, request: Request)
             );
         }
     };
-    let secrets = state.secrets;
+    let secrets = state.secrets.clone();
     settings_saved(
+        &state,
+        owner.clone(),
         state
             .auth
             .worker()
             .run(move |db| update.save(db, &secrets, &owner))
             .await,
     )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -234,8 +268,10 @@ async fn patch_settings(State(state): State<MeetingRecordingRoutes>, request: Re
     let Ok(patch) = serde_json::from_value::<SettingsPatch>(body) else {
         return job_error(400, "Invalid speaker name.");
     };
-    let secrets = state.secrets;
+    let secrets = state.secrets.clone();
     settings_saved(
+        &state,
+        owner.clone(),
         state
             .auth
             .worker()
@@ -249,11 +285,20 @@ async fn patch_settings(State(state): State<MeetingRecordingRoutes>, request: Re
             })
             .await,
     )
+    .await
 }
 
-fn settings_saved(result: Result<SettingsSave, crate::db::worker::DatabaseError>) -> Response {
+async fn settings_saved(
+    state: &MeetingRecordingRoutes,
+    owner: String,
+    result: Result<SettingsSave, crate::db::worker::DatabaseError>,
+) -> Response {
     match result {
-        Ok(SettingsSave::Saved(configuration)) => response(200, json!(configuration.setup())),
+        Ok(SettingsSave::Saved(configuration)) => state.public_setup(owner, &configuration).await,
+        Ok(SettingsSave::ObsidianTokenConflict) => job_error(
+            409,
+            "Clear the saved Obsidian token before changing its endpoint.",
+        ),
         Ok(SettingsSave::MissingParakeet) => {
             job_error(400, "Save a Parakeet URL to enable the voice profile.")
         }
@@ -374,7 +419,7 @@ async fn ask_question(State(state): State<MeetingRecordingRoutes>, request: Requ
         Ok(owner) => owner,
         Err(error) => return *error,
     };
-    let configuration = match state.load(owner).await {
+    let configuration = match state.load(owner.clone()).await {
         Ok(configuration) => configuration,
         Err(error) => return *error,
     };
@@ -395,10 +440,12 @@ async fn ask_question(State(state): State<MeetingRecordingRoutes>, request: Requ
     let parsed = serde_json::from_value::<AskRequest>(body)
         .ok()
         .filter(|input| {
-            !input.transcript.trim().is_empty()
-                && utf16_len(&input.transcript) <= meeting_recordings::ASK_TRANSCRIPT_LIMIT
-                && !input.question.trim().is_empty()
-                && utf16_len(&input.question) <= meeting_recordings::ASK_QUESTION_LIMIT
+            !crate::text::js_trim(&input.transcript).is_empty()
+                && utf16_len(crate::text::js_trim(&input.transcript))
+                    <= meeting_recordings::ASK_TRANSCRIPT_LIMIT
+                && !crate::text::js_trim(&input.question).is_empty()
+                && utf16_len(crate::text::js_trim(&input.question))
+                    <= meeting_recordings::ASK_QUESTION_LIMIT
                 && input.history.len() <= meeting_recordings::ASK_HISTORY_LIMIT
                 && input.history.iter().all(|message| {
                     (message.role == "user" || message.role == "assistant")
@@ -415,21 +462,26 @@ async fn ask_question(State(state): State<MeetingRecordingRoutes>, request: Requ
             json!({"error":"A meeting question is already running."}),
         );
     };
-    let transcript = input.transcript.trim().to_owned();
-    let question = input.question.trim().to_owned();
-    match meeting_recordings::ask(
+    let transcript = crate::text::js_trim(&input.transcript).to_owned();
+    let question = crate::text::js_trim(&input.question).to_owned();
+    match meeting_recordings::ask_with_provider(
         &state.client,
         &configuration,
         &transcript,
         &input.history,
         &question,
+        state.worker.completion(&owner).as_ref(),
     )
     .await
     {
         Some(answer) => response(200, json!({"answer":answer})),
-        None => response(
+        None if configuration.has_nemotron_endpoint() => job_error(
             502,
-            json!({"error":"The local meeting model could not answer that question."}),
+            "The local meeting model could not answer that question.",
+        ),
+        None => job_error(
+            502,
+            "The meeting chat provider could not answer that question.",
         ),
     }
 }

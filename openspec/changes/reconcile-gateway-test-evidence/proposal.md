@@ -39,3 +39,17 @@ Review the saved worker profile and dispatch paths with synthetic accounts. Comp
 Review the Rust Code Mode worker and its provider and MCP callers. Preserve Rune as the native scripting language and enforce the existing permission checks for every nested tool invocation.
 
 Make the offline binary fixtures portable to the existing isolated Node image. Check the persisted steering receipt alongside the replay order. Keep the supervised gateway running throughout validation.
+
+Review the Vibe journal fallback and owner notifications against the current reference. Measure startup readiness with the native token and preview APIs. Keep every comparison offline and account-scoped.
+
+Keep gateway wire types aligned with the provider and plan interfaces exported to TypeScript clients. Check that the existing owner-bound login flow reports a completed or failed sign-in without leaking credentials.
+
+Complete the provider login status comparison using only a local simulated Mistral Vibe agent. Existing account resolution, process isolation, and owner visibility apply to every operation.
+
+Match current meeting configuration and completion selection. Retain the native gateway’s dedicated local inference option for people who have already selected it. Verify the scheduling-only workspace double separately from real Git workspaces.
+
+Recheck account settings integrations, profile setup, and provider moves against the current gateway with local fixtures. Test private channel credential handling and stable result fields across integration updates.
+
+Record successful account email and channel updates in the same transaction as the settings change. Link to the existing session history view without storing submitted values.
+
+Reconcile private responsibility subscriptions, snapshot authorization and checkpoint handling with the TypeScript implementation. Keep the existing opt-in and fail closed on inaccessible or inconsistent source data.

@@ -1603,3 +1603,65 @@ Native preflight dfae2afd-3aec-4379-b15b-0124b3ab0464 passed for 540 paths. Stri
 Inventory 2ff17ef2-867b-4a30-99ac-7df0bd0add64 and live regeneration and check 95c1910b-5ccf-428c-a44e-19c128b11205 passed. The 34-case job 895ed1d9-0693-4903-ac17-210d37dfc84f timed out before compilation. Execution 9f7af040-14ac-451b-aedd-90d0e305a85d recorded the competing Cargo holder and four waiters. Automatic approval review rejected the shared runner update. Execution ff3154cc-b6f7-476d-b3fe-5584903c7e12 confirmed the files remain unchanged. The browser patch and rehearsal evidence are in the cycle-215 artifact directory. Neither browser case receives execution credit.
 
 For the next two pull request cases, d0b4b309-99b0-4ea1-8e86-6e87508efb1d checked that read-only copies of system Git can perform local push and fetch in the disconnected fixture. The stored branch contained the expected data. The test did not use a remote forge or change the project repository.
+
+### Cycle 216. Keep pull request simulation commands read-only
+
+The two staged pull request tests mount only their own Git and forge commands, with a private local repository and no external network. The first rehearsal caught two missing entries in the exact Git test list. A second attempt stopped when the shared runner changed. The new rehearsal preserves the concurrent voice, profile and plan test changes. The older cycle 215 browser patch predates those changes and should not be applied.
+
+Execution 66b58bfa-7897-4683-a312-cab6cb242476 matched the original forge responses for both tests. It reproduced a real Git conflict, checked both sides and verified the selected content on the local branch. It also checked the pushed version and feature, the configured remote and the pull request before and after creation. Invalid requests, malformed commit IDs, substituted origins and execution in writable storage were denied. The 32 runner and review tests and five matrix checks passed in a disposable copy. The staged patch is in the cycle-216 evidence directory. These checks do not replace the two gateway binary tests.
+
+Inventory 9dac989e-1e58-4076-aae2-bf673b8f6dbb passed. Native preflight f18d4d9a-8baf-4909-8a6a-1f0baebf1f23 passed for all 540 source paths. Strict coverage 00711de7-69f6-48f0-a04f-76767c0bf955 still reports 3,758 pending requirements. Review check 7d5826a9-ec22-4a59-9ba8-653150372427 found 17 stale comparisons. No credit was added. Manual writes remain disabled.
+
+### Cycle 217. Reject a list of conflict choices before consent
+
+The authenticated TypeScript route forwarded an array containing a valid side name to the simulated service even though the array specified no file. Anonymous and non-owner callers were denied. The owner’s valid file map reached the service and a map with an invalid side was rejected. Execution b839b5b2-112d-4789-b0e3-34f981fcba32 used the actual route and token verification in a disconnected container. It observed service dispatch only.
+
+The staged Rust regression checks authentication and ownership first. It then expects a validation error for the owner, an empty consent queue and an unchanged branch. The existing preview, approval and selected file assertions remain in place. Rehearsal 2f058279-7ea5-4284-ac8e-06dbe4cc9a5f checked all 910 links, formatting, 32 runner and review tests and five matrix tests in a disposable copy. It did not execute the Rust binary.
+
+Execution 92aa8ea2-da3a-4839-b742-f9f2abed8331 verified the cycle 216 live matrix. Selection check a9a4a7d2-1a4a-4367-846a-a283deddfa45 retained the 34 earlier cases and added both pull request cases. Both changes remain staged in the cycle evidence directories pending a fresh binary run. No review or migration credit was added.
+
+A concurrent source review changed three of the 540 coverage entries. Checks d7565332-6a26-4940-95e1-33d36e193771 and a92db461-b0e5-43ec-a6e5-c3bda32fe2a0 checked the old and new ledger separately, matched the three live references and found the recorded test results. The source ledger now counts 320 verified entries. Inventory fc457e57-38c3-493a-9c81-6e31410d157d and native preflight 04e47c20-178f-4227-801e-ca51e34b2752 passed. Strict coverage f282b1ff-8bbd-41c4-9c7a-7936f0191677 still reports 3,758 pending requirements. Review check 2f9a5c7a-a177-4522-8251-32d1f06c1f8f found 17 stale comparisons. Migration stays blocked and manual writes stay disabled.
+
+The earlier standalone job 0b914113-7bb8-4ed2-a1fb-b940223d4d60 timed out before compilation. Execution 0de7b6aa-c101-49f6-a9e5-11e87afe2b8e recorded the browser build holder and six waiting commands. Execution 1046fe08-ca11-4cb1-8318-9e0307aff5fc then applied the two pull request changes to the working tree, matched both rehearsed versions and regenerated and checked the matrix after each change. All 32 runner and review tests and five matrix checks passed. The two exact Rust binaries still need verification.
+
+A concurrent change to the Floorplan route parser invalidated two comparisons. Review check c28566cd-459c-445a-9895-dee16302da4f now reports 19 stale comparisons. The live matrix has 13 of 1,298 green squares. Verification 1bae28ef-2b46-48c8-adb7-1e5c922fcae7 retained 754 public mappings, both private exclusions and 910 links, and expanded the selection to 38 cases. Execution 872b9dfa-5afa-495c-8ef5-c25d8db9a65e checked the separate selection plan only.
+
+The old builder reference had two changed inputs. Fresh comparison d2824e9c-cb4f-485d-91c8-04f89d3c8cb6 reproduced the four-screen result for six pages with the current builder. The running refresh also consumed the second scan. Check 41bd72b7-4531-46cf-9ccd-dbc6f7d50049 matched 66 source and evidence digests. Both Rust comparisons remain pending.
+
+The working tree passed inventory 0f5ba915-52b8-4207-847a-a949478d37e4 and native preflight ca69fdf8-6908-419b-b96b-3668795b00d5. Strict coverage 90104a73-9a0d-4ada-a75a-7ce7aa496c7f reports 1,025 verified declarations and 3,758 pending requirements. No migration or private broadcast credit was awarded.
+
+### Cycle 218. Ignore copied test suites in failed Cargo output
+
+A failing test printed a complete passing suite and the old report counted it as a pass for a missing binary. The offline reproduction c815ad6d-c799-46ad-add1-8a7751c6a919 showed the incorrect result. Strict OpenSpec validation passed in 7b744494-e923-443e-8c30-5f672084d1e8. Three new regressions failed on the old parser in d0e4de89-9314-4668-9791-bb31fb8afb36.
+
+The parser now waits for the matching failure list and failed summary before accepting another suite. All eight focused tests passed in acffc86a-7279-493d-92d8-bcad28f04650. Replay a17ce237-7649-4b6f-9fb0-24a8cf5d9474 used saved browser profile test output and synthetic suite headings to check failure, nesting and recovery. These checks do not prove a gateway advantage or authenticate an arbitrary transcript.
+
+All 95 inventory and matrix regressions passed in 69e8c38e-6767-49b8-a784-030f8cbc4449. Inventory a9052985-0128-4009-817c-7801879ee84f and link verification 76fe85a8-762c-44bc-bfca-7e84c3eeed26 retained 910 links, 754 public mappings and both private exclusions. Of the 249 mapped binary cases, 36 are in the earlier selection and 213 are outside it. Another seven use separate test targets. Neither private event receives broadcast credit.
+
+Native preflight ae595b2b-9d78-40b0-8931-95708c6a5ddb passed. Strict coverage e380175d-565f-4816-b9ce-991187c98d5c still blocks migration with 3,758 pending requirements. Check d8af1892-df91-42d3-b66c-a913e3e964c3 found 20 stale reviews, including the thread stop comparison. Concurrent source changes prevent using the earlier snapshot as current evidence. Manual writes remain disabled.
+
+### Cycle 219. Match the exact reviewed test to its interface
+
+The public matrix accepted part of a test name, a match in a file path and a declaration from another file. Reproduction d1462b47-6274-44c6-b8fd-a2e61a0f32c5 used an in-memory copy of the login mapping. Strict OpenSpec validation b6e287eb-01b9-44ac-8c6b-f6df7a36340b passed. Four new tests failed on the old check in ea9208f5-3879-429b-bddb-6cf5b86350ea.
+
+The revised check requires the file and test name to match one entry. Private events still need a separate exclusion test. All nine focused checks passed in 0821db40-4175-4b38-9145-0ad4500d74dd, and the isolated regeneration in 1155b3e5-b721-40f9-88be-c2e22fbdc74e passed eleven checks. The old and new generators produced identical pages from the same inputs, including the same eleven green entries.
+
+Inventory cf16bb72-6616-4e2c-a7b5-969bee19761f passed. Check d9d39793-6976-48fa-b1b5-2eacdb61704c retained all 910 links, 754 public mappings and both private exclusions. The authenticated TypeScript meeting control returned filtered text in 1d8555e2-1fbf-4b8d-9d6b-93dca336b4c4. The reconnect control needed a local socket and passed in the disconnected container in 3b30f761-345b-4f9f-bfd2-ffd086d8bc72. Verification 9a360e8e-65a9-48a7-b508-2e397105a2ea checked the TypeScript outcomes. Concurrent changes to the meeting code and test require fresh Rust results.
+
+Native preflight ab3eda73-4105-4933-9f48-65049117d508 passed. Strict coverage 06811ad4-08fe-45e9-8051-b09e6d90bafd reported 3,758 pending requirements and a new catalog test absent from the inventory. Isolated capture 7ddbdb38-fe58-45c9-9719-2858699b2575 preserved every earlier declaration and added one pending test. Review check e4082de3-b642-4fc0-bf5f-e3c0bc25b6be reported 21 stale comparisons. No credit was added. Manual writes remain disabled.
+
+The guarded batch fac3c298-9198-4ee6-8f69-a031d9796b3e timed out before compilation. A release build held the queue with six commands waiting. The working tree passed 11 matrix and 90 inventory regressions in 449aedce-babe-4177-8203-a4ef96fc3c33. The catalog update arrived independently and matched the isolated capture byte for byte. Inventory validation 553e547a-5c54-41fe-8709-fb3438302dca passed. Native preflight 6a3ee8fd-9947-4e7f-b9be-90938bd46cc4 passed separately. Strict coverage dba73e86-e15f-4a61-ad83-05ddbb865e3a now reports 3,759 pending requirements, including the new catalog test. The regenerated matrix retains all 1,298 squares. Eleven comparisons remain current.
+
+### Cycle 220. Bound memory when loading owner instructions
+
+The TypeScript loader reads the whole file before trimming and slicing. Offline comparison a0b43ced-0f06-4e73-89da-4e2a8ea548f1 checked nine synthetic inputs with networking disabled. For 4 MiB of ASCII, the result was 12,013 UTF-16 units including the marker. The previous Rust conversion retained capacity for 5,592,408 units in 7baef473-d191-49ed-a584-895e1be41727.
+
+The Rust reader now processes 8 KiB blocks and keeps the prefix needed for the prompt. It still reads to the end so a late failure discards the result. A one-byte read exposed a malformed sequence followed by valid text in 14ef7929-ecc8-4b7e-a8a7-820716092849. Only an incomplete sequence at the end of a block now carries over. Path selection, owner checks and prompt wording are unchanged.
+
+Strict OpenSpec validation passed in 240379fc-74fd-46dd-92f5-ad8b1603a54b. All seven library tests passed in db9e352b-c745-4f83-ba35-59a9e992377c and again in isolated containers in 235f4734-ccc3-474c-84d6-a7ebc778c01a. These include the size regression, whitespace, UTF-16 boundaries and read errors. Asset validation 54f51a76-f786-45bb-9f23-b45bb2eb7122 matched all 13 resolvers.
+
+The earlier batch b30b2087-2f74-49f5-a2cd-d3e42287534d expired before admission during serial contract testing. The project membership changes invalidated two comparisons. Regeneration 408043d5-275e-4c36-9fc1-fd1c0b27e510 retained 1,298 squares, nine green and none red. All 101 regressions passed in 7d67b65f-1662-4377-af25-1b3007a95c4e. Review check eba2cf7b-d4e4-475c-95b4-d429431f6aae found 23 stale reviews. No credit was added. Both private events remain excluded. Manual writes remain disabled.
+
+Native preflight 72336a13-b39c-476f-b4b4-1a5178c0fdd9 and contract inventory d6654b2b-e156-4b71-9089-71b8cf250771 passed independently. Strict coverage 3872674a-bdea-404c-85d5-30f957ea072d blocks migration with 3,759 requirements pending. The prompt contract and authenticated binary remain separate checks.
+
+Inventory check 3db79e38-7844-4887-91cc-676014d02c15 detected a changed keyword hint for the responsibility runner. Isolated regeneration 1c3dddd4-610a-4482-9b49-1a70edef0a01 narrowed the difference to that hint. After updating the generated files, the live check passed in dc24bc4b-631e-4350-bd2c-534ba5da46a2. Verification f0c281bf-61c0-445b-8dfe-5ee90b5aefda retained every link. A subsequent change strengthened the subscription fixture. Selection 770d50ae-5fe8-4ca0-9909-5b3b24fc3dfa matched all 910 links to the revised tests, including 754 public mappings and both private exclusions. Selection alone does not establish a pass.

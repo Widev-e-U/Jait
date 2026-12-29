@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
     db::identifiers::uuidv7,
-    services::agent_work::{SOURCES, SQL, enabled},
+    services::agent_work::{SOURCES, SQL, enabled, sources::Sources},
+    text::js_unsigned_integer,
     time::default_clock,
 };
 use rusqlite::OptionalExtension;
@@ -13,7 +14,7 @@ fn error(code: u16, message: &str) -> Reply {
     Ok((code, json!({"error":message})))
 }
 fn key(s: &str) -> bool {
-    !s.trim().is_empty() && s.encode_utf16().count() <= 512 && !s.chars().any(|c| c < ' ')
+    !s.is_empty() && s.encode_utf16().count() <= 512 && !s.chars().any(|c| c < ' ')
 }
 fn rows(db: &Connection, name: &str, user: &str, agent: &str) -> rusqlite::Result<Vec<Value>> {
     let mut stmt = db.prepare(&SQL[name])?;
@@ -40,6 +41,7 @@ fn create(
     db: &Connection,
     user: &str,
     agent: &str,
+    sources: Option<&Sources>,
     mut rule: Value,
     preview: bool,
     now: i64,
@@ -77,6 +79,21 @@ fn create(
             }
         }
     }
+    // JSON 8.0 and 8 have the same value in the reference schema.
+    for name in [
+        "dailyRuns",
+        "leadMinutes",
+        "quietStartUtc",
+        "quietEndUtc",
+        "expiresAt",
+    ] {
+        if let Some(value) = fields.get_mut(name) {
+            let Some(number) = js_unsigned_integer(value) else {
+                return error(400, "Invalid responsibility");
+            };
+            *value = json!(number);
+        }
+    }
     fields.entry("peers").or_insert(json!([]));
     fields.entry("dailyRuns").or_insert(json!(8));
     fields.entry("leadMinutes").or_insert(json!(30));
@@ -104,7 +121,7 @@ fn create(
     }
     if !rule["purpose"]
         .as_str()
-        .is_some_and(|p| !p.trim().is_empty() && p.encode_utf16().count() <= 2000)
+        .is_some_and(|p| !p.is_empty() && p.encode_utf16().count() <= 2000)
         || peers.len() > 8
         || (!peers.is_empty() && room.is_none())
         || (rule.get("roomId").is_some() && !room.is_some_and(key))
@@ -129,14 +146,16 @@ fn create(
     {
         return error(400, "Invalid responsibility");
     }
-    let mut audience = vec![agent];
+    let mut audience = Vec::with_capacity(peers.len() + 1);
     for peer in peers {
         let Some(id) = peer.as_str().filter(|s| key(s) && !audience.contains(s)) else {
             return error(400, "Invalid responsibility");
         };
         audience.push(id);
     }
-    if rule["expiresAt"].as_i64().is_some_and(|t| t <= now)
+    if audience.contains(&agent)
+        || (matches!(source, "email" | "calendar" | "messenger") && sources.is_none())
+        || rule["expiresAt"].as_i64().is_some_and(|t| t <= now)
         || db
             .prepare(&SQL["denied"])?
             .exists(params![user, tool, peers.len() as i64])?
@@ -154,6 +173,7 @@ fn create(
     {
         return error(403, "Check source access, Jait model and team membership");
     }
+    audience.insert(0, agent);
     for target in &audience {
         if !db.prepare(&SQL["grant"])?.exists(params![
             target,
@@ -166,6 +186,9 @@ fn create(
         ])? {
             return error(403, "Check source access, Jait model and team membership");
         }
+    }
+    if source == "messenger" && !sources.is_some_and(|s| s.allows_room(user, &rule)) {
+        return error(403, "Check source access, Jait model and team membership");
     }
     if preview {
         return Ok((
@@ -209,14 +232,26 @@ fn create(
     }
     Ok((200, result))
 }
-fn handle(db: &Connection, user: &str, agent: &str, body: Option<Value>, now: i64) -> Reply {
+fn handle(
+    db: &Connection,
+    user: &str,
+    agent: &str,
+    body: Option<Value>,
+    now: i64,
+    sources: Option<&Sources>,
+) -> Reply {
     if !db.prepare(&SQL["owner"])?.exists([user, agent])? {
         return error(404, "Agent unavailable");
     }
     let Some(body) = body else {
+        let available = if sources.is_some() {
+            SOURCES
+        } else {
+            crate::services::agent_work::INTERNAL_SOURCES
+        };
         return Ok((
             200,
-            json!({"sources":SOURCES,"subscriptions":rows(db,"subscriptions",user,agent)?,"work":rows(db,"work",user,agent)?}),
+            json!({"sources":available,"subscriptions":rows(db,"subscriptions",user,agent)?,"work":rows(db,"work",user,agent)?}),
         ));
     };
     let action = body["action"].as_str().unwrap_or_default();
@@ -235,6 +270,7 @@ fn handle(db: &Connection, user: &str, agent: &str, body: Option<Value>, now: i6
             db,
             user,
             agent,
+            sources,
             body["rule"].clone(),
             action == "preview",
             now,
@@ -242,7 +278,9 @@ fn handle(db: &Connection, user: &str, agent: &str, body: Option<Value>, now: i6
     }
     let (Some(id), Some(rev)) = (
         body["id"].as_str().filter(|s| key(s)),
-        body["revision"].as_i64().filter(|v| *v >= 0),
+        js_unsigned_integer(&body["revision"])
+            .filter(|n| *n <= 9_007_199_254_740_991)
+            .and_then(|n| i64::try_from(n).ok()),
     ) else {
         return error(400, "Invalid responsibility");
     };
@@ -308,9 +346,22 @@ pub(super) async fn subscriptions(
     } else {
         None
     };
+    let sources = state.responsibility_sources.clone();
     let response = match run(&state, move |db| {
-        let tx = db.unchecked_transaction()?;
-        let result = handle(&tx, &user, &agent, body, default_clock()())?;
+        let behavior = if body.is_some() {
+            rusqlite::TransactionBehavior::Immediate
+        } else {
+            rusqlite::TransactionBehavior::Deferred
+        };
+        let tx = rusqlite::Transaction::new_unchecked(db, behavior)?;
+        let result = handle(
+            &tx,
+            &user,
+            &agent,
+            body,
+            default_clock()(),
+            sources.as_ref(),
+        )?;
         tx.commit()?;
         Ok(result)
     })
@@ -342,7 +393,7 @@ pub(super) async fn hook(
     struct Event {
         item: String,
         revision: String,
-        timestamp: i64,
+        timestamp: Value,
     }
     let Ok(e) = serde_json::from_slice::<Event>(&bytes) else {
         return error_response(400, "Invalid event");
@@ -351,8 +402,12 @@ pub(super) async fn hook(
     // them before checking credentials, independently of subscription rules.
     let now = default_clock()();
     let event_key = |s: &str| !s.contains('\0') && (1..=512).contains(&s.encode_utf16().count());
-    if e.timestamp <= 0
-        || now.abs_diff(e.timestamp) > 300_000
+    let Some(timestamp) = js_unsigned_integer(&e.timestamp).and_then(|v| i64::try_from(v).ok())
+    else {
+        return error_response(400, "Invalid event");
+    };
+    if timestamp <= 0
+        || now.abs_diff(timestamp) > 300_000
         || !event_key(&e.item)
         || !event_key(&e.revision)
     {
@@ -365,10 +420,11 @@ pub(super) async fn hook(
     let hash = hex::encode(Sha256::digest(token.as_bytes()));
     match run(&state, move |db| {
         let now = default_clock()();
-        if now.abs_diff(e.timestamp) > 300_000 {
+        if now.abs_diff(timestamp) > 300_000 {
             return error(400, "Invalid event");
         }
-        let tx = db.unchecked_transaction()?;
+        let tx =
+            rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
         let Some((user, expected)) = tx
             .query_row(&SQL["webhook"], params![id, now], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
@@ -410,22 +466,56 @@ mod tests {
         let request =
             json!({"action":"create","rule":{"purpose":"Prepare brief","source":"manual"}});
         assert_eq!(
-            handle(&db, "other", "a", Some(request.clone()), 1000)
+            handle(&db, "other", "a", Some(request.clone()), 1000, None)
                 .unwrap()
                 .0,
             404
         );
-        let (code, data) = handle(&db, "u", "a", Some(request), 1000).unwrap();
+        let (code, data) = handle(&db, "u", "a", Some(request), 1000, None).unwrap();
         assert_eq!(code, 200);
-        let list = handle(&db, "u", "a", None, 1000).unwrap().1;
+        let list = handle(&db, "u", "a", None, 1000, None).unwrap().1;
         assert_eq!(list["work"][0]["state"], "ready");
         assert_eq!(list["subscriptions"][0]["paused"], false);
         let pause = json!({"action":"pause","id":data["id"],"paused":true,"revision":1});
         for code in [200, 409] {
             assert_eq!(
-                handle(&db, "u", "a", Some(pause.clone()), 1000).unwrap().0,
+                handle(&db, "u", "a", Some(pause.clone()), 1000, None)
+                    .unwrap()
+                    .0,
                 code
             );
         }
+    }
+
+    #[test]
+    fn previews_match_live_rules_grants_defaults_and_denials() {
+        use crate::services::agent_work::contract_tests::{reference, team};
+        let db = team();
+        let now = 1_800_000_000_000;
+        let expected = reference();
+        let visibility = handle(&db, "owner", "manager", None, now, None).unwrap().1;
+        assert_eq!(visibility["sources"], expected["visibility"]);
+        let rules = expected["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 23);
+        for (i, case) in rules.iter().enumerate() {
+            let mut rule = case["input"].clone();
+            if rule["dailyRuns"] == 48 {
+                rule["dailyRuns"] = json!(48.0);
+            }
+            let (code, result) = handle(
+                &db,
+                "owner",
+                "manager",
+                Some(json!({"action":"preview","rule":rule})),
+                now,
+                None,
+            )
+            .unwrap();
+            assert_eq!(json!(code), case["status"], "case {i}: {result}");
+            assert_eq!(result["rule"], case["rule"], "case {i}");
+        }
+        let after = handle(&db, "owner", "manager", None, now, None).unwrap().1;
+        assert_eq!(after["subscriptions"], json!([]));
+        assert_eq!(after["work"], json!([]));
     }
 }

@@ -19,6 +19,9 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungsten
 #[path = "boot/external_mcp.rs"]
 mod external_mcp;
 
+#[path = "boot/private_turns.rs"]
+mod private_turns;
+
 #[path = "boot/utcp.rs"]
 mod utcp;
 
@@ -1060,17 +1063,37 @@ async fn persona_subscriptions_through_the_binary() {
             json!({"error":"Invalid body"})
         );
     }
+    for action in ["preview", "create"] {
+        let response = post(
+            &owner,
+            json!({"action":action,"rule":{
+                "purpose":"Private room summary","source":"messenger",
+                "accountId":"@absent:example.invalid","resource":"!not-joined:example.invalid"
+            }}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), 403);
+        assert_eq!(response.headers()["cache-control"], "no-store");
+    }
     let empty = get(&owner).await.unwrap();
     assert_eq!(empty.status(), 200);
     assert_eq!(empty.headers()["cache-control"], "no-store");
     let data = empty.json::<Value>().await.unwrap();
     assert_eq!(data["subscriptions"], json!([]));
     assert_eq!(data["work"], json!([]));
-    assert!(
-        data["sources"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("webhook"))
+    assert_eq!(
+        data["sources"],
+        json!([
+            "manual",
+            "webhook",
+            "memory",
+            "reminder",
+            "job",
+            "messenger",
+            "email",
+            "calendar"
+        ])
     );
     let response = post(&owner, create).await.unwrap();
     assert_eq!(response.status(), 200);

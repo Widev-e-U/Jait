@@ -84,8 +84,8 @@ impl InteractiveTools {
             team_tools: Some(self.team_tools.clone()),
             thread_read_db: Some(auth.worker()),
             thread_control: Some(self.thread_control.clone()),
-            memory_db: Some((auth.worker(), memory)),
-            conversation_db: Some(auth.worker()),
+            memory_db: Some((auth.worker(), memory.clone())),
+            conversation_db: Some((auth.worker(), memory)),
             terminals: self.chat_terminals.clone(),
             ..Default::default()
         }

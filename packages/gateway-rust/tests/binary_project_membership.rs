@@ -1,4 +1,5 @@
 //! Session and project routes through the production binary, isolated by owner.
+use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
@@ -758,16 +759,46 @@ async fn project_membership_is_owner_managed_and_revocable() {
             .status(),
         404
     );
-    assert_eq!(
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let membership = || {
+        db.query_row(
+            "SELECT created_at FROM project_members WHERE project_id=?1 AND user_id=?2",
+            [id, &member_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .unwrap()
+    };
+    let original = membership().expect("member denial should leave the grant intact");
+    let remove = || {
         client
             .delete(format!("{members_url}/{member_id}"))
             .bearer_auth(&owner)
             .send()
-            .await
-            .unwrap()
-            .status(),
-        204
-    );
+    };
+    for trigger in [
+        "CREATE TRIGGER keep_member BEFORE DELETE ON project_members
+         BEGIN SELECT RAISE(IGNORE); END;",
+        "CREATE TRIGGER keep_member AFTER DELETE ON project_members
+         BEGIN INSERT INTO project_members(project_id,user_id,created_at)
+         VALUES(OLD.project_id,OLD.user_id,'restored'); END;",
+        "CREATE TRIGGER keep_member AFTER DELETE ON project_members
+         BEGIN SELECT RAISE(FAIL,'private membership details'); END;",
+    ] {
+        db.execute_batch(trigger).unwrap();
+        let reply = remove().await.unwrap();
+        assert_eq!(reply.status(), 500);
+        assert_eq!(
+            reply.json::<Value>().await.unwrap(),
+            json!({"error":"INTERNAL_ERROR","details":"Database operation failed"})
+        );
+        assert_eq!(membership().as_ref(), Some(&original));
+        db.execute_batch("DROP TRIGGER keep_member").unwrap();
+    }
+    for _ in 0..2 {
+        assert_eq!(remove().await.unwrap().status(), 204);
+        assert_eq!(membership(), None);
+    }
     assert_eq!(
         client
             .post(&select_url)

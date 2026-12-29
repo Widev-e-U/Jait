@@ -1,5 +1,9 @@
 //! Test the provider boundary with an in-memory Graph transport.
-use super::{fixture, outlook::OutlookClient, transport::Request};
+use super::{
+    fixture,
+    outlook::{DraftApproval, OutlookClient},
+    transport::Request,
+};
 use serde_json::{Value, json};
 
 fn body(request: &Request) -> Value {
@@ -208,13 +212,29 @@ async fn outlook_draft_send_is_bound_to_the_message_version_and_recipients() {
     assert!(!review.to_string().contains("hidden"));
     assert!(
         client
-            .operation("token", "email_draft_send", &args, Some(&review))
+            .operation(
+                "token",
+                "email_draft_send",
+                &args,
+                Some(DraftApproval {
+                    snapshot: &review,
+                    authorize: Box::pin(async { panic!("changed draft reached dispatch") })
+                })
+            )
             .await
             .is_err()
     );
     assert_eq!(calls.lock().unwrap().len(), 4);
     client
-        .operation("token", "email_draft_send", &args, Some(&review))
+        .operation(
+            "token",
+            "email_draft_send",
+            &args,
+            Some(DraftApproval {
+                snapshot: &review,
+                authorize: Box::pin(async { true }),
+            }),
+        )
         .await
         .unwrap();
     let calls = calls.lock().unwrap();
@@ -299,4 +319,106 @@ async fn outlook_folder_and_rule_writes_have_the_expected_graph_methods() {
     let calls = calls.lock().unwrap();
     assert_eq!(body(&calls[0]), json!({"displayName":"Mail"}));
     assert_eq!(body(&calls[7]), json!({"isEnabled":false}));
+}
+
+#[tokio::test]
+async fn outlook_draft_send_checks_permission_after_the_last_attachment_page() {
+    let draft = json!({"id":"d","changeKey":"v1","isDraft":true,"hasAttachments":true,
+        "toRecipients":[{"emailAddress":{"address":"first@example.org"}}]});
+    let first = json!({"value":[{"id":"a","name":"one.txt"}],
+        "@odata.nextLink":"https://graph.microsoft.com/v1.0/me/messages/d/attachments?$skip=1"});
+    let last = json!({"value":[{"id":"b","name":"two.txt"}]});
+    let (http, calls) = fixture(vec![
+        draft.clone(),
+        first.clone(),
+        last.clone(),
+        draft.clone(),
+        first.clone(),
+        json!({"value":[{"id":"other"}]}),
+        draft.clone(),
+        first.clone(),
+        last.clone(),
+        draft,
+        first,
+        last,
+    ]);
+    let client = OutlookClient::new(http);
+    let args = json!({"id":"d"});
+    let snapshot = client.draft_review("token", "d").await.unwrap();
+    assert_eq!(snapshot["attachments"].as_array().unwrap().len(), 2);
+    for changed in [true, false] {
+        let approval = DraftApproval {
+            snapshot: &snapshot,
+            authorize: Box::pin(async {
+                assert!(!changed, "stale attachment reached the dispatch check");
+                let requests = calls.lock().unwrap();
+                assert_eq!(requests.len(), 9);
+                assert!(
+                    requests
+                        .last()
+                        .unwrap()
+                        .url
+                        .ends_with("/attachments?$skip=1")
+                );
+                false
+            }),
+        };
+        let error = client
+            .operation("token", "email_draft_send", &args, Some(approval))
+            .await
+            .unwrap_err();
+        if changed {
+            assert!(error.contains("draft changed"));
+        } else {
+            assert_eq!(
+                error,
+                "Outlook send approval is no longer valid. Review the current draft before sending."
+            );
+        }
+    }
+    assert!(calls.lock().unwrap().iter().all(|r| r.method == "GET"));
+    let approval = DraftApproval {
+        snapshot: &snapshot,
+        authorize: Box::pin(std::future::pending()),
+    };
+    let mut pending =
+        Box::pin(client.operation("token", "email_draft_send", &args, Some(approval)));
+    assert!(futures_util::poll!(&mut pending).is_pending());
+    drop(pending);
+    let requests = calls.lock().unwrap();
+    assert_eq!(requests.len(), 12);
+    assert!(requests.iter().all(|r| r.method == "GET"));
+}
+
+#[tokio::test]
+async fn outlook_draft_send_does_not_repeat_an_uncertain_submission() {
+    let draft =
+        json!({"id":"d","changeKey":"v1","isDraft":true,"subject":"Review","hasAttachments":false});
+    let (http, calls) = fixture(vec![draft.clone(), draft]);
+    let writes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed = writes.clone();
+    let client = OutlookClient::new(std::sync::Arc::new(move |request| {
+        if request.method == "POST" {
+            assert!(request.url.ends_with("/messages/d/send"));
+            observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return Box::pin(async { Err("transport unavailable".into()) });
+        }
+        http(request)
+    }));
+    let snapshot = client.draft_review("token", "d").await.unwrap();
+    let approval = DraftApproval {
+        snapshot: &snapshot,
+        authorize: Box::pin(async { true }),
+    };
+    let result = client
+        .operation(
+            "token",
+            "email_draft_send",
+            &json!({"id":"d"}),
+            Some(approval),
+        )
+        .await;
+    assert!(result.is_err());
+    assert_eq!(writes.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(calls.lock().unwrap().len(), 2);
 }

@@ -29,6 +29,6 @@
 - [x] 4.8 Verify interactive navigation consent in workflows and safe completion of failed browser steps.
 
 ## 5. Verification
-- [ ] 5.1 Run focused Rust tests and validate the change.
+- [x] 5.1 Run focused Rust tests and validate the change.
 - [x] 5.2 Compare the page scripts on the same offline fixture and document the limits of the measurements.
 - [ ] 5.3 Verify a live isolated launch and compare end-to-end browser latency when an authorized environment is available.

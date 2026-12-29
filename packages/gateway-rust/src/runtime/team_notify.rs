@@ -1,6 +1,6 @@
 //! An owner notification is a persisted profile-chat message. Both the chat
 //! briefing and the inbox receipt commit before any WebSocket or push event.
-use super::super::{chrono_now, profile_chat_in_transaction, profile_for_session};
+use super::super::{chrono_now, profile_chat_in_transaction, with_service};
 use super::{TeamTools, failed};
 use crate::{
     routes::{chat::ChatRoutes, threads},
@@ -26,11 +26,11 @@ const INVALID: &str =
 
 pub(crate) fn definition() -> Value {
     json!({"name":"user.notify","tier":"core","category":"gateway","source":"builtin","risk":"low","defaultConsentLevel":"none",
-    "description":format!("{} This interrupts the user on their devices and posts in your direct chat. Explain what happened and why it matters without requiring them to open the thread. Reply normally in direct chat. Use user.ask when you need an answer.", crate::services::team_chat::thread_notification_rule()),
+    "description":format!("{} This interrupts the user on their devices and posts in your direct chat. Assume they know nothing about your current work. If they cannot tell what happened and why it matters without opening the thread, rewrite before sending. Reply normally in direct chat. Use user.ask when you need an answer.", crate::services::team_chat::thread_notification_rule()),
     "parameters":{"type":"object","required":["message"],"additionalProperties":false,"properties":{
-        "title":{"type":"string","maxLength":100,"description":"Fallback title when the agent has no display name."},
-        "message":{"type":"string","minLength":1,"maxLength":800,"description":"Use 1–3 short sentences safe for a lock screen. Name the task, say what changed or what is blocked, whether a workaround exists and what the user needs to do. Leave technical details in the thread."},
-        "completion":{"type":"boolean","description":"Send one final update for this run, even on retry."}
+        "title":{"type":"string","maxLength":100,"description":"Optional fallback title when the agent has no display name."},
+        "message":{"type":"string","minLength":1,"maxLength":800,"description":"Use 1–3 short sentences in everyday language, safe for a lock screen. Address the user directly (by name if known, e.g. 'Hey <name>, I'm sorry, ...' when reporting a problem). Name the task, explain what changed for the user or what you cannot access, say whether a workaround exists and what they need to do, if anything. Leave jargon, IDs, file paths and test logs in the linked thread. Example: 'Hey Alex, I'm sorry, your backup stopped because the disk is full and I cannot continue on my own. Free up space so the next backup can run.'"},
+        "completion":{"type":"boolean","description":"Mark this as the final result of a running agent thread. Retries within the same run reuse the same message in the agent's direct chat instead of duplicating it."}
     }}})
 }
 
@@ -54,6 +54,28 @@ fn success(message: &str, id: &str, link: &str) -> Value {
 
 fn link(session: &str) -> String {
     crate::runtime::chat_completion::chat_notification_link(session, None)
+}
+
+// Check the binding on retries too. A message's original stored persona
+// does not prove that the destination still belongs to the same agent.
+fn private_chat(
+    tx: &Transaction<'_>,
+    session: &SessionRecord,
+    source: &SessionRecord,
+    agent_id: &str,
+) -> Result<bool> {
+    Ok(session.id != source.id
+        && !session.shared_with_project
+        && session
+            .metadata
+            .as_deref()
+            .and_then(|data| serde_json::from_str::<Value>(data).ok())
+            .is_some_and(|m| m["chatPersonaAgentId"] == agent_id && m.get("teamWork").is_none())
+        && !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_threads WHERE session_id=?1)",
+            [&session.id],
+            |r| r.get::<_, bool>(0),
+        )?)
 }
 
 fn deliver(db: &Connection, input: &Value, ctx: &ToolExecutionContext) -> Result<Delivery> {
@@ -104,7 +126,11 @@ fn deliver(db: &Connection, input: &Value, ctx: &ToolExecutionContext) -> Result
     ));
     let mut id = format!("user-notification:{key}");
     let [(thread, Some(agent_id), status)] = threads.as_slice() else {
-        if threads.is_empty() && profile_for_session(&tx, owner, &source.id).is_some() {
+        if threads.is_empty()
+            && with_service(&tx, |service| {
+                service.is_direct_profile_chat(owner, &source.id)
+            })?
+        {
             return Ok(Delivery {
                 result: success(
                     "The agent's direct chat is this conversation. Reply here to update the user.",
@@ -176,7 +202,10 @@ fn deliver(db: &Connection, input: &Value, ctx: &ToolExecutionContext) -> Result
         let Some(persona) = persona.and_then(|s| serde_json::from_str::<Value>(&s).ok()) else {
             return Ok(error(UNAVAILABLE));
         };
-        if persona["id"] != *agent_id || persona["sourceThreadId"] != *thread {
+        if persona["id"] != *agent_id
+            || persona["sourceThreadId"] != *thread
+            || !private_chat(&tx, &session, &source, agent_id)?
+        {
             return Ok(error(UNAVAILABLE));
         }
         (session, content)
@@ -184,21 +213,7 @@ fn deliver(db: &Connection, input: &Value, ctx: &ToolExecutionContext) -> Result
         let Some(session) = profile_chat_in_transaction(&tx, owner, agent_id, None)? else {
             return Ok(error(UNAVAILABLE));
         };
-        if session.id == source.id
-            || session.shared_with_project
-            || !session
-                .metadata
-                .as_deref()
-                .and_then(|m| serde_json::from_str::<Value>(m).ok())
-                .is_some_and(|m| {
-                    m["chatPersonaAgentId"] == *agent_id && m.get("teamWork").is_none()
-                })
-            || tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM agent_threads WHERE session_id=?1)",
-                [&session.id],
-                |r| r.get::<_, bool>(0),
-            )?
-        {
+        if !private_chat(&tx, &session, &source, agent_id)? {
             return Ok(error(UNAVAILABLE));
         }
         let mut persona = json!({"sourceThreadId":thread});
@@ -369,5 +384,127 @@ mod tests {
         );
         ctx.cancellation.cancel();
         assert_eq!(deliver(&db, &input, &ctx).unwrap().result["ok"], false);
+    }
+    #[test]
+    fn notification_text_results_and_private_delivery_match_the_live_tool() {
+        let output=std::process::Command::new("node").current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["--import","tsx","--input-type=module","-e",r###"import {createUserNotifyTool, threadCompletionNotificationId} from '../gateway/src/tools/user-notify-tool.ts';
+import {notificationAgentContext} from '../shared/src/notifications.ts';
+const published=[];
+let delivery;
+const tool=createUserNotifyTool({
+    destination:()=>({link:'/threads?threadId=t',threadId:'t',completionId:threadCompletionNotificationId('t','start'),agent:{id:'solo',name:'Solo',avatar:'Nova'}}),
+    deliverToChat:(u,a,id,content)=>delivery??={sessionId:'target',content},
+    publish:(_,n)=>{if (published.length) return false;published.push(n);return true;}
+});
+const context={userId:'owner',sessionId:'run',actionId:'action',projectRoot:'/'};
+const replies=[];
+for (const opts of [{message:'\uFEFF The draft is ready.  ',completion:true},{message:'Changed',completion:true},{message:' '},{message:'😃'.repeat(401)},{title:'a'.repeat(101),message:'done'}]){
+    replies.push(await tool.execute(opts,context));
+}
+const identities=[{}, {id:'  agent:\u0000'+'a'.repeat(120)+'  ', name:'\uFEFF Mia\n\t Baker ',role:'  \u0085  ',avatar:'星'},
+ {id:'a\u007fb', name:'n'.repeat(64),role:'r'.repeat(65),avatar:false},{id:'\uFEFF\t',name:'\u0000',role:'👋'.repeat(31)+'abc'}];
+const labels=identities.map(agent=>({agent,expected:notificationAgentContext(agent)}));
+console.log(JSON.stringify({labels,replies,published,description:tool.description,parameters:tool.parameters.properties}));"###])
+            .output().expect("TypeScript notification reference");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let expected: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let card = definition();
+        assert_eq!(card["description"], expected["description"]);
+        for key in ["title", "message", "completion"] {
+            assert_eq!(
+                card["parameters"]["properties"][key]["description"],
+                expected["parameters"][key]["description"]
+            );
+        }
+        let (db, ctx) = worker();
+        let mut published = vec![];
+        let mut replies = vec![];
+        for input in [
+            json!({"message":"\u{feff} The draft is ready.  ","completion":true}),
+            json!({"message":"Changed","completion":true}),
+            json!({"message":" "}),
+            json!({"message":"😃".repeat(401)}),
+            json!({"title":"a".repeat(101),"message":"done"}),
+        ] {
+            let item = deliver(&db, &input, &ctx).unwrap();
+            let mut result = item.result;
+            if result["ok"] == true {
+                let link = &mut result["data"]["destinationLinks"][0]["href"];
+                let session = link
+                    .as_str()
+                    .unwrap()
+                    .strip_prefix("/chat?sessionId=")
+                    .unwrap();
+                assert_ne!(session, ctx.session_id);
+                assert!(
+                    SessionService::new(&db)
+                        .get(session, Some("owner"))
+                        .unwrap()
+                        .is_some()
+                );
+                assert!(
+                    SessionService::new(&db)
+                        .get(session, Some("other"))
+                        .unwrap()
+                        .is_none()
+                );
+                if let Some(mut notice) = item.notification {
+                    assert_eq!(&notice["link"], &*link);
+                    notice["link"] = json!("/chat?sessionId=target");
+                    published.push(notice);
+                }
+                *link = json!("/chat?sessionId=target");
+            }
+            replies.push(result);
+        }
+        assert_eq!(json!(replies), expected["replies"]);
+        assert_eq!(json!(published), expected["published"]);
+        for case in expected["labels"].as_array().unwrap() {
+            let mut context = json!({});
+            threads::set_notification_agent(&mut context, &case["agent"]);
+            assert_eq!(context, case["expected"]);
+        }
+    }
+
+    #[test]
+    fn retries_require_the_current_scope_and_the_same_private_recipient() {
+        for edit in [
+            "UPDATE persona_agents SET data=json_set(data,'$.allowedTools',json('[\"file.read\"]')) WHERE id='solo'",
+            "UPDATE persona_agents SET data=json_set(data,'$.paused',json('true')) WHERE id='solo'",
+            "UPDATE sessions SET metadata=json_object('chatPersonaAgentId','worker') WHERE id=(SELECT session_id FROM messages WHERE id LIKE 'thread-briefing:%')",
+            "UPDATE sessions SET metadata=json_set(metadata,'$.teamWork',json('{}')) WHERE id=(SELECT session_id FROM messages WHERE id LIKE 'thread-briefing:%')",
+        ] {
+            let (db, ctx) = worker();
+            let first = deliver(
+                &db,
+                &json!({"message":"Owner only","completion":true}),
+                &ctx,
+            )
+            .unwrap();
+            let id = first.notification.unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            assert!(notification_delivery::read(&db, "owner", &id).unwrap());
+            assert_eq!(db.execute(edit, []).unwrap(), 1);
+            let retry =
+                deliver(&db, &json!({"message":"Changed","completion":true}), &ctx).unwrap();
+            assert_eq!(retry.result["ok"], false, "{edit}");
+            assert!(retry.notification.is_none() && retry.reply.is_none());
+            assert_eq!(
+                db.query_row(
+                    "SELECT count(*) FROM messages WHERE id LIKE 'thread-briefing:%'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                1
+            );
+        }
     }
 }

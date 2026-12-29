@@ -542,6 +542,12 @@
         {
           "id": "account",
           "description": "Read and update account preferences, provider defaults, default chat access, tool availability, and API, voice, or meeting options.",
+          "examples": [
+            "Renew my expired speaker session",
+            "Reconnect my local voice bridge",
+            "Speaker sign-in renewal",
+            "Sprachbox erneut anmelden"
+          ],
           "toolRefs": [
             "settings.get",
             "settings.update"

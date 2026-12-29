@@ -5,9 +5,9 @@ pub(crate) mod outlook;
 use crate::{
     contracts::bounded_json::Utf16Text,
     services::email::{
-        EmailService, connection,
+        EmailProvider, EmailService, connection,
         contracts::{EmailAccount, ListMessagesOptions, SendMessageInput},
-        imap::SmtpMessage,
+        imap::{SmtpMessage, SmtpReview},
         service::Error,
     },
     tools::list_preview::{ellipsize_text, format_ellipsed_list},
@@ -330,6 +330,28 @@ impl EmailTools {
             result=tokio::time::timeout(Duration::from_secs(60),work)=>match result {Ok(Ok(v))=>v,Ok(Err(e))=>failure(e),Err(_)=>failure("Email operation timed out; any in-flight send may have completed")}
         }
     }
+    fn smtp_review(&self, context: &EmailToolContext, approved: &EmailAccount) -> SmtpReview {
+        let email = self.email.clone();
+        let authorize = self.authorize.clone();
+        let user = context.user_id.clone();
+        let session = context.session_id.clone();
+        let approved = approved.clone();
+        SmtpReview(Arc::new(move || {
+            let email = email.clone();
+            let authorize = authorize.clone();
+            let user = user.clone();
+            let session = session.clone();
+            let approved = approved.clone();
+            Box::pin(async move {
+                let Ok(Some(current)) = email.get_account(user.as_deref(), &approved.id).await
+                else {
+                    return false;
+                };
+                current == approved && authorize("email_send".into(), user, session).await.is_ok()
+            })
+        }))
+    }
+
     async fn dispatch(
         &self,
         name: &str,
@@ -446,6 +468,12 @@ impl EmailTools {
                 let target = self.email.write_target(user, account, expected).await?;
                 let result = match name {
                     "email_send" => {
+                        let mut target = target;
+                        if let Some(account) =
+                            expected.filter(|a| a.provider == EmailProvider::Imap)
+                        {
+                            target.require_smtp_review(self.smtp_review(context, account))?;
+                        }
                         let message = message.ok_or("Missing email input")?;
                         let reply = message.reply_to_message_id.is_some();
                         let to = message.to.clone();

@@ -995,6 +995,16 @@ impl crate::services::email::imap::MailProtocolHost for GatewayMailProtocolHost 
         self.inner.smtp(server, limits, message)
     }
 
+    fn smtp_reviewed(
+        &self,
+        server: crate::services::email::connection::PinnedMailServer,
+        limits: crate::services::email::imap::ProtocolLimits,
+        message: crate::services::email::imap::SmtpMessage,
+        review: std::sync::Arc<crate::services::email::imap::SmtpReview>,
+    ) -> BoxFuture<'_, Result<Option<String>, String>> {
+        self.inner.smtp_reviewed(server, limits, message, review)
+    }
+
     fn parse_mime(
         &self,
         source: Vec<u8>,
@@ -1688,11 +1698,7 @@ pub(crate) fn project_mcp_tool_definitions()
         .chain(crate::tools::loop_tools::definitions().cloned())
         .chain(super::account_tools::definitions())
         .chain(personal_chat_definitions().iter().cloned())
-        .chain(
-            crate::routes::chat::actions::definitions()
-                .into_iter()
-                .filter(|definition| definition["name"] == crate::routes::chat::actions::CREATE),
-        )
+        .chain(crate::routes::chat::actions::definitions())
         .chain(std::iter::once(crate::tools::user_ask::metadata().clone())))
 }
 
@@ -1764,7 +1770,7 @@ impl ProjectMcpTools {
         name: &str,
         ctx: &crate::routes::mcp_server::McpToolContext,
     ) -> bool {
-        if name == CREATE {
+        if matches!(name, CREATE | CONTROL) {
             return allows_project_chat(ctx) && self.services.team_tools.chat_reviewer().is_some();
         }
         if ctx.paired_grant.is_some() {
@@ -1965,9 +1971,6 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     {
                         return false;
                     }
-                    if tool.name == CREATE {
-                        return self.acp_tool_allowed(CREATE, ctx);
-                    }
                     if let Some(grant) = &ctx.paired_grant {
                         return self.acp_tool_allowed(&tool.name, ctx)
                             && crate::providers::paired_mcp::paired_mcp_tool_allowed(
@@ -2064,8 +2067,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             {
                 return Err("This ACP turn can only inspect tracked terminal commands".into());
             }
-            // Bind the reviewer for discovery as well as dispatch. The provider
-            // bridge exposes creation only, never control of existing sessions.
+            // Both chat actions require the same live reviewer for discovery and dispatch.
             let chat_reviewer = allows_project_chat(&ctx)
                 .then(|| self.services.team_tools.chat_reviewer())
                 .flatten();
@@ -2074,17 +2076,30 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 if !crate::providers::paired_mcp::paired_mcp_tool_allowed(
                     name,
                     grant.scope.handoff.as_ref(),
-                ) || !super::tools_mount::paired_mcp_grant_is_current(&self.auth, grant).await?
+                ) || grant.revoked.is_cancelled()
                 {
                     return Err(
                         "Paired provider execution authority is unavailable for this tool".into(),
                     );
                 }
+                let candidate = grant.clone();
+                let memory = self
+                    .auth
+                    .with_database(move |db| {
+                        Ok(super::chat_memory::Binding::paired(db, candidate)?)
+                    })
+                    .await
+                    .map_err(|_| "Could not verify paired provider authority".to_owned())?
+                    .filter(|_| !grant.revoked.is_cancelled())
+                    .ok_or_else(|| {
+                        "Paired provider execution authority is unavailable for this tool"
+                            .to_owned()
+                    })?;
                 (
                     grant.scope.owner.clone(),
                     grant.scope.chat_session.clone(),
                     std::path::PathBuf::from(&grant.scope.project_root),
-                    super::chat_memory::Binding::Paired(grant.clone()),
+                    memory,
                 )
             } else {
                 let (Some(user_id), Some(session_id), Some(root)) =
@@ -2207,9 +2222,6 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             let supervised_handoff =
                 handoff_scope.is_some_and(|grant| grant.requires_supervision());
             let mut disabled_tools = self.disabled_tools(&user_id).await?;
-            if chat_reviewer.is_some() {
-                disabled_tools.insert(CONTROL.to_owned());
-            }
             if personal_discovery {
                 // Personal services share a registry with manual and account tools.
                 // Discovery must honor their separate access rules.
@@ -2310,7 +2322,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 project_root,
                 origin: if paired.is_some() {
                     ExecutionOrigin::PairedUpload
-                } else if name == CREATE || personal_call {
+                } else if matches!(name, CREATE | CONTROL) || personal_call {
                     // The live local turn passed admission above. Reuse native
                     // ownership checks and individual review for changes.
                     ExecutionOrigin::Agent
@@ -2433,10 +2445,10 @@ mod project_chat_tests {
     use crate::routes::mcp_server::McpToolContext;
 
     #[test]
-    fn project_chat_catalog_has_one_creation_tool_and_no_control() {
+    fn project_chat_catalog_includes_each_reviewed_action_once() {
         let tools: Vec<_> = project_mcp_tool_definitions().unwrap().collect();
         assert_eq!(tools.iter().filter(|d| d["name"] == CREATE).count(), 1);
-        assert!(!tools.iter().any(|d| d["name"] == CONTROL));
+        assert_eq!(tools.iter().filter(|d| d["name"] == CONTROL).count(), 1);
     }
 
     #[test]

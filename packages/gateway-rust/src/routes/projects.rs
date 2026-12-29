@@ -925,6 +925,16 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
                 rusqlite::params![id, target],
             )
             .map_err(db_err)?;
+            // An absent member is a successful retry. If the delete was skipped
+            // or a trigger restored the grant, return an error before committing.
+            tx.query_row(
+                "SELECT 1 WHERE NOT EXISTS (
+                     SELECT 1 FROM project_members WHERE project_id=?1 AND user_id=?2
+                 )",
+                rusqlite::params![id, target],
+                |_| Ok(()),
+            )
+            .map_err(db_err)?;
             tx.commit().map_err(db_err)?;
             Ok(StatusCode::NO_CONTENT.into_response())
         })

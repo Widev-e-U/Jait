@@ -2,7 +2,7 @@
 mod files;
 use super::{MailTools, ToolExecutionContext, ToolResult, denied, invalid};
 use crate::{
-    services::email::{EmailAccount, EmailProvider},
+    services::email::{EmailAccount, EmailProvider, outlook::DraftApproval},
     tools::email_tools::outlook::Spec,
 };
 use serde_json::{Map, Value, json};
@@ -110,14 +110,27 @@ impl MailTools {
                     .execute(name, self, ctx, account.ok_or_else(denied)?, &args)
                     .await;
             }
+            let approval = if name == "email_draft_send" {
+                let snapshot = review.and_then(|r| r.draft.as_ref()).ok_or_else(denied)?;
+                let approved = account.ok_or_else(denied)?;
+                Some(DraftApproval {
+                    snapshot,
+                    authorize: Box::pin(async move {
+                        let Ok(Some(current)) = self
+                            .email
+                            .get_account(Some(&ctx.user_id), &approved.id)
+                            .await
+                        else {
+                            return false;
+                        };
+                        &current == approved && self.authorize(name, ctx).await.is_ok()
+                    }),
+                })
+            } else {
+                None
+            };
             self.email
-                .mail_operation(
-                    &ctx.user_id,
-                    name,
-                    &args,
-                    account,
-                    review.and_then(|r| r.draft.as_ref()),
-                )
+                .mail_operation(&ctx.user_id, name, &args, account, approval)
                 .await
                 .map_err(invalid)
         };

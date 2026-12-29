@@ -1,0 +1,7 @@
+# Design
+
+The [memory engine](../../../packages/gateway-rust/src/memory/engine.rs) calls the backend list operation before selecting a save candidate and before ranking search results. The [native adapter](../../../packages/gateway-rust/src/runtime/chat_memory.rs) knows which operation is executing. Narrow save candidates to the executing agent source in that chat after applying existing authorization. Retain the current ID and creation time for corrections in that source. Compaction records and other chats must survive. Keep cleanup within its existing owner and scope predicates.
+
+For a search, authorize first. Collapse only byte-identical contact entries with identical expiration, before ranking or limiting. The authorized contact set already belongs to one owner. Use the most recently updated representative and a deterministic tie break. Do not equate project entries, approximate wording, case differences or different expirations. Preserve original rows so revocation, correction, expiry and single-entry deletion can change which source is visible. The management list remains per record. Returning one ordinary result avoids adding source IDs to the wire format.
+
+Exercise the old and new storage behavior with synthetic migrated databases and verify the mounted tools. Inspect the separation between searching, saving, deletion and cleanup. The general engine, unscoped contracts, permissions and schema stay unchanged. Legacy evidence that has already been overwritten cannot be recovered by this change.

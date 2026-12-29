@@ -81,3 +81,31 @@ Keep saved worker resolution on the existing database and provider registry. Liv
 Resolve script aliases only for MCP sessions. Use the complete registered and scoped names to find collisions before filtering disabled names. Search and lookup still expose only the current session’s permitted catalog. Direct provider scripts retain canonical names. The isolated worker has no access to the registry or the execution identity.
 
 Use local Node protocol fixtures for the question and workflow agents and insulated fake Docker commands. Continue to verify every input using the frozen manifest. Only the exact voice cases use a bundled copy of the TypeScript service to drive their loopback comparison. No network, Docker control socket or real provider credentials enter the test containers.
+
+### Journal and delivery boundaries
+
+Carry journal offsets with a reusable provider session. Interpret an explicit Vibe home only inside the isolated account home, open relative to its live directory handle and reject symlinks, shared files and replacements. Bound discovery, reads and remembered action IDs. Accept a child only when its private summary links to the active session. Once a protocol result supplies counts, advance the journal without charging those counts again. For notifications, exercise saved-agent identity and scope at delivery and retry, including read receipts across reconnects. Compare the native startup guarantees at first use with the reference polyfill’s effect on an empty global.
+
+### API boundary checks
+
+Use the canonical status returned by provider adapters, including a safe optional login error. Allow only the client-facing states in login and logout responses. Keep login terminal IDs scoped to their owner. Describe the orchestration fields in the typed plan task boundary and exercise them against the real plan store. Preserve omitted, null and explicitly empty values as declared by the shared types. Runtime ownership, plan validation and the permission checks on starting work stay in their existing layers.
+
+### Provider login completion
+
+Negotiate the delegated browser capability only with an explicitly configured Mistral Vibe agent. The existing account-scoped transport carries one start and one completion on the same connection. Return only the validated HTTPS destination and optional display code. Keep the attempt identifier private and reject expired attempts. A replacement login, disposal or logout cancels the previous request and fences its result. The picker omits login failures. The provider status endpoint reports a fixed failure message and the change signal names only the provider. Tests use local standard input and output with inert HTTPS strings and never open a browser.
+
+### Meeting recordings and supervised completions
+
+A Parakeet address is sufficient for speech setup. Merge optional settings into the owner's saved record and return a public projection that includes the current chat provider. Validate service addresses before use and never send a stored Obsidian token to a different endpoint. A dedicated Nemotron URL explicitly configured on this gateway stays pinned to its local service. A missing model, rejected completion or unavailable provider does not trigger a retry through another provider. For current configurations, choose the owner's configured model or use Auto once per question or summary, rechecking ownership before calls. Bound each turn, reject incomplete output, and keep CLI turns supervised, isolated and text-only. Use synthetic local provider and HTTP fixtures. The inert workspace fixture is for recovery and scheduling tests only.
+
+## Integration patch behavior
+
+Compare email and channel schemas with the public settings tools. Preserve the request’s field order in a channel result even when persistence sorts the keys. Keep token extraction and clearing in the existing channel adapter and bind the final update to the owner, session and reviewed destination. On meeting updates, a saved token can always be cleared without moving it.
+
+## Private account change history
+
+The approved settings delegate writes an audit summary after applying the closed patch and before committing. Only public schema names enter the summary. Email summaries follow parsed field order and channels retain submitted field order with the private credential represented by name. The existing session owner check governs history reads. The transaction rolls back on audit failure or cancellation.
+
+## Responsibility subscriptions and private work
+
+Check the mounted source and the current Messenger room membership before admitting a rule. Validate whole numeric values, including equivalent JSON number representations, and use JavaScript whitespace and UTF-16 limits for names, evidence and results. Keep the existing rejection of embedded NULs and conflicting snapshots. Use the same SQL for owner checks, grants, coalescing, handoffs, recovery and retention. Keep the runtime owned by the opt-in service, allowing at most four independent turns and four reads. No model request holds the database lock. Refresh access before publishing a cursor, recheck snapshots while the provider runs and before committing, and cancel outstanding work on shutdown. No private content enters a failure log.

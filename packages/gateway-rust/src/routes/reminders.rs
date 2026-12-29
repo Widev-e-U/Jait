@@ -391,6 +391,14 @@ async fn dispatch(
         .with_database(move |db| {
             let tx = db.unchecked_transaction()?;
             let removed = ReminderService::new(&tx).delete(&key, Some(&uid))?;
+            // Only a genuine miss may fall through to the memory port.
+            if removed {
+                tx.query_row(
+                    "SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM reminders WHERE id=?1)",
+                    [&key],
+                    |_| Ok(()),
+                )?;
+            }
             tx.commit()?;
             Ok(removed)
         })

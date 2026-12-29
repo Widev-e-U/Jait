@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+suffix=/packages/gateway-rust/tests/fixtures/offline-commands/pr-conflict
+root=${0%"$suffix"/*}
+[ "$root" != "$0" ] && [ "$root" = "$(cd "$root" && pwd -P)" ] || exit 2
+fixture="$root/.jait/artifacts/disposable/pr-conflict"
+bare="$fixture/origin.git"
+[ "$bare" = "$(cd "$bare" && pwd -P)" ] || exit 2
+for arg in "$@"; do
+  case "$arg" in
+    "https://github.com/octo/repo"|"https://github.com/octo/repo.git")
+      set -- "$@" "$bare"
+      shift
+      ;;
+    "protocol.https.allow=always")
+      set -- "$@" "protocol.file.allow=always"
+      shift
+      ;;
+    *)
+      set -- "$@" "$arg"
+      shift
+      ;;
+  esac
+done
+exec /usr/bin/git "$@"

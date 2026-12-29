@@ -1614,7 +1614,7 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub thread_read_db: Option<crate::db::worker::DatabaseWorker>,
     pub thread_control: Option<Arc<crate::routes::threads::ThreadRoutes>>,
     pub memory_db: Option<(DatabaseWorker, super::chat_memory::Binding)>,
-    pub conversation_db: Option<DatabaseWorker>,
+    pub conversation_db: Option<(DatabaseWorker, super::chat_memory::Binding)>,
     pub homeassistant: Option<Arc<super::homeassistant::HomeAssistant>>,
     pub browser_tools: Option<super::browser_tools::BrowserTools>,
     pub query_tools: Option<super::query_tools::QueryTools>,
@@ -2957,9 +2957,10 @@ fn build_project_tools(
                         );
                     }
                 }
-                if let Some(conversation_db) = conversation_db {
+                if let Some((conversation_db, binding)) = conversation_db {
                     for definition in crate::tools::conversation::definitions() {
                         let database = conversation_db.clone();
+                        let binding = binding.clone();
                         registry.register(
                             definition.clone(),
                             Rc::new(move |definition, input, ctx| {
@@ -2968,15 +2969,13 @@ fn build_project_tools(
                                 let input = input.value();
                                 let execution = ctx.capabilities.execution();
                                 let owner = execution.user_id.clone();
-                                use crate::tools::conversation::{ConversationScope, execute_mounted};
                                 let session = execution.session_id.clone();
-                                let scope = if conversation_session_only {
-                                    ConversationScope::CurrentChat(session)
-                                } else {
-                                    ConversationScope::OwnerHistory { current_chat: Some(session) }
-                                };
+                                let binding = binding.clone();
                                 Box::pin(async move {
-                                    execute_mounted(&database, name, input, owner, scope).await
+                                    crate::tools::conversation::execute_bound(
+                                        &database, name, input, owner, session, conversation_session_only,
+                                        move |db, owner, session| binding.allows_history(db, owner, session),
+                                    ).await
                                 })
                             }),
                         );

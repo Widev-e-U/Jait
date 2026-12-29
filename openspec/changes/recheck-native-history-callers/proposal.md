@@ -11,3 +11,7 @@ Bind native session search and chat traces to the same executing session, projec
 ## Impact
 
 Preserve the tool contracts for authorized searches, same-chat workers, direct lookups and exact attempt recovery. Keep the existing owner-level services available to their other callers. This change does not add conversation privacy modes, automatic history retrieval or new grants.
+
+## Paired path clarification
+
+A paired session can move within one authorized workspace while its project, root and provider working directory remain unchanged. Bind the stored chat path at tool admission for the existing read-time check. Keep valid nested paths and repository-only sessions with no stored path available. Keep other tools' grant semantics unchanged.

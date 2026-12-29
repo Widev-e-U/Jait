@@ -534,7 +534,32 @@ fn run_git(cwd: &Path, args: &[&str]) -> String {
 
 #[tokio::test]
 async fn pull_request_conflict_resolution_through_the_binary() {
-    let fixture_root = scratch_dir("batch1-pr-conflicts-fixture");
+    let offline = std::env::var_os("JAIT_TEST_PR_COMMANDS");
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let commands = manifest.join("tests/fixtures/offline-commands/pr-conflict");
+    let fixture_root = if let Some(selected) = &offline {
+        assert_eq!(Path::new(selected), commands);
+        assert_eq!(commands.canonicalize().unwrap(), commands);
+        for program in ["git", "gh"] {
+            let path = commands.join(program);
+            assert_eq!(path.canonicalize().unwrap(), path);
+            assert_eq!(
+                std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                0o500
+            );
+        }
+        let root = manifest
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join(".jait/artifacts/disposable/pr-conflict");
+        std::fs::create_dir(&root).unwrap();
+        assert_eq!(root.canonicalize().unwrap(), root);
+        root
+    } else {
+        scratch_dir("batch1-pr-conflicts-fixture")
+    };
     let bare = fixture_root.join("origin.git");
     let seed = fixture_root.join("seed");
     let fake_bin = fixture_root.join("bin");
@@ -564,14 +589,19 @@ async fn pull_request_conflict_resolution_through_the_binary() {
     let base_oid = run_git(&seed, &["rev-parse", "HEAD"]);
     run_git(&seed, &["push", "-q", "origin", "main"]);
 
-    let real_git = Command::new("which")
-        .arg("git")
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-        .unwrap();
+    let fake_bin = if offline.is_some() {
+        std::fs::write(fixture_root.join("base.oid"), &base_oid).unwrap();
+        std::fs::write(fixture_root.join("head.oid"), &head_oid).unwrap();
+        commands
+    } else {
+        let real_git = Command::new("which")
+            .arg("git")
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .unwrap();
 
-    let gh_script = format!(
-        r#"#!/bin/sh
+        let gh_script = format!(
+            r#"#!/bin/sh
 set -eu
 case "$*" in
   *"--version"*) echo "gh version 2.70.0"; exit 0 ;;
@@ -584,13 +614,13 @@ esac
 echo "unexpected gh args: $*" >&2
 exit 2
 "#
-    );
-    write_executable(&fake_bin.join("gh"), &gh_script);
+        );
+        write_executable(&fake_bin.join("gh"), &gh_script);
 
-    // Thin git shim that rewrites https://github.com/octo/repo to the local bare fixture
-    // and permits file:// inside this offline test while keeping every real git merge check.
-    let git_script = format!(
-        r#"#!/bin/sh
+        // Thin git shim that rewrites https://github.com/octo/repo to the local bare fixture
+        // and permits file:// inside this offline test while keeping every real git merge check.
+        let git_script = format!(
+            r#"#!/bin/sh
 set -eu
 args=""
 for arg in "$@"; do
@@ -611,10 +641,13 @@ for arg in "$@"; do
 done
 exec "{real_git}" "$@"
 "#,
-        bare = bare.display(),
-        real_git = real_git
-    );
-    write_executable(&fake_bin.join("git"), &git_script);
+            bare = bare.display(),
+            real_git = real_git
+        );
+        write_executable(&fake_bin.join("git"), &git_script);
+
+        fake_bin
+    };
 
     let gateway = Gateway::spawn("batch1-pr-conflicts", &[], Some(&fake_bin)).await;
     let client = reqwest::Client::builder()
@@ -711,6 +744,37 @@ exec "{real_git}" "$@"
             .unwrap()
             .status(),
         400
+    );
+
+    // A list has valid side names but no file names. Check ownership before
+    // disclosing the shape error, and reject it before any approval request.
+    for (token, expected) in [(None, 401_u16), (Some(&other), 404), (Some(&owner), 400)] {
+        let request = client
+            .post(&resolve_url)
+            .json(&json!({ "resolution": ["theirs"] }));
+        let request = match token {
+            Some(token) => request.bearer_auth(token),
+            None => request,
+        };
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), expected);
+        if expected == 400 {
+            let body: Value = response.json().await.unwrap();
+            assert_eq!(body["error"], "Invalid conflict resolution side");
+        }
+    }
+    let pending = client
+        .get(format!("{}/api/consent/pending", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(pending.status(), 200);
+    let pending: Value = pending.json().await.unwrap();
+    assert_eq!(pending["requests"], json!([]));
+    assert_eq!(
+        run_git(&bare, &["rev-parse", "refs/heads/feature"]),
+        head_oid
     );
 
     // Step 1: preview conflicts (approve PR conflict-resolution consent)

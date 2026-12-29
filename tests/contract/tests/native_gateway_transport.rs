@@ -96,7 +96,7 @@ fn shared_api_request_and_response_shapes_preserve_omission_and_null() {
         "id":"a","threadId":"t","kind":"custom","summary":"summary","payload":null,"createdAt":"now"
     }));
     round_trip::<wire::CreateThreadParams>(json!({
-        "title":"Review","providerId":"codex","runtimeMode":"supervised",
+        "title":"Review","providerId":"codex","kind":"delegation",
         "reasoningEffort":null,"skillIds":null,"prBaseBranch":null
     }));
     round_trip::<wire::UpdateThreadParams>(json!({
@@ -127,6 +127,7 @@ fn shared_api_request_and_response_shapes_preserve_omission_and_null() {
         authenticated: None,
         detail: None,
         username: None,
+        login_error: None,
     };
     assert_eq!(
         serde_json::to_value(status).unwrap(),
@@ -162,6 +163,10 @@ fn api_contracts_reject_status_confusion_and_nonnullable_fields() {
         }))
         .is_err()
     );
+    for value in ["supervised", "full-access"] {
+        round_trip::<wire::RuntimeMode>(json!(value));
+    }
+    assert!(serde_json::from_value::<wire::RuntimeMode>(json!("guarded")).is_err());
     for value in ["draft", "active", "completed", "archived"] {
         round_trip::<wire::PlanStatus>(json!(value));
     }
@@ -179,4 +184,135 @@ fn api_contracts_reject_status_confusion_and_nonnullable_fields() {
         round_trip::<wire::ThreadStatus>(json!(value));
     }
     assert!(serde_json::from_value::<wire::PlanStatus>(json!("executing")).is_err());
+}
+
+fn shared_wire_fixture() -> Value {
+    let output = std::process::Command::new("bun")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["--no-env-file", "--no-install", "drivers/sharedwire.ts"])
+        .output()
+        .expect("run the shared API fixtures");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn login_terminal_and_private_status_match_shared_types() {
+    use jait_gateway::providers::provider_auth::{
+        AuthResult, DeviceAuthDetails, ProviderAuthCapabilities,
+    };
+    let ts = shared_wire_fixture();
+    let result = AuthResult {
+        ok: true,
+        status: "started".into(),
+        provider_id: "p".into(),
+        message: "Ready".into(),
+        details: DeviceAuthDetails {
+            terminal_id: Some("terminal-1".into()),
+            ..Default::default()
+        },
+        raw_output: None,
+    };
+    let wire = wire::ProviderLoginResult::try_from(result).unwrap();
+    assert_eq!(json!(wire), ts["login"]);
+    let mut invalid = ts["login"].clone();
+    invalid["terminalId"] = Value::Null;
+    assert!(serde_json::from_value::<wire::ProviderLoginResult>(invalid).is_err());
+
+    let mut status = wire::ProviderAuthStatus {
+        capabilities: ProviderAuthCapabilities {
+            login: true,
+            logout: false,
+            device_code: false,
+        },
+        authenticated: None,
+        username: None,
+        detail: None,
+        login_error: Some("Sign-in failed".into()),
+    };
+    assert!(status.login_finished());
+    assert_eq!(json!(status), ts["auth"]);
+    assert_eq!(
+        json!(wire::ProviderAuthInfo::from(status.clone())),
+        ts["picker"]
+    );
+    status.login_error = Some(String::new());
+    assert!(!status.login_finished());
+    status.login_error = None;
+    status.authenticated = Some(false);
+    assert!(!status.login_finished());
+    status.authenticated = Some(true);
+    assert!(status.login_finished());
+    for mode in ts["modes"].as_array().unwrap() {
+        round_trip::<wire::RuntimeMode>(mode.clone());
+    }
+    round_trip::<wire::CreateThreadParams>(ts["create"].clone());
+    round_trip::<wire::UpdateThreadParams>(ts["update"].clone());
+}
+
+#[test]
+fn plan_task_options_survive_shared_wire_and_durable_task_edits() {
+    use jait_gateway::services::plans::{CreatePlan, PlanService};
+    let ts = shared_wire_fixture();
+    let mut task = ts["plan"].clone();
+    for worker in ts["workers"].as_array().unwrap() {
+        task["worker"] = worker.clone();
+        round_trip::<wire::PlanTask>(task.clone());
+    }
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE automation_plans(id TEXT PRIMARY KEY,repo_id TEXT,user_id TEXT,title TEXT,status TEXT,tasks TEXT,created_at TEXT,updated_at TEXT)").unwrap();
+    let service = PlanService::with_time(&db, "2026-01-01T00:00:00Z");
+    let plan = service
+        .create(CreatePlan {
+            repo_id: "repo".into(),
+            title: "Plan".into(),
+            user_id: Some("owner".into()),
+            tasks: Some(vec![ts["plan"].clone()]),
+        })
+        .unwrap();
+    assert_eq!(plan.tasks[0], ts["plan"]);
+    let change = json!({"status":"running"});
+    service
+        .update_task(&plan.id, "task", change.as_object().unwrap())
+        .unwrap()
+        .unwrap();
+    let stored = PlanService::new(&db).get(&plan.id).unwrap().unwrap();
+    let mut expected = ts["plan"].clone();
+    expected["status"] = json!("running");
+    assert_eq!(stored.tasks[0], expected);
+    round_trip::<wire::PlanTask>(stored.tasks[0].clone());
+}
+
+#[test]
+fn malformed_worker_and_gate_shapes_are_rejected_without_coercion() {
+    let ts = shared_wire_fixture();
+    for (field, value) in [
+        ("worker", json!({"kind":"acp"})),
+        ("worker", json!({"kind":"jait","backend":"unknown"})),
+        ("worker", json!({"kind":"agent","agentId":null})),
+        ("resources", json!({"protectTests":"false"})),
+        (
+            "verification",
+            json!([{"id":"a","label":"A","check":{"kind":"unknown"}}]),
+        ),
+        (
+            "verification",
+            json!([{"id":"j","label":"JSON","check":{"kind":"json","path":"p","schema":{"enum":[{}]}}}]),
+        ),
+        ("tools", json!([true])),
+        ("timeoutSeconds", json!(null)),
+        ("priority", json!("1")),
+        ("maxAttempts", json!(false)),
+    ] {
+        let mut task = ts["plan"].clone();
+        task[field] = value;
+        assert!(
+            serde_json::from_value::<wire::PlanTask>(task).is_err(),
+            "{field}"
+        );
+    }
 }

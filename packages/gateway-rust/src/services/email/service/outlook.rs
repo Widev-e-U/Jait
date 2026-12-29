@@ -31,7 +31,7 @@ impl EmailService {
         name: &str,
         args: &Value,
         approved: Option<&EmailAccount>,
-        reviewed_draft: Option<&Value>,
+        reviewed_draft: Option<super::super::outlook::DraftApproval<'_>>,
     ) -> Result<Value, Error> {
         let id = args["accountId"].as_str();
         let account = self.resolve_account(Some(owner), id).await?;

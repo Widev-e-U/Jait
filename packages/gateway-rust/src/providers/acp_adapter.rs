@@ -2,6 +2,7 @@
 //! definitions. Session transport and execution stay in `acp_provider`.
 
 mod models;
+mod vibe_login;
 
 use std::{
     collections::BTreeMap,
@@ -251,13 +252,16 @@ enum LoginProcess {
     },
     /// Cancels a background ACP `authenticate` request; its task shuts the agent down.
     Acp(watch::Sender<bool>),
+    Vibe(watch::Sender<bool>),
+    VibeFailed,
 }
 
 impl LoginProcess {
     fn kill(&self) {
         match self {
             Self::Cli { child, .. } => child.kill(),
-            Self::Acp(cancel) => {
+            Self::VibeFailed => {}
+            Self::Acp(cancel) | Self::Vibe(cancel) => {
                 cancel.send_replace(true);
             }
         }
@@ -501,15 +505,20 @@ impl AcpAdapter {
             "ACP agent did not initialize within {}s",
             startup_timeout.as_secs()
         );
+        let mut capabilities = acp::ClientCapabilities::default()
+            .auth(acp::AuthCapabilities::default().terminal(true))
+            .terminal(false);
+        if self.provider_type() == "mistral-vibe" {
+            capabilities.meta = Some(serde_json::Map::from_iter([(
+                vibe_login::METHOD.to_owned(),
+                Value::Bool(true),
+            )]));
+        }
         let initialized = with_timeout(
             transport.request_typed(
                 acp::InitializeRequest::new(ProtocolVersion::V1)
                     .client_info(acp::Implementation::new("Jait", "0.1"))
-                    .client_capabilities(
-                        acp::ClientCapabilities::default()
-                            .auth(acp::AuthCapabilities::default().terminal(true))
-                            .terminal(false),
-                    ),
+                    .client_capabilities(capabilities),
             ),
             startup_timeout,
             &timeout_message,
@@ -561,6 +570,9 @@ impl AcpAdapter {
     /// Node `AcpProvider.startLogin`.
     async fn start_login(&self, probe: Arc<AuthProbe>, user: String) -> Result<AuthResult, String> {
         self.models.reset();
+        if self.provider_type() == "mistral-vibe" {
+            return Ok(self.start_vibe_login(probe).await);
+        }
         probe.kill_login();
         probe.invalidate().await;
         if self.provider_type() == "codex" {
@@ -794,6 +806,7 @@ impl AcpAdapter {
             authenticated,
             detail: Some(detail),
             username: None,
+            login_error: None,
         };
         if provider_type == "claude-code" && self.credential_present("ANTHROPIC_API_KEY") {
             let logout = self.cli_authenticated(commands).await == Some(true);
@@ -953,6 +966,9 @@ impl ProviderAdapter for AcpAdapter {
             let probe = self.auth_probe.as_ref()?;
             return Some(Box::pin(async move {
                 let mut cached = probe.cached.lock().await;
+                if let Some(status) = probe.vibe_status() {
+                    return Ok(status);
+                }
                 if let Some((status, expires_at)) = cached.as_ref()
                     && *expires_at > Instant::now()
                 {
@@ -972,6 +988,7 @@ impl ProviderAdapter for AcpAdapter {
                 authenticated: None,
                 detail: Some(AUTH_DETAIL.into()),
                 username: None,
+                login_error: None,
             })
         }))
     }
@@ -981,6 +998,9 @@ impl ProviderAdapter for AcpAdapter {
             return self.get_auth_status();
         }
         let probe = self.auth_probe.as_ref()?;
+        if let Some(status) = probe.vibe_status() {
+            return Some(Box::pin(async move { Ok(status) }));
+        }
         let cached = probe.cached.try_lock().ok()?;
         if let Some((status, expires_at)) = cached.as_ref()
             && *expires_at > Instant::now()

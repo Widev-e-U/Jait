@@ -82,6 +82,7 @@ mod project_search_tool;
 mod project_watch;
 pub(crate) mod query_tools;
 mod repository_generation;
+mod meeting_provider;
 /// Per-chat waiting state (`session-wait.updated` / `session-wait.snapshot`).
 mod session_title;
 pub mod session_waits_host;

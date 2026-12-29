@@ -84,6 +84,8 @@ struct AcpSessionFingerprint {
 }
 
 struct ParkedAcpSession {
+    #[cfg(target_os = "linux")]
+    vibe_progress: Option<Box<crate::providers::vibe_usage::Progress>>,
     transport: AcpTransport,
     events: AcpTransportEventReceiver,
     acp_session_id: String,
@@ -1091,6 +1093,8 @@ impl AcpModel {
             let mut tried_reuse = false;
 
             loop {
+                #[cfg(target_os = "linux")]
+                let mut prior_vibe = None;
                 let (
                     transport,
                     events,
@@ -1121,6 +1125,10 @@ impl AcpModel {
                                 .as_ref()
                                 .is_none_or(|scope| scope.verify().is_ok());
                             if account_ok {
+                                #[cfg(target_os = "linux")]
+                                {
+                                    prior_vibe = parked.vibe_progress.map(|p| *p);
+                                }
                                 if let (Some(lease), Some((_, _, scope))) =
                                     (&parked.mcp_lease, &self.mcp)
                                 {
@@ -1202,11 +1210,12 @@ impl AcpModel {
                 #[cfg(target_os = "linux")]
                 let vibe_usage = if self.config.provider_type == "mistral-vibe"
                     && let Some(account) = &self.account
-                    && crate::providers::vibe_usage::uses_default_home(&self.env)
                 {
                     crate::providers::vibe_usage::TurnJournal::start(
                         account.clone(),
                         acp_session.clone(),
+                        &self.env,
+                        prior_vibe,
                     )
                     .await
                 } else {
@@ -1681,7 +1690,7 @@ impl AcpModel {
                 usage.add_acp(&result["usage"]);
                 let reported_usage = usage.stream_usage();
                 #[cfg(target_os = "linux")]
-                let reported_usage = crate::providers::vibe_usage::fallback(
+                let (reported_usage, vibe_progress) = crate::providers::vibe_usage::fallback(
                     reported_usage,
                     &result["usage"],
                     vibe_usage,
@@ -1695,6 +1704,8 @@ impl AcpModel {
                         &self.session_id,
                         id,
                         ParkedAcpSession {
+                            #[cfg(target_os = "linux")]
+                            vibe_progress: vibe_progress.map(Box::new),
                             transport,
                             events,
                             acp_session_id: acp_session,

@@ -175,6 +175,22 @@ pub struct SmtpMessage {
     pub in_reply_to: Option<String>,
     pub references: Vec<String>,
 }
+/// A live check for a single reviewed send. Only the tool layer constructs it.
+pub struct SmtpReview(pub(crate) Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>);
+
+impl SmtpReview {
+    pub async fn check(&self) -> Result<(), String> {
+        if (self.0)().await {
+            Ok(())
+        } else {
+            Err(
+                "Email approval is no longer valid. Review the current message and try again."
+                    .into(),
+            )
+        }
+    }
+}
+
 pub trait MailProtocolHost: Send + Sync {
     fn imap(
         &self,
@@ -189,6 +205,17 @@ pub trait MailProtocolHost: Send + Sync {
         limits: ProtocolLimits,
         message: Option<SmtpMessage>,
     ) -> BoxFuture<'_, Result<Option<String>, String>>;
+    /// Hosts must enforce the same review after authentication and before content.
+    /// A host without this capability must not fall back to an unguarded send.
+    fn smtp_reviewed(
+        &self,
+        _server: PinnedMailServer,
+        _limits: ProtocolLimits,
+        _message: SmtpMessage,
+        _review: Arc<SmtpReview>,
+    ) -> BoxFuture<'_, Result<Option<String>, String>> {
+        Box::pin(async { Err("Reviewed SMTP delivery is unavailable".into()) })
+    }
     fn parse_mime(
         &self,
         source: Vec<u8>,
@@ -200,6 +227,7 @@ pub struct ImapMailboxClient {
     config: ConnectMailboxInput,
     host: Arc<dyn MailProtocolHost>,
     resolve: ImageResolver,
+    pub(super) smtp_review: Option<Arc<SmtpReview>>,
     loopback_test_host: Option<String>,
 }
 fn summary(state: &MailboxState, m: &HostMessage) -> EmailMessageSummary {
@@ -250,6 +278,7 @@ impl ImapMailboxClient {
             config,
             host,
             resolve,
+            smtp_review: None,
             loopback_test_host: None,
         })
     }
@@ -486,11 +515,16 @@ impl ImapMailboxClient {
             self.loopback_test_host.as_deref(),
         )
         .await?;
-        let id = self
-            .host
-            .smtp(server, ProtocolLimits::default(), Some(message))
-            .await?
-            .ok_or("SMTP host did not return a message id")?;
+        let limits = ProtocolLimits::default();
+        let id = if let Some(review) = &self.smtp_review {
+            review.check().await?;
+            self.host
+                .smtp_reviewed(server, limits, message, review.clone())
+                .await?
+        } else {
+            self.host.smtp(server, limits, Some(message)).await?
+        }
+        .ok_or("SMTP host did not return a message id")?;
         Ok(SentMessage { id })
     }
     pub async fn tag_message(

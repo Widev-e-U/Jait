@@ -47,3 +47,43 @@ test('captured stdout in the failure report cannot supply missing passes', () =>
   const log = suite('a', 'ok') + '    Running tests/b.rs (/build/tests)\nfailures:\n---- other stdout ----\ntest works ... ok\ntest result: FAILED.\n';
   assert.equal(inventoryResults(plan, { ...run, exit: 101 }, log).passed, 1);
 });
+
+const failureStart = '    Running tests/a.rs (/build/tests)\nrunning 1 test\ntest works ... FAILED\n'
+  + 'failures:\n\n---- works stdout ----\n';
+const failureEnd = '\nfailures:\n    works\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored;\n';
+
+test('a complete suite printed inside diagnostics cannot replace the failed binary', () => {
+  for (const newline of ['\n', '\r\n']) {
+    const log = failureStart + suite('b', 'ok') + suite('a', 'ok') + failureEnd;
+    const report = inventoryResults(plan, { ...run, exit: 101 }, log.replaceAll('\n', newline));
+    assert.equal(report.passed, 0);
+    assert.deepEqual(report.gaps[1].tests, [
+      { key: 'tests/a.rs::works', outcome: 'FAILED' },
+      { key: 'tests/b.rs::works', outcome: 'missing' },
+    ]);
+  }
+});
+
+test('a copied success summary cannot complete a truncated suite', () => {
+  const log = failureStart.replace('works ... FAILED', 'works ... ok\ntest other ... FAILED')
+    + 'test result: ok. 1 passed; 0 failed; 0 ignored;\n' + suite('b', 'ok');
+  assert.equal(inventoryResults(plan, { ...run, exit: 101 }, log).passed, 0);
+});
+
+test('a later real suite still counts without clearing the earlier failure', () => {
+  const log = failureStart + suite('a', 'ok') + failureEnd + suite('b', 'ok') + suite('a', 'ok');
+  const report = inventoryResults(plan, { ...run, exit: 101 }, log);
+  assert.equal(report.exit, 101);
+  assert.equal(report.passed, 1);
+  assert.equal(report.counts.services.passed, 1);
+  assert.deepEqual(report.gaps[0].tests, [{ key: 'tests/a.rs::works', outcome: 'FAILED' }]);
+});
+
+test('a different failed suite within the captured text cannot end diagnostics', () => {
+  const nested = 'failures:\n    nested::test\n\ntest result: FAILED. 0 passed; 1 failed;\n';
+  const log = failureStart + nested + suite('b', 'ok') + failureEnd;
+  const report = inventoryResults(plan, { ...run, exit: 101 }, log);
+  assert.equal(report.passed, 0);
+  assert.equal(report.gaps[0].tests[0].outcome, 'FAILED');
+  assert.equal(report.gaps[2].tests[0].outcome, 'missing');
+});

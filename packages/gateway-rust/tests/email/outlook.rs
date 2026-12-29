@@ -25,6 +25,7 @@ const NEXT: &str = "https://graph.microsoft.com/v1.0/me/mailFolders?$skip=50";
 
 #[derive(Clone, Default)]
 struct Graph {
+    on_attachments: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>,
     revision: Arc<AtomicUsize>,
     writes: Arc<Mutex<Vec<(String, Value)>>>,
     unauthorized: Arc<AtomicUsize>,
@@ -130,7 +131,13 @@ async fn provider(
         ("GET", "/messages/draft") => {
             json!({"id":"draft","isDraft":true,"changeKey":mock.revision.load(Ordering::SeqCst).to_string(),"subject":"Review","body":{"contentType":"Text","content":"Hello\n\nLocal fixture"},"bccRecipients":[{"emailAddress":{"address":"private@example.test"}}],"hasAttachments":true})
         }
-        ("GET", "/messages/draft/attachments") => json!({"value":[attachment]}),
+        ("GET", "/messages/draft/attachments") => {
+            let action = mock.on_attachments.lock().unwrap().take();
+            if let Some(action) = action {
+                action();
+            }
+            json!({"value":[attachment]})
+        }
         ("GET", "/messages/draft/attachments/a%2F1") => attachment,
         ("GET", "/messages/draft/attachments/a%2F1/$value") => {
             mock.downloads.fetch_add(1, Ordering::SeqCst);
@@ -309,6 +316,64 @@ impl Fixture {
         }
         result
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mail_tools_outlook_rechecks_authority_before_submitting_a_reviewed_draft() {
+    let f = Fixture::start().await;
+    let path = f.gw.directory.join("state/gateway.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let (owner, root): (String, String) = db
+        .query_row(
+            "SELECT user_id,project_path FROM sessions WHERE id=?1",
+            [&f.session],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    let send = "email_draft_send";
+    for change in ["tool", "chat", "mailbox", "deleted"] {
+        let path = path.clone();
+        let user = owner.clone();
+        let session = f.session.clone();
+        let account = f.account.clone();
+        let result = f.reviewed(send, json!({"id":"draft"}), true, |_| {
+            // The preview has already been read. Revoke during the final provider read.
+            *f.graph.on_attachments.lock().unwrap() = Some(Box::new(move || {
+                let db = rusqlite::Connection::open(path).unwrap();
+                let affected = match change {
+                    "tool" => db.execute(r#"UPDATE user_settings SET disabled_tools='["email_draft_send"]' WHERE user_id=?1"#,[user]),
+                    "chat" => db.execute("UPDATE sessions SET project_path=NULL WHERE id=?1",[session]),
+                    "mailbox" => db.execute("UPDATE email_accounts SET display_name='Changed mailbox' WHERE id=?1",[account]),
+                    _ => db.execute("UPDATE sessions SET status='deleted' WHERE id=?1",[session]),
+                }.unwrap();
+                assert_eq!(affected,1);
+            }));
+        }).await;
+        assert!(f.graph.on_attachments.lock().unwrap().is_none());
+        assert_eq!(result["ok"], false, "{change}: {result}");
+        assert_eq!(
+            result["message"],
+            "Outlook send approval is no longer valid. Review the current draft before sending."
+        );
+        assert!(f.graph.writes.lock().unwrap().is_empty());
+        db.execute(
+            "UPDATE user_settings SET disabled_tools='[]' WHERE user_id=?1",
+            [&owner],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE sessions SET status='active',project_path=?1 WHERE id=?2",
+            [&root, &f.session],
+        )
+        .unwrap();
+    }
+    let accepted = f.reviewed(send, json!({"id":"draft"}), true, |_| {}).await;
+    assert_eq!(accepted["ok"], true, "{accepted}");
+    assert_eq!(accepted["data"]["draftMessageId"], "draft");
+    assert_eq!(accepted["data"]["accountId"], f.account);
+    let writes = f.graph.writes.lock().unwrap();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].0, "/messages/draft/send");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

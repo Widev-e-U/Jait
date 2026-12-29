@@ -8,6 +8,12 @@ use super::{
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
+/// The send permission is checked once, after reloading the reviewed draft and its attachments.
+pub(crate) struct DraftApproval<'a> {
+    pub snapshot: &'a Value,
+    pub authorize: futures_util::future::BoxFuture<'a, bool>,
+}
+
 #[derive(Clone)]
 pub struct OutlookClient {
     http: Transport,

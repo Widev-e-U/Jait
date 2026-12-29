@@ -1,9 +1,13 @@
 //! Native prompt resolution. Prose is embedded immutable data; all selection,
 //! context assembly, filesystem loading and UTF-16 bounds execute in Rust.
-use jait_gateway_core::{contracts::bounded_json::Utf16Text, text::js_trim};
+use jait_gateway_core::{
+    contracts::bounded_json::Utf16Text,
+    text::{js_trim, js_whitespace},
+};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
+    io::Read,
     path::{Component, Path, PathBuf},
     sync::{Arc, LazyLock},
 };
@@ -461,20 +465,65 @@ impl GlobalInstructions {
         })
     }
     pub fn load(&self) -> Option<Utf16Text> {
-        let bytes = std::fs::read(self.path()).ok()?;
-        let raw = String::from_utf8_lossy(&bytes);
-        let raw = js_trim(&raw);
-        if raw.is_empty() {
-            return None;
-        }
-        let mut units = raw.encode_utf16().collect::<Vec<_>>();
-        if units.len() > 12_000 {
-            units.truncate(12_000);
-            append(&mut units, "\n\n[truncated]");
-        }
-        Some(Utf16Text(units))
+        read_instructions(std::fs::File::open(self.path()).ok()?)
     }
 }
+
+fn read_instructions(mut reader: impl Read) -> Option<Utf16Text> {
+    const LIMIT: usize = 12_000;
+    const MARKER: &str = "\n\n[truncated]";
+    let mut units = Vec::new();
+    let mut significant = 0;
+    let mut buffer = [0; 8192];
+    let mut pending = 0;
+    loop {
+        let n = match reader.read(&mut buffer[pending..]) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            result => result.ok()?,
+        };
+        let end = pending + n;
+        pending = 0;
+        let mut chunks = buffer[..end].utf8_chunks().peekable();
+        while let Some(chunk) = chunks.next() {
+            // Only a partial final code point (at most three bytes) needs
+            // the next read. At EOF it becomes one replacement character.
+            let bad = chunk.invalid();
+            if n != 0
+                && !bad.is_empty()
+                && chunks.peek().is_none()
+                && std::str::from_utf8(bad).is_err_and(|e| e.error_len().is_none())
+            {
+                pending = bad.len();
+            }
+            let replacement =
+                (!bad.is_empty() && pending == 0).then_some(char::REPLACEMENT_CHARACTER);
+            for c in chunk.valid().chars().chain(replacement) {
+                let space = js_whitespace(c);
+                if space && (units.is_empty() || units.len() == LIMIT) {
+                    continue;
+                }
+                // Keep possible interior spaces until we know where trim ends.
+                let remaining = LIMIT - units.len();
+                units.extend(c.encode_utf16(&mut [0; 2]).iter().take(remaining));
+                if !space {
+                    if c.len_utf16() > remaining {
+                        // A late I/O error still invalidates the entire file.
+                        std::io::copy(&mut reader, &mut std::io::sink()).ok()?;
+                        append(&mut units, MARKER);
+                        return Some(Utf16Text(units));
+                    }
+                    significant = units.len();
+                }
+            }
+        }
+        if n == 0 {
+            units.truncate(significant);
+            return (!units.is_empty()).then_some(Utf16Text(units));
+        }
+        buffer.copy_within(end - pending..end, 0);
+    }
+}
+
 fn normalize_path(path: PathBuf) -> PathBuf {
     let mut result = PathBuf::new();
     for component in Path::new(&path).components() {
@@ -492,6 +541,90 @@ fn normalize_path(path: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct ShortReads<'a> {
+        bytes: &'a [u8],
+        size: usize,
+    }
+
+    impl Read for ShortReads<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let count = buf.len().min(self.size);
+            self.bytes.read(&mut buf[..count])
+        }
+    }
+
+    #[test]
+    fn large_instructions_keep_only_the_prompt_prefix() {
+        let input = std::io::repeat(b'a').take(4 * 1024 * 1024);
+        let text = read_instructions(input).unwrap().0;
+        assert_eq!(
+            text,
+            ("a".repeat(12_000) + "\n\n[truncated]")
+                .encode_utf16()
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            text.capacity() <= 2 * text.len(),
+            "retained {} units",
+            text.capacity()
+        );
+    }
+
+    #[test]
+    fn instruction_boundaries_match_whole_file_decoding() {
+        let mut cases = vec![
+            vec![239, 187, 191, 97, 195, 40, 226, 130],
+            (0..=255).collect(),
+            vec![0xe2, 0x82, b'!', 0xf0, 0x9f, 0x8c, b'?', 0xff, 0xf0, 0x9f],
+        ];
+        for input in [
+            format!(
+                "\u{feff}{}ok{}",
+                " ".repeat(20_000),
+                "\u{3000}".repeat(40_000)
+            ),
+            "\r\n\u{feff}".repeat(5_000),
+            "x".repeat(12_000) + &" ".repeat(33_000),
+            "x".repeat(11_999) + "🌏",
+            "y".to_string() + &" ".repeat(90_000) + "z",
+            " \u{85}\u{a0}".into(),
+            format!("{}🌏{}ö", " ".repeat(8191), " ".repeat(8191)),
+        ] {
+            cases.push(input.into_bytes());
+        }
+        for bytes in cases {
+            let raw = String::from_utf8_lossy(&bytes);
+            let mut expected = js_trim(&raw).encode_utf16().collect::<Vec<_>>();
+            if expected.len() > 12_000 {
+                expected.truncate(12_000);
+                append(&mut expected, "\n\n[truncated]");
+            }
+            let expected = (!expected.is_empty()).then_some(expected);
+            for size in [1, 2, 3, 7, 8192] {
+                let reader = ShortReads {
+                    bytes: &bytes,
+                    size,
+                };
+                assert_eq!(
+                    read_instructions(reader).map(|s| s.0),
+                    expected,
+                    "chunk size {size}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn instruction_read_error_discards_even_a_truncated_prefix() {
+        struct Failure;
+        impl Read for Failure {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("late error"))
+            }
+        }
+        assert!(read_instructions(std::io::repeat(b'a').take(30_000).chain(Failure)).is_none());
+    }
 
     fn endpoint() -> ModelEndpoint {
         ModelEndpoint {

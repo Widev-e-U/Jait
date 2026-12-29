@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+suffix=/packages/gateway-rust/tests/fixtures/offline-commands/pr-stacked
+root=${0%"$suffix"/*}
+[ "$root" != "$0" ] && [ "$root" = "$(cd "$root" && pwd -P)" ] || exit 2
+fixture="$root/.jait/artifacts/disposable/pr-stacked"
+bare="$fixture/origin.git"
+[ "$bare" = "$(cd "$bare" && pwd -P)" ] || exit 2
+case "$*" in
+  "--version") echo "gh version 2.70.0" ;;
+  "api --hostname github.com user") printf '%s\n' '{"login":"octocat"}' ;;
+  "pr list --repo github.com/octo/widget --head feature/stacked --state all --limit 100 --json number,url,title,state,baseRefName,headRefName")
+    [ ! -L "$fixture/pr-created.flag" ] || exit 2
+    if [ -f "$fixture/pr-created.flag" ]; then
+      printf '%s\n' '[{"number":77,"url":"https://github.com/octo/widget/pull/77","title":"feat: stacked pr","state":"OPEN","baseRefName":"main","headRefName":"feature/stacked"}]'
+    else
+      printf '%s\n' '[]'
+    fi
+    ;;
+  "pr create --repo github.com/octo/widget --base main --head feature/stacked --title="*" --body-file -")
+    [ "$#" = 11 ] && [ ! -L "$fixture/pr-created.flag" ] || exit 2
+    cat > /dev/null
+    touch "$fixture/pr-created.flag"
+    printf '%s\n' 'https://github.com/octo/widget/pull/77'
+    ;;
+  *) exit 2 ;;
+esac

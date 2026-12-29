@@ -1,0 +1,7 @@
+# Verify the result inside the write transaction
+
+The [reminder endpoint](../../../packages/gateway-rust/src/routes/reminders.rs) wraps [ordinary deletion](../../../packages/gateway-rust/src/services/reminders.rs) in a transaction. A matched reminder must change one row. Only a genuine miss can invoke the optional memory port. Check for a surviving reminder before commit, without looking up any memory. In the [native memory port](../../../packages/gateway-rust/src/routes/reminders/memory.rs), retain source ownership, expiry and the existing zero-row miss.
+
+The [chat store](../../../packages/gateway-rust/src/runtime/chat_memory.rs) already runs inside the worker transaction. Keep its non-shared write predicate. When either memory deletion changes one row, use the same small helper to check for a surviving ID in memories. Never query for survival after a miss. Use a boolean existence check without reading contents or filtering the restored row by source. Reassignment must not turn a failed removal into success. Keep table names static. Do not retry the deletion automatically.
+
+Return an error on a remaining ID or failed check so the transaction rolls back. Suppress private database details at the chat worker boundary, including commit failures. Preserve the existing generic route errors. Use migrated in-memory fixtures with synthetic data, compare stored rows independently and remove the failure before retrying. Reuse the current collision, denied access, scope and contract tests. Inspect both transaction boundaries and the external port call directly.

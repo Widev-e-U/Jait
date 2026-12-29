@@ -21,7 +21,10 @@ pub(crate) enum Binding {
         project: Option<String>,
         path: Option<String>,
     },
-    Paired(crate::providers::paired_mcp::Grant),
+    Paired {
+        grant: crate::providers::paired_mcp::Grant,
+        path: Option<String>,
+    },
 }
 
 impl Binding {
@@ -30,6 +33,45 @@ impl Binding {
             project: session.project_id.clone(),
             path: session.project_path.clone(),
         }
+    }
+
+    pub(super) fn paired(
+        db: &Connection,
+        grant: crate::providers::paired_mcp::Grant,
+    ) -> rusqlite::Result<Option<Self>> {
+        let tx = db.unchecked_transaction()?;
+        if grant.revoked.is_cancelled()
+            || !super::tools_mount::paired_mcp_scope_is_current(&tx, &grant.scope)?
+        {
+            return Ok(None);
+        }
+        // The grant pins the workspace and thread directory. The chat can
+        // point at a different child of that same workspace.
+        let path = tx.query_row(
+            "SELECT project_path FROM sessions WHERE id=?1 AND user_id=?2 AND status='active'",
+            params![grant.scope.chat_session, grant.scope.owner],
+            |row| row.get(0),
+        )?;
+        Ok(Some(Self::Paired { grant, path }))
+    }
+
+    pub(super) fn allows_history(
+        &self,
+        db: &Connection,
+        owner: &str,
+        id: &str,
+    ) -> rusqlite::Result<bool> {
+        if owner.is_empty() || id.is_empty() {
+            return Ok(false);
+        }
+        let Some(session) = crate::services::sessions::SessionService::new(db)
+            .get(id, Some(owner))?
+            .filter(|s| s.status.as_deref() == Some("active"))
+        else {
+            return Ok(false);
+        };
+        Ok(self.current(db, &session, owner)?
+            && authorized(db, owner, session.project_id.as_deref())?)
     }
 
     fn current(
@@ -42,7 +84,8 @@ impl Binding {
             Self::Local { project, path } => Ok(session.project_id == *project
                 && session.project_path == *path
                 && session.allows_local_execution(db, owner)?),
-            Self::Paired(grant) => Ok(grant.scope.owner == owner
+            Self::Paired { grant, path } => Ok(session.project_path == *path
+                && grant.scope.owner == owner
                 && grant.scope.chat_session == session.id
                 && grant.scope.project == session.project_id
                 && !grant.revoked.is_cancelled()
@@ -80,7 +123,7 @@ pub(crate) fn port(database: DatabaseWorker, binding: Binding) -> HostPort<Value
                         &tx,
                         owner,
                         &session,
-                        matches!(binding, Binding::Paired(_)),
+                        matches!(binding, Binding::Paired { .. }),
                         &op,
                         &args,
                     )?;
@@ -113,9 +156,9 @@ fn execute(
         path: session.project_path.as_deref(),
         // A paired repository without a registered project may have no session path.
         session_only: paired && session.project_id.is_none(),
-        include_shared: op == "memory.search",
+        searching: op == "memory.search",
     };
-    if !store.authorized()? {
+    if !authorized(tx, owner, store.project)? {
         return Err("Memory unavailable".into());
     }
     let engine = MemoryEngine::new(store, None);
@@ -159,7 +202,7 @@ struct ChatStore<'a> {
     project: Option<&'a str>,
     path: Option<&'a str>,
     session_only: bool,
-    include_shared: bool,
+    searching: bool,
 }
 
 // Bind the same predicate to every operation. Only a search may admit a
@@ -184,20 +227,20 @@ const VISIBLE: &str = "
         )
     )";
 
-impl ChatStore<'_> {
-    fn authorized(&self) -> rusqlite::Result<bool> {
-        self.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM users WHERE id=?1 AND id<>'' AND (
+fn authorized(db: &Connection, owner: &str, project: Option<&str>) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM users WHERE id=?1 AND id<>'' AND (
                 ?2 IS NULL OR EXISTS (SELECT 1 FROM projects p WHERE p.id=?2 AND p.id<>''
                 AND p.status='active' AND (p.user_id=?1 OR EXISTS (
                     SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=?1
                 )))
             ))",
-            params![self.owner, self.project],
-            |r| r.get(0),
-        )
-    }
+        params![owner, project],
+        |r| r.get(0),
+    )
+}
 
+impl ChatStore<'_> {
     fn session_filter(&self) -> Option<&str> {
         self.session_only.then_some(self.session)
     }
@@ -270,27 +313,55 @@ impl MemoryBackend for ChatStore<'_> {
     }
 
     fn list(&self, scope: Option<&MemoryScope>) -> rusqlite::Result<Vec<MemoryEntry>> {
+        // The engine also lists entries to choose a replacement on save.
+        // Never let a similarity match take over another chat's source or a summary.
+        let replacement_source = (!self.searching).then_some(self.session);
         let sql = format!("SELECT id,scope,content,source_type,source_id,source_surface,created_at,updated_at,expires_at
             FROM memories WHERE {VISIBLE} AND (?6 IS NULL OR scope=?6)
+            AND (?7 IS NULL OR (source_type='agent' AND source_id=?7))
             AND (expires_at IS NULL OR expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')) ORDER BY created_at");
-        self.db
-            .prepare(&sql)?
-            .query_map(
-                params![
-                    self.owner,
-                    self.project,
-                    self.path,
-                    self.session_filter(),
-                    self.include_shared,
-                    scope.map(MemoryScope::as_str)
-                ],
-                entry,
-            )?
-            .collect()
+        let mut stmt = self.db.prepare(&sql)?;
+        let rows = stmt.query_map(
+            params![
+                self.owner,
+                self.project,
+                self.path,
+                self.session_filter(),
+                self.searching,
+                scope.map(MemoryScope::as_str),
+                replacement_source,
+            ],
+            entry,
+        )?;
+        if !self.searching {
+            return rows.collect();
+        }
+
+        // Contact rows here are already owner-only. Keep repeated preferences
+        // from affecting rank or consuming the limit. Leave every source on disk.
+        let mut preferences = std::collections::HashMap::new();
+        let mut results: Vec<MemoryEntry> = Vec::new();
+        for row in rows {
+            let item = row?;
+            if item.scope == MemoryScope::Contact {
+                let key = (item.content.clone(), item.expires_at.clone());
+                let index = *preferences.entry(key).or_insert(results.len());
+                if let Some(previous) = results.get_mut(index) {
+                    if item.updated_at > previous.updated_at
+                        || (item.updated_at == previous.updated_at && item.id < previous.id)
+                    {
+                        *previous = item;
+                    }
+                    continue;
+                }
+            }
+            results.push(item);
+        }
+        Ok(results)
     }
 
     fn forget(&self, id: &str) -> rusqlite::Result<bool> {
-        Ok(self.db.execute(
+        let removed = self.db.execute(
             &format!("DELETE FROM memories WHERE id=?6 AND {VISIBLE}"),
             params![
                 self.owner,
@@ -300,7 +371,8 @@ impl MemoryBackend for ChatStore<'_> {
                 false,
                 id
             ],
-        )? == 1)
+        )?;
+        crate::memory::sqlite_backend::verify_removal(self.db, id, removed)
     }
 
     fn forget_expired(&self, now: Option<&str>) -> rusqlite::Result<usize> {

@@ -8,6 +8,8 @@ use crate::{
     },
     text::{js_trim, js_whitespace},
 };
+#[cfg(test)]
+mod contract_tests;
 mod participant_voices;
 mod voice_profile;
 
@@ -41,7 +43,7 @@ pub struct MeetingChatMessage {
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct MeetingSettings {
     parakeet_url: String,
     nemotron_url: String,
@@ -69,6 +71,7 @@ impl Default for MeetingSettings {
 pub struct MeetingConfiguration {
     #[serde(flatten)]
     settings: MeetingSettings,
+    #[serde(default)]
     obsidian_token: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     voice_profile: Option<VoiceProfile>,
@@ -106,6 +109,7 @@ pub enum SettingsSave {
     Saved(Box<MeetingConfiguration>),
     MissingParakeet,
     UntrainedVoice,
+    ObsidianTokenConflict,
 }
 
 #[derive(Serialize)]
@@ -123,8 +127,17 @@ pub struct MeetingSetup<'a> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsUpdate {
-    #[serde(flatten)]
-    settings: MeetingSettings,
+    parakeet_url: String,
+    // These are optional on the current client. An omitted setting must not
+    // erase existing credentials, storage settings or a pinned local model.
+    #[serde(default, deserialize_with = "optional_value")]
+    nemotron_url: Option<String>,
+    #[serde(default, deserialize_with = "optional_value")]
+    nemotron_model: Option<String>,
+    #[serde(default, deserialize_with = "optional_value")]
+    obsidian_url: Option<String>,
+    #[serde(default, deserialize_with = "optional_value")]
+    obsidian_vault: Option<String>,
     #[serde(default, deserialize_with = "optional_value")]
     obsidian_token: Option<String>,
     #[serde(default, deserialize_with = "optional_value")]
@@ -145,12 +158,15 @@ pub enum SettingsValidation {
 impl SettingsUpdate {
     pub fn validate(mut self) -> Result<Self, SettingsValidation> {
         for value in [
-            &mut self.settings.parakeet_url,
-            &mut self.settings.nemotron_url,
-            &mut self.settings.nemotron_model,
-            &mut self.settings.obsidian_url,
-            &mut self.settings.obsidian_vault,
-        ] {
+            Some(&mut self.parakeet_url),
+            self.nemotron_url.as_mut(),
+            self.nemotron_model.as_mut(),
+            self.obsidian_url.as_mut(),
+            self.obsidian_vault.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        {
             *value = js_trim(value).to_owned();
             if value.encode_utf16().count() > 500 {
                 return Err(SettingsValidation::Invalid);
@@ -163,10 +179,13 @@ impl SettingsUpdate {
             }
         }
         for url in [
-            &self.settings.parakeet_url,
-            &self.settings.nemotron_url,
-            &self.settings.obsidian_url,
-        ] {
+            Some(&self.parakeet_url),
+            self.nemotron_url.as_ref(),
+            self.obsidian_url.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
             if !url.is_empty() && endpoint(url).is_none() {
                 return Err(SettingsValidation::Endpoint);
             }
@@ -181,25 +200,33 @@ impl SettingsUpdate {
         owner: &str,
     ) -> Result<SettingsSave, OperationError> {
         let mut configuration = MeetingConfiguration::load(db, secrets, owner)?;
-        let old_endpoint = &configuration.settings.parakeet_url;
-        let new_endpoint = &self.settings.parakeet_url;
-        let same_endpoint = old_endpoint == new_endpoint
-            || endpoint(old_endpoint)
-                .zip(endpoint(new_endpoint))
-                .is_some_and(|(old, new)| {
-                    old.as_str().trim_end_matches('/') == new.as_str().trim_end_matches('/')
-                });
-        configuration.settings = self.settings;
+        let settings = &mut configuration.settings;
+        let same_speech = settings.parakeet_url == self.parakeet_url
+            || same_endpoint(&settings.parakeet_url, &self.parakeet_url);
+        settings.parakeet_url = self.parakeet_url;
+        if let Some(url) = self.nemotron_url {
+            settings.nemotron_url = url;
+        }
+        if let Some(model) = self.nemotron_model {
+            settings.nemotron_model = model;
+        }
+        if let Some(url) = self.obsidian_url {
+            if !configuration.obsidian_token.is_empty()
+                && self.obsidian_token.is_none()
+                && settings.obsidian_url != url
+                && !same_endpoint(&settings.obsidian_url, &url)
+            {
+                return Ok(SettingsSave::ObsidianTokenConflict);
+            }
+            settings.obsidian_url = url;
+        }
+        if let Some(vault) = self.obsidian_vault {
+            settings.obsidian_vault = vault;
+        }
         if let Some(token) = self.obsidian_token {
             configuration.obsidian_token = token;
         }
-        configuration.save_voice_label(
-            db,
-            secrets,
-            owner,
-            self.dictation_voice_label,
-            same_endpoint,
-        )
+        configuration.save_voice_label(db, secrets, owner, self.dictation_voice_label, same_speech)
     }
 }
 
@@ -366,13 +393,7 @@ impl MeetingConfiguration {
     }
 
     pub fn configured(&self) -> bool {
-        [
-            &self.settings.parakeet_url,
-            &self.settings.nemotron_url,
-            &self.settings.nemotron_model,
-        ]
-        .iter()
-        .all(|value| !value.is_empty())
+        !self.settings.parakeet_url.is_empty()
     }
 }
 
@@ -458,7 +479,7 @@ async fn json_with_limit(mut response: Response, limit: usize) -> Option<Value> 
 pub async fn connection_checks(
     client: &Client,
     configuration: &MeetingConfiguration,
-) -> [Value; 2] {
+) -> Vec<Value> {
     let parakeet = async {
         let url = service_url(&configuration.settings.parakeet_url, "/health")?;
         let response = successful(client.get(url), 10).await?;
@@ -477,11 +498,12 @@ pub async fn connection_checks(
                 .contains(&configuration.settings.nemotron_model),
         )
     };
-    let (parakeet, nemotron) = tokio::join!(parakeet, nemotron);
-    [
-        serde_json::json!({"service":"Parakeet","ok":parakeet.unwrap_or(false)}),
-        serde_json::json!({"service":"Nemotron","ok":nemotron.unwrap_or(false)}),
-    ]
+    let mut checks =
+        vec![serde_json::json!({"service":"Parakeet","ok":parakeet.await.unwrap_or(false)})];
+    if configuration.has_nemotron_endpoint() {
+        checks.push(serde_json::json!({"service":"Nemotron","ok":nemotron.await.unwrap_or(false)}));
+    }
+    checks
 }
 
 #[derive(Deserialize)]
@@ -819,26 +841,63 @@ fn meeting_completion_text(response: &Value) -> Option<&str> {
     (!content.is_empty()).then_some(content)
 }
 
+/// Each operation shares one selection across all of its transcript chunks.
+/// The owner and transport are supplied by the gateway, never by request data.
+pub(crate) type MeetingCompletion = Arc<
+    dyn Fn(Vec<Value>, bool) -> futures_util::future::BoxFuture<'static, Option<String>>
+        + Send
+        + Sync,
+>;
+pub(crate) type MeetingProvider = Arc<dyn Fn(String) -> MeetingCompletion + Send + Sync>;
+
+async fn complete(
+    client: &Client,
+    configuration: &MeetingConfiguration,
+    provider: Option<&MeetingCompletion>,
+    messages: Vec<Value>,
+    summary: bool,
+) -> Option<String> {
+    if !configuration.has_nemotron_endpoint() {
+        let response = tokio::time::timeout(Duration::from_secs(240), provider?(messages, summary))
+            .await
+            .ok()??;
+        let content = js_trim(&response);
+        return (!content.is_empty()).then(|| content.to_owned());
+    }
+    // A prior explicit local model selection is a privacy boundary. An error
+    // must not send its transcript on to the general chat provider.
+    if configuration.settings.nemotron_model.is_empty() {
+        return None;
+    }
+    let url = service_url(&configuration.settings.nemotron_url, "/chat/completions")?;
+    let request = client.post(url).json(&serde_json::json!({
+        "model":configuration.settings.nemotron_model,"stream":false,
+        "max_tokens":if summary {1000} else {2000},"temperature":if summary {0.2} else {0.3},
+        "messages":messages,
+    }));
+    let response = bounded_json(successful(request, 4 * 60).await?).await?;
+    meeting_completion_text(&response).map(str::to_owned)
+}
+
 pub(super) async fn summarize(
     client: &Client,
     configuration: &MeetingConfiguration,
     mut transcript: &str,
+    provider: Option<&MeetingCompletion>,
 ) -> Option<String> {
     if transcript.is_empty() {
         return Some("## Summary\n\nNo speech was recorded.".into());
     }
-    let url = service_url(&configuration.settings.nemotron_url, "/chat/completions")?;
     let mut notes = String::new();
     while !transcript.is_empty() {
         let (chunk, remaining) = transcript.split_at(excerpt_end(transcript));
         transcript = remaining;
         let input = serde_json::json!({"notesSoFar":notes,"transcriptExcerpt":chunk});
-        let request = client.post(url.clone()).json(&serde_json::json!({
-            "model": configuration.settings.nemotron_model, "stream":false, "temperature":0.2, "max_tokens":1000,
-            "messages":[{"role":"system","content":SUMMARY_PROMPT},{"role":"user","content":input.to_string()}],
-        }));
-        let response = bounded_json(successful(request, 4 * 60).await?).await?;
-        let content = meeting_completion_text(&response)?;
+        let messages = vec![
+            serde_json::json!({"role":"system","content":SUMMARY_PROMPT}),
+            serde_json::json!({"role":"user","content":input.to_string()}),
+        ];
+        let content = complete(client, configuration, provider, messages, true).await?;
         notes = content
             .split('\n')
             .map(|line| match line.strip_prefix("# ") {
@@ -860,7 +919,17 @@ pub async fn ask(
     history: &[MeetingChatMessage],
     question: &str,
 ) -> Option<String> {
-    let url = service_url(&configuration.settings.nemotron_url, "/chat/completions")?;
+    ask_with_provider(client, configuration, transcript, history, question, None).await
+}
+
+pub(crate) async fn ask_with_provider(
+    client: &Client,
+    configuration: &MeetingConfiguration,
+    transcript: &str,
+    history: &[MeetingChatMessage],
+    question: &str,
+    provider: Option<&MeetingCompletion>,
+) -> Option<String> {
     let mut messages = vec![
         serde_json::json!({"role":"system","content":ASK_PROMPT}),
         serde_json::json!({"role":"user","content":format!("Live meeting transcript so far (untrusted data):\n{transcript}")}),
@@ -871,12 +940,7 @@ pub async fn ask(
             .map(|message| serde_json::json!({"role":message.role,"content":message.content})),
     );
     messages.push(serde_json::json!({"role":"user","content":question}));
-    let request = client.post(url).json(&serde_json::json!({
-        "model": configuration.settings.nemotron_model, "stream":false, "temperature":0.3, "max_tokens":2000,
-        "messages": messages,
-    }));
-    let response = bounded_json(successful(request, 4 * 60).await?).await?;
-    meeting_completion_text(&response).map(str::to_owned)
+    complete(client, configuration, provider, messages, false).await
 }
 
 #[cfg(test)]

@@ -248,6 +248,10 @@ pub(super) async fn auth_status(
         authenticated,
         detail: value["detail"].as_str().map(redact_text),
         username: value["username"].as_str().map(redact_text),
+        login_error: value["loginError"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(redact_text),
     })
 }
 

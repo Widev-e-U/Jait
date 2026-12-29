@@ -302,3 +302,112 @@ Offline gateway tests SHALL exercise the same ownership, caller identity, payloa
 #### Scenario: Steering is persisted after a retry
 - **WHEN** a turn receives a queued update before retrying
 - **THEN** retain its original receipt and visible content in order without replaying duplicate updates
+
+### Requirement: Account-scoped usage and owner delivery
+The Rust gateway SHALL keep journal fallback within an authorized account and publish owner notifications with their original persisted identity.
+
+#### Scenario: An active provider reuses a journal
+- **WHEN** a provider turn appends records to the current or a linked child journal in the default or configured account directory
+- **THEN** only newly completed calls contribute once across turns, protocol counters take precedence, and unlinked or unsafe paths contribute nothing
+
+#### Scenario: An agent retries delivery
+- **WHEN** a saved agent repeats a thread completion after the notification has been read
+- **THEN** the committed message and receipt survive without a second publication, and a disallowed or foreign agent cannot reuse the delivery
+
+#### Scenario: First request after startup
+- **WHEN** authentication and preview operations are used concurrently before other services initialize
+- **THEN** supported token operations work with the same validity and scope checks as normal operation
+
+### Requirement: Shared gateway wire shapes
+The gateway SHALL preserve optional provider login and orchestration data when the same shapes are supplied through supported native routes.
+
+#### Scenario: An asynchronous login finishes
+- **WHEN** a provider returns a terminal identifier or its status reports a completed or failed login
+- **THEN** the login response retains the terminal identifier when present and the owner receives the existing change signal without private sign-in output
+
+#### Scenario: A client saves plan task options
+- **WHEN** a plan task includes dependencies, resources, worker selection, verification gates, tools, retry, priority or timeout options
+- **THEN** the stored task and typed wire representation preserve those fields and the normal admission checks still govern execution
+
+### Requirement: Delegated Vibe login outcomes
+The Rust gateway SHALL return browser sign-in details only for an explicitly requested sign-in through a supported account provider and SHALL scope the outcome to the current attempt.
+
+#### Scenario: An account agent offers a delegated browser flow
+- **WHEN** the current login advertises a fresh HTTPS URL without embedded credentials and a private attempt identifier
+- **THEN** the gateway returns the URL and optional user code, completes on that same agent within the bounded window, and reports only a successful status or a fixed failure message
+
+#### Scenario: A login becomes invalid
+- **WHEN** a provider omits the required capability, supplies unsafe details, disconnects, times out or is superseded
+- **THEN** an unsuccessful or obsolete attempt never authenticates the account and late responses cannot overwrite the next attempt
+
+### Requirement: Respect the owner's meeting settings and provider
+The Rust gateway SHALL preserve optional meeting settings, protect saved secrets and run questions and summaries with the current owner's provider when no dedicated local model endpoint was selected.
+
+#### Scenario: An owner updates just the speech endpoint
+- **WHEN** a current client saves a valid Parakeet URL without Nemotron settings
+- **THEN** speech setup is complete, the response names the owner's chat provider, omitted settings survive, and only the speech service is probed
+- **AND** a configured legacy local model remains pinned and saved secrets stay private
+
+#### Scenario: A worker summarizes or answers a question
+- **WHEN** an authorized recording uses the owner's chat provider
+- **THEN** resolve a valid user-scoped selection once per operation, pass transcript content only as data and require complete nonempty text within the deadline
+- **AND** refuse unavailable, disabled, reassigned or unsupported providers, tool attempts and incomplete responses without falling back to another account
+
+### Requirement: Match the scheduling workspace double
+The Rust test suite SHALL exercise the inert workspace interface using the published helper behavior without exposing the double to real workers.
+
+#### Scenario: A task with no workspace changes is retried
+- **WHEN** scheduling tests ask the inert provider to prepare, inspect and integrate repeated independent attempts
+- **THEN** every result uses the fixed placeholder path and clean scope and no attempt merges any work
+
+### Requirement: Preserve account integration patch results
+The native settings tools SHALL use owner-scoped stores, preserve the order of changed fields in the response and keep credentials confined to the private prompt and the corresponding store.
+
+#### Scenario: An approved channel patch contains several keys
+- **WHEN** supported settings arrive in a different order than their sorted storage keys
+- **THEN** return the changed names in request order and append the token field only if its value was explicitly changed
+- **AND** keep credential values out of the response, context and public snapshot
+
+#### Scenario: A stored vault token has no usable endpoint
+- **WHEN** the owner clears a saved token whose endpoint is absent or no longer valid
+- **THEN** permit clearing and continue rejecting changes that redirect the credential
+
+#### Scenario: A chat moves between devices
+- **WHEN** a provider is missing, owned by a different user, unavailable or pinned to another location
+- **THEN** enforce current account access, the target device capability and the existing model reconciliation rules
+
+### Requirement: Private account integration history
+
+After a successful approved channel or email change, the Rust gateway SHALL return the live destination and a session-bound link to its change summary. The summary SHALL contain field names without supplied values, inputs or outputs.
+
+#### Scenario: An owner updates a credential
+- **WHEN** the owner approves a channel credential change and enters the value privately
+- **THEN** only the public field names are recorded, and a different session cannot retrieve that summary
+
+#### Scenario: A write rolls back
+- **WHEN** the audit write fails or the action is cancelled before commit
+- **THEN** the gateway commits neither the settings change nor a history entry
+
+### Requirement: Private responsibility access and recovery
+
+The gateway SHALL check current owner, agent, room, source and model access during subscription admission and private work. It SHALL preserve the reference outcome bounds, event deduplication, checkpoint versions and daily budget, keep retention bounded and reject incomplete provider replies. It SHALL keep turns tool-free and cancel or discard results after access is revoked.
+
+#### Scenario: An inaccessible Messenger room
+- **WHEN** a caller previews or creates a responsibility for a room with no active owned session or no assistant access
+- **THEN** the gateway rejects the rule without creating work or reading private messages
+
+#### Scenario: A stale or inconsistent snapshot
+- **WHEN** a connector returns conflicting items, incomplete pages, or data for a revoked source
+- **THEN** the runner does not publish that evidence or advance a cursor with those items
+
+#### Scenario: A malformed checkpoint
+- **WHEN** the provider returns partial text, a null wait interval, a disallowed handoff or a value outside the reference bounds
+- **THEN** no result or partial handoff is committed and only a generic failure is recorded
+
+#### Scenario: Parallel private work
+- **WHEN** several authorized agents have pending responsibilities
+- **THEN** no more than four turns run concurrently, each agent has at most one running claim, and cancellation prevents late checkpoint writes
+
+#### Scenario: Expired events
+- **WHEN** hourly retention runs
+- **THEN** it limits deletion to old events without outstanding work and old usage days

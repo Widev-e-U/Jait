@@ -34,7 +34,9 @@ If either the configured launcher or the prepared image is unavailable, the tool
 
 ## Browser in chat
 
-Open **Settings → Tools** and filter for `browser.` to see which actions the active gateway offers. Read the description for each approval requirement. The saved Chromium profiles in **Settings → Browser profiles** are separate from temporary public sessions.
+Open **Settings → Tools** and filter for `browser.` to see which actions the active gateway offers. Read the description for each approval requirement. For public sites, use `browser.open`. The Rust gateway starts the isolated browser for you. The TypeScript command `browser.sandbox.start` is unavailable in Rust.
+
+Saved Chromium profiles are separate from temporary public sessions. The Rust `browser.profiles` tool can list, create, rename and select profiles. To configure one, open **Settings → Browser profiles**, choose **Configure privately** or **Web Store**, then choose **Finish setup** when done. The TypeScript `configure` action is unavailable in Rust chat.
 
 An approved public page opens in the chat's browser panel. The panel gets its viewer address from the authenticated session for that chat. The tool card shows the page or action result. Profile settings, saved workflow listings and recording status stay in the transcript without opening a viewer. A screenshot appears in its card. A saved GIF has a **Play GIF** button. An MP4 recording reports the saved project path in its details.
 

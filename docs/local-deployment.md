@@ -9,6 +9,7 @@ checkout, push, publish npm packages, or wait for Windows/Android release builds
 It records a local build ID, original commit and source fingerprint instead.
 
 With Rust running on Linux, use `./scripts/deploy-rust.sh --restart-rust`.
+Local Rust deployments default to debug for faster rebuilds. Set `JAIT_RUST_BUILD_PROFILE=release` for an optimized binary. Both profiles force `CARGO_INCREMENTAL=1` even if your shell disables it. Each profile warms its own cache.
 The build runs online. A detached activation stops the gateway briefly for
 the isolated Rust health check, then activates the verified build. If the
 check fails before publication, the previous service starts again. After

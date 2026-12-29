@@ -577,7 +577,7 @@ pub struct Application {
     devtools: crate::routes::browser_devtools::BrowserDevToolsState,
     /// Shared with the email routes; `serve` owns its background inbox refresh.
     email: Arc<crate::services::email::EmailService>,
-    calendar: Arc<CalendarService>,
+    responsibility_sources: crate::services::agent_work::sources::Sources,
     /// Shared with the channel routes; `serve` owns auto-starting enabled channels.
     channels: Arc<super::channels_host::NativeChannelHost>,
     /// Shared with the plugin routes; `serve` owns startup plugin discovery (`pluginBootstrap`).
@@ -1636,6 +1636,8 @@ impl Application {
         let account_tools = super::account_tools::AccountTools::new(
             auth.clone(),
             config.project_root.clone(),
+            #[cfg(target_os = "linux")]
+            state_dir.clone(),
             secret_input.clone(),
             crate::services::user_secrets::UserSecretService::new(&secrets_key),
             channels.clone(),
@@ -1645,6 +1647,11 @@ impl Application {
             .map_err(std::io::Error::other)?;
         email_routes.calendar = Some(calendar.clone());
         let email = email_routes.email.clone();
+        let responsibility_sources = crate::services::agent_work::sources::Sources::new(
+            calendar.clone(),
+            email.clone(),
+            messenger.clone(),
+        );
         let utcp_review = super::utcp::PendingReview::default();
         let personal_tools = super::tools_mount::PersonalTools {
             utcp_review: utcp_review.clone(),
@@ -1908,7 +1915,12 @@ impl Application {
             auth.clone(),
             crate::services::user_secrets::UserSecretService::new(&secrets_key),
         )
-        .map_err(|error| ApplicationError::from(error.to_string()))?;
+        .map_err(|error| ApplicationError::from(error.to_string()))?
+        .with_provider(super::meeting_provider::provider(
+            auth.clone(),
+            provider_runtime.clone(),
+            consent.clone(),
+        ));
         let voice_config = VoiceRouteConfig::from_env();
         let mut voice = VoiceRoutes::new(auth.clone(), voice_config.clone())
             .with_meeting_dictation(meeting_routes.dictation())
@@ -2110,6 +2122,7 @@ impl Application {
             }.router())
             .merge(
                 thread_routes
+                .with_responsibility_sources(responsibility_sources.clone())
                 .with_self_check(persona_self_check.clone())
                 .with_thread_lifecycle(owner_events.clone())
                 .with_turn_cancel(turn_cancel.clone())
@@ -2744,7 +2757,7 @@ impl Application {
                 external_mcp,
                 devtools,
                 email,
-                calendar,
+                responsibility_sources,
                 channels,
                 plugins,
                 provider_updates,
@@ -3134,18 +3147,13 @@ impl Application {
         let mut private_work = crate::services::agent_work::enabled().then(|| {
             let db = self.auth.worker();
             let stop = private_stop.clone();
-            let sources = crate::services::agent_work::sources::Sources::new(
-                self.calendar.clone(),
-                self.email.clone(),
-                self.messenger.clone(),
-            );
-            PeriodicSweepOwner::start_now(2000, move || {
-                Box::pin(crate::services::agent_work::sweep(
-                    db.clone(),
-                    stop.clone(),
-                    sources.clone(),
-                ))
-            })
+            let sources = self.responsibility_sources.clone();
+            PeriodicSweepOwner {
+                stopped: stop.clone(),
+                task: tokio::spawn(crate::services::agent_work::agent_responsibility_runner(
+                    db, stop, sources,
+                )),
+            }
         });
         let private_shutdown = private_stop.clone();
         let startup_self_check = self.persona_self_check.clone();

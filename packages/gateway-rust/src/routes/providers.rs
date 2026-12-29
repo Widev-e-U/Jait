@@ -153,7 +153,7 @@ impl ProviderLoginWatches {
         tokio::spawn(async move {
             let (user, provider) = &key;
             let deadline = Instant::now() + Duration::from_secs(10 * 60);
-            let mut authenticated = false;
+            let mut finished = false;
             while Instant::now() < deadline && !watch.is_cancelled() {
                 // Let an in-flight status probe finish. Dropping a child-command future
                 // can close the shared provider command pool while it cleans up.
@@ -171,8 +171,8 @@ impl ProviderLoginWatches {
                     runtime.auth_status(provider, user).await
                 };
                 match result {
-                    Ok(Some(status)) if status.authenticated == Some(true) => {
-                        authenticated = true;
+                    Ok(Some(status)) if status.login_finished() => {
+                        finished = true;
                         break;
                     }
                     Ok(None) => break,
@@ -188,7 +188,7 @@ impl ProviderLoginWatches {
             // watch must neither emit an event nor remove the new watch.
             if !watch.is_cancelled() {
                 state.active.remove(&key);
-                if authenticated && Instant::now() < deadline {
+                if finished && Instant::now() < deadline {
                     runtime.reset_models(user);
                     hub.broadcast_user_event(
                         user,
@@ -1755,7 +1755,17 @@ fn auth_command_response(
             } else {
                 500
             };
-            auth::response(status, redact_value(&json!(result)))
+            let payload = if operation == "login" {
+                let Ok(login) =
+                    crate::runtime::api_contracts::ProviderLoginResult::try_from(result)
+                else {
+                    return fail(500, "Invalid provider login response");
+                };
+                json!(login)
+            } else {
+                json!(result)
+            };
+            auth::response(status, redact_value(&payload))
         }
         Ok(None) => fail(501, format!("Provider {id} does not support {operation}")),
         Err(_) => fail(500, format!("Provider {operation} failed")),
@@ -2103,6 +2113,85 @@ mod tests {
 
     fn status(response: &Response) -> u16 {
         response.status().as_u16()
+    }
+
+    #[tokio::test]
+    async fn login_terminal_response_keeps_the_owned_id_and_redacts_secrets() {
+        let result = AuthResult {
+            ok: true,
+            status: "started".into(),
+            provider_id: "local".into(),
+            message: "Hello sk-test-example123".into(),
+            details: crate::providers::provider_auth::DeviceAuthDetails {
+                terminal_id: Some("terminal-1".into()),
+                ..Default::default()
+            },
+            raw_output: None,
+        };
+        let response = auth_command_response(Ok(Some(result.clone())), "local", "login");
+        assert_eq!(status(&response), 200);
+        let body = body_json(response).await;
+        assert_eq!(body["terminalId"], "terminal-1");
+        assert_eq!(body["status"], "started");
+        assert!(!body.to_string().contains("sk-test-example123"));
+        let invalid = AuthResult {
+            status: "unexpected".into(),
+            ..result
+        };
+        let rejected = auth_command_response(Ok(Some(invalid)), "local", "login");
+        assert_eq!(status(&rejected), 500);
+        assert!(body_json(rejected).await.get("terminalId").is_none());
+    }
+
+    #[tokio::test]
+    async fn login_watch_invalidates_only_the_owner_on_failure_or_success() {
+        use tokio::sync::mpsc;
+        struct Probe(
+            Option<bool>,
+            Option<&'static str>,
+            mpsc::UnboundedSender<String>,
+        );
+        impl ProviderRuntime for Probe {
+            fn auth_status(
+                &self,
+                id: &str,
+                user: &str,
+            ) -> BoxFuture<'static, Result<Option<ProviderAuthStatus>, String>> {
+                assert_eq!((id, user), ("account", "owner"));
+                let status = ProviderAuthStatus {
+                    capabilities: crate::providers::provider_auth::NO_PROVIDER_AUTH,
+                    authenticated: self.0,
+                    username: None,
+                    detail: None,
+                    login_error: self.1.map(str::to_owned),
+                };
+                Box::pin(async move { Ok(Some(status)) })
+            }
+            fn reset_models(&self, user: &str) {
+                self.2.send(user.to_owned()).unwrap();
+            }
+        }
+        let hub = Arc::new(WsHub::new(Default::default()));
+        for (authenticated, login_error) in [(Some(true), None), (None, Some("failed"))] {
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let watches = ProviderLoginWatches::default();
+            let key = ("owner".into(), "account".into());
+            watches.watch(
+                key.clone(),
+                Arc::new(Probe(authenticated, login_error, tx)),
+                hub.clone(),
+                None,
+            );
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(2), rx.recv())
+                    .await
+                    .unwrap()
+                    .as_deref(),
+                Some("owner")
+            );
+            assert!(watches.0.lock().unwrap().active.is_empty());
+            assert!(rx.try_recv().is_err());
+        }
     }
 
     #[test]

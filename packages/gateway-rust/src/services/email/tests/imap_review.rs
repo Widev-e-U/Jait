@@ -30,6 +30,8 @@ use tokio::sync::mpsc;
 pub(super) struct MailboxFixture {
     pub(super) original: Mutex<Option<imap::HostMessage>>,
     pub(super) sent: Mutex<Vec<imap::SmtpMessage>>,
+    on_resolution: Mutex<Option<BoxFuture<'static, ()>>>,
+    pub(super) submissions: AtomicUsize,
     pub(super) fetches: AtomicUsize,
 }
 
@@ -66,6 +68,7 @@ impl ToolTrust for Untrusted {
 }
 
 struct ReviewFixture {
+    auth: AuthState,
     executor: ConsentAwareExecutor,
     consent: ConsentManager,
     pending: mpsc::UnboundedReceiver<ConsentRequest>,
@@ -93,18 +96,30 @@ impl ReviewFixture {
         let mut host = protocol(false, "1");
         Arc::get_mut(&mut host).unwrap().reply = Some(mailbox.clone());
         let (http, _) = fixture(Vec::new());
+        let resolver = mailbox.clone();
         let email = Arc::new(EmailService::new(
             auth.worker(),
             UserSecretService::new("fixture-secret"),
             http,
             host,
-            Arc::new(|_| Box::pin(async { Ok(vec!["8.8.8.8".into()]) })),
+            Arc::new(move |host| {
+                let resolver = resolver.clone();
+                Box::pin(async move {
+                    if host == "smtp.example.com" {
+                        let action = resolver.on_resolution.lock().unwrap().take();
+                        if let Some(action) = action {
+                            action.await;
+                        }
+                    }
+                    Ok(vec!["8.8.8.8".into()])
+                })
+            }),
         ));
         let connect = |address: &str| {
             json!({
                 "email": address,
                 "imap": {"host":"mail.example.com","port":993,"secure":true,"user":"fixture","password":"fixture"},
-                "smtp": {"host":"mail.example.com","port":587,"secure":false,"user":"fixture","password":"fixture"}
+                "smtp": {"host":"smtp.example.com","port":587,"secure":false,"user":"fixture","password":"fixture"}
             })
         };
         let account = email
@@ -129,7 +144,7 @@ impl ReviewFixture {
         let root = PathBuf::from("/project");
         let mail = MailTools {
             paired: None,
-            auth,
+            auth: auth.clone(),
             root: root.clone(),
             email,
             hub: Arc::new(Mutex::new(None)),
@@ -157,6 +172,7 @@ impl ReviewFixture {
         )
         .with_personal_reviewer(Some(mail.reviewer()));
         Self {
+            auth,
             executor,
             consent,
             pending,
@@ -366,4 +382,80 @@ async fn imap_review_blocks_changed_missing_rejected_and_foreign_replies() {
     assert!(fixture.pending.try_recv().is_err());
     assert_eq!(fixture.mailbox.fetches.load(Ordering::SeqCst), read_count);
     assert!(fixture.mailbox.sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn imap_review_rechecks_chat_tool_and_mailbox_after_smtp_resolution() {
+    for (reply, change) in [(false, "disable"), (true, "move"), (true, "mailbox")] {
+        let mut fixture = ReviewFixture::new().await;
+        let mut input = fixture.input();
+        if reply {
+            *fixture.mailbox.original.lock().unwrap() = Some(original(
+                Some("reply@example.test"),
+                "Original",
+                "<original@example.test>",
+            ));
+        } else {
+            input.as_object_mut().unwrap().remove("replyToMessageId");
+            input["to"] = json!("receiver@example.test");
+            input["subject"] = json!("New message");
+        }
+        let owner = fixture.context.user_id.clone();
+        let account = fixture.account.clone();
+        let auth = fixture.auth.clone();
+        let result = fixture.review(input.clone(), move |_,mailbox| {
+            *mailbox.on_resolution.lock().unwrap() = Some(Box::pin(async move {
+                auth.with_database(move |db| {
+                    let changed = match change {
+                        "disable" => db.execute(r#"UPDATE user_settings SET disabled_tools='["email_send"]' WHERE user_id=?1"#,[owner])?,
+                        "move" => db.execute("UPDATE sessions SET project_path='/different' WHERE id='session' AND user_id=?1",[owner])?,
+                        _ => db.execute("UPDATE email_accounts SET display_name='Changed mailbox' WHERE id=?1 AND user_id=?2",[account,owner])?,
+                    };
+                    assert_eq!(changed,1);
+                    Ok(())
+                }).await.unwrap();
+            }));
+            true
+        }).await;
+        assert!(fixture.mailbox.on_resolution.lock().unwrap().is_none());
+        assert!(!result.ok);
+        assert_eq!(
+            result.message,
+            "Email approval is no longer valid. Review the current message and try again."
+        );
+        assert_eq!(fixture.mailbox.submissions.load(Ordering::SeqCst), 0);
+        assert!(fixture.mailbox.sent.lock().unwrap().is_empty());
+        fixture
+            .auth
+            .with_database(|db| {
+                db.execute("UPDATE user_settings SET disabled_tools='[]'", [])?;
+                db.execute(
+                    "UPDATE sessions SET project_path=NULL WHERE id='session'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let mut approved_body = String::new();
+        let result = fixture
+            .review(input, |prompt, _| {
+                approved_body = prompt.preview["body"].as_str().unwrap().to_owned();
+                true
+            })
+            .await;
+        assert!(result.ok, "{}", result.message);
+        assert_eq!(fixture.mailbox.submissions.load(Ordering::SeqCst), 1);
+        let sent = fixture.mailbox.sent.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].body, approved_body);
+        assert_eq!(
+            sent[0].to,
+            if reply {
+                "reply@example.test"
+            } else {
+                "receiver@example.test"
+            }
+        );
+    }
 }

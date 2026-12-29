@@ -6,6 +6,7 @@ use crate::{
         email::{EmailService, ListMessagesOptions},
     },
 };
+use futures_util::{StreamExt, stream};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -25,6 +26,7 @@ pub(crate) struct Sources {
     pub messenger: Arc<NativeMessengerService>,
     cache: Arc<Mutex<HashMap<Key, Items>>>,
 }
+#[derive(Clone)]
 struct Source {
     key: Key,
     rule: Value,
@@ -35,7 +37,7 @@ fn digest(s: &str) -> String {
     hex::encode(Sha256::digest(s.as_bytes()))
 }
 fn clip(v: &Value, n: usize) -> String {
-    v.as_str().unwrap_or_default().chars().take(n).collect()
+    crate::text::utf16_truncate(v.as_str().unwrap_or_default(), n)
 }
 fn project(source: &str, rule: &Value, data: &Value, now: i64) -> Option<Items> {
     let account = &rule["accountId"];
@@ -64,12 +66,20 @@ fn project(source: &str, rule: &Value, data: &Value, now: i64) -> Option<Items> 
             })
             .take(200)
         {
+            let id = m["id"].as_str()?;
+            let revision = digest(m["body"].as_str()?);
+            let evidence = json!([m["sender"], m["timestamp"], clip(&m["body"], 4000)]).to_string();
+            if items
+                .get(id)
+                .is_some_and(|item| item.revision != revision || item.evidence != evidence)
+            {
+                return None;
+            }
             items.insert(
-                m["id"].as_str()?.into(),
+                id.to_owned(),
                 Item {
-                    revision: digest(m["body"].as_str()?),
-                    evidence: json!([m["sender"], m["timestamp"], clip(&m["body"], 4000)])
-                        .to_string(),
+                    revision,
+                    evidence,
                     start: None,
                 },
             );
@@ -104,9 +114,12 @@ fn project(source: &str, rule: &Value, data: &Value, now: i64) -> Option<Items> 
             .iter()
             .filter(|e| e["calendarId"] == *resource && e["status"] != "cancelled")
         {
-            let start = chrono::DateTime::parse_from_rfc3339(e["start"].as_str()?)
-                .ok()?
-                .timestamp_millis();
+            let Some(start) = e["start"]
+                .as_str()
+                .and_then(crate::services::subscription_usage_fetchers::js_date_parse)
+            else {
+                continue;
+            };
             if start <= now {
                 continue;
             }
@@ -134,6 +147,31 @@ fn project(source: &str, rule: &Value, data: &Value, now: i64) -> Option<Items> 
     }
     Some(items)
 }
+fn selected(db: &Connection, row: &Source, now: i64) -> rusqlite::Result<bool> {
+    let (user, source, resource) = &row.key;
+    let tool = match source.as_str() {
+        "messenger" => "messenger.messages",
+        "calendar" => "calendar_events",
+        "email" => "email_list",
+        _ => return Ok(false),
+    };
+    let peers = row.rule["peers"].as_array().map_or(0, Vec::len);
+    if db
+        .prepare_cached(&SQL["denied"])?
+        .exists(params![user, tool, peers as i64])?
+    {
+        return Ok(false);
+    }
+    static SELECTED: LazyLock<String> = LazyLock::new(|| {
+        format!(
+            "SELECT 1 FROM ({}) WHERE user_id=?2 AND source=?3 AND resource=?4 AND cursor IS ?5",
+            SQL["sources"]
+        )
+    });
+    db.prepare_cached(&SELECTED)?
+        .exists(params![now, user, source, resource, row.cursor])
+}
+
 fn persist(
     db: &mut Connection,
     row: &Source,
@@ -142,17 +180,9 @@ fn persist(
 ) -> rusqlite::Result<bool> {
     let (user, source, resource) = &row.key;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    // A profile may pause while its connector request is in flight.
-    let active_registration = format!(
-        "{} AND EXISTS (SELECT 1 FROM persona_agents p
-            WHERE p.user_id=s.user_id AND p.id=s.agent_id
-            AND coalesce(json_extract(p.data,'$.paused'),0)=0)",
-        SQL["register"]
-    );
-    if !tx
-        .prepare(&active_registration)?
-        .exists(params![user, source, resource])?
-    {
+    // A previously selected source may have been paused, disabled, changed
+    // hands or advanced its cursor while the connector call was outstanding.
+    if !selected(&tx, row, now)? {
         return Ok(false);
     }
     let Some(items) = items else {
@@ -245,15 +275,51 @@ impl Sources {
             cache: Default::default(),
         }
     }
+    pub(crate) fn allows_room(&self, user: &str, rule: &Value) -> bool {
+        let (Some(account), Some(room)) = (rule["accountId"].as_str(), rule["resource"].as_str())
+        else {
+            return false;
+        };
+        self.messenger.agent_room_allowed(user, account, room)
+    }
+
     async fn fetch(&self, row: &Source) -> Option<Items> {
         let (user, source, _) = &row.key;
         let rule = &row.rule;
         let account = rule["accountId"].as_str()?;
         let now = default_clock()();
-        let data=match source.as_str(){
- "messenger"=>self.messenger.agent_snapshot(user,rule["resource"].as_str()?)?,
- "calendar"=>self.calendar.list_events(Some(user),Some(account),&json!({"calendarId":rule["resource"],"limit":250,"timeMin":iso(now).ok()?,"timeMax":iso(now+604800000).ok()?})).await.ok()?,
- "email"=>self.email.list_messages(Some(user),Some(account),ListMessagesOptions{folder:Some("inbox".into()),query:None,limit:Some(50.)}).await.ok()?,_=>return None};
+        let data = match source.as_str() {
+            "messenger" => {
+                self.messenger
+                    .agent_snapshot(user, account, rule["resource"].as_str()?)?
+            }
+            "calendar" => self
+                .calendar
+                .list_events(
+                    Some(user),
+                    Some(account),
+                    &json!({
+                        "calendarId":rule["resource"],"limit":250,"timeMin":iso(now).ok()?,
+                        "timeMax":iso(now+604800000).ok()?
+                    }),
+                )
+                .await
+                .ok()?,
+            "email" => self
+                .email
+                .list_messages(
+                    Some(user),
+                    Some(account),
+                    ListMessagesOptions {
+                        folder: Some("inbox".into()),
+                        query: None,
+                        limit: Some(50.),
+                    },
+                )
+                .await
+                .ok()?,
+            _ => return None,
+        };
         if source != "messenger"
             && (data["account"]["id"] != account || data["account"]["userId"] != user.as_str())
         {
@@ -273,9 +339,11 @@ impl Sources {
             return None;
         }
         if source == "messenger" {
-            let snapshot = self
-                .messenger
-                .agent_snapshot(&w.user, w.rule["resource"].as_str()?)?;
+            let snapshot = self.messenger.agent_snapshot(
+                &w.user,
+                w.rule["accountId"].as_str()?,
+                w.rule["resource"].as_str()?,
+            )?;
             if project(source, &w.rule, &snapshot, now)?
                 .get(&w.item)?
                 .revision
@@ -284,9 +352,58 @@ impl Sources {
                 return None;
             }
         }
-        Some(json!(item.evidence.chars().take(6000).collect::<String>()))
+        Some(json!(crate::text::utf16_truncate(&item.evidence, 6000)))
     }
-    pub(super) async fn sync(&self, worker: &DatabaseWorker) {
+    async fn refresh(&self, worker: &DatabaseWorker, stop: &ProcessCancellation, row: Source) {
+        let key = row.key.clone();
+        let initial = row.clone();
+        let allowed = worker
+            .run(move |db| Ok(selected(db, &initial, default_clock()())?))
+            .await
+            .unwrap_or(false);
+        let items = if allowed && !stop.is_cancelled() {
+            tokio::time::timeout(Duration::from_secs(12), self.fetch(&row))
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        let stopped = stop.clone();
+        let messenger = self.messenger.clone();
+        let published = worker
+            .run_mut(move |db| {
+                if stopped.is_cancelled() {
+                    return Ok(None);
+                }
+                if row.key.1 == "messenger"
+                    && !messenger.agent_room_allowed(
+                        &row.key.0,
+                        row.rule["accountId"].as_str().unwrap_or_default(),
+                        row.rule["resource"].as_str().unwrap_or_default(),
+                    )
+                {
+                    return Ok(None);
+                }
+                if persist(db, &row, items.as_ref(), default_clock()())? {
+                    Ok(items)
+                } else {
+                    Ok(None)
+                }
+            })
+            .await
+            .ok()
+            .flatten();
+        if let Ok(mut cache) = self.cache.lock() {
+            if let Some(items) = published.filter(|_| !stop.is_cancelled()) {
+                cache.insert(key, items);
+            } else {
+                cache.remove(&key);
+            }
+        }
+    }
+
+    pub(super) async fn sync(&self, worker: &DatabaseWorker, stop: &ProcessCancellation) {
         let now = default_clock()();
         let Ok(rows) = worker
             .run(move |db| {
@@ -314,35 +431,19 @@ impl Sources {
         if let Ok(mut cache) = self.cache.lock() {
             cache.retain(|k, _| rows.iter().any(|r| &r.key == k));
         }
-        for row in rows
+        let ready = rows
             .into_iter()
             .filter(|r| {
-                now - r.synced >= if r.key.1 == "messenger" { 5000 } else { 60000 }
+                now.saturating_sub(r.synced) >= if r.key.1 == "messenger" { 5000 } else { 60000 }
                     || !self
                         .cache
                         .lock()
                         .is_ok_and(|cache| cache.contains_key(&r.key))
             })
-            .take(4)
-        {
-            let key = row.key.clone();
-            let items = tokio::time::timeout(Duration::from_secs(12), self.fetch(&row))
-                .await
-                .ok()
-                .flatten();
-            let saved = items.clone();
-            let registered = worker
-                .run_mut(move |db| Ok(persist(db, &row, saved.as_ref(), default_clock()())?))
-                .await
-                .unwrap_or(false);
-            if let Ok(mut cache) = self.cache.lock() {
-                if let Some(items) = items.filter(|_| registered) {
-                    cache.insert(key, items);
-                } else {
-                    cache.remove(&key);
-                }
-            }
-        }
+            .take(4);
+        stream::iter(ready)
+            .for_each_concurrent(4, |row| self.refresh(worker, stop, row))
+            .await;
     }
 }
 #[cfg(test)]
@@ -559,6 +660,26 @@ mod tests {
                     .unwrap(),
                 1
             );
+        }
+    }
+
+    #[test]
+    fn private_source_projections_match_live_connectors() {
+        let expected = super::super::contract_tests::reference();
+        let snapshots = expected["snapshots"].as_array().unwrap();
+        assert_eq!(snapshots.len(), 3);
+        for case in snapshots {
+            let rule = &case["rule"];
+            let source = rule["source"].as_str().unwrap();
+            let projected = project(source, rule, &case["data"], 1_800_000_000_000).unwrap();
+            let items = case["items"].as_array().unwrap();
+            assert_eq!(projected.len(), items.len());
+            for item in items {
+                let found = projected.get(item["id"].as_str().unwrap()).unwrap();
+                assert_eq!(json!(found.revision), item["revision"]);
+                assert_eq!(json!(found.evidence), item["evidence"]);
+                assert_eq!(json!(found.start), item["start"]);
+            }
         }
     }
 }

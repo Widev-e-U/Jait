@@ -13,6 +13,73 @@ use crate::{
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
+#[cfg(test)]
+mod tests;
+
+/// Account updates run inside the approval transaction, outside ordinary
+/// registry dispatch. Record only the field names from the closed patch.
+pub(super) fn record_change(
+    db: &Connection,
+    session: &str,
+    action: &str,
+    args: &Value,
+    result: &mut ToolResult,
+) -> Result<(), ToolResult> {
+    use crate::services::audit::{AuditEntry, AuditWriter};
+    let fields = if let Some(email) = args.get("emailAccount") {
+        // The mail parser yields fields in schema order, independently of
+        // the key order returned to the caller in data.changed.
+        ["displayName", "signature", "signatureEnabled"]
+            .into_iter()
+            .filter(|key| email.get(*key).is_some())
+            .collect::<Vec<_>>()
+    } else if let Some(channel) = args.get("channel") {
+        let mut keys: Vec<_> = channel
+            .as_object()
+            .ok_or_else(invalid)?
+            .keys()
+            .map(String::as_str)
+            .filter(|key| !matches!(*key, "id" | "credential"))
+            .collect();
+        if channel.get("credential").is_some() {
+            keys.extend(["token", "credential"]);
+        }
+        keys
+    } else {
+        return Ok(());
+    };
+    if !result.ok || fields.is_empty() || !super::schema::valid(args) {
+        return Err(invalid());
+    }
+    let links = result
+        .data
+        .as_mut()
+        .and_then(|data| data.get_mut("destinationLinks"))
+        .and_then(Value::as_array_mut)
+        .ok_or_else(failed)?;
+    let id = AuditWriter::new(db)
+        .write(AuditEntry {
+            session_id: Some(session.to_owned()),
+            action_id: crate::db::identifiers::uuidv7().to_string(),
+            parent_action_id: Some(action.to_owned()),
+            action_type: "tool.result".into(),
+            tool_name: Some(super::UPDATE.into()),
+            status: "completed".into(),
+            side_effects: Some(json!({"kind":"jait-change","fields":fields})),
+            ..Default::default()
+        })
+        .map_err(|_| failed())?;
+    let history = crate::tools::links::render_link(&json!({
+        "destination":"chat.change","parameters":{"sessionId":session,"changeId":id},
+        "label":"View recorded change"
+    }));
+    if history["ok"] != true {
+        return Err(failed());
+    }
+    links.push(history["data"].clone());
+    Ok(())
+}
+
 fn invalid() -> ToolResult {
     refused("Check the integration ID and supported settings.")
 }
@@ -22,7 +89,7 @@ fn fields(input: &Value) -> Result<(&str, Value), ToolResult> {
         .filter(|s| !js_trim(s).is_empty())
         .ok_or_else(invalid)?;
     let mut patch = input.as_object().cloned().ok_or_else(invalid)?;
-    patch.remove("id");
+    patch.shift_remove("id");
     if patch.is_empty() {
         return Err(invalid());
     }
@@ -46,7 +113,10 @@ fn meeting(
     }
     let before_url = before["obsidianUrl"].as_str().unwrap_or_default();
     let combined_url = combined["obsidianUrl"].as_str().unwrap_or_default();
-    if before["hasObsidianToken"] == true && !same_endpoint(before_url, combined_url) {
+    if before["hasObsidianToken"] == true
+        && before_url != combined_url
+        && !same_endpoint(before_url, combined_url)
+    {
         return Err(refused(
             "Clear the saved Obsidian token before changing its endpoint.",
         ));
@@ -59,6 +129,9 @@ fn meeting(
 fn meeting_saved(result: SettingsSave) -> Result<Value, ToolResult> {
     match result {
         SettingsSave::Saved(c) => Ok(json!(c.setup())),
+        SettingsSave::ObsidianTokenConflict => Err(refused(
+            "Clear the saved Obsidian token before changing its endpoint.",
+        )),
         SettingsSave::MissingParakeet => Err(refused(
             "Configure a Parakeet endpoint before saving a speaker name.",
         )),
@@ -185,14 +258,22 @@ impl AccountTools {
             if patch
                 .as_object_mut()
                 .ok_or_else(invalid)?
-                .remove("credential")
+                .shift_remove("credential")
                 .is_some()
             {
                 // Null uses the HTTP adapter's explicit clear branch.
                 patch["token"] = json!(secret);
             }
+            // The channel store sorts keys. The response follows the input
+            // order, with the privately entered token represented only by name.
+            let mut changed: Vec<_> = patch
+                .as_object()
+                .ok_or_else(invalid)?
+                .keys()
+                .cloned()
+                .collect();
             let update = channels::sanitize(patch);
-            let changed: Vec<String> = update.keys().cloned().collect();
+            changed.retain(|name| update.contains_key(name));
             channels_host::apply_config_patch(db, id, update)
                 .map_err(|_| failed())?
                 .map_err(|_| failed())?;

@@ -90,10 +90,12 @@ fn metadata() -> [Value; 2] {
         "parakeetUrl":meeting,"nemotronUrl":meeting,"nemotronModel":meeting,"obsidianUrl":meeting,"obsidianVault":meeting,
         "learnMeetingVoices":flag,"dictationVoiceLabel":{"type":"string","maxLength":80},"obsidianCredential":prompt
     }});
-    let email = json!({"type":"object","required":["id"],"properties":{
+    let email = json!({"type":"object","required":["id"],
+        "description":"Update an existing email account's display name or signature.","properties":{
         "id":id,"displayName":{"type":"string","maxLength":200},"signature":{"type":"string","maxLength":10000},"signatureEnabled":flag
     }});
-    let channel = json!({"type":"object","required":["id"],"properties":{
+    let channel = json!({"type":"object","required":["id"],
+        "description":"Patch one gateway channel's saved settings. Requires the gateway owner. Set credential to prompt privately or clear it.","properties":{
         "id":id,"enabled":flag,"allowedSenders":strings,"respondToAll":flag,"tools":strings,
         "autoApprove":flag,"notifications":flag,"progress":flag,"model":text,"modelProvider":text,
         "fallbackModel":text,"fallbackModelProvider":text,"timeZone":text,"credential":prompt
@@ -112,6 +114,13 @@ fn metadata() -> [Value; 2] {
         "disabledTools":{"type":"array","items":text,"description":"Replace disabled non-core tools. An empty list enables all."}
     });
     fields["config"] = json!({"type":"object","properties":config,"description":"Saved options only. Clear an override with null. Never include a key or token."});
+    #[cfg(target_os = "linux")]
+    {
+        fields["speakerSession"] = json!({
+            "type":"string","enum":["renew"],
+            "description":"Ask the gateway owner to approve a new seven-day Jait account session for the existing local speaker after expiry. Use this field alone. Never provide a path or a token."
+        });
+    }
     fields["credential"] = credential.clone();
     fields["clearCredential"] = credential;
     fields["backendInstances"] = instances;
@@ -171,6 +180,7 @@ pub(super) fn valid(input: &Value) -> bool {
             "emailAccount",
             "channel",
             "meetingRecording",
+            "speakerSession",
             "credential",
             "clearCredential",
             "backendCredential",

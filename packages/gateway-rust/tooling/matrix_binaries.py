@@ -166,7 +166,14 @@ GIT_CONSENT_COMMANDS = {
     ("binary_git_routes", "git_fetch_and_pull_require_destination_consent_through_the_binary"): "network/git",
 }
 
-GIT_REQUIRED = GIT_CASES | set(GIT_CONSENT_COMMANDS) | {
+PR_COMMANDS = {
+    ('binary_coverage_100_batch1', 'pull_request_conflict_resolution_through_the_binary'):
+        'pr-conflict',
+    ('binary_coverage_100_batch1b', 'git_stacked_action_commit_push_pr_commit_flow_and_thread_create_pr_through_the_binary'):
+        'pr-stacked',
+}
+
+GIT_REQUIRED = set(PR_COMMANDS) | GIT_CASES | set(GIT_CONSENT_COMMANDS) | {
     ("binary_coverage_100_batch2", "plan_runs_dag_claims_verification_and_resume_through_the_binary"),
     ("binary_git_commit_message", "generate_commit_message_uses_the_owners_model_through_the_binary"),
     ("binary_git_routes", "git_routes_operate_on_owned_repositories_through_the_binary"),
@@ -371,6 +378,14 @@ def isolated_command(root, work, hashes, *, git_digest=None, voice=None):
                 raise ValueError(f"Cloud test certificate changed: {relative}")
             copy.chmod(0o400)
             cmd += ["--mount", f"type=bind,source={copy},destination={source},readonly"]
+        if (suite, name) in PR_COMMANDS:
+            folder = PR_COMMANDS[suite, name]
+            for helper in ("git-upload-pack", "git-receive-pack"):
+                cmd += ["--mount", f"type=bind,source={work / 'git'},destination=/usr/bin/{helper},readonly"]
+            for filename in ("git", "gh"):
+                mount_probe(cmd, Path(folder) / filename)
+            directory = manifest / "tests/fixtures/offline-commands" / folder
+            cmd += ["--env", f"JAIT_TEST_PR_COMMANDS={directory}"]
         if (suite, name) in GIT_CONSENT_COMMANDS:
             source = mount_probe(cmd, GIT_CONSENT_COMMANDS[suite, name])
             cmd += ["--env", f"JAIT_TEST_GIT_CONSENT_COMMAND={source}"]

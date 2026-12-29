@@ -458,7 +458,7 @@ function hasNightlyToolchain() {
 }
 
 export function rustBuildCargoArgs(manifest, env = process.env) {
-  const profile = (env.JAIT_RUST_BUILD_PROFILE ?? 'release').trim().toLowerCase();
+  const profile = (env.JAIT_RUST_BUILD_PROFILE ?? 'debug').trim().toLowerCase();
   if (profile !== 'release' && profile !== 'debug') {
     throw new Error(`Invalid JAIT_RUST_BUILD_PROFILE=${profile}; expected release or debug`);
   }
@@ -472,7 +472,7 @@ export function rustBuildCargoArgs(manifest, env = process.env) {
     'jait-gateway',
     '--message-format=json-render-diagnostics',
   ];
-  return { args, profile };
+  return { args, profile, cargoEnv: { CARGO_INCREMENTAL: '1' } };
 }
 
 async function buildRustGatewayBinary(workspace, runDir, stagedPath) {
@@ -480,15 +480,15 @@ async function buildRustGatewayBinary(workspace, runDir, stagedPath) {
   const cargo = resolveCargoBinary();
   const manifest = join(workspace, 'packages/gateway-rust/Cargo.toml');
   const logPath = join(runDir, 'rust-gateway-build.log');
-  const { args: cargoArgs, profile } = rustBuildCargoArgs(manifest, process.env);
-  console.log(`[local-deploy-rust] rust-gateway-build (cargo ${profile}); log: ${logPath}`);
+  const { args: cargoArgs, profile, cargoEnv } = rustBuildCargoArgs(manifest, process.env);
+  console.log(`[local-deploy-rust] rust-gateway-build (cargo ${profile}, incremental=${cargoEnv.CARGO_INCREMENTAL}); log: ${logPath}`);
 
   const baseEnv = {
     ...process.env,
     PATH: `${join(homedir(), '.cargo/bin')}:${process.env.PATH ?? ''}`,
     JAIT_RUST_BUILD_QUEUE_ROOT: ROOT,
     CARGO_TARGET_DIR: RUST_TARGET_DIR,
-    CARGO_INCREMENTAL: process.env.CARGO_INCREMENTAL ?? (profile === 'release' ? '0' : '1'),
+    ...cargoEnv,
     CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? '2',
     CARGO_TERM_PROGRESS_WHEN: 'never',
     CARGO_TERM_COLOR: 'never',

@@ -38,10 +38,11 @@ pub(super) fn forget(db: &Connection, owner: &str, id: &str) -> Result<bool> {
         ),
         params![owner, id],
     )?;
-    if removed == 1 {
+    let deleted = crate::memory::sqlite_backend::verify_removal(&tx, id, removed)?;
+    if deleted {
         tx.commit()?;
     }
-    Ok(removed == 1)
+    Ok(deleted)
 }
 
 #[cfg(test)]

@@ -489,7 +489,10 @@ impl SettingsChatFactory {
                     self.auth.worker(),
                     super::chat_memory::Binding::local(session),
                 )),
-                conversation_db: Some(self.auth.worker()),
+                conversation_db: Some((
+                    self.auth.worker(),
+                    super::chat_memory::Binding::local(session),
+                )),
                 query_tools: self.query_tools.clone(),
                 browser_tools: self.browser_tools.clone(),
                 floorplan: self.floorplan.clone(),
@@ -1369,7 +1372,10 @@ impl ChatFactory for SettingsChatFactory {
                             self.auth.worker(),
                             super::chat_memory::Binding::local(&session),
                         )),
-                        conversation_db: Some(self.auth.worker()),
+                        conversation_db: Some((
+                            self.auth.worker(),
+                            super::chat_memory::Binding::local(&session),
+                        )),
                         query_tools: self.query_tools.clone(),
                         browser_tools: self.browser_tools.as_ref().map(|tools| {
                             tools.for_jait_turn(&user.id, &session.id, resolved.clone())

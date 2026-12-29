@@ -80,8 +80,10 @@ async fn collection(State(state): State<MeetingRecordingRoutes>, request: Reques
     let Ok(update) = serde_json::from_value::<CollectionUpdate>(body) else {
         return job_error(400, "Invalid voice collection setting.");
     };
-    let secrets = state.secrets;
+    let secrets = state.secrets.clone();
     settings_saved(
+        &state,
+        owner.clone(),
         state
             .auth
             .worker()
@@ -90,6 +92,7 @@ async fn collection(State(state): State<MeetingRecordingRoutes>, request: Reques
             })
             .await,
     )
+    .await
 }
 
 async fn sample(

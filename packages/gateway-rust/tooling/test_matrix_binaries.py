@@ -215,6 +215,46 @@ class MatrixTests(unittest.TestCase):
         self.assertFalse(rows[0]["passed"])
         self.assertEqual(run.call_args.args[0], matrix.DOCKER + ["kill", "a" * 64])
 
+    def test_pr_commands_are_private_pinned_and_case_specific(self):
+        (self.work / "bin").mkdir()
+        git = self.work / "git"
+        git.write_bytes(b"fixture")
+        base = matrix.GATEWAY / "tests/fixtures/offline-commands"
+        hashes = {str(base / folder / name): matrix.digest(matrix.ROOT / base / folder / name)
+                  for folder in ("pr-conflict", "pr-stacked") for name in ("git", "gh")}
+        self.assertEqual(len(matrix.PR_COMMANDS), 2)
+        with patch.object(matrix.sp, "check_output", side_effect=["sha256:" + "0" * 64, ""]):
+            _, command = matrix.isolated_command(matrix.ROOT, self.work, hashes, git_digest=matrix.digest(git))
+        for (suite, name), folder in matrix.PR_COMMANDS.items():
+            self.assertIn((suite, name), matrix.GIT_REQUIRED)
+            cmd = command(suite, name)
+            self.assertEqual(cmd[-2:], ["--exact", name])
+            self.assertIn(f"JAIT_TEST_PR_COMMANDS={matrix.ROOT / base / folder}", cmd)
+            self.assertEqual(cmd[cmd.index("--network") + 1], "none")
+            self.assertTrue(all("noexec,nosuid,nodev" in cmd[i+1] for i,v in enumerate(cmd) if v == "--tmpfs"))
+            mounts = [cmd[i+1] for i,v in enumerate(cmd) if v == "--mount"]
+            self.assertTrue(all(m.endswith(",readonly") for m in mounts))
+            for helper in ("git", "git-upload-pack", "git-receive-pack"):
+                self.assertIn(f"type=bind,source={git},destination=/usr/bin/{helper},readonly", mounts)
+            for other in (command(suite + "_other", name), command(suite, name + "_other")):
+                self.assertFalse(any(v.startswith("JAIT_TEST_PR_COMMANDS=") or
+                                     "destination=/usr/bin/git-" in v for v in other))
+            for file in ("git", "gh"):
+                path = self.work / folder / file
+                self.assertEqual(matrix.digest(path), hashes[str(base / folder / file)])
+                path.chmod(0o700)
+                with self.assertRaises(ValueError):
+                    command(suite, name)
+                original = path.read_bytes()
+                path.write_bytes(b"changed")
+                path.chmod(0o500)
+                with self.assertRaises(ValueError):
+                    command(suite, name)
+                path.chmod(0o700)
+                path.write_bytes(original)
+                path.chmod(0o500)
+                command(suite, name)
+
     def test_isolation_and_pinned_local_image(self):
         (self.work / "bin").mkdir()
         image = "sha256:" + "0" * 64
@@ -408,6 +448,9 @@ class MatrixTests(unittest.TestCase):
                     self.assertNotIn("/usr/bin/git", " ".join(other))
                     self.assertNotIn("GIT_CONFIG_NOSYSTEM=1", other)
         self.assertEqual(matrix.GIT_REQUIRED, matrix.GIT_CASES | expected | {
+            ("binary_coverage_100_batch1", "pull_request_conflict_resolution_through_the_binary"),
+            ("binary_coverage_100_batch1b",
+             "git_stacked_action_commit_push_pr_commit_flow_and_thread_create_pr_through_the_binary"),
             ("binary_git_routes", "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary"),
             ("binary_git_routes", "git_fetch_and_pull_require_destination_consent_through_the_binary"),
         })

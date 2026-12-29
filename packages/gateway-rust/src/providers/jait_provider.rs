@@ -731,6 +731,7 @@ impl ProviderAdapter for JaitProvider {
                 authenticated: None,
                 detail: Some(AUTH_DETAIL.into()),
                 username: None,
+                login_error: None,
             })
         }))
     }

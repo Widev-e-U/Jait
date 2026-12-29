@@ -52,6 +52,26 @@ describe("live Jait capability catalog", () => {
     });
   });
 
+  it("finds the account tools for speaker renewal and respects availability", async () => {
+    const registry = new ToolRegistry();
+    registry.register(stub("settings.update", "gateway"));
+    const catalog = createJaitCatalogTool(registry, ({ userId }) => ({
+      disabledTools: new Set(userId === "owner" ? [] : ["settings.update"]),
+      integrationAvailability: {},
+    }));
+    for (const query of ["renew my expired speaker session", "Reconnect my voice bridge", "Sprachbox erneut anmelden"]) {
+      const result = await catalog.execute({ query }, context);
+      expect(result.data).toMatchObject({
+        recommendations: [expect.objectContaining({ featureId: "account", availableToolRefs: ["settings.update"] })],
+        matches: [expect.objectContaining({ name: "settings.update" })],
+      });
+    }
+    const blocked = await catalog.execute({ query: "speaker sign-in renewal" }, { ...context, userId: "restricted" });
+    expect(blocked.data).toMatchObject({
+      recommendations: [expect.objectContaining({ featureId: "account", availability: "restricted", availableToolRefs: [] })],
+      matches: [],
+    });
+  });
   it("offers setup links and excludes tool schemas until the account is connected and allowed", async () => {
     const registry = new ToolRegistry();
     registry.register(stub("email_list"));

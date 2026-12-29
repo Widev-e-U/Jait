@@ -127,6 +127,7 @@ pub type ThreadPrRunner = Arc<
 
 #[derive(Clone)]
 pub struct ThreadRoutes {
+    responsibility_sources: Option<crate::services::agent_work::sources::Sources>,
     self_check: Option<Arc<crate::services::persona_self_check::PersonaSelfCheck>>,
     auth: AuthState,
     provider_check: Option<ProviderCheck>,
@@ -148,6 +149,14 @@ pub struct ThreadRoutes {
 
 mod responsibilities;
 impl ThreadRoutes {
+    pub(crate) fn with_responsibility_sources(
+        mut self,
+        sources: crate::services::agent_work::sources::Sources,
+    ) -> Self {
+        self.responsibility_sources = Some(sources);
+        self
+    }
+
     pub(crate) fn with_self_check(
         mut self,
         runner: Arc<crate::services::persona_self_check::PersonaSelfCheck>,
@@ -169,6 +178,7 @@ impl ThreadRoutes {
             auth,
             provider_check: None,
             persona_node_provider_check: None,
+            responsibility_sources: None,
             self_check: None,
             consent: None,
             events: None,
@@ -188,6 +198,7 @@ impl ThreadRoutes {
             auth,
             provider_check: Some(check),
             persona_node_provider_check: None,
+            responsibility_sources: None,
             self_check: None,
             consent: None,
             events: None,
@@ -1183,13 +1194,11 @@ pub(crate) fn can_notify_thread_finish(
 
 pub(crate) fn set_notification_agent(notification: &mut Value, agent: &Value) {
     if let Some(id) = agent["id"].as_str() {
-        let id = id
-            .split(|c: char| c.is_ascii_control())
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-        if !id.trim().is_empty() {
-            notification["agentId"] = json!(id.trim());
+        // A space or a truncated identifier could point at a different profile.
+        let id = id.replace(|c: char| c.is_ascii_control(), "");
+        let id = crate::text::js_trim(&id);
+        if !id.is_empty() {
+            notification["agentId"] = json!(id);
         }
     }
     for (field, key) in [
@@ -1200,8 +1209,11 @@ pub(crate) fn set_notification_agent(notification: &mut Value, agent: &Value) {
         let Some(label) = agent[field].as_str() else {
             continue;
         };
-        let label = label.replace(|c: char| c.is_ascii_control(), " ");
-        let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+        let label = label
+            .split(|c: char| c.is_ascii_control() || crate::text::js_whitespace(c))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
         if !label.is_empty() {
             let label = if label.encode_utf16().count() > 64 {
                 format!(

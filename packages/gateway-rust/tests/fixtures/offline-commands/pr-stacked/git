@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+suffix=/packages/gateway-rust/tests/fixtures/offline-commands/pr-stacked
+root=${0%"$suffix"/*}
+[ "$root" != "$0" ] && [ "$root" = "$(cd "$root" && pwd -P)" ] || exit 2
+fixture="$root/.jait/artifacts/disposable/pr-stacked"
+bare="$fixture/origin.git"
+[ "$bare" = "$(cd "$bare" && pwd -P)" ] || exit 2
+case "${1:-}" in
+  fetch|pull|push)
+    exec env GIT_ALLOW_PROTOCOL=file "/usr/bin/git" -c "url.$bare.insteadOf=https://github.com/octo/widget.git" "$@"
+    ;;
+  *)
+    exec "/usr/bin/git" "$@"
+    ;;
+esac

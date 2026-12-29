@@ -1,0 +1,3 @@
+# Saved-agent responsibility dispatch
+
+Inspections `7707be73-ff98-4efd-932e-7cb747f1e39e`, `34e4e67b-7888-4cd6-8ace-d51949e5238c`, `877caa3e-fe7a-413d-9164-91fde406d015` and `fcf34c0b-1c70-4ff4-b326-83a66ab3bba0` traced the [runner](../../../packages/gateway-rust/src/services/agent_work/runner.rs) and [completion helper](../../../packages/gateway-rust/src/services/agent_work.rs). A settings lookup is queued after authorization. The private request can be polled before the next 500 ms check, even when a pause committed before the settings read. The separate result transaction guards publication. Team execution and persona self-checks also use the helper. [Input hashes](../../../.jait/artifacts/bible-agent-01a2bd25/before.sha256) identify the inspected paths.

@@ -20,6 +20,31 @@ impl Chats {
         assert!(result["data"].get("apiKeys").is_none());
         result["data"].clone()
     }
+    async fn assert_change(&self, data: &Value, fields: Value) {
+        let links = data["destinationLinks"].as_array().unwrap();
+        assert_eq!(links.len(), 2);
+        let prefix = format!("/chat?sessionId={}&changeId=", self.source());
+        let id = links[1]["href"]
+            .as_str()
+            .unwrap()
+            .strip_prefix(&prefix)
+            .unwrap();
+        let change = self
+            .get(&format!("sessions/{}/changes/{id}", self.source()))
+            .await;
+        assert_eq!(change["change"]["fields"], fields);
+        assert_eq!(change["change"]["tool"], UPDATE);
+        assert_eq!(change["change"].as_object().unwrap().len(), 3);
+        assert!(!change.to_string().contains(PRIVATE));
+        let other = self
+            .client
+            .get(self.url(&format!("sessions/unrelated/changes/{id}")))
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(other.status(), 404);
+    }
     async fn patch_account(&self, input: Value) {
         self.client
             .patch(self.url("auth/settings"))
@@ -200,6 +225,8 @@ async fn account_settings_use_owned_email_channel_and_meeting_services() {
             .unwrap()
             .contains("account-test")
     );
+    h.assert_change(&email, json!(["signature", "signatureEnabled"]))
+        .await;
     let email = h.get("email/accounts").await;
     assert_eq!(email["accounts"][0]["signature"], "Only for tests");
     assert_eq!(email["accounts"][0]["signatureEnabled"], false);
@@ -215,10 +242,15 @@ async fn account_settings_use_owned_email_channel_and_meeting_services() {
             .unwrap()
             .contains("telegram")
     );
+    h.assert_change(&channel, json!(["notifications"])).await;
     let (prompt, call) = h
         .secret_prompt(json!({"channel":{"id":"telegram","credential":"prompt"}}))
         .await;
-    assert_eq!(h.secret_answer(prompt, call, true).await["ok"], true);
+    let secret_result = h.secret_answer(prompt, call, true).await;
+    assert_eq!(secret_result["ok"], true);
+    assert!(secret_result.get("changeFields").is_none());
+    h.assert_change(&secret_result["data"], json!(["token", "credential"]))
+        .await;
     let current = h.settings().await;
     let tg = current["channels"]
         .as_array()
@@ -325,4 +357,190 @@ async fn account_settings_use_owned_email_channel_and_meeting_services() {
             json!({"emailAccount":{"id":"account-test","displayName":"other"}}),
         )
         .await;
+}
+
+#[cfg(target_os = "linux")]
+mod speaker_session {
+    use super::{Chats, UPDATE, json};
+    use jait_gateway_security::http_auth::{
+        AuthUser, current_timestamp, sign_auth_token_at, verify_auth_token,
+    };
+    use std::{
+        fs,
+        os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+        path::{Path, PathBuf},
+    };
+
+    const FIXTURE_KEY: &str = "isolated-repos-secret";
+
+    fn expired(user: &AuthUser, key: &str) -> String {
+        sign_auth_token_at(user, key, current_timestamp() - 8 * 86400).unwrap()
+    }
+    fn write_private(path: &Path, contents: &str) {
+        fs::write(path, contents).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    async fn setup() -> (Chats, PathBuf, AuthUser, String) {
+        let h = Chats::start("http://127.0.0.1:9/v1").await;
+        let user: AuthUser = serde_json::from_value(h.get("auth/me").await).unwrap();
+        let folder = h.gateway.directory.join("secrets");
+        fs::create_dir_all(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        let path = folder.join("jait-voice-token.txt");
+        let old = expired(&user, FIXTURE_KEY);
+        write_private(&path, &old);
+        (h, path, user, old)
+    }
+
+    #[tokio::test]
+    async fn approved_owner_recovers_speaker_without_reviving_old_bearer() {
+        let (h, path, user, old) = setup().await;
+        let args = json!({"speakerSession":"renew"});
+        for invalid in [
+            json!({"speakerSession":"other"}),
+            json!({"speakerSession":"renew","path":"elsewhere"}),
+            json!({"speakerSession":"renew","theme":"dark"}),
+            json!({"speakerSession":{"token":"never-accepted"}}),
+        ] {
+            h.denied(UPDATE, invalid).await;
+        }
+        let dry = h
+            .post(
+                "tools/execute",
+                json!({
+                    "sessionId":h.source(),"tool":UPDATE,"dryRun":true,"input":args
+                }),
+            )
+            .await;
+        assert_eq!(dry["data"]["requiresConsent"], true);
+        assert!(!dry.to_string().contains(&old));
+        let (prompt, call) = h.reviewed(UPDATE, args.clone()).await;
+        assert!(!prompt.to_string().contains(&old));
+        assert_eq!(prompt["preview"]["speakerSession"], "renew");
+        assert_eq!(h.finish(prompt, call, false).await["ok"], false);
+        assert!(fs::read_to_string(&path).unwrap() == old);
+        let (prompt, call) = h.reviewed(UPDATE, args.clone()).await;
+        let replacement = path.with_extension("replacement");
+        write_private(&replacement, &old);
+        fs::rename(&replacement, &path).unwrap();
+        assert_eq!(h.finish(prompt, call, true).await["ok"], false);
+        assert!(fs::read_to_string(&path).unwrap() == old);
+
+        let (prompt, call) = h.reviewed(UPDATE, args.clone()).await;
+        let result = h.finish(prompt, call, true).await;
+        assert_eq!(result["ok"], true);
+        let fresh = fs::read_to_string(&path).unwrap().trim().to_owned();
+        assert_ne!(fresh.len(), 0);
+        assert!(fresh != old);
+        assert!(!result.to_string().contains(&old) && !result.to_string().contains(&fresh));
+        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o7777, 0o600);
+        assert_eq!(verify_auth_token(&fresh, FIXTURE_KEY), Some(user));
+        assert!(verify_auth_token(&old, FIXTURE_KEY).is_none());
+        for (token, me, refresh) in [(&old, 401, 204), (&fresh, 200, 200)] {
+            let response = h
+                .client
+                .get(h.url("auth/me"))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), me);
+            let response = h
+                .client
+                .post(h.url("auth/refresh"))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), refresh);
+        }
+        h.denied(UPDATE, args).await; // An active file cannot be silently replaced.
+        assert!(fs::read_to_string(&path).unwrap().trim() == fresh);
+    }
+
+    #[tokio::test]
+    async fn refuses_unsafe_files_foreign_bindings_and_invalid_signatures() {
+        let (h, path, user, old) = setup().await;
+        let args = json!({"speakerSession":"renew"});
+        let different = AuthUser {
+            id: "other".into(),
+            username: user.username.clone(),
+        };
+        for unusable in [
+            "malformed".to_owned(),
+            "x".repeat(8193),
+            expired(&different, FIXTURE_KEY),
+            expired(&user, "separate-fixture-key"),
+            h.token.clone(),
+        ] {
+            write_private(&path, &unusable);
+            let result = h.denied(UPDATE, args.clone()).await;
+            assert!(!result.to_string().contains(&unusable));
+            assert!(fs::read_to_string(&path).unwrap() == unusable);
+        }
+        write_private(&path, &old);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        h.denied(UPDATE, args.clone()).await;
+        write_private(&path, &old);
+        let folder = path.parent().unwrap();
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
+        h.denied(UPDATE, args.clone()).await;
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+        let original = path.with_extension("copy");
+        fs::hard_link(&path, &original).unwrap();
+        h.denied(UPDATE, args.clone()).await;
+        fs::remove_file(&path).unwrap();
+        h.denied(UPDATE, args.clone()).await;
+        symlink(&original, &path).unwrap();
+        h.denied(UPDATE, args.clone()).await;
+        assert!(path.is_symlink());
+        assert!(fs::read_to_string(&original).unwrap() == old);
+        let moved = folder.with_extension("elsewhere");
+        fs::rename(folder, &moved).unwrap();
+        symlink(&moved, folder).unwrap();
+        write_private(&moved.join("jait-voice-token.txt.real"), &old);
+        fs::rename(moved.join("jait-voice-token.txt.real"), &path).unwrap();
+        h.denied(UPDATE, args).await;
+        assert!(fs::read_to_string(&path).unwrap() == old);
+    }
+
+    #[tokio::test]
+    async fn another_signed_in_user_cannot_renew_even_a_matching_speaker_file() {
+        let (mut h, path, _, _) = setup().await;
+        let invite = h.post("auth/invitations", json!({})).await;
+        let other = h
+            .post(
+                "auth/register",
+                json!({
+                    "username":"other","password":"other-pass-123","invitation":invite["invitation"]
+                }),
+            )
+            .await;
+        h.token = other["access_token"].as_str().unwrap().to_owned();
+        let user: AuthUser = serde_json::from_value(h.get("auth/me").await).unwrap();
+        let dir = h.gateway.directory.join("secondary");
+        fs::create_dir(&dir).unwrap();
+        let project = h
+            .post(
+                "projects",
+                json!({"title":"Other","rootPath":dir,"nodeId":"gateway"}),
+            )
+            .await;
+        h.source = h
+            .post(
+                "sessions",
+                json!({"projectId":project["id"],"projectPath":dir}),
+            )
+            .await;
+        let other_login = expired(&user, FIXTURE_KEY);
+        write_private(&path, &other_login);
+        let result = h.denied(UPDATE, json!({"speakerSession":"renew"})).await;
+        assert!(
+            result["message"]
+                .as_str()
+                .unwrap()
+                .contains("gateway owner")
+        );
+        assert!(fs::read_to_string(&path).unwrap() == other_login);
+    }
 }
