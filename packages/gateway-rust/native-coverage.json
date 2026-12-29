@@ -9782,7 +9782,7 @@
     },
     {
       "reference": "packages/gateway/src/tools/persona-agent-tools.ts",
-      "reference_sha256": "d7c097798362c70c8e405b51eb56323a82959ae80586448987a3c8f04a61e51c",
+      "reference_sha256": "d9db7f1e8f899d44d6121740815bc6d3fcb17f60cda886376a0efc4e5d5d0fbd",
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/tools/persona_agents.rs",
@@ -9795,9 +9795,9 @@
       "targets": [
         "gateway_rust_persona_tools"
       ],
-      "review": "Actual TypeScript factory comparisons of full metadata, ordered owner/identity/service arguments, successful and failed dispatch, validation/defaults and caught/uncaught errors; isolated regressions caught and restored. See tests/contract/reviews/native-persona-tools.md. Explicit service ports retain engine policy and grant no service or production activation credit. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_persona_tools passed (code 0, 12/12) on serial receipt contract-runs/run-yDtEhD run 2026-12-18 against the current snapshot; reference_sha256 refreshed and remaining cleared. Fixes in this batch: persona-agent-metadata.json description synced to TS (independent-agent/approval/network sentences); create result now carries the TS message suffix, changeFields=Object.keys(profile), and data.destinationLinks (agents.profile, using the local destination id); shared-schema validator moved to zod-v4 wording (Invalid input: expected X, received Y; Too small/Too big string+array lengths; Invalid option enum text) and counts string length in Unicode code points like zod 4 (manual id-length check stays UTF-16).",
-      "reviewed_at": "2026-12-18",
-      "evidence": "contract-runs/run-yDtEhD",
+      "review": "Actual TypeScript factory comparisons of full metadata, ordered owner/identity/service arguments, successful and failed dispatch, validation/defaults and caught/uncaught errors; isolated regressions caught and restored. See tests/contract/reviews/native-persona-tools.md. Explicit service ports retain engine policy and grant no service or production activation credit. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_persona_tools passed (code 0, 12/12) on serial receipt contract-runs/run-yDtEhD run 2026-12-18 against the current snapshot; reference_sha256 refreshed and remaining cleared. Fixes in this batch: persona-agent-metadata.json description synced to TS (independent-agent/approval/network sentences); create result now carries the TS message suffix, changeFields=Object.keys(profile), and data.destinationLinks (agents.profile, using the local destination id); shared-schema validator moved to zod-v4 wording (Invalid input: expected X, received Y; Too small/Too big string+array lengths; Invalid option enum text) and counts string length in Unicode code points like zod 4 (manual id-length check stays UTF-16). | 2026-12-29 Sir re-verification after d4367266a: the TS inspect variant now passes includeCheckHistory (get appends owner-scoped personaCheckHistory, last 10 newest-first, unparseable outcomes skipped) and carries the synced inspect description; Rust DbPersonaPort inspect branch routes get to persona_profiles::inspect (same owner-scoped history) while the plain select path stays history-free, and persona-agent-metadata.json description matches. Contract target gateway_rust_persona_tools passed (exit 0, 12/12) against the live TS factory via the nativepersonatools driver (metadata equality, inspect get plus foreign-profile no-history-call, auth/id bounds, create/update/delete, schema validation and error precedence); reference_sha256 refreshed to the d4367266a tree and remaining stays cleared.",
+      "reviewed_at": "2026-12-29",
+      "evidence": ".jait/artifacts/rust-continuation/persona-tools/acceptance3.log",
       "remaining": null
     },
     {

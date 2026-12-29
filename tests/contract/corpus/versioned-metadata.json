@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "latest": 100,
+  "latest": 103,
   "migrations": [
     {
       "id": 1,
@@ -401,16 +401,28 @@
     {
       "id": 100,
       "name": "agent_responsibilities"
+    },
+    {
+      "id": 101,
+      "name": "project_skill_proposal_revisions"
+    },
+    {
+      "id": 102,
+      "name": "agent_project_reviews"
+    },
+    {
+      "id": 103,
+      "name": "agent_check_history"
     }
   ],
   "sourceSha256": {
-    "packages/gateway/src/db/migrations.ts": "ea654ec2d8de7912ae79b25a6d2cbb7a579194b8ab352e5eb79432ae2b0bac09",
+    "packages/gateway/src/db/migrations.ts": "17cfff876e0cd28a563f7e24b8321fdea084943e707e2a3afc528107586714dc",
     "packages/gateway/src/db/connection.ts": "f5f227422e0d9e23f05afcced86f15581b6fc8611b021d007540b3f0b5563ea5",
     "packages/gateway/src/db/sqlite-shim.ts": "910cc9a8d0448693e9a5e147f3af3e0fb61f65db1e0f175709147320cad44ba3"
   },
   "prefixCoverage": {
     "first": 0,
-    "last": 100,
+    "last": 103,
     "classification": "synthetic current-definition prefixes, not archived released databases",
     "skippedPrefixes": []
   },
@@ -451,7 +463,10 @@
     "agent_work",
     "agent_memory_owners",
     "agent_event_receipts",
-    "agent_usage"
+    "agent_usage",
+    "project_skill_proposal_revisions",
+    "agent_project_reviews",
+    "agent_check_history"
   ],
   "requiredIndexes": [
     "idx_messages_session",
@@ -476,7 +491,9 @@
     "agent_work_pending",
     "agent_work_thread",
     "agent_work_active",
-    "agent_receipts_by_rule"
+    "agent_receipts_by_rule",
+    "agent_project_reviews_due",
+    "agent_check_recent"
   ],
   "rollbackPolicy": {
     "supported": "quiesce all writers; restore a pre-upgrade SQLite snapshot to a fresh database path and run the matching old application version",
@@ -501,11 +518,13 @@
   "tableCoverage": {
     "_migrations": "migration-ledger",
     "account_invitations": "structural-only",
+    "agent_check_history": "structural-only",
     "agent_control": "representative-payload-retention",
     "agent_event_receipts": "structural-only",
     "agent_events": "structural-only",
     "agent_github_apps": "structural-only",
     "agent_memory_owners": "structural-only",
+    "agent_project_reviews": "structural-only",
     "agent_source_cursors": "structural-only",
     "agent_subscriptions": "structural-only",
     "agent_thread_activities": "structural-only",
@@ -568,6 +587,7 @@
     "persona_agents": "structural-only",
     "plugins": "structural-only",
     "project_members": "structural-only",
+    "project_skill_proposal_revisions": "structural-only",
     "project_skill_proposals": "structural-only",
     "project_state": "structural-only",
     "projects": "structural-only",
