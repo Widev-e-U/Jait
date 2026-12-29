@@ -197,7 +197,7 @@ async fn git_revision_port_uses_parallel_argv_reads_and_preserves_failure_semant
     use std::collections::BTreeMap;
     for (status, error, expected) in [
         ("", false, Some("abc")),
-        ("\n", false, Some("abc:dirty")),
+        ("malformed", false, None),
         ("", true, None),
     ] {
         let events = Arc::new(Mutex::new(vec![]));
@@ -234,7 +234,17 @@ async fn git_revision_port_uses_parallel_argv_reads_and_preserves_failure_semant
             *events.lock().unwrap(),
             vec![
                 vec!["-C", "/repo;touch /no", "rev-parse", "HEAD"],
-                vec!["-C", "/repo;touch /no", "status", "--porcelain"]
+                vec![
+                    "-C",
+                    "/repo;touch /no",
+                    "status",
+                    "--porcelain",
+                    "-z",
+                    "--no-renames",
+                    "-uall",
+                    "--",
+                    "."
+                ]
             ]
         );
     }
@@ -425,5 +435,45 @@ async fn pre_cancelled_index_has_no_filesystem_or_database_effects() {
     );
     if work.exists() {
         tokio::fs::remove_dir_all(work).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn status_is_read_only_and_counts_distinct_sessions_in_scope() {
+    let mut service = service(
+        &workspace(),
+        Arc::new(|_| Box::pin(async { unreachable!() })),
+    );
+    Arc::get_mut(&mut service).unwrap().revision =
+        Arc::new(|_| Box::pin(async { Some("new".into()) }));
+    for session in ["one", "one", "two"] {
+        service.record_lookup("/repo", "alice", session, "query");
+    }
+    service.record_lookup("/repo", "alice", "two", "shortestPath");
+    for (user, root) in [("bob", "/repo"), ("alice", "/other")] {
+        assert_eq!(
+            service.status(root, Some(user)).await.unwrap()["toolUsage"]["queries"],
+            0
+        );
+    }
+    for (revision, expected) in [
+        (Some("old"), "stale"),
+        (Some("new"), "current"),
+        (None, "unknown"),
+    ] {
+        service
+            .save(
+                "/repo",
+                Some("alice"),
+                json!({"status":"ready","sourceRevision":revision}),
+            )
+            .await
+            .unwrap();
+        let status = service.status("/repo", Some("alice")).await.unwrap();
+        assert_eq!(status["freshness"], expected);
+        assert_eq!(
+            status["toolUsage"],
+            json!({"queries":3,"paths":1,"sessions":2})
+        );
     }
 }

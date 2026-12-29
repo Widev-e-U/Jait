@@ -1,0 +1,10 @@
+#!/bin/sh
+IFS= read -r request
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"authMethods":[{"id":"other","name":"Other"},{"id":"chat-gpt","name":"ChatGPT"}],"agentCapabilities":{"auth":{"logout":true}}}}'
+IFS= read -r second || exit 0
+case "$second" in
+  *'"authenticate"'*) : > "${HOME:?}/state/browser-authenticate" ;;
+  *'"logout"'*) : > "${HOME:?}/state/browser-logout" ;;
+esac
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
+IFS= read -r more

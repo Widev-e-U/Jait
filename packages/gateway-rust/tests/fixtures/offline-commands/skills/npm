@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+case "$0" in */demo-tool) exit 0 ;; esac
+: > "$HOME/installer-started"
+[ -z "${JWT_SECRET:-}" ] || exit 8
+[ "$#" = 4 ] && [ "$1" = install ] && [ "$2" = -g ] && [ "$3" = -- ] || exit 9
+if [ "$4" = fail-pkg ]; then
+  echo "simulated npm failure" >&2
+  exit 7
+fi
+if [ "$4" = '@scope/demo-tool' ]; then
+  printf '%s' "$4" > "$HOME/installed-pkg"
+  /bin/ln -s "$0" "$HOME/bin/demo-tool"
+  echo "installed $4"
+  exit 0
+fi
+exit 10

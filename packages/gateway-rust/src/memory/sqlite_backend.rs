@@ -4,7 +4,7 @@ use super::entries::{MemoryBackend, MemoryEntry, MemoryScope, MemorySource};
 use crate::services::storage::Storage;
 use rusqlite::{Connection, OptionalExtension, params};
 pub struct SqliteMemoryBackend<'a>(Storage<'a>);
-fn entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryEntry> {
+pub(crate) fn entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryEntry> {
     let scope: String = r.get(1)?;
     Ok(MemoryEntry {
         id: r.get(0)?,

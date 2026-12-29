@@ -45,6 +45,26 @@ async fn fixture_call(
     step: &Value,
     effect: &GithubEffect,
 ) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
+    if step["op"] == "verify"
+        || (step["op"] == "test" && {
+            let stored = service.get(db, user, agent)?;
+            stored["status"] != "connected" || stored["installationId"].is_null()
+        })
+    {
+        let mut prepared = service.prepare_verification(db, user, agent)?;
+        loop {
+            let completed = prepared.execute(effect).await;
+            match service.finish_verification(db, completed)? {
+                GithubVerificationProgress::Request(next) => prepared = *next,
+                GithubVerificationProgress::Complete(value) => {
+                    if step["op"] == "verify" {
+                        return Ok(value);
+                    }
+                    break;
+                }
+            }
+        }
+    }
     if ["token", "test", "env"].contains(&step["op"].as_str().unwrap_or("")) {
         let stored = service.get(db, user, agent)?;
         if step["op"] == "env"
@@ -70,16 +90,6 @@ async fn fixture_call(
         }
         let prepared = service.prepare_repositories(db, user, agent, &minted)?;
         return service.finish_call(db, prepared.execute(effect).await);
-    }
-    if step["op"] == "verify" {
-        let mut prepared = service.prepare_verification(db, user, agent)?;
-        loop {
-            let completed = prepared.execute(effect).await;
-            match service.finish_verification(db, completed)? {
-                GithubVerificationProgress::Request(next) => prepared = *next,
-                GithubVerificationProgress::Complete(value) => return Ok(value),
-            }
-        }
     }
     let prepared = if step["op"] == "attach" {
         service.prepare_installation(db, user, agent, step["installation"].as_str().unwrap())?
@@ -1132,9 +1142,12 @@ fn verification_refreshes_metadata_without_crossing_owner_or_installation_bounda
             save("u", "other", "123", RSA_KEY),
         ];
         let mut responses = vec![app_response()];
-        if let Some(data) = installation {
+        if let Some(mut data) = installation {
+            data["id"] = json!("../42/?# 😀");
             steps.push(bound_installation());
             responses.push(json!({"status":200,"data":data}));
+        } else {
+            responses.push(json!({"status":200,"data":[]}));
         }
         steps.push(verify_step(responses));
         steps.push(json!({"op":"list","user":"u"}));
@@ -1142,6 +1155,113 @@ fn verification_refreshes_metadata_without_crossing_owner_or_installation_bounda
         compare(json!(steps), false);
     }
 }
+#[test]
+fn discovery_checks_every_active_candidate_and_recovers_only_a_unique_installation() {
+    for entries in [
+        json!([]),
+        json!([{"id":7,"suspended_at":"yesterday"}]),
+        json!([{"id":7},{"id":42}]),
+        json!([null,{"id":"7"}]),
+        json!([{"id":7,"suspended_at":"yesterday"},{"id":42,"app_id":123,"account":{"login":"owner","type":"Organization"},"permissions":{"contents":"read"},"repository_selection":"selected"}]),
+    ] {
+        compare(
+            json!([
+                save("u","a","123",RSA_KEY),
+                verify_step(vec![app_response(),json!({"status":200,"data":entries})]),
+                {"op":"get","user":"u","agent":"a"}
+            ]),
+            false,
+        );
+    }
+}
+
+#[test]
+fn discovery_after_missing_installation_evicts_the_previous_credential() {
+    compare(
+        json!([
+            save("u","a","123",RSA_KEY), bound_installation(),
+            token_step("token",vec![token_response("old-fixture")]),
+            verify_step(vec![app_response(),json!({"status":404,"data":{"message":"gone"}}),
+                json!({"status":200,"data":[{"id":84,"account":{"login":"new-owner"}}]})]),
+            token_step("token",vec![token_response("new-fixture")]),
+            {"op":"get","user":"u","agent":"a"}
+        ]),
+        false,
+    );
+}
+
+#[test]
+fn discovery_failures_keep_the_original_installation_rejection() {
+    for discovery in [
+        json!({"error":"discovery failed"}),
+        json!({"status":403,"data":{"message":"denied"}}),
+        json!({"status":200,"data":{"id":42}}),
+        json!({"status":200,"data":[{"id":1},{"id":2}]}),
+    ] {
+        compare(
+            json!([
+                save("u","a","123",RSA_KEY),bound_installation(),
+                verify_step(vec![app_response(),json!({"status":404,"data":{"message":"gone"}}),discovery]),
+                {"op":"get","user":"u","agent":"a"}
+            ]),
+            false,
+        );
+    }
+}
+
+#[tokio::test]
+async fn stale_discovery_cannot_reconnect_a_disconnected_agent() {
+    let (service, worker) = verification_worker_fixture().await;
+    let active = service.clone();
+    let mut prepared = worker
+        .run(move |db| active.prepare_verification(db, "u", "a"))
+        .await
+        .unwrap();
+    for (status, body) in [
+        (200, r#"{"id":123,"slug":"test"}"#),
+        (404, r#"{"message":"gone"}"#),
+    ] {
+        let reply: GithubEffect = Arc::new(move |_| {
+            Box::pin(async move {
+                Ok(GithubResponse {
+                    status,
+                    body: body.as_bytes().to_vec(),
+                })
+            })
+        });
+        let done = prepared.execute(&reply).await;
+        let active = service.clone();
+        let GithubVerificationProgress::Request(next) = worker
+            .run(move |db| active.finish_verification(db, done))
+            .await
+            .unwrap()
+        else {
+            panic!("expected another request")
+        };
+        prepared = *next;
+    }
+    let reply: GithubEffect = Arc::new(move |request| {
+        assert!(request.url.ends_with("/app/installations?per_page=10"));
+        Box::pin(async {
+            Ok(GithubResponse {
+                status: 200,
+                body: br#"[{"id":84}]"#.to_vec(),
+            })
+        })
+    });
+    let pending = prepared.execute(&reply).await;
+    worker
+        .run(move |db| {
+            service.disconnect(db, "u", "a")?;
+            assert!(service.finish_verification(db, pending).is_err());
+            assert_eq!(service.get(db, "u", "a")?, Value::Null);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    worker.shutdown().await.unwrap();
+}
+
 #[test]
 fn verification_app_failures_and_mismatches_preserve_reference_status_and_diagnostics() {
     for response in [
@@ -1169,8 +1289,13 @@ fn verification_installation_failures_revoke_even_forbidden_and_network_errors()
         json!({"status":422,"data":{"message":"bad id"}}),
         json!({"status":500,"data":{}}),
     ] {
+        let missing = response["status"] == 404;
+        let mut replies = vec![app_response(), response];
+        if missing {
+            replies.push(json!({"status":200,"data":[]}));
+        }
         compare(
-            json!([save("u","a","123",RSA_KEY),bound_installation(),verify_step(vec![app_response(),response]),{"op":"get","user":"u","agent":"a"}]),
+            json!([save("u","a","123",RSA_KEY),bound_installation(),verify_step(replies),{"op":"get","user":"u","agent":"a"}]),
             false,
         );
     }
@@ -1192,7 +1317,10 @@ fn verification_sparse_app_success_matches_missing_null_and_empty_metadata() {
         compare(
             json!([
                 save("u", "a", "123", RSA_KEY),
-                verify_step(vec![json!({"status":200,"data":data})])
+                verify_step(vec![
+                    json!({"status":200,"data":data}),
+                    json!({"status":200,"data":[]})
+                ])
             ]),
             false,
         );
@@ -1200,7 +1328,7 @@ fn verification_sparse_app_success_matches_missing_null_and_empty_metadata() {
 }
 #[test]
 fn verification_uses_configured_enterprise_api_for_both_signed_requests() {
-    let call = json!({"op":"nativegithubstore.run","now":NOW,"apiBase":"https://enterprise.invalid/api/v3///","steps":[save("u","a","123",RSA_KEY),bound_installation(),verify_step(vec![app_response(),json!({"status":200,"data":{}})])]});
+    let call = json!({"op":"nativegithubstore.run","now":NOW,"apiBase":"https://enterprise.invalid/api/v3///","steps":[save("u","a","123",RSA_KEY),bound_installation(),verify_step(vec![app_response(),json!({"status":200,"data":{"id":"../42/?# 😀"}})])]});
     assert_eq!(run(&call), reference(call));
 }
 
@@ -1257,7 +1385,7 @@ async fn verification_worker_rejects_stale_results_at_both_network_boundaries() 
                             } else if index == 0 {
                                 br#"{"id":123,"slug":"verified","name":"Verified App"}"#.to_vec()
                             } else {
-                                br#"{"account":{"login":"fresh"}}"#.to_vec()
+                                br#"{"id":42,"account":{"login":"fresh"}}"#.to_vec()
                             },
                         })
                     })

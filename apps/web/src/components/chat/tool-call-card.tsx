@@ -1,5 +1,5 @@
 import { subscribeGatewayRefresh } from '@/lib/gateway-events'
-import { decodeLegacyJaitMcpToolName, parseJaitMcpToolReference, readJaitMcpToolWrapper, stripJaitInternalResultMetadata, unwrapJaitMcpToolResult } from '@jait/shared'
+import { decodeLegacyJaitMcpToolName, parseJaitMcpToolReference, stripJaitInternalResultMetadata, unwrapJaitMcpToolResult } from '@jait/shared'
 import { coalesceQuestionCalls } from './user-question-calls'
 import { UserQuestionResult } from './user-question-result'
 import { EmailToolView } from '@/components/email/email-tool-view'
@@ -19,12 +19,13 @@ import { StructuredDataView, StructuredJsonCard, humanizeStructuredKey } from '@
 import { parseToolJsonOutput } from '@/lib/tool-json-output'
 import { SECURITY_TOOL_LABELS, getSecurityResultSummary, isSecurityToolName } from '@/lib/security-tool-results'
 import { BrowserActivityView } from '@/components/chat/browser-activity-view'
+import { browserCaptureSuppressed } from '@/lib/browser-activity'
 import { EditDiffView } from '@/components/chat/edit-diff-view'
 import { FileIcon } from '@/components/icons/file-icons'
 import { getChatImageSource, resolveChatImageUrl } from '@/lib/chat-image-url'
 import { useGatewayImage } from '@/hooks/useGatewayImage'
 import { providerRows, providerTool } from '@/lib/provider-tool'
-import { humanizeToolName, getMcpToolLabel, getToolCallBodyKind, getToolFilePath, getToolFilePaths, getToolImageDataUri, getToolImagePath, isAgentToolName, isMcpToolName, normalizeToolArgs, normalizeToolName, summarizeToolArguments, getCodeModeExecuteCode, isCodeModeExecute, summarizeCodeModeExecute } from '@/lib/tool-call-body'
+import { humanizeToolName, getJaitMcpToolArgs, getMcpToolLabel, getStoredJaitMcpWrapper, getToolCallBodyKind, getToolFilePath, getToolFilePaths, getToolImageDataUri, getToolImagePath, isAgentToolName, isMcpToolName, normalizeToolArgs, normalizeToolName, summarizeToolArguments, getCodeModeExecuteCode, isCodeModeExecute, summarizeCodeModeExecute } from '@/lib/tool-call-body'
 import { getApiUrl } from '@/lib/gateway-url'
 import { agentsApi } from '@/lib/agents-api'
 import type { ThreadActivity } from '@/lib/agents-api'
@@ -270,7 +271,9 @@ function getAgentOperationLabels(tool: string, args: Record<string, unknown>): A
 function getToolMeta(tool: string) {
   const normalized = normalizeTool(tool)
   if (isSecurityToolName(normalized)) return { icon: Shield, label: SECURITY_TOOL_LABELS[normalized], color: 'text-sky-500' }
-  return toolMeta[normalized] ?? { icon: Terminal, label: humanizeToolName(normalized), color: 'text-muted-foreground' }
+  if (toolMeta[normalized]) return toolMeta[normalized]
+  if (normalized.startsWith('browser.')) return { icon: Globe, label: humanizeToolName(normalized), color: 'text-cyan-500' }
+  return { icon: Terminal, label: humanizeToolName(normalized), color: 'text-muted-foreground' }
 }
 
 /**
@@ -295,6 +298,9 @@ export function getToolInvocationLabels(
     ? resultData as Record<string, unknown>
     : undefined
   const normalizedArgs = normalizeToolArgs(normalized, getJaitMcpToolArgs(args), resultRecord)
+  if (isBrowserAction(normalized) && browserCaptureSuppressed(resultRecord)) {
+    return { running: 'Private browser action', done: 'Private browser action' }
+  }
   if (isSecurityToolName(normalized)) return { running: 'Running ' + SECURITY_TOOL_LABELS[normalized], done: SECURITY_TOOL_LABELS[normalized] }
   const fileName = (() => {
     const p = getToolFilePath(normalized, normalizedArgs, resultData, resultMessage)
@@ -490,24 +496,7 @@ export function formatMcpHeaderText(
   return invocationLabel
 }
 
-function getStoredJaitMcpWrapper(args?: Record<string, unknown>) {
-  // Ordinary tool arguments can also contain server and tool fields.
-  const isAntigravityMcpTitle = typeof args?.title === 'string' && args.title.startsWith('MCP Tool ')
-  if (
-    args?.title !== 'mcp'
-    && !isAntigravityMcpTitle
-    && args?.arguments == null
-    && args?.Arguments == null
-    && args?.args == null
-    && args?.input == null
-  ) return undefined
-  return readJaitMcpToolWrapper(args)
-}
-
-export function getJaitMcpToolArgs(args: Record<string, unknown>): Record<string, unknown> {
-  if (!getStoredJaitMcpWrapper(args)) return args
-  return parseStructuredRecord(args.arguments ?? args.Arguments ?? args.args ?? args.input) ?? {}
-}
+export { getJaitMcpToolArgs }
 
 export function getJaitMcpToolName(
   toolName: string,
@@ -1220,15 +1209,6 @@ export function getToolCallWrapperIconKind(calls: ToolCallInfo[]): 'terminal' | 
   return 'generic'
 }
 
-function getToolCallWrapperIcon(calls: ToolCallInfo[]) {
-  const kind = getToolCallWrapperIconKind(calls)
-  if (kind === 'terminal') return Terminal
-  if (kind === 'code') return Code
-  if (kind === 'mcp') return Server
-  if (kind === 'web') return Globe
-  return Server
-}
-
 /** Format a tool call's primary display text (e.g. the command or file path) */
 export function getCallSummary(
   tool: string,
@@ -1242,6 +1222,7 @@ export function getCallSummary(
     ? resultData as Record<string, unknown>
     : undefined
   const normalizedArgs = normalizeToolArgs(normalized, getJaitMcpToolArgs(args), resultRecord)
+  if (isBrowserAction(normalized) && browserCaptureSuppressed(resultRecord)) return ''
   if (isSecurityToolName(normalized)) return getSecurityResultSummary(normalized, resultData, resultMessage) || displayStr(normalizedArgs.target ?? normalizedArgs.runId ?? normalizedArgs.findingId ?? normalizedArgs.scopeId)
   const filePath = getToolFilePath(normalized, normalizedArgs, resultData, resultMessage)
   // ── Core tools ──────────────────────────────────────────
@@ -1375,10 +1356,15 @@ export function getCallSummary(
   if (normalized === 'cron.list') return 'List cron jobs'
   if (normalized === 'os.query') return displayStr(normalizedArgs.query ?? args.query)
   if (normalized === 'os.install') return displayStr(normalizedArgs.package ?? args.package)
-  if (normalized === 'browser.navigate') return getUrlHost(normalizedArgs.url) ?? displayStr(normalizedArgs.url)
+  if (normalized === 'browser.navigate' || normalized === 'browser.open' || normalized === 'preview.open') {
+    // Rejected URLs may contain credentials. The activity card separately
+    // displays the validated page link with user information removed.
+    const url = normalizedArgs.url ?? args.url ?? normalizedArgs.target ?? args.target
+    return getUrlHost(url) ?? ''
+  }
   if (normalized === 'browser.snapshot') return 'Describe page'
   if (normalized === 'browser.click') return displayStr(normalizedArgs.selector ?? args.selector)
-  if (normalized === 'browser.type') return `${displayStr(normalizedArgs.selector ?? args.selector)} ← ${displayStr(normalizedArgs.text ?? args.text)}`
+  if (normalized === 'browser.type') return displayStr(normalizedArgs.selector ?? args.selector)
   if (normalized === 'browser.scroll') return `x:${displayStr(normalizedArgs.x ?? args.x, '0')} y:${displayStr(normalizedArgs.y ?? args.y, '0')}`
   if (normalized === 'browser.select') return `${displayStr(normalizedArgs.selector ?? args.selector)} = ${displayStr(normalizedArgs.value ?? args.value)}`
   if (normalized === 'browser.wait') return `${displayStr(normalizedArgs.selector ?? args.selector)} (${displayStr(normalizedArgs.timeoutMs ?? args.timeoutMs, '10000')}ms)`
@@ -1386,7 +1372,6 @@ export function getCallSummary(
   if (normalized === 'browser.record' && (normalizedArgs.action ?? args.action) === 'capture') return 'GIF'
   if (normalized === 'browser.search') return displayStr(normalizedArgs.query) || extractSiteFromText(resultMessage) || 'search'
   if (normalized === 'browser.fetch') return getUrlHost(normalizedArgs.url) ?? extractSiteFromText(resultMessage) ?? displayStr(normalizedArgs.url)
-  if (normalized === 'browser.open' || normalized === 'preview.open') return displayStr(normalizedArgs.url ?? args.url ?? normalizedArgs.target ?? args.target)
   if (normalized === 'surfaces.start') return `Start ${displayStr(normalizedArgs.type ?? args.type, 'surface')}`
   if (normalized === 'surfaces.stop') return `Stop ${displayStr(normalizedArgs.surfaceId ?? args.surfaceId, 'surface')}`
   if (normalized === 'surfaces.list') return 'List surfaces'
@@ -1947,6 +1932,7 @@ export function formatOutput(result: ToolCallInfo['result'], tool?: string): str
     ? result.data as Record<string, unknown>
     : undefined
   const normalizedTool = normalizeTool(tool ?? '')
+  if (isBrowserAction(normalizedTool) && browserCaptureSuppressed(data)) return ''
   if (normalizedTool === 'tools.search') {
     const toolsOutput = formatToolSearchResults(result.data, result.message)
     if (toolsOutput) return toolsOutput
@@ -3597,9 +3583,22 @@ export function computeAgentNesting(calls: ToolCallInfo[]): {
 
   for (const call of calls) {
     if (!call.parentCallId) continue
-    if (!callMap.has(call.parentCallId)) continue
-    const existing = childMap.get(call.parentCallId) ?? []
-    childMap.set(call.parentCallId, [...existing, call])
+    let parent = callMap.get(call.parentCallId)
+    if (!parent) continue
+    const tool = getJaitMcpToolName(call.tool, undefined, call.args) ?? normalizeTool(call.tool)
+    if (isBrowserAction(tool)) {
+      // Only agent cards render their children. Display a chained browser
+      // action alongside the script or workflow, inside its owning agent.
+      const seen = new Set([call.callId])
+      while (parent && !isAgentToolName(getJaitMcpToolName(parent.tool, undefined, parent.args) ?? parent.tool)) {
+        if (seen.has(parent.callId)) { parent = undefined; break }
+        seen.add(parent.callId)
+        parent = parent.parentCallId ? callMap.get(parent.parentCallId) : undefined
+      }
+      if (!parent) continue
+    }
+    const existing = childMap.get(parent.callId) ?? []
+    childMap.set(parent.callId, [...existing, call])
     parentSet.add(call.callId)
   }
 
@@ -3612,6 +3611,8 @@ export function computeAgentNesting(calls: ToolCallInfo[]): {
     for (let j = i + 1; j < calls.length; j++) {
       const candidate = calls[j]
       if (parentSet.has(candidate.callId)) continue
+      // A call displayed beside its explicit parent already has an owner.
+      if (candidate.parentCallId && callMap.has(candidate.parentCallId)) continue
       // Never adopt another agent call by lifetime alone. Specialists delegated
       // in the same round run concurrently, so the second one starts while the
       // first is still running — the heuristic would swallow it as a child and
@@ -3667,6 +3668,28 @@ interface ToolCallCardProps {
   hideBottomConnector?: boolean
 }
 
+function isBrowserAction(tool: string) {
+  return tool.startsWith('browser.') || tool.startsWith('preview.')
+}
+
+function toolDisplayContent(
+  tool: string,
+  args: Record<string, unknown>,
+  data: Record<string, unknown> | undefined,
+  status: ToolCallInfo['status'],
+  result: ToolCallInfo['result'],
+  streamed?: string,
+) {
+  // A requested capture path can refer to an older file. Only display it after
+  // a successful, shareable result, including when classifying collapsed rows.
+  const browser = isBrowserAction(tool)
+  if (browser && browserCaptureSuppressed(data)) return { displayOutput: '', screenshotPath: null }
+  const screenshotPath = browser && status !== 'success' ? null : getToolImagePath(tool, args, data, result?.message)
+  const finalOutput = formatOutput(result, tool)
+  const displayOutput = isGenericCompletion(finalOutput) && streamed?.trim() ? streamed : finalOutput || streamed || ''
+  return { displayOutput, screenshotPath }
+}
+
 function isInlineToolBodyKind(bodyKind: ReturnType<typeof getToolCallBodyKind>): boolean {
   return bodyKind === 'questionAnswers' || bodyKind === 'emailView' || bodyKind === 'browserActivity' || bodyKind === 'browserScreenshot' || bodyKind === 'imageView' || bodyKind === 'security' || bodyKind === 'jaitLink' || bodyKind === 'mermaidDiagram'
 }
@@ -3679,14 +3702,15 @@ export function isInlineToolCall(call: ToolCallInfo): boolean {
     ? normalizedResult.data as Record<string, unknown>
     : undefined
   const normalizedArgs = normalizeToolArgs(displayTool, getJaitMcpToolArgs(call.args), resultData)
-  const screenshotPath = getToolImagePath(displayTool, normalizedArgs, resultData, normalizedResult?.message)
+  const status = call.status === 'success' && normalizedResult?.ok === false ? 'error' : call.status
+  const { displayOutput, screenshotPath } = toolDisplayContent(displayTool, normalizedArgs, resultData, status, normalizedResult, call.streamingOutput)
   const imageDataUri = getToolImageDataUri(displayTool, normalizedArgs, resultData)
 
   return isInlineToolBodyKind(getToolCallBodyKind({
     tool: displayTool,
     args: normalizedArgs,
-    status: call.status === 'success' && normalizedResult?.ok === false ? 'error' : call.status,
-    displayOutput: formatOutput(normalizedResult, displayTool) || call.streamingOutput || '',
+    status,
+    displayOutput,
     snapshotText: typeof resultData?.snapshot === 'string' ? resultData.snapshot : null,
     screenshotPath,
     imageDataUri,
@@ -4287,10 +4311,7 @@ function ToolCallCardInner({
   const { cardRef, anchorToggle } = useToolCardToggleAnchor<HTMLDivElement>()
   const summary = getCallSummary(displayTool, normalizedArgs, call.result?.data, call.result?.message)
   const editDiffCounts = getEditDiffCounts(displayTool, normalizedArgs)
-  const finalOutput = formatOutput(call.result, displayTool)
-  const displayOutput = (isGenericCompletion(finalOutput) && call.streamingOutput?.trim())
-    ? call.streamingOutput
-    : finalOutput || call.streamingOutput || ''
+  const { displayOutput, screenshotPath } = toolDisplayContent(displayTool, normalizedArgs, resultData, call.status, call.result, call.streamingOutput)
   const listOutput = provider && call.status === 'success' ? displayOutput : ''
   const rows = useMemo(() => providerRows(listOutput), [listOutput])
   const toolSearchItems = displayTool === 'tools.search'
@@ -4306,7 +4327,6 @@ function ToolCallCardInner({
     ? new Set(searchEntries.map((entry) => entry.path)).size
     : 0
   const snapshotText = typeof resultData?.snapshot === 'string' ? resultData.snapshot : null
-  const screenshotPath = getToolImagePath(displayTool, normalizedArgs, resultData, call.result?.message)
   const imageDataUri = getToolImageDataUri(displayTool, normalizedArgs, resultData)
   const isPersistentTerminal = (displayTool.startsWith('terminal.') && displayTool !== 'terminal.execution') || displayTool === 'jait.terminal' || (displayTool === 'execute' && !codeModeExecute)
   const isTerminal = isPersistentTerminal
@@ -4587,9 +4607,13 @@ function ToolCallCardInner({
   const subAgentSummary = codexSubAgent
     ? codexSubAgent.task ?? codexSubAgent.id
     : summary || (isActive ? 'Working' : 'Completed')
-  const invocationLabel = call.status === 'error' && agentOperationLabels
-    ? agentOperationLabels.failed
-    : isActive ? invocationLabels.running : invocationLabels.done
+  let invocationLabel = isActive ? invocationLabels.running : invocationLabels.done
+  if (call.status === 'error' && agentOperationLabels) invocationLabel = agentOperationLabels.failed
+  if (call.status === 'error' && isBrowserAction(displayTool)) {
+    invocationLabel = displayTool === 'browser.open' || displayTool === 'preview.open'
+      ? 'Could not open browser'
+      : getToolMeta(displayTool).label + ' failed'
+  }
   const fileSummaryActionLabel = showFileSummary
     ? getFileSummaryActionLabel(displayTool, isActive)
     : invocationLabel
@@ -5306,29 +5330,30 @@ function ToolCallGroupInner({ calls, collapsible, threadControlThreads, onOpenTe
   const totalSuccessCount = completedCalls.filter(c => c.status === 'success').length
   const totalErrorCount = completedCalls.filter(c => c.status === 'error').length
 
+  const groupHeader = shouldCollapseGroup && (
+    <button
+      type="button"
+      aria-expanded={!!groupOpen}
+      onClick={() => setGroupOpen(!groupOpen)}
+      className="flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-2 text-xs text-muted-foreground transition-colors hover:bg-muted/35"
+    >
+      <ChevronRight className={cn('h-3.5 w-3.5 shrink-0', groupOpen && 'rotate-90')} />
+      <CompactToolSummary calls={completedCalls} animate={groupOpen === false} />
+      {totalSuccessCount > 0 && (
+        <span className="inline-flex items-center gap-0.5 text-green-500">
+          <CheckCircle2 className="h-3 w-3" /> {totalSuccessCount}
+        </span>
+      )}
+      {totalErrorCount > 0 && (
+        <span className="inline-flex items-center gap-0.5 text-red-500">
+          <XCircle className="h-3 w-3" /> {totalErrorCount}
+        </span>
+      )}
+    </button>
+  )
+
   if (shouldCollapseGroup && !groupOpen) {
-    return (
-      <div className="my-2">
-        <button
-          type="button"
-          onClick={() => setGroupOpen(true)}
-          className="flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-2 text-xs text-muted-foreground transition-colors hover:bg-muted/35"
-        >
-          <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-          <CompactToolSummary calls={completedCalls} animate={groupOpen === false} />
-          {totalSuccessCount > 0 && (
-            <span className="inline-flex items-center gap-0.5 text-green-500">
-              <CheckCircle2 className="h-3 w-3" /> {totalSuccessCount}
-            </span>
-          )}
-          {totalErrorCount > 0 && (
-            <span className="inline-flex items-center gap-0.5 text-red-500">
-              <XCircle className="h-3 w-3" /> {totalErrorCount}
-            </span>
-          )}
-        </button>
-      </div>
-    )
+    return <div className="my-2">{groupHeader}</div>
   }
 
   const needsCollapse = !showAll && completedCalls.length > MAX_VISIBLE_COMPLETED
@@ -5339,16 +5364,7 @@ function ToolCallGroupInner({ calls, collapsible, threadControlThreads, onOpenTe
 
   return (
     <div className="my-2">
-      {shouldCollapseGroup && (
-        <button
-          type="button"
-          onClick={() => setGroupOpen(false)}
-          className="mb-1 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/35"
-        >
-          <ChevronRight className="h-3 w-3 rotate-90 transition-transform" />
-          <span>Collapse {summarizeCollapsedToolCalls(completedCalls)}</span>
-        </button>
-      )}
+      {groupHeader}
       {needsCollapse && (
         <button
           type="button"
@@ -5451,20 +5467,24 @@ export function shouldInitiallyCollapseAgentToolCallWrapper(calls: ToolCallInfo[
 
 function AgentToolCallWrapperInner({ provider: _provider, calls, isStreaming, threadControlThreads, onOpenTerminal, onOpenDiff, renderInlineSecretPrompt, onApprovalResponse }: AgentToolCallWrapperProps) {
   calls = coalesceQuestionCalls(calls.filter(shouldRenderToolCall))
-  const [open, setOpen] = useState<boolean | null>(() => shouldInitiallyCollapseAgentToolCallWrapper(calls, isStreaming) ? null : true)
+  const [expansion, setExpansion] = useState<'restored' | 'open' | 'finished' | 'closed'>(() =>
+    shouldInitiallyCollapseAgentToolCallWrapper(calls, isStreaming) ? 'restored' : 'open')
   const [showAll, setShowAll] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const prevActiveRef = useRef(!shouldInitiallyCollapseAgentToolCallWrapper(calls, isStreaming))
 
   const isActive = !!isStreaming || calls.some(c => c.status === 'running' || c.status === 'pending')
   const hasInlineSecretPrompt = hasInlineSecretPromptForCalls(calls, renderInlineSecretPrompt)
-  const effectiveOpen = hasInlineSecretPrompt || open === true
+  const hasInlineActivity = calls.some(isInlineToolCall)
+  // Late inline results can arrive after history restoration or auto-collapse.
+  // Leave the group closed if the user explicitly dismissed it.
+  const effectiveOpen = hasInlineSecretPrompt || expansion === 'open' || (hasInlineActivity && expansion !== 'closed')
   const { cardRef, anchorToggle } = useToolCardToggleAnchor<HTMLDivElement>()
   const handleOpenChange = useCallback((nextOpen: boolean) => {
     if (hasInlineSecretPrompt && !nextOpen) return
     // Measure before the state flip, while the card still has its old height.
     anchorToggle()
-    setOpen(nextOpen)
+    setExpansion(nextOpen ? 'open' : 'closed')
   }, [anchorToggle, hasInlineSecretPrompt])
   // Compute agent nesting so inner-agent tool calls render inside the agent card
   const { childMap, parentSet } = useMemo(() => computeAgentNesting(calls), [calls])
@@ -5478,7 +5498,6 @@ function AgentToolCallWrapperInner({ provider: _provider, calls, isStreaming, th
   const completedAt = !isActive && calls.length > 0
     ? Math.max(...calls.map(c => c.completedAt ?? c.startedAt))
     : undefined
-  const SummaryIcon = getToolCallWrapperIcon(topLevelCalls)
 
   // Split into active and completed for inner collapsing
   const activeCalls = topLevelCalls.filter(c => c.status === 'running' || c.status === 'pending')
@@ -5489,12 +5508,10 @@ function AgentToolCallWrapperInner({ provider: _provider, calls, isStreaming, th
   const hiddenSuccessCount = needsInnerCollapse ? completedCalls.slice(0, hiddenCount).filter(c => c.status === 'success').length : 0
   const hiddenErrorCount = hiddenCount - hiddenSuccessCount
 
-  const hasInlineActivity = calls.some(isInlineToolCall)
-
   // Auto-collapse when the agent finishes
   useEffect(() => {
     if (hasInlineSecretPrompt) {
-      setOpen(true)
+      setExpansion('open')
       prevActiveRef.current = isActive
       return
     }
@@ -5506,7 +5523,7 @@ function AgentToolCallWrapperInner({ provider: _provider, calls, isStreaming, th
       // sizer observer absorbs the height change (chase while stuck, scroll
       // anchor while detached), which is what actually keeps rows from being
       // pulled under the composer.
-      setOpen(false)
+      setExpansion(current => current === 'closed' ? current : 'finished')
     }
     prevActiveRef.current = isActive
   }, [hasInlineSecretPrompt, hasInlineActivity, isActive, calls.length])
@@ -5534,16 +5551,7 @@ function AgentToolCallWrapperInner({ provider: _provider, calls, isStreaming, th
             effectiveOpen && 'rotate-90',
           )} />
           {isActive && <Loader2 className="h-4 w-4 shrink-0 text-muted-foreground animate-spin" />}
-          {isActive || !effectiveOpen ? (
-            <CompactToolSummary calls={topLevelCalls} animate={!isActive && open === false} />
-          ) : (
-            <>
-              <SummaryIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
-              <span className="text-sm font-medium text-foreground truncate">
-                {summarizeCollapsedToolCalls(topLevelCalls)}
-              </span>
-            </>
-          )}
+          <CompactToolSummary calls={topLevelCalls} animate={!isActive && !effectiveOpen && expansion !== 'restored'} />
           <div className="flex items-center gap-2 ml-auto text-xs text-muted-foreground tabular-nums shrink-0">
             {!isActive && errorCount > 0 && (
               <span className="text-red-500">{errorCount} failed</span>

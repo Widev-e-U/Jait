@@ -74,6 +74,31 @@ fn step_context(
     child
 }
 
+// Every announced browser step needs a matching result. A driver error may
+// contain typed values or paths, so never forward its text to the transcript.
+fn report_step_result(
+    ctx: &ToolExecutionContext,
+    tool: &str,
+    outcome: Result<ToolResult, String>,
+) -> Checked<ToolResult> {
+    let result = outcome.map_err(|_| "Browser action unavailable");
+    if let Some(emit) = &ctx.on_nested_event {
+        let (ok, message, data) = match &result {
+            Ok(value) => (value.ok, value.message.as_str(), value.data.as_ref()),
+            Err(message) => (false, *message, None),
+        };
+        let mut event = json!({
+            "type":"tool_result", "tool":tool, "call_id":ctx.action_id,
+            "ok":ok, "message":message,
+        });
+        if let Some(data) = data {
+            event["data"] = data.clone();
+        }
+        emit(event);
+    }
+    result
+}
+
 fn owner(ctx: &ToolExecutionContext) -> Checked<Scope> {
     let root = ctx.project_root.to_str().ok_or(INVALID)?;
     if ctx.session_id.is_empty() || ctx.user_id.is_empty() || root.is_empty() {
@@ -381,21 +406,7 @@ impl Workflows {
                 ()=tokio::time::sleep_until(deadline)=>{child.cancellation.cancel();nested.await},
                 result=&mut nested=>result,
             };
-            if let Ok(result) = &result
-                && let Some(emit) = &ctx.on_nested_event
-            {
-                let mut event = json!({
-                    "type":"tool_result",
-                    "tool":tool,
-                    "call_id":child.action_id,
-                    "ok":result.ok,
-                    "message":result.message,
-                });
-                if let Some(data) = &result.data {
-                    event["data"] = data.clone();
-                }
-                emit(event);
-            }
+            let result = report_step_result(&child, &tool, result);
             if child.cancellation.is_cancelled() || ctx.cancellation.is_cancelled() {
                 run.status = "cancelled".into();
             } else if let Ok(result) = result

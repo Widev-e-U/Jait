@@ -1,4 +1,5 @@
 import { browserMatrix } from './matrix-html.mjs';
+import { interfaceState as state, mappingCounts } from './matrix-interfaces.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { collectProgress, gatewaySourcePaths } from './progress.mjs';
@@ -22,8 +23,12 @@ for (const path of gatewaySourcePaths(root)) {
 }
 const groups = [['HTTP', api.http], ['WebSocket', api.ws], ['Services', api.services]];
 const all = groups.flatMap(([, entries]) => entries);
-const state = item => item.rustStatus ?? item.status;
-const pending = all.filter(x => state(x) !== 'native-tested');
+const { publicMappings, privateExclusions } = mappingCounts(all);
+const completed = publicMappings + privateExclusions;
+const pending = all.filter(x => ['native-untested', 'missing'].includes(state(x)));
+const privateEvents = all.filter(x => state(x) === 'private-tested');
+const breakdown = publicMappings + ' public mappings and ' + privateExclusions +
+  ' private exclusions. Exclusion tests verify that private events stay off the socket.';
 const line = cells => '| ' + cells.join(' | ') + ' |';
 function counts(values, keys) {
   const result = keys.map(key => values.filter(v => v === key).length);
@@ -34,32 +39,40 @@ const live = [...areas.values()].flat();
 const verified = live.filter(status => status === 'verified').length;
 const page = [
   '# Jait gateway migration matrix', '',
-  '**' + (all.length - pending.length) + ' of ' + all.length + ' interfaces have mapped Rust tests.** ' +
-    pending.length + ' remain open.', '',
+  '**' + completed + ' of ' + all.length + ' interfaces have mapped Rust tests.** ' +
+    breakdown + (pending.length ? ' ' + pending.length + ' remain open.' : ''), '',
   '**' + verified + ' of ' + live.length + ' live TypeScript files (' +
     (100 * verified / live.length).toFixed(2) + '%) have a verified ledger entry and an unchanged fingerprint.** ' +
     'The ledger covers ' + audit.total + ' files and marks ' + audit.recorded_verified +
-    ' verified. Review ' + drift.size + ' changed references before counting them again.', '',
+    ' verified.' + (drift.size ? ' Review ' + drift.size + ' changed references before counting them again.' : ''), '',
   'Test mappings and source reviews measure different things. Neither proves tests pass, measures lines translated or establishes readiness to switch gateways.', '',
   '## Interface coverage', '',
-  line(['Surface', 'TS entries', 'Test mapped', 'Reference only', 'Missing or incomplete', 'Mapped %']),
-  '|---|---:|---:|---:|---:|---:|',
+  line(['Surface', 'TS entries', 'Public mappings', 'Private exclusions', 'Reference only', 'Missing or incomplete', 'Mapped %']),
+  '|---|---:|---:|---:|---:|---:|---:|',
 ];
 for (const [label, entries] of [...groups, ['**Total**', all]]) {
-  const tally = counts(entries.map(state), ['native-tested', 'native-untested', 'missing']);
-  page.push(line([label, entries.length, ...tally, entries.length ? (100 * tally[0] / entries.length).toFixed(2) : '—']));
+  const { publicMappings, privateExclusions, referenceOnly, missing } = mappingCounts(entries);
+  const mapped = publicMappings + privateExclusions;
+  page.push(line([label, entries.length, publicMappings, privateExclusions, referenceOnly, missing,
+    entries.length ? (100 * mapped / entries.length).toFixed(2) : '—']));
 }
 page.push('', 'Each [inventory entry](../packages/gateway-rust/docs/api-inventory.md) has equal weight. WebSocket candidates are included. Rust-only scanner hits receive no credit.', '',
-  '## Open interfaces', '', line(['Surface', 'Contract', 'Next check']), '|---|---|---|');
+  '## Private events', '');
+if (privateEvents.length) {
+  page.push(line(['Candidate', 'Expected behavior', 'Rust test']), '|---|---|---|');
+  for (const x of privateEvents) {
+    const behavior = x.type === 'chat.shutdown'
+      ? 'The recovery checkpoint stays out of history, replay and socket hydration.'
+      : 'The desktop refreshes node registration locally. Neither socket receives the desktop notification.';
+    page.push(line(['`' + x.type + '`', behavior, x.exclusionTests.map(t => '`' + t.name + '`').join(', ')]));
+  }
+} else page.push('No private exclusions mapped.');
+page.push('', '## Open interfaces', '');
+if (pending.length) page.push(line(['Surface', 'Contract', 'Next check']), '|---|---|---|');
+else page.push('Every interface has a mapped test.');
 for (const x of pending) {
   page.push(line([x.method ?? x.direction ?? 'Service', '`' + (x.path ?? x.type ?? x.name) + '`',
-    x.type === 'resource.worker-changed' && x.clientOnly
-      ? 'Windows desktop IPC triggers node.hello. The binary verified node.updated and terminal denial on all three sharing changes while the notification stayed off both sockets.'
-      : x.type === 'chat.shutdown'
-        ? 'Internal recovery checkpoint. Binary tests verified recovery and exclusion from replay and socket hydration. No TypeScript broadcast found.'
-        : x.name === 'utcpConfiguredConnections'
-        ? 'Rust reviews up to sixteen approved and sixteen unapproved saved public HTTPS manuals in file order. The isolated binary tests cover vault-backed JSON and OpenAPI GETs with a Bearer prefix. TypeScript also visits enabled rows past those limits. The service still needs a Rust integration test for the inventory mapping.'
-        : state(x) === 'missing' ? 'Review TS behavior and implement gaps' : 'Verify with a black-box test']));
+    state(x) === 'missing' ? 'Review TS behavior and implement gaps' : 'Verify with a black-box test']));
 }
 page.push('', '## Source coverage', '',
   'Live TypeScript files grouped by directory. “Verified” is a [ledger label](../packages/gateway-rust/native-coverage.json) with an unchanged TS fingerprint. Changed entries need fresh review. Unreviewed entries have a ledger row awaiting review. Unmapped files lack a ledger row.', '',
@@ -80,12 +93,14 @@ page.push('', '## Where Rust improves on TypeScript', '',
 const path = 'docs/gateway-rust-matrix.md';
 const progressPath = 'packages/gateway-rust/docs/matrix-progress.json';
 const progress = JSON.stringify({
-  completed: all.length - pending.length,
+  completed,
   total: all.length,
+  publicMappings,
+  privateExclusions,
   unit: 'interfaces with mapped tests',
 }, null, 2) + '\n';
 const htmlPath = 'docs/gateway-rust-matrix.html';
-const { html, progress: green } = browserMatrix({ sources, read, page, groups, state, verified, live, pending, all });
+const { html, progress: green } = browserMatrix({ sources, read, page, groups, state, verified, live, pending, all, breakdown });
 const greenPath = 'packages/gateway-rust/docs/matrix-green.json';
 const greenOutput = JSON.stringify(green, null, 2) + '\n';
 page.splice(3, 0, '', '**All-green goal · ' + green.completed + '/' + green.total + ' squares.** Each green square requires a completed, tested advantage over TypeScript. Source files, interfaces and comparisons overlap.');

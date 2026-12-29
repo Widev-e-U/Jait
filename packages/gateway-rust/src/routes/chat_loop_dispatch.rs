@@ -3,6 +3,7 @@ use super::{
     Admission, AuthUser, ChatRoutes, SessionService, SessionStateService, UserService, Value,
     chat_queue, json, parse_chat_request, start_turn,
 };
+use crate::runtime::chat_projection::{TerminalReceiptReference, saved_wait_result};
 use crate::services::{
     background_command_continuation::{
         ContinuationError, ContinuationOptions, build_background_command_continuation_payload,
@@ -44,7 +45,7 @@ pub(super) async fn dispatch(
     if routes.turn_active(session_id) {
         return Some(Duration::from_millis(250));
     }
-    let state = reviewed(routes, session_id, &owner, initial.revision, reviewer).await?;
+    let state = reviewed(routes, session_id, &owner, initial, monitor, reviewer).await?;
     if let Some(delay) = remaining_delay(&state) {
         return Some(delay);
     }
@@ -166,13 +167,95 @@ fn remaining_delay(state: &ChatLoop) -> Option<Duration> {
     (remaining > 0.0).then(|| Duration::from_millis(remaining.ceil().clamp(250.0, 60_000.0) as u64))
 }
 
+enum ExecutionWait {
+    Ready,
+    Recovered(TerminalReceiptReference),
+    Blocked,
+    Unknown,
+}
+
+// Called only after checking running and settling watchers. A fresh monitor
+// knows nothing about prior commands, so absence alone cannot release a wait.
+fn resolve_execution_wait(
+    db: &rusqlite::Connection,
+    owner: &str,
+    session: &str,
+    state: &ChatLoop,
+    monitor: &BackgroundCommandMonitor,
+) -> ExecutionWait {
+    let Some(wait) = &state.wait_for_execution else {
+        return ExecutionWait::Ready;
+    };
+    if let (Ok(terminal), Ok(execution)) = (
+        String::from_utf16(&wait.terminal_id.0),
+        String::from_utf16(&wait.execution_id.0),
+    ) {
+        if let Some(view) = monitor
+            .chat_executions(owner, session)
+            .into_iter()
+            .find(|view| view.terminal_id == terminal && view.execution_id == execution)
+        {
+            return if view.status == "running" {
+                ExecutionWait::Blocked
+            } else {
+                ExecutionWait::Ready
+            };
+        }
+        if let Ok(Some(receipt)) = saved_wait_result(db, owner, session, &terminal, &execution) {
+            return ExecutionWait::Recovered(receipt);
+        }
+    }
+    ExecutionWait::Unknown
+}
+
+fn merge_recovered_result(
+    receipt: TerminalReceiptReference,
+    recent: &mut Vec<TerminalReceiptReference>,
+    references: &mut Vec<String>,
+) {
+    recent.retain(|entry| {
+        entry.terminal_id != receipt.terminal_id || entry.execution_id != receipt.execution_id
+    });
+    references.push(receipt.content);
+}
+
+fn execution_wait(
+    db: &rusqlite::Connection,
+    owner: &str,
+    session: &str,
+    state: &ChatLoop,
+    monitor: &BackgroundCommandMonitor,
+    runtime: LoopRuntime,
+) -> ExecutionWait {
+    let result = resolve_execution_wait(db, owner, session, state, monitor);
+    if !matches!(result, ExecutionWait::Unknown) {
+        return result;
+    }
+    let loops = ChatLoopService::new(db, runtime);
+    if let Ok(Some(current)) = loops.get(session, Some(owner))
+        && current.id == state.id
+    {
+        let _ = loops.stop_continuation(
+            session, owner, state.revision,
+            "The saved command result could not be verified. Check the original command before resuming this goal.",
+            false,
+        );
+    }
+    ExecutionWait::Blocked
+}
+
 async fn reviewed(
     routes: &ChatRoutes,
     session: &str,
     owner: &str,
-    revision: f64,
+    initial: ChatLoop,
+    monitor: &BackgroundCommandMonitor,
     reviewer: &SystemOne,
 ) -> Option<ChatLoop> {
+    let revision = initial.revision;
+    let goal_id = initial.id.clone();
+    let monitor = monitor.clone();
+    let runtime = routes.loop_runtime();
     let key = (session.to_owned(), owner.to_owned());
     let prepare_key = key.clone();
     let (local, review) = routes
@@ -180,6 +263,17 @@ async fn reviewed(
         .with_database(move |db| {
             let loops = ChatLoopService::new(db, LoopRuntime::default());
             let (session, owner) = prepare_key;
+            if !matches!(loops.get(&session, Some(&owner)), Ok(Some(ref live))
+                if live.id == initial.id && live.revision == revision && live.status == "running")
+            {
+                return Ok((None, None));
+            }
+            if matches!(
+                execution_wait(db, &owner, &session, &initial, &monitor, runtime),
+                ExecutionWait::Blocked
+            ) {
+                return Ok((None, None));
+            }
             let local = loops
                 .prepare_local_continuation(&session, revision, &owner)
                 .ok()
@@ -204,8 +298,11 @@ async fn reviewed(
         .auth
         .with_database(move |db| {
             let (session, owner) = key;
-            Ok(ChatLoopService::new(db, LoopRuntime::default())
-                .commit_continuation_review(&session, &owner, review)
+            let loops = ChatLoopService::new(db, LoopRuntime::default());
+            if !matches!(loops.get(&session, Some(&owner)), Ok(Some(ref live)) if live.id == goal_id) {
+                return Ok(None);
+            }
+            Ok(loops.commit_continuation_review(&session, &owner, review)
                 .ok()
                 .flatten())
         })
@@ -225,6 +322,8 @@ async fn continuation(
     let session = session.to_owned();
     let owner = owner.to_owned();
     let revision = state.revision;
+    let goal_id = state.id.clone();
+    let runtime = routes.loop_runtime();
     routes
         .auth
         .with_database(move |db| {
@@ -235,7 +334,7 @@ async fn continuation(
                 return Ok(None);
             };
             let Some(state) = read_chat_loop(record.metadata.as_deref())
-                .filter(|state| state.status == "running" && state.revision == revision)
+                .filter(|state| state.status == "running" && state.id == goal_id && state.revision == revision)
             else {
                 return Ok(None);
             };
@@ -253,6 +352,10 @@ async fn continuation(
             {
                 return Ok(None);
             }
+            let wait = execution_wait(db, &owner, &session, &state, &monitor, runtime);
+            if matches!(wait, ExecutionWait::Blocked) {
+                return Ok(None);
+            }
             let instructions = chat_loop_instructions(Some(&state))
                 .map(|text| String::from_utf16_lossy(&text.0))
                 .unwrap_or_default();
@@ -262,8 +365,11 @@ async fn continuation(
                 String::from_utf16_lossy(&state.next_message.0)
             };
             let mut notification = instructions;
-            let recent = crate::runtime::chat_projection::recent_terminal_receipts(db, &session)?;
+            let mut recent = crate::runtime::chat_projection::recent_terminal_receipts(db, &session)?;
             let mut terminal_references = monitor.running_execution_references(&session);
+            if let ExecutionWait::Recovered(receipt) = wait {
+                merge_recovered_result(receipt, &mut recent, &mut terminal_references);
+            }
             terminal_references.extend(recent.into_iter().map(|receipt| {
                 let mut content = receipt.content;
                 if let Some(execution) = monitor.inspect_execution(
@@ -343,6 +449,7 @@ async fn stop(routes: &ChatRoutes, session: &str, owner: &str, revision: f64, re
             session: session.to_owned(),
             title: title.to_owned(),
             body,
+            verification_pause: None,
         });
     }
 }

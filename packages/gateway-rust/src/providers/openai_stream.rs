@@ -66,9 +66,13 @@ pub(crate) struct ReportedTokens {
 impl ReportedTokens {
     pub(crate) fn add_acp(&mut self, usage: &Value) {
         if let Some(counts) = super::usage::parse_acp_usage(usage, "prompt") {
-            self.input = self.input.saturating_add(counts.input_tokens);
-            self.output = self.output.saturating_add(counts.output_tokens);
+            self.add_counts(&counts);
         }
+    }
+
+    pub(crate) fn add_counts(&mut self, counts: &super::usage::ModelUsage) {
+        self.input = self.input.saturating_add(counts.input_tokens);
+        self.output = self.output.saturating_add(counts.output_tokens);
     }
 
     pub(crate) fn add_stream(&mut self, usage: &Value) {
@@ -105,7 +109,7 @@ impl ReportedTokens {
         let total = self.total()?;
         Some(
             json!({"promptTokens":self.input,"completionTokens":self.output,
-            "totalTokens":total,"tokenUsageEstimated":false}),
+            "totalTokens":total,"tokenUsageEstimated":false,"costStatus":"unknown"}),
         )
     }
 }
@@ -121,7 +125,7 @@ fn usage_combines_followups_and_rounds_without_copying_provider_metadata() {
     rounds.add_stream(&json!({"prompt_tokens":5,"completion_tokens":6}));
     assert_eq!(
         rounds.summary().unwrap(),
-        json!({"promptTokens":12,"completionTokens":9,"totalTokens":21,"tokenUsageEstimated":false})
+        json!({"promptTokens":12,"completionTokens":9,"totalTokens":21,"tokenUsageEstimated":false,"costStatus":"unknown"})
     );
 }
 

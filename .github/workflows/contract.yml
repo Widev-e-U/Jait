@@ -28,6 +28,7 @@ on:
       - "rust-toolchain*"
       - "scripts/**"
       - "tests/contract/**"
+      - "tests/contract-audit/**"
       - "tests/e2e/scripts/run-isolated.mjs"
       - "tests/e2e/scripts/start-dev-stack.mjs"
       - "tests/fixtures/local-deploy-digest.json"
@@ -217,13 +218,11 @@ jobs:
           pattern: contract-reports-*
           merge-multiple: true
           path: .jait/artifacts/contracts
-      - name: Restore Cargo target cache from the contract suite
-        uses: actions/cache/restore@v4
+      - name: Cache the independent audit build
+        uses: actions/cache@v4
         with:
-          path: .jait/artifacts/rust-contract-target/contracts-*
-          key: rust-audit-${{ runner.os }}-1.98.0-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            rust-suite-${{ runner.os }}-1.98.0-${{ hashFiles('packages/gateway-rust/Cargo.lock', 'tests/contract/Cargo.lock') }}-
+          path: .jait/artifacts/rust-contract-target/contract-audit-*
+          key: rust-audit-${{ runner.os }}-1.98.0-${{ hashFiles('tests/contract-audit/Cargo.lock') }}
       - name: Audit external interface inventory
         run: |
           node tests/contract/tooling/capture-interfaces.mjs --check

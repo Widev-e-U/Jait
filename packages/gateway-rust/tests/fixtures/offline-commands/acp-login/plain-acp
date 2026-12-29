@@ -1,0 +1,10 @@
+#!/bin/sh
+IFS= read -r request
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"authMethods":[]}}'
+IFS= read -r second || exit 0
+case "$second" in
+  *'"authenticate"'*) : > "${HOME:?}/state/plain-authenticate" ;;
+  *'"logout"'*) : > "${HOME:?}/state/plain-logout" ;;
+esac
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
+IFS= read -r more

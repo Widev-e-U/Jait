@@ -20,7 +20,10 @@ use std::{path::PathBuf, rc::Rc, sync::Arc};
 pub(crate) struct QueryTools {
     graph: CodeGraphRoutes,
     repository: Option<PathBuf>,
+    resource_workers: Option<Arc<super::node_ws::ComposedNodes>>,
 }
+
+pub(super) const RESOURCE_WORKER: &str = "resource.worker";
 
 pub(super) fn definitions() -> Vec<Value> {
     let mut list = code_graph::metadata()
@@ -46,6 +49,21 @@ pub(super) fn definitions() -> Vec<Value> {
         }
         list.push(def);
     }
+    list.push(json!({
+        "name": RESOURCE_WORKER,
+        "displayName": "PC Resource Worker",
+        "description": "List paired Windows PC resource workers and their current sharing and terminal permissions.",
+        "tier": "standard",
+        "category": "terminal",
+        "source": "builtin",
+        "risk": "high",
+        "defaultConsentLevel": "once",
+        "parameters": {
+            "type": "object",
+            "properties": {"action": {"type": "string", "enum": ["list"]}},
+            "required": ["action"],
+        },
+    }));
     list
 }
 
@@ -58,12 +76,22 @@ impl QueryTools {
         Self {
             graph,
             repository: None,
+            resource_workers: None,
         }
+    }
+
+    pub(crate) fn with_resource_workers(
+        mut self,
+        nodes: Arc<super::node_ws::ComposedNodes>,
+    ) -> Self {
+        self.resource_workers = Some(nodes);
+        self
     }
     pub(crate) fn workflow(&self, repository: Option<PathBuf>) -> Self {
         Self {
             graph: self.graph.clone(),
             repository,
+            resource_workers: None,
         }
     }
 
@@ -73,6 +101,9 @@ impl QueryTools {
 
     pub(super) fn register(self, registry: &mut ToolRegistry<RegistryAuthority>) {
         for definition in definitions() {
+            if definition["name"] == RESOURCE_WORKER && self.resource_workers.is_none() {
+                continue;
+            }
             let service = self.clone();
             registry.register(
                 definition,
@@ -111,6 +142,25 @@ impl QueryTools {
             )
         {
             return fail("An authenticated project or workflow is required.");
+        }
+        if name == RESOURCE_WORKER {
+            if ctx.origin == ExecutionOrigin::Workflow || input["action"] != "list" {
+                return fail("Only interactive resource worker discovery is available.");
+            }
+            let Some(directory) = &self.resource_workers else {
+                return fail("Resource worker discovery is unavailable.");
+            };
+            let Ok(nodes) = directory.resource_workers(ctx.user_id.clone()).await else {
+                return fail("Could not check connected PC resource workers.");
+            };
+            let message = if nodes.is_empty() {
+                "No compatible PC resource workers are connected."
+            } else {
+                "Connected PC resource workers."
+            };
+            return super::chat_tools::rendered_result(json!({
+                "ok": true, "message": message, "data": {"nodes": nodes},
+            }));
         }
         let workflow = ctx.origin == ExecutionOrigin::Workflow;
         if matches!(name, "web.fetch" | "web.search") {
@@ -174,9 +224,13 @@ impl QueryTools {
         // never the private task branch or a path suggested by a worker.
         let port: HostPort<GraphToolContext<()>> = Arc::new({
             let cancel = ctx.cancellation.clone();
+            let session = ctx.session_id.clone();
             move |method, params, _| {
                 let backend = backend.clone();
                 let mut params = params.clone();
+                if matches!(method, "query" | "shortestPath") {
+                    params["toolSession"] = json!(session);
+                }
                 if method == "index" {
                     params["repositoryId"] = repo_id.clone();
                 }

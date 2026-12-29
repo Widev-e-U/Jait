@@ -44,7 +44,9 @@ pub(super) fn boundary(db: &Connection, session: &str) -> Result<i64, Error> {
     let row = db
         .query_row(
             "SELECT h.through_log,h.owner_id=s.user_id,EXISTS(SELECT 1 FROM session_events e
-         WHERE e.session_id=h.session_id AND e.log_id=h.through_log AND e.type GLOB 'rust.chat.*')
+         WHERE e.session_id=h.session_id AND e.log_id=h.through_log
+           AND e.type IN ('rust.chat.message','rust.chat.stream','rust.chat.terminal_receipt')
+           AND CASE WHEN json_valid(e.payload) THEN json_type(e.payload)='object' ELSE 0 END)
          FROM rust_chat_handoff h JOIN sessions s ON s.id=h.session_id WHERE h.session_id=?1",
             [session],
             |r| {
@@ -406,10 +408,14 @@ fn read_history(
         history.summarized_imported_prompts = anchor.summarized_prompts;
         history.messages.push(TurnEvent::HistoryCheckpoint {
             content: anchor.summary,
+            first_retained_id: Some(anchor.first),
         });
     }
     if truncated {
-        history.messages.push(TurnEvent::HistoryCheckpoint{content:"Earlier messages or long entries were shortened for model context. The original conversation remains in chat history.".into()});
+        history.messages.push(TurnEvent::HistoryCheckpoint {
+            content: "Earlier messages or long entries were shortened for model context. The original conversation remains in chat history.".into(),
+            first_retained_id: None,
+        });
     }
     for (prompt_id, group) in groups.into_iter().rev() {
         if let Some(id) = prompt_id {

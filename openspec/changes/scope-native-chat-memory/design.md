@@ -1,0 +1,11 @@
+# Design
+
+Keep the general [memory engine](../../../packages/gateway-rust/src/memory/engine.rs) and its unscoped storage contract available to existing callers. The [native registry](../../../packages/gateway-rust/src/runtime/chat_tools.rs) needs a caller-scoped SQLite backend. Filter in SQL before decoding contents, selecting a replacement or computing relevance and the result limit. Return the usual missing-entry result for an inaccessible ID.
+
+Use the authenticated execution's owner and session and the project binding from admission. Check the active session and the current project in the same transaction as the operation. Keep local, paired, handoff and consent checks at their existing boundaries. For a registered project use its exact ID. For chats without a project ID distinguish stored paths, including a genuinely absent path. A missing source is never a match. Only a source chat owned by the caller can establish ownership of a contact memory. A different user's project record needs an explicitly shared source chat and current project access. Sharing permits reading only. Never treat a legacy source label or a supplied tool argument as authority.
+
+A save uses only writable replacement candidates and always records the executing source. A read may return shared records but must never clean them up. Reject unknown scopes on save. Check the affected row on deletion and inspect storage independently in tests. Scope this change to records attributable to chat sessions. The schema has no immutable owner history, per-agent grant or record of prior session moves. An explicit migration decision is needed for unverifiable legacy sources. Leave them intact.
+
+Verify with real migrations, the memory tool adapter and mounted registry, then inspect current-session validation and transaction boundaries. Preserve unrelated gateway edits and the unscoped engine comparison tests.
+
+Distinguish a paused or removed agent from one whose current tool list excludes memory. Compare the old grant to the scope derived from the live thread, then exercise the paired provider's tool predicate on the new scope. Preserve the supervised mode, originating consent session and gateway-local exclusions. Confirm that removal invalidates the narrowed grant too. This tests decision 6 at the same boundaries used by the channel dispatcher.

@@ -151,7 +151,7 @@ impl VoiceAssistantHost {
                 model: app.realtime_model,
                 transcribe_model: app.realtime_transcribe_model,
                 voice: app.realtime_voice,
-                stt_prompt: app.stt_prompt,
+                stt_prompt: app.realtime_stt_prompt.unwrap_or_default(),
                 server_api_key: app.openai_api_key.trim().to_owned(),
                 locale: locale(
                     ["LC_ALL", "LC_MESSAGES", "LANG"]

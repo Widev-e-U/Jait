@@ -162,7 +162,7 @@ pub trait ImapSession: Send {
         folder: &'a str,
     ) -> BoxFuture<'a, Result<(), String>>;
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SmtpMessage {
     pub from_name: String,
     pub from_address: String,
@@ -392,84 +392,106 @@ impl ImapMailboxClient {
         input: SendMessageInput,
     ) -> Result<SentMessage, String> {
         bounded(async {
-            let input = super::connection::provider_send_email(input)?;
-            let original = if let Some(id) = &input.reply_to_message_id {
-                Some(self.read(id).await?)
-            } else {
-                None
-            };
-            let to = if !input.to.is_empty() {
-                input.to.clone()
-            } else {
-                original
-                    .as_ref()
-                    .map(|(f, p)| {
-                        p.reply_to
-                            .clone()
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or(f.summary.from.clone())
-                    })
-                    .unwrap_or_default()
-            };
-            if to.is_empty() || to.contains(['\r', '\n', '\0']) {
-                return Err("Invalid recipient or subject".into());
-            }
-            let subject = if !input.subject.is_empty() {
-                input.subject.clone()
-            } else if let Some((full, _)) = &original {
-                format!(
-                    "Re: {}",
-                    regex::Regex::new("(?i)^Re:\\s*")
-                        .unwrap()
-                        .replace(&full.summary.subject, "")
-                )
-            } else {
-                String::new()
-            };
-            if subject.contains(['\r', '\n', '\0']) {
-                return Err("Invalid recipient or subject".into());
-            }
-            let (in_reply_to, mut references) = original
-                .as_ref()
-                .map(|(_, p)| (p.message_id.clone(), p.references.clone()))
-                .unwrap_or_default();
-            if let Some(id) = &in_reply_to {
-                if id.contains(['\r', '\n', '\0'])
-                    || references.iter().any(|r| r.contains(['\r', '\n', '\0']))
-                {
-                    return Err("Invalid message references".into());
-                }
-                references.push(id.clone());
-            }
-            let server = pin_mail_server(
-                &self.config.smtp,
-                &self.resolve,
-                self.loopback_test_host.as_deref(),
-            )
-            .await?;
-            let id = self
-                .host
-                .smtp(
-                    server,
-                    ProtocolLimits::default(),
-                    Some(SmtpMessage {
-                        from_name: self.config.display_name.clone().unwrap_or_default(),
-                        from_address: self.config.email.clone(),
-                        to,
-                        cc: input.cc,
-                        bcc: input.bcc,
-                        subject,
-                        body: input.body,
-                        html: input.html == Some(true),
-                        in_reply_to,
-                        references,
-                    }),
-                )
-                .await?
-                .ok_or("SMTP host did not return a message id")?;
-            Ok(SentMessage { id })
+            let message = self.prepare_message(input).await?;
+            self.smtp_send(message).await
         })
         .await
+    }
+
+    pub(crate) async fn prepare_reply(
+        &self,
+        input: SendMessageInput,
+    ) -> Result<SmtpMessage, String> {
+        if input.reply_to_message_id.is_none() {
+            return Err("Missing IMAP reply source".into());
+        }
+        bounded(self.prepare_message(input)).await
+    }
+
+    async fn prepare_message(&self, input: SendMessageInput) -> Result<SmtpMessage, String> {
+        let input = super::connection::provider_send_email(input)?;
+        let original = if let Some(id) = &input.reply_to_message_id {
+            Some(self.read(id).await?)
+        } else {
+            None
+        };
+        let to = if !input.to.is_empty() {
+            input.to.clone()
+        } else {
+            original
+                .as_ref()
+                .map(|(f, p)| {
+                    p.reply_to
+                        .clone()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(f.summary.from.clone())
+                })
+                .unwrap_or_default()
+        };
+        if to.is_empty() || to.contains(['\r', '\n', '\0']) {
+            return Err("Invalid recipient or subject".into());
+        }
+        let subject = if !input.subject.is_empty() {
+            input.subject.clone()
+        } else if let Some((full, _)) = &original {
+            format!(
+                "Re: {}",
+                regex::Regex::new("(?i)^Re:\\s*")
+                    .unwrap()
+                    .replace(&full.summary.subject, "")
+            )
+        } else {
+            String::new()
+        };
+        if subject.contains(['\r', '\n', '\0']) {
+            return Err("Invalid recipient or subject".into());
+        }
+        let (in_reply_to, mut references) = original
+            .as_ref()
+            .map(|(_, p)| (p.message_id.clone(), p.references.clone()))
+            .unwrap_or_default();
+        if let Some(id) = &in_reply_to {
+            if id.contains(['\r', '\n', '\0'])
+                || references.iter().any(|r| r.contains(['\r', '\n', '\0']))
+            {
+                return Err("Invalid message references".into());
+            }
+            references.push(id.clone());
+        }
+        Ok(SmtpMessage {
+            from_name: self.config.display_name.clone().unwrap_or_default(),
+            from_address: self.config.email.clone(),
+            to,
+            cc: input.cc,
+            bcc: input.bcc,
+            subject,
+            body: input.body,
+            html: input.html == Some(true),
+            in_reply_to,
+            references,
+        })
+    }
+
+    pub(crate) async fn send_prepared_reply(
+        &self,
+        message: SmtpMessage,
+    ) -> Result<SentMessage, String> {
+        bounded(self.smtp_send(message)).await
+    }
+
+    async fn smtp_send(&self, message: SmtpMessage) -> Result<SentMessage, String> {
+        let server = pin_mail_server(
+            &self.config.smtp,
+            &self.resolve,
+            self.loopback_test_host.as_deref(),
+        )
+        .await?;
+        let id = self
+            .host
+            .smtp(server, ProtocolLimits::default(), Some(message))
+            .await?
+            .ok_or("SMTP host did not return a message id")?;
+        Ok(SentMessage { id })
     }
     pub async fn tag_message(
         &self,

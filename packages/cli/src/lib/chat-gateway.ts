@@ -173,12 +173,24 @@ export class ChatGateway {
     private readonly token: string,
     private readonly project?: ChatProject,
     private readonly scopedNodeChat = false,
+    private readonly nodeCredential?: string,
   ) {
     if (!/^[!-~]+$/.test(token)) throw new Error("Set JAIT_ACCESS_TOKEN to a Jait access token");
+    if (nodeCredential !== undefined && (!scopedNodeChat || !/^jait-node-[A-Za-z0-9_-]{43}$/u.test(nodeCredential))) {
+      throw new Error("Invalid device credential for terminal chat");
+    }
+  }
+
+  private renderSafe(value: string, streaming = false): string {
+    let text = plainTerminalText(value).replaceAll(this.token, "[redacted]");
+    if (this.nodeCredential) text = text.replaceAll(this.nodeCredential, "[redacted]");
+    if (!streaming) return text;
+    text = withoutPartialToken(text, this.token);
+    return this.nodeCredential ? withoutPartialToken(text, this.nodeCredential) : text;
   }
 
   private sanitizeLabel(value: string): string {
-    return plainTerminalText(value).replaceAll(this.token, "[redacted]").replace(/\s+/gu, " ").trim();
+    return this.renderSafe(value).replace(/\s+/gu, " ").trim();
   }
 
   private async request(
@@ -188,6 +200,7 @@ export class ChatGateway {
     method: "GET" | "POST" | "PATCH" = body === undefined ? "GET" : "POST",
   ): Promise<Response> {
     const headers: Record<string, string> = { Authorization: `Bearer ${this.token}` };
+    if (this.nodeCredential) headers["X-Jait-Node-Credential"] = this.nodeCredential;
     if (body !== undefined) headers["Content-Type"] = "application/json";
     let response: Response;
     try {
@@ -204,6 +217,14 @@ export class ChatGateway {
       throw new Error("Could not reach the Jait gateway");
     }
     if (!response.ok) {
+      if (response.status === 503 && path === "api/chat" && response.headers.get("content-type")?.startsWith("application/json")) {
+        const error = await readSmallJson(response).catch(() => undefined);
+        if (error?.error === "REMOTE_NODE_UNAVAILABLE") {
+          throw new Error(this.scopedNodeChat
+            ? "The paired device is offline. Reconnect it before sending another message."
+            : "This gateway cannot run chat on the remote device. Update the gateway and restart the CLI.");
+        }
+      }
       void response.body?.cancel().catch(() => undefined);
       throw new Error(`Jait gateway returned HTTP ${response.status}`);
     }
@@ -325,6 +346,22 @@ export class ChatGateway {
     return parsed;
   }
 
+  /** Display only. The full jait://backend/instance/model ID must survive selection. */
+  modelDisplayName(id: string, name?: string): string {
+    const label = name ? this.sanitizeLabel(name) : "";
+    if (label && !label.startsWith("jait://")) return label;
+    const value = this.sanitizeLabel(id);
+    if (!value.startsWith("jait://")) return value;
+    const segment = /^jait:\/\/[^/]+\/[^/]+\/(.+)$/u.exec(value)?.[1];
+    if (!segment) return "Unnamed model";
+    try {
+      // Percent decoding can introduce control characters or a redacted token.
+      return this.sanitizeLabel(decodeURIComponent(segment)) || "Unnamed model";
+    } catch {
+      return segment;
+    }
+  }
+
   async listModels(providerId: string, options?: { refresh?: boolean; signal?: AbortSignal }): Promise<ChatModelEntry[]> {
     if (!validProviderId(providerId)) throw new Error("Invalid provider ID");
     const timeout = AbortSignal.timeout(15_000);
@@ -354,7 +391,7 @@ export class ChatGateway {
         : undefined;
       models.push({
         id,
-        name: typeof raw.name === "string" && raw.name.trim() ? this.sanitizeLabel(raw.name) : id,
+        name: this.modelDisplayName(id, typeof raw.name === "string" ? raw.name : undefined),
         ...(typeof raw.description === "string" && raw.description.trim()
           ? { description: this.sanitizeLabel(raw.description) }
           : {}),
@@ -392,7 +429,8 @@ export class ChatGateway {
       if (!isJsonObject(skill) || skill.enabled !== true || typeof skill.id !== "string") continue;
       // Match the web composer and the gateway's explicit skill token normalization.
       const slug = skill.id.toLowerCase().trim().replace(/[\s_]+/gu, "-").replace(/[^a-z0-9-]/gu, "");
-      if (!/^[a-z0-9][a-z0-9-]*$/u.test(slug) || slug.includes(this.token.toLowerCase())) continue;
+      if (!/^[a-z0-9][a-z0-9-]*$/u.test(slug) || slug.includes(this.token.toLowerCase()) ||
+          (this.nodeCredential && slug.includes(this.nodeCredential.toLowerCase()))) continue;
       available.push({
         id: this.sanitizeLabel(skill.id),
         name: (typeof skill.name === "string" && this.sanitizeLabel(skill.name)) || slug,
@@ -426,10 +464,9 @@ export class ChatGateway {
     let thinking = "";
     let queued = false;
     let preview = "";
-    const renderSafe = (raw: string) => plainTerminalText(raw).replaceAll(this.token, "[redacted]");
     const reportContent = () => {
       if (!options.onContent) return;
-      const next = withoutPartialToken(renderSafe(answer), this.token);
+      const next = this.renderSafe(answer, true);
       if (next === preview) return;
       preview = next;
       options.onContent(preview);
@@ -457,7 +494,7 @@ export class ChatGateway {
             const appended = event.content.slice(0, MAX_THINKING_CHARACTERS - thinking.length);
             if (appended) {
               thinking += appended;
-              options.onThinking(withoutPartialToken(renderSafe(thinking), this.token));
+              options.onThinking(this.renderSafe(thinking, true));
             }
           }
           break;
@@ -541,7 +578,7 @@ export class ChatGateway {
         case "done":
           if (queued) return { kind: "queued" };
           if (event.cancelled === true) return { kind: "cancelled" };
-          return { kind: "answer", content: renderSafe(answer), truncated: answerLength > MAX_RESPONSE_CHARACTERS };
+          return { kind: "answer", content: this.renderSafe(answer), truncated: answerLength > MAX_RESPONSE_CHARACTERS };
       }
     }
     throw new Error("The chat stream closed before the turn finished");

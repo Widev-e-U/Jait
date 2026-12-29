@@ -16,12 +16,18 @@ export async function dispatch(call:any) {
    });
   }
   const results = [];
-  for (const { name, set } of call.requests) {
+  for (const { name, set, disabled } of call.requests) {
    const response = await handleMcpRequest(
-    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: {} } },
-    registry, '2025-03-26', { sessionId: 'fixture' }, undefined, undefined, set,
+    { jsonrpc: '2.0', id: 1, method: name ? 'tools/call' : 'tools/list', params: { name, arguments: {} } },
+    registry, '2025-03-26', { sessionId: 'fixture', disabledTools: new Set<string>(disabled ? [disabled] : []) },
+    undefined, undefined, set,
    );
-   results.push(response && 'result' in response ? response.result : response);
+   if (!name) {
+    const listing = response.result as { tools: { name: string; description: string }[] };
+    results.push(listing.tools.map(tool => [tool.name, tool.description]));
+   } else {
+    results.push(response && 'result' in response ? response.result : response);
+   }
   }
   return { results, executed };
  }

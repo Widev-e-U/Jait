@@ -15,6 +15,10 @@ export function ownerCheckout(root, env = process.env) {
 
 const queueDirectory = (root, env) => evidenceDirectory(ownerCheckout(root, env), '');
 
+export function holdsRustBuildQueue(root, env = process.env) {
+  return process.platform !== 'linux' || env.JAIT_RUST_BUILD_QUEUE_HELD === join(queueDirectory(root, env), 'build-queue.lock');
+}
+
 function deadlineSeconds(env, key, maximum) {
   const value = env[key] ?? String(maximum);
   if (!/^[1-9]\d*$/.test(value) || Number(value) > maximum) {
@@ -27,11 +31,15 @@ function deadlineSeconds(env, key, maximum) {
 // time against builds that bypass the runners (direct Cargo gates, other worktrees and target directories).
 // Frozen copies lose the executable bit, so prefer the owning checkout's wrapper.
 export function rustcQueueEnv(root, env = process.env) {
-  if (process.platform !== 'linux' || env.RUSTC_WRAPPER || env.CARGO_BUILD_RUSTC_WRAPPER) return {};
+  if (process.platform !== 'linux' || env.CARGO_BUILD_RUSTC_WRAPPER) return {};
   for (const checkout of new Set([ownerCheckout(root, env), resolve(root)])) {
     const wrapper = join(checkout, 'packages/gateway-rust/tooling/rustc-queue.sh');
     try {
       accessSync(wrapper, constants.X_OK);
+      // The retention helper may already have set this exact guard. A different
+      // wrapper must stay untouched and keep full command admission.
+      if (!lstatSync(wrapper).isFile()) return {};
+      if (env.RUSTC_WRAPPER && env.RUSTC_WRAPPER !== wrapper) return {};
       return { RUSTC_WRAPPER: wrapper };
     } catch {}
   }
@@ -50,9 +58,13 @@ exec timeout --verbose --signal=KILL "$limit"s "$@"
 
 // flock execs the job in place. The kernel releases the lock on exit even if
 // the terminal wrapper disappears before it can record the result.
-export function rustBuildCommand(root, program, args, env = process.env) {
+export function rustBuildCommand(root, program, args, env = process.env, scope = true) {
   if (process.platform !== 'linux') return { program, args };
-  const lock = join(queueDirectory(root, env), 'build-queue.lock');
+  // Only these runners use dedicated targets. Serialize writers to each target
+  // without making unrelated commands wait for gateway binaries.
+  const independent = ['contract-audit', 'provider-tests', 'execution-tests', 'library-tests'];
+  const lockName = independent.includes(scope) ? `${scope}.lock` : 'build-queue.lock';
+  const lock = join(queueDirectory(root, env), lockName);
   // Some contract suites invoke the native build runner while Cargo waits for them.
   if (env.JAIT_RUST_BUILD_QUEUE_HELD === lock) return { program, args };
   const file = lstatSync(lock, { throwIfNoEntry: false });
@@ -76,6 +88,6 @@ export function spawnRustCommand(root, program, args, options, queued = true) {
   const compileOnly = queued === 'compile-only' && wrapper.RUSTC_WRAPPER && base.JAIT_RUSTC_QUEUE !== 'off';
   const invocation = compileOnly
     ? { program: 'timeout', args: ['--verbose', '--signal=KILL', `${deadlineSeconds(env, 'JAIT_RUST_COMMAND_TIMEOUT_SECONDS', 3600)}s`, program, ...args] }
-    : queued ? rustBuildCommand(root, program, args, env) : { program, args };
+    : queued ? rustBuildCommand(root, program, args, env, queued) : { program, args };
   return spawn(invocation.program, invocation.args, { ...options, env });
 }

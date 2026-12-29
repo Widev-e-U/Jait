@@ -11,12 +11,12 @@
  *  - `refreshProviders()` serves the shared cache when it is still warm.
  *  - `refreshProviders({ fresh: true })` forces a server-side re-probe, rate
  *    limited because probing spawns provider CLIs on the gateway.
- *  - node connect/disconnect events call `refreshProviders()` so the list
- *    tracks devices coming and going without polling healthy providers.
+ *  - node changes trigger a live read, even if a probe is still running.
  */
 
 import { agentsApi, type ProviderInfo, type RemoteProviderInfo } from './agents-api'
 import { getAuthToken } from './auth-token'
+import { subscribeGatewayEvents } from './gateway-events'
 
 export interface ProviderSnapshot {
   providers: ProviderInfo[]
@@ -47,9 +47,29 @@ let loadedAt = 0
 let lastFreshAt = 0
 
 const listeners = new Set<() => void>()
-
+let stopNodeEvents: (() => void) | undefined
+let pendingNodeRefresh = false
 let retryTimer: ReturnType<typeof setTimeout> | undefined
 let failures = 0
+
+// Registry events can include devices outside this account. Only the scoped
+// provider response determines which devices and CLI types we can offer.
+function onNodesChanged(): void {
+  if (inflight) {
+    // The device list may already have been read before the event arrived.
+    pendingNodeRefresh = true
+  } else {
+    void refreshProviders({ force: true })
+  }
+}
+
+function stopListening(): void {
+  stopNodeEvents?.()
+  stopNodeEvents = undefined
+  pendingNodeRefresh = false
+  cancelRetry()
+  failures = 0
+}
 
 function cancelRetry(): void {
   clearTimeout(retryTimer)
@@ -79,12 +99,12 @@ export function getProviderSnapshot(): ProviderSnapshot {
 
 export function subscribeToProviders(listener: () => void): () => void {
   listeners.add(listener)
+  stopNodeEvents ??= subscribeGatewayEvents([
+    'node.registry', 'node.updated', 'node.disconnected', 'fs.node-registered', 'fs.node-disconnected',
+  ], onNodesChanged)
   return () => {
     listeners.delete(listener)
-    if (!listeners.size) {
-      cancelRetry()
-      failures = 0
-    }
+    if (!listeners.size) stopListening()
   }
 }
 
@@ -109,13 +129,15 @@ export function refreshProviders({ fresh = false, force = false } = {}): Promise
   }
 
   cancelRetry()
+  pendingNodeRefresh = false
   inflightIsFresh = freshAllowed
   if (freshAllowed) lastFreshAt = now
   setSnapshot({ loading: true })
 
   const request: Promise<ProviderSnapshot> = (freshAllowed ? agentsApi.listProvidersFresh() : agentsApi.listProvidersLive())
     .then((result) => {
-      if (inflight !== request) return snapshot
+      // Publishing a pre-registration list can reset a valid selection to Gateway.
+      if (inflight !== request || pendingNodeRefresh) return
       const needsProbe = result.providers.some(provider =>
         provider.installed && !provider.available && provider.auth?.authenticated !== false)
       loadedAt = needsProbe ? 0 : Date.now()
@@ -128,24 +150,25 @@ export function refreshProviders({ fresh = false, force = false } = {}): Promise
         loading: false,
         error: null,
       })
-      return snapshot
     })
     .catch((error: unknown) => {
-      if (inflight !== request) return snapshot
+      if (inflight !== request || pendingNodeRefresh) return
       scheduleRetry(false)
       setSnapshot({
         loading: false,
         error: error instanceof Error ? error.message : 'Failed to load providers',
       })
-      return snapshot
     })
-    .finally(() => {
-      // A forced refresh can overtake an in-flight cheap one; only the request
-      // that is still current may clear the shared handle.
-      if (inflight === request) {
-        inflight = null
-        inflightIsFresh = false
-      }
+    .then(() => {
+      // A forced probe can overtake a live read. Only the current request
+      // may clear the handle or start the shared follow-up.
+      if (inflight !== request) return snapshot
+      inflight = null
+      inflightIsFresh = false
+      if (pendingNodeRefresh && getAuthToken()) return refreshProviders({ force: true })
+      // A pending check can be cancelled by signing out or unsubscribing.
+      if (snapshot.loading) setSnapshot({ loading: false })
+      return snapshot
     })
 
   inflight = request
@@ -160,8 +183,7 @@ export function invalidateProviders(): void {
 
 /** Test seam — resets module state between test cases. */
 export function resetProviderStore(): void {
-  cancelRetry()
-  failures = 0
+  stopListening()
   snapshot = EMPTY_SNAPSHOT
   inflight = null
   inflightIsFresh = false

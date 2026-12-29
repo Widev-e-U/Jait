@@ -1,0 +1,8 @@
+#!/bin/sh
+[ "$LOGIN_FIXTURE" = "only-claude" ] && [ -z "${JAIT_ACP_PROVIDERS+x}" ] || exit 47
+case "$1 $2" in
+  "auth status") exit 1 ;;
+  "auth login") printf 'Paste the authorization code:\n'; IFS= read -r code; printf '%s' "$code" > "${HOME:?}/state/claude-code"; exit 0 ;;
+  "auth logout") : > "${HOME:?}/state/claude-cli-logout"; exit 0 ;;
+esac
+exit 9

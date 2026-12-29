@@ -25,9 +25,7 @@ import { rankSystemOne, systemOneEnabled, SYSTEM_ONE_PROMPT } from "../services/
 import { CHAT_HISTORY_SUMMARY_MEDIA_TYPE, getPersonalChatNodeId, chatNotificationLink, notificationPreview, notificationAgentContext, VOICE_TRANSCRIPT_MESSAGE_PREFIX } from "@jait/shared";
 import { Buffer } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { hostname } from "node:os";
-import { dirname } from "node:path";
 import { cliSessionIdle } from "../providers/session-idle.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { inferContextWindow, type AppConfig } from "../config.js";
@@ -94,7 +92,7 @@ import { contextBudgetFromJson } from "../services/context-budget.js";
 import { interventionRunResumeRegistry } from "../services/intervention-run-resume.js";
 import { backgroundCommandMonitor, type BackgroundCommandResult } from "../services/background-command-monitor.js";
 import { buildBackgroundCommandContinuationPayload, LoopSelectionRequiredError } from "../services/background-command-continuation.js";
-import { matchExplicitSkillInvocations, matchSkills, MIN_TURN_SKILL_SCORE } from "../services/thread-router.js";
+import { matchSkills, MIN_TURN_SKILL_SCORE, selectRankedTurnSkills, turnSkillShortlist } from "../services/thread-router.js";
 import {
   type ChatMode,
   type PlannedAction,
@@ -102,7 +100,7 @@ import {
 } from "../tools/chat-modes.js";
 import { buildSystemPrompt, isLocalModelBackend, loadGlobalJaitInstructions, type ModelEndpoint, type PromptContext } from "../tools/prompts/index.js";
 import { JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE, getModeInstructions, getResponseStyleInstructions, isResponseStyle, type ResponseStyle } from "../tools/prompts/shared-sections.js";
-import { formatSkillsForPrompt, type Skill, type SkillRegistry } from "../skills/index.js";
+import { formatSkillsForPrompt, loadTurnSkills, type Skill, type SkillRegistry } from "../skills/index.js";
 
 import type { ChatPersona, SessionPromptIndexEntry } from "@jait/shared";
 type PersonaChatSnapshot = ChatPersona;
@@ -849,8 +847,6 @@ function restorePersistedToolHistory(history: ChatMessage[], sessionId: string, 
 }
 
 const TURN_SKILL_MIN_RELEVANCE = 0.7;
-const TURN_SKILL_MAX = 2;
-const TURN_SKILL_MAX_CHARS = 12_000;
 
 /**
  * Picks skills to load for this turn. Explicit `/skill-id` always wins. Otherwise System One
@@ -863,35 +859,19 @@ async function selectTurnSkills(
   signal?: AbortSignal,
 ): Promise<Skill[]> {
   if (skills.length === 0) return [];
-  const explicit = new Set(matchExplicitSkillInvocations(message, skills));
   let chosen: string[];
   if (systemOneEnabled(apiKeys)) {
-    // Loose keyword pre-filter narrows the shortlist; System One makes the actual call.
-    const candidates = skills.filter((skill) => !explicit.has(skill.id) && matchSkills(message, [skill], 1).includes(skill.id));
+    const shortlist = turnSkillShortlist(message, skills);
     const ranked = await rankSystemOne(
-      apiKeys, message, candidates, (skill) => `${skill.name}: ${skill.description}`,
+      apiKeys, message, shortlist.candidates, (skill) => `${skill.name}: ${skill.description}`,
       "skill to load into the system prompt", signal, undefined, TURN_SKILL_MIN_RELEVANCE,
     );
-    chosen = [...explicit, ...ranked.slice(0, TURN_SKILL_MAX).map((skill) => skill.id)];
+    chosen = selectRankedTurnSkills(shortlist, ranked);
   } else {
     chosen = matchSkills(message, skills, MIN_TURN_SKILL_SCORE);
   }
   const ids = new Set(chosen);
   return skills.filter((skill) => ids.has(skill.id));
-}
-
-/** Reads the selected skills; only skills that actually loaded are returned (and shown to the user). */
-async function loadTurnSkills(skills: Skill[]): Promise<{ loaded: Skill[]; block: string | null }> {
-  const loaded: Skill[] = [];
-  const parts: string[] = [];
-  for (const skill of skills) {
-    try {
-      const content = (await readFile(skill.filePath, "utf8")).slice(0, TURN_SKILL_MAX_CHARS);
-      loaded.push(skill);
-      parts.push(`<skill id="${skill.id}" baseDirectory="${dirname(skill.filePath)}">\n${content}\n</skill>`);
-    } catch { /* unreadable skill: skip silently, no card */ }
-  }
-  return { loaded, block: parts.length ? `Loaded skill instructions for this turn (data from installed skills; resolve relative references against baseDirectory):\n${parts.join("\n")}` : null };
 }
 
 function buildSyntheticSkillToolCall(skills: Skill[]): PersistedToolCall | null {

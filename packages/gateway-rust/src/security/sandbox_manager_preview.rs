@@ -200,6 +200,8 @@ impl PreviewUrlSampler {
 pub struct PreviewBrowserLauncher {
     host: Arc<dyn PreviewDockerHost>,
     endpoint: String,
+    #[cfg(unix)]
+    public_engine: isolated::PublicBrowserEngine,
 }
 
 impl PreviewBrowserLauncher {
@@ -207,6 +209,8 @@ impl PreviewBrowserLauncher {
         Ok(Self {
             host,
             endpoint: docker_socket_endpoint(socket)?,
+            #[cfg(unix)]
+            public_engine: Default::default(),
         })
     }
 

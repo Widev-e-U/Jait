@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 BASE_OUTPUT = ROOT / ".jait/artifacts/gateway-rust"
 # Independent validation runs must never refresh another run's source tree.
 # A stable explicit lane also permits warm compiler caches on later batches.
-RUN_LABEL = os.environ.get("JAIT_RUST_VALIDATION_RUN", "")
+RUN_LABEL = globals().get("SNAPSHOT_LABEL", os.environ.get("JAIT_RUST_VALIDATION_RUN", ""))
 if RUN_LABEL and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", RUN_LABEL):
     raise ValueError("JAIT_RUST_VALIDATION_RUN must be a simple alphanumeric run label (max 64 characters)")
 OUTPUT = BASE_OUTPUT / "runs" / RUN_LABEL if RUN_LABEL else BASE_OUTPUT
@@ -153,7 +153,7 @@ def acquire_run_lock(output):
 
 def main():
     with acquire_run_lock(OUTPUT):
-        run_locked()
+        run_locked(prepare_only="--prepare-only" in sys.argv)
 
 
 def is_source_path(relative):
@@ -162,8 +162,7 @@ def is_source_path(relative):
             and relative.name != ".env")
 
 
-def run_locked():
-    prepare_only = "--prepare-only" in sys.argv
+def run_locked(*, prepare_only):
     if not prepare_only:
         preflight = subprocess.run(
             ["node", "packages/gateway-rust/tooling/check-native.mjs", "--preflight"], cwd=ROOT,

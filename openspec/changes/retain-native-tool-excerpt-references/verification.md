@@ -1,0 +1,9 @@
+# Native tool excerpt verification
+
+Strict OpenSpec validation passed immediately before the source change in execution `6b24e5a0-7164-4163-934a-8e5b9f183963`. Rust formatting, whitespace checks and strict validation passed after implementation in execution `e2c1071f-93a0-48d0-8b72-a78bfe107fe4`.
+
+Direct inspection traced replayed results to the assistant message ID assigned from their native turn's start log. The replay window keeps the mapping only for retained native results. The active turn loads its anchor from the admitted owner and session and adds a result to the map after persistence succeeds. The native session lease still supervises store access.
+
+Both sizing passes use the same bounded rendering and carry source identities outside the model payload. Inspection found no lookup dispatch during shortening and no changes to durable envelopes, original result data or the trace service. Only a native tool menu that includes the trace capability enables these new references. The existing mounted lookup checks current ownership and project worker session scope. An available result can still be removed by ordinary request budgeting or later retention.
+
+The focused batch exited 0 with 83 passing checks and one ignored Bun differential in execution `c473454f-bfed-4cf8-8aa6-b602eecaf056` on terminal `term-01a2be0f-4319-7a5d-9932-0dbc67e0219d`. The native SQLite case recovered the exact saved tool response from the live and replayed excerpt, kept the same reference on a tighter provider projection, denied retrieval to another owner and denied cross-session lookup by a restricted worker. The request fitter case covered unknown identity, forged markers and budgets too small to hold the reference. The batch also passed the combined recent-instruction checkpoint, live resize and Plan Run regressions.

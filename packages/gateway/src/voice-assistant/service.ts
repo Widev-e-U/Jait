@@ -882,10 +882,10 @@ export class VoiceAssistantService {
     if (mode === "disabled" || mode === "none" || mode === "manual") return null;
 
     if (mode === "semantic_vad") {
-      const rawEagerness = settings.OPENAI_REALTIME_SEMANTIC_EAGERNESS || process.env["OPENAI_REALTIME_SEMANTIC_EAGERNESS"] || "auto";
-      const eagerness = ["low", "medium", "high", "auto"].includes(rawEagerness)
-        ? rawEagerness as "low" | "medium" | "high" | "auto"
-        : "auto";
+      const rawEagerness = settings.OPENAI_REALTIME_SEMANTIC_EAGERNESS || process.env["OPENAI_REALTIME_SEMANTIC_EAGERNESS"];
+      const eagerness = rawEagerness === "low" || rawEagerness === "medium" || rawEagerness === "auto"
+        ? rawEagerness
+        : "high";
       return {
         type: "semantic_vad",
         eagerness,

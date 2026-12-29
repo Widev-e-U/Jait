@@ -1037,8 +1037,13 @@ async fn meeting_settings_and_live_preview_through_the_binary() {
             assert!(body["messages"][1]["content"].as_str().unwrap().contains("Launch ist am Freitag."));
             assert_eq!(body["messages"][2]["role"], "user");
             assert_eq!(body["messages"][3]["role"], "assistant");
-            assert_eq!(body["messages"][4]["content"], "Was wurde zum Launch gesagt?");
-            Json(json!({"choices":[{"message":{"content":"Geplant ist der Launch am Freitag."}}]}))
+            let choice = if body["messages"][4]["content"] == "Was wurde herausgefiltert?" {
+                json!({"message":{"content":"Filtered fixture text"},"finish_reason":"content_filter"})
+            } else {
+                assert_eq!(body["messages"][4]["content"], "Was wurde zum Launch gesagt?");
+                json!({"message":{"content":"Geplant ist der Launch am Freitag."}})
+            };
+            Json(json!({"choices":[choice]}))
         }));
     let mock = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
     let gateway = Gateway::start();
@@ -1331,6 +1336,20 @@ async fn meeting_settings_and_live_preview_through_the_binary() {
     assert_eq!(
         answered,
         json!({"answer":"Geplant ist der Launch am Freitag."})
+    );
+    let mut filtered_ask = ask_input;
+    filtered_ask["question"] = json!("Was wurde herausgefiltert?");
+    let filtered = client
+        .post(&ask_url)
+        .bearer_auth(&owner)
+        .json(&filtered_ask)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(filtered.status(), 502);
+    assert_eq!(
+        filtered.json::<Value>().await.unwrap(),
+        json!({"error":"The local meeting model could not answer that question."})
     );
     mock.abort();
 }
@@ -1809,7 +1828,9 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
                 ));
                 let user: Value = serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap();
                 assert_eq!(user["transcriptExcerpt"], "Reviewed content");
-                count.fetch_add(1, SeqCst);
+                if count.fetch_add(1, SeqCst) == 0 {
+                    return Json(json!({"choices":[{"message":{"content":"Filtered fixture text"},"finish_reason":"content_filter"}]}));
+                }
                 summary_started.notify_one();
                 release_summary.notified().await;
                 Json(json!({"choices":[{"message":{"content":"# Summary\nReviewed meeting."},"finish_reason":"stop"}]}))
@@ -2060,6 +2081,29 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
         .unwrap()
         .error_for_status()
         .unwrap();
+    let filtered = wait_for(&gateway.base, "failed").await;
+    assert_eq!(
+        filtered["error"],
+        "Nemotron could not summarize this transcript."
+    );
+    assert_eq!(
+        client
+            .get(format!("{}/{id}", url(&gateway.base, "notes")))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    client
+        .post(url(&gateway.base, &format!("jobs/{id}/retry")))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
     tokio::time::timeout(Duration::from_secs(10), summary_started.notified())
         .await
         .unwrap();
@@ -2087,7 +2131,7 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
     assert_eq!(complete["noteUrl"], format!("/memory?meeting={id}"));
     assert!(complete.get("transcript").is_none() && complete.get("error").is_none());
     assert_eq!(transcribed.load(SeqCst), 1);
-    assert_eq!(summarized.load(SeqCst), 1);
+    assert_eq!(summarized.load(SeqCst), 2);
 
     let notes = url(&gateway.base, "notes");
     assert_eq!(
@@ -2898,7 +2942,29 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     assert_eq!(recovered["run"]["paused"], true);
     assert_eq!(recovered["run"]["tasks"][0]["state"], "interrupted");
     assert_eq!(call(M::GET, crash_run.clone(), &other, None).await.0, 404);
+    let (status, interrupted_history) = call(M::GET, attempts.clone(), &owner, None).await;
+    assert_eq!(status, 200, "{interrupted_history}");
+    assert_eq!(interrupted_history["attempts"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        interrupted_history["attempts"][0]["id"],
+        active["attemptId"]
+    );
+    assert_eq!(interrupted_history["attempts"][0]["state"], "interrupted");
+
+    gateway.restart();
+    let call = |method, path, token, body| request(&gateway.base, method, path, token, body);
     let resume = format!("{crash_run}/resume");
+    let (status, refused) = call(M::POST, resume.clone(), &owner, Some(json!({}))).await;
+    assert_eq!(status, 409, "{refused}");
+    let (status, after_refusal) = call(M::GET, attempts.clone(), &owner, None).await;
+    assert_eq!(status, 200, "{after_refusal}");
+    assert_eq!(after_refusal["attempts"], interrupted_history["attempts"]);
+    let (status, still_paused) = call(M::GET, crash_run.clone(), &owner, None).await;
+    assert_eq!(status, 200, "{still_paused}");
+    for field in ["id", "status", "paused", "tasks"] {
+        assert_eq!(still_paused["run"][field], recovered["run"][field]);
+    }
+
     let run_id = recovered["run"]["id"].as_str().unwrap();
     let repo_id = repository["repo"]["id"].as_str().unwrap();
     // Use the persisted definition shape written by the TypeScript orchestrator.

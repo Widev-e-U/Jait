@@ -124,6 +124,22 @@ fn free_provider_limits_are_actionable_without_echoing_upstream_details() {
 }
 
 #[test]
+fn failure_alert_excludes_storage_stream_and_control_errors() {
+    for error in [
+        SessionTurnError::Storage("private".into()),
+        SessionTurnError::Turn(TurnError::Persistence("private".into())),
+        SessionTurnError::Turn(TurnError::EventConsumer),
+        SessionTurnError::Turn(TurnError::Cancelled),
+        SessionTurnError::Turn(TurnError::RoundLimit),
+    ] {
+        assert!(!notifiable_turn_error(&error));
+    }
+    assert!(notifiable_turn_error(&SessionTurnError::Turn(
+        TurnError::Provider("private".into())
+    )));
+}
+
+#[test]
 fn terminal_errors_identify_the_failure_without_private_details() {
     for (failure, message) in [
         (
@@ -162,6 +178,7 @@ impl TurnTools for NoTools {
     }
 }
 struct TestProvider {
+    request_tools: AtomicBool,
     pause: AtomicBool,
     started: AtomicBool,
     burst: usize,
@@ -177,8 +194,27 @@ impl TurnProvider for TestProvider {
         sink: EventSink,
     ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
         Box::pin(async move {
-            self.bodies.lock().unwrap().push(body);
+            let round = {
+                let mut bodies = self.bodies.lock().unwrap();
+                bodies.push(body);
+                bodies.len()
+            };
             self.started.store(true, Ordering::SeqCst);
+            if self.request_tools.load(Ordering::SeqCst) {
+                use crate::providers::openai_stream::{OpenAiFunction, OpenAiToolCall};
+                return Ok(ParsedStream {
+                    finish_reason: Some("tool_calls".into()),
+                    tool_calls: vec![OpenAiToolCall {
+                        id: format!("round-{round}"),
+                        kind: "function".into(),
+                        function: OpenAiFunction {
+                            name: "fixture_unavailable_tool".into(),
+                            arguments: "{}".into(),
+                        },
+                    }],
+                    ..ParsedStream::default()
+                });
+            }
             if self.retain.load(Ordering::SeqCst) {
                 *self.retained.lock().unwrap() = Some(sink.clone());
             }
@@ -205,10 +241,18 @@ impl TurnProvider for TestProvider {
         })
     }
 }
+#[derive(Default)]
+struct TestPrepareGate {
+    entered: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+    fail: bool,
+}
+
 struct TestFactory {
     provider: Arc<TestProvider>,
     calls: AtomicUsize,
     selections: Mutex<Vec<super::TurnSelection>>,
+    next_prepare: Mutex<Option<Arc<TestPrepareGate>>>,
 }
 impl ChatFactory for TestFactory {
     fn prepare(
@@ -238,7 +282,15 @@ impl ChatFactory for TestFactory {
                 Err(super::PrepareError::refused(400, "MODEL_NOT_CONFIGURED"))
             });
         }
-        Box::pin(async {
+        let gate = self.next_prepare.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                gate.entered.notify_one();
+                gate.release.notified().await;
+                if gate.fail {
+                    return Err(super::PrepareError::refused(503, "FIXTURE_PREPARE_FAILED"));
+                }
+            }
             Ok(PreparedChat {
                 steering: None,
                 notification_model: None,
@@ -306,6 +358,7 @@ impl Fixture {
         let auth = AuthState::new(db, "fixture-key".into()).unwrap();
         let factory = Arc::new(TestFactory {
             provider: Arc::new(TestProvider {
+                request_tools: AtomicBool::new(false),
                 pause: AtomicBool::new(pause),
                 started: AtomicBool::new(false),
                 burst,
@@ -315,6 +368,7 @@ impl Fixture {
             }),
             calls: AtomicUsize::new(0),
             selections: Mutex::new(Vec::new()),
+            next_prepare: Mutex::new(None),
         });
         let routes = ChatRoutes::new(
             auth.clone(),
@@ -535,6 +589,71 @@ async fn submitted_chat_stays_read_while_streaming() {
     assert_eq!(updates[0]["id"], "session");
     assert_eq!(updates[0]["viewedAt"], updates[0]["lastActiveAt"]);
 }
+#[tokio::test]
+async fn chat_round_limit_offers_continue_without_a_completion_notification() {
+    let (sent, mut alerts) = tokio::sync::mpsc::unbounded_channel();
+    let fixture = Fixture::with_customizer(false, 1, ChatLimits::default(), None, move |routes| {
+        routes.completion = Some(Arc::new(move |turn| {
+            sent.send(turn.session).unwrap();
+            Box::pin(async {})
+        }));
+    })
+    .await;
+    let provider = &fixture.factory.provider;
+    provider.request_tools.store(true, Ordering::SeqCst);
+    let response = fixture
+        .post("/api/chat")
+        .json(&json!({"sessionId":"session","content":"exhaust the tool rounds"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let terminal = frames(&response.text().await.unwrap()).pop().unwrap();
+    assert_eq!(terminal["type"], "done", "{terminal:?}");
+    assert_eq!(terminal["hit_max_rounds"], true);
+    assert_eq!(terminal["session_id"], "session");
+    assert_eq!(provider.bodies.lock().unwrap().len(), 3);
+    let replay = fixture
+        .get("/api/sessions/session/events")
+        .header("Last-Event-ID", "0")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), 200);
+    let mut replayed = frame_payloads(&read_until_type(replay, &["done"]).await)
+        .pop()
+        .unwrap();
+    assert_eq!(
+        replayed.as_object_mut().unwrap().remove("replay"),
+        Some(json!(true))
+    );
+    assert_eq!(replayed, terminal);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), alerts.recv())
+            .await
+            .is_err()
+    );
+    provider.request_tools.store(false, Ordering::SeqCst);
+    let response = fixture
+        .post("/api/chat")
+        .json(&json!({"sessionId":"session","content":"follow up please"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let followup = frames(&response.text().await.unwrap()).pop().unwrap();
+    assert_eq!(followup["type"], "done");
+    assert_ne!(followup["hit_max_rounds"], true);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), alerts.recv())
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("session")
+    );
+    fixture.finish().await;
+}
+
 #[tokio::test]
 async fn sse_frames_persist_and_messages_endpoint_projects_completed_turn() {
     let fixture = Fixture::new(false, 2, ChatLimits::default()).await;
@@ -940,6 +1059,104 @@ async fn loop_revision_skips_stale_continuations_and_runs_matching_ones() {
         loop_record["loop"]["lastTurnDurationMs"].is_number(),
         "{loop_record}"
     );
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn saved_wait_without_a_result_pauses_once_before_automatic_dispatch() {
+    use crate::services::{
+        background_command_monitor::{BackgroundCommandMonitor, ExternalOptions},
+        chat_loops::ChatLoopService,
+        system_one::{HttpDecisionTransport, SystemOne},
+    };
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    let running = BackgroundCommandMonitor::new();
+    assert!(running.track_external(
+        ExternalOptions {
+            session_id: "session".into(),
+            terminal_id: "terminal".into(),
+            command: "fixture".into(),
+            started_at: 0.0,
+            should_notify: None,
+            on_cancel: None,
+            execution_id: Some("missing".into()),
+            get_output: None,
+        },
+        Box::pin(std::future::pending()),
+    ));
+    let tracked = running.clone();
+    let revision = fixture
+        .auth
+        .with_database(move |db| {
+            let service =
+                ChatLoopService::new(db, Default::default()).with_background_monitor(&tracked);
+            let goal = service.goal(
+                "session",
+                Some(&json!("Verify the build")),
+                Some(&json!(["Check status"])),
+                Some("owner"),
+            )?;
+            let checkpoint = service.check(
+                "session",
+                &json!({
+                    "revision": goal.revision,
+                    "outcome": "continue",
+                    "summary": "Waiting for a command",
+                    "nextMessage": "Verify the result",
+                    "waitForExecution": {"terminalId":"terminal","executionId":"missing"}
+                }),
+                Some("owner"),
+            )?;
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(checkpoint.revision)
+        })
+        .await
+        .unwrap();
+    let reviewer = SystemOne::new(Arc::new(HttpDecisionTransport::new(1 << 20).unwrap()));
+    assert!(
+        loops::dispatch(&fixture.routes, "session", &running, &reviewer)
+            .await
+            .is_none()
+    );
+    assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
+    fixture
+        .auth
+        .with_database(move |db| {
+            let state = ChatLoopService::new(db, Default::default())
+                .get("session", Some("owner"))?
+                .unwrap();
+            assert_eq!(state.status, "running");
+            assert_eq!(state.revision, revision);
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+        })
+        .await
+        .unwrap();
+    running
+        .cancel_execution("session", "terminal", "missing")
+        .unwrap();
+    // Restart with the saved checkpoint but without watcher history or a receipt.
+    let monitor = BackgroundCommandMonitor::new();
+    for _ in 0..2 {
+        assert!(
+            loops::dispatch(&fixture.routes, "session", &monitor, &reviewer)
+                .await
+                .is_none()
+        );
+        assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
+        let state = fixture
+            .auth
+            .with_database(|db| {
+                Ok(ChatLoopService::new(db, Default::default()).get("session", Some("owner")))
+            })
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(state.status, "paused");
+        assert_eq!(state.revision, revision + 1.0);
+        assert!(state.wait_for_execution.is_some());
+        assert!(String::from_utf16_lossy(&state.summary.0).contains("could not be verified"));
+        assert_eq!(state.iteration, 0.0);
+    }
     fixture.finish().await;
 }
 
@@ -1734,7 +1951,7 @@ async fn a_queued_send_keeps_its_id_and_choices_and_the_drain_replays_them() {
             routed_label: None,
             persona: persona::Choice::Clear,
             handoff: None,
-            runtime_mode: None,
+            runtime_mode: Some(crate::providers::contracts::RuntimeMode::Supervised),
         }
     );
     // A retry of the delivered send is answered as consumed. No second turn starts.
@@ -1833,7 +2050,14 @@ async fn claiming_a_send_consumes_its_id_and_same_text_entries_once() {
         .unwrap();
     let first = fixture
         .routes
-        .claim_send("session", Some("q-x"), "same", &Default::default(), None)
+        .claim_send(
+            "owner",
+            "session",
+            Some("q-x"),
+            "same",
+            &Default::default(),
+            None,
+        )
         .await
         .unwrap();
     assert!(
@@ -1842,6 +2066,7 @@ async fn claiming_a_send_consumes_its_id_and_same_text_entries_once() {
     let again = fixture
         .routes
         .claim_send(
+            "owner",
             "session",
             Some("q-x"),
             "anything",
@@ -1960,6 +2185,143 @@ async fn stop_and_send_withdraws_only_pending_native_and_acp_guidance() {
     }
 }
 
+#[test]
+fn undelivered_steering_excludes_tickets_already_handled_or_withdrawn() {
+    use crate::providers::steering_dispatcher::{PendingSteers, SteeringTicket};
+
+    let mut pending = PendingSteers::default();
+    for id in ["first", "attempted", "withdrawn", "last"] {
+        let ticket = Arc::<SteeringTicket>::default();
+        pending.track(id, &ticket);
+        if id == "attempted" {
+            assert!(ticket.begin_delivery());
+        } else if id == "withdrawn" {
+            ticket.withdraw_on_commit(|| Ok::<_, ()>(())).unwrap();
+            assert!(!ticket.begin_delivery());
+        }
+    }
+
+    assert!(pending.find("first").is_none());
+    assert_eq!(pending.take_undelivered(), ["first", "last"]);
+    assert!(pending.take_undelivered().is_empty());
+}
+
+#[tokio::test]
+async fn undelivered_steering_replays_for_the_owner_without_starting_another_turn() {
+    let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
+    let mut stream = fixture
+        .post("/api/chat")
+        .json(&json!({"sessionId":"session","content":"start the paused turn"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stream.status(), 200);
+    stream.chunk().await.unwrap().unwrap();
+
+    let stale = fixture
+        .post("/api/sessions/session/steer")
+        .json(&json!({"message":"stale", "queuedMessageId":"stale", "expectedTurnId":"old-turn"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stale.status(), 409);
+
+    let mut admission = None;
+    for _ in 0..2 {
+        let accepted = fixture
+            .post("/api/sessions/session/steer")
+            .json(&json!({"message":"keep this pending", "queuedMessageId":"missed"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(accepted.status(), 200);
+        let receipt: Value = accepted.json().await.unwrap();
+        assert_eq!(receipt["deferred"], true);
+        if let Some(first) = admission.as_ref() {
+            assert_eq!(first, &receipt);
+        }
+        admission = Some(receipt);
+    }
+
+    let pending = json!({
+        "id":"steer-missed",
+        "steerQueuedMessageId":"missed",
+        "content":"keep this pending",
+        "pendingSteer":true
+    });
+    let store_pending = pending.clone();
+    fixture
+        .auth
+        .with_database(move |db| {
+            chat_queue::store(db, "session", &[store_pending], &[])?;
+            db.execute(
+                "INSERT INTO users(id,username,password_hash,created_at,updated_at)
+             VALUES('other','other','unused','now','now')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let cancel = fixture
+        .post("/api/sessions/session/cancel")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cancel.status(), 200);
+    assert_eq!(cancel.json::<Value>().await.unwrap()["cancelled"], true);
+
+    let expected = json!({"type":"steering.undelivered","queuedMessageId":"missed"});
+    let live = frames(&stream.text().await.unwrap());
+    assert_eq!(live[live.len() - 2], expected);
+    assert_eq!(live.last().unwrap()["type"], "done");
+
+    let replay = fixture
+        .get("/api/sessions/session/events")
+        .header("Last-Event-ID", "0")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), 200);
+    let replay = frame_payloads(&read_until_type(replay, &["done"]).await);
+    assert_eq!(
+        replay[replay.len() - 2],
+        json!({"type":"steering.undelivered","queuedMessageId":"missed","replay":true})
+    );
+    assert_eq!(replay.last().unwrap()["type"], "done");
+    assert!(!replay.iter().any(|frame| frame["type"] == "steering"));
+
+    let stranger = sign_auth_token(
+        &AuthUser {
+            id: "other".into(),
+            username: "other".into(),
+        },
+        "fixture-key",
+    )
+    .unwrap();
+    let denied = fixture
+        .client
+        .get(format!("{}/api/sessions/session/events", fixture.url))
+        .bearer_auth(stranger)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), 404);
+
+    fixture.routes.drain_queued("owner", "session").await;
+    let (queue, consumed) = fixture
+        .auth
+        .with_database(|db| Ok(chat_queue::read(db, "session")?))
+        .await
+        .unwrap();
+    assert_eq!(queue, [pending]);
+    assert!(consumed.is_empty());
+    assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 1);
+    fixture.finish().await;
+}
+
 #[tokio::test]
 async fn oversized_steering_receipt_degrades_instead_of_refusing_the_steer() {
     let fixture = Fixture::with_customizer(true, 1, ChatLimits::default(), None, |routes| {
@@ -2014,7 +2376,8 @@ async fn oversized_steering_receipt_degrades_instead_of_refusing_the_steer() {
 #[test]
 fn stop_and_send_failed_queue_write_preserves_pending_steer() {
     let mut pending = crate::providers::steering_dispatcher::PendingSteers::default();
-    let ticket = pending.register("selected");
+    let ticket = Arc::new(crate::providers::steering_dispatcher::SteeringTicket::default());
+    pending.track("selected", &ticket);
     assert!(
         ticket
             .withdraw_on_commit(|| Err::<(), _>("write failed"))
@@ -2023,6 +2386,259 @@ fn stop_and_send_failed_queue_write_preserves_pending_steer() {
     assert!(!ticket.withdrawn());
     drop(ticket);
     assert!(pending.find("selected").is_none());
+}
+
+#[tokio::test]
+async fn queue_authority_denies_a_stale_controller_without_pruning_or_publishing() {
+    for change in [
+        "UPDATE sessions SET user_id='other' WHERE id='session'",
+        "UPDATE sessions SET status='archived' WHERE id='session'",
+        "DELETE FROM sessions WHERE id='session'",
+    ] {
+        let updates = Arc::new(AtomicUsize::new(0));
+        let captured = updates.clone();
+        let fixture =
+            Fixture::with_customizer(true, 1, ChatLimits::default(), None, move |routes| {
+                routes.session_events = Some(Arc::new(move |_, _, kind, _| {
+                    if kind == "ui.state-sync" {
+                        captured.fetch_add(1, Ordering::SeqCst);
+                    }
+                }));
+            })
+            .await;
+        let routes = &fixture.routes;
+        let lease = routes.admit("owner", "session", false).unwrap();
+        let ticket = Arc::new(crate::providers::steering_dispatcher::SteeringTicket::default());
+        routes
+            .active
+            .turns
+            .lock()
+            .unwrap()
+            .get_mut("session")
+            .unwrap()
+            .pending_steers
+            .track("held", &ticket);
+        let before = fixture
+            .auth
+            .with_database(move |db| {
+                chat_queue::store(
+                    db,
+                    "session",
+                    &[
+                        json!({"id":"consumed","content":"already sent"}),
+                        json!({"id":"first","content":"waiting"}),
+                        json!({"id":"held","content":"selected","held":true,"pendingSteer":true}),
+                    ],
+                    &["consumed".into()],
+                )?;
+                db.execute(change, [])?;
+                Ok(chat_queue::read(db, "session")?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            routes
+                .select_queued_now("owner", "session", "held")
+                .await
+                .unwrap_err()
+                .status(),
+            404
+        );
+        assert!(!ticket.withdrawn());
+        assert!(!lease.cancellation.is_cancelled());
+        assert_eq!(
+            routes
+                .queue_id_consumed("owner", "session", "consumed")
+                .await
+                .unwrap(),
+            None
+        );
+        for id in [Some("first"), None] {
+            assert!(matches!(
+                routes
+                    .claim_send("owner", "session", id, "waiting", &Default::default(), None)
+                    .await,
+                Ok(Claim::MissingSession)
+            ));
+        }
+        let input = parse_chat_request(
+            json!({"sessionId":"session","content":"waiting","queuedMessageId":"first"}),
+        )
+        .unwrap();
+        assert_eq!(routes.queue_send("owner", &input).await.status(), 404);
+        drop(lease);
+        assert!(!routes.head_startable("owner", "session").await);
+        routes.drain_queued("owner", "session").await;
+        routes
+            .restore_queued(
+                "owner",
+                "session",
+                json!({"id":"consumed","content":"stale restore"}),
+            )
+            .await;
+        let after = fixture
+            .auth
+            .with_database(|db| Ok(chat_queue::read(db, "session")?))
+            .await
+            .unwrap();
+        assert_eq!(after, before, "{change}");
+        assert_eq!(updates.load(Ordering::SeqCst), 0);
+        assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
+        fixture.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn queue_authority_failed_promotion_preserves_the_pending_ticket_and_queue() {
+    let updates = Arc::new(AtomicUsize::new(0));
+    let captured = updates.clone();
+    let fixture = Fixture::with_customizer(true, 1, ChatLimits::default(), None, move |routes| {
+        routes.session_events = Some(Arc::new(move |_, _, kind, _| {
+            if kind == "ui.state-sync" {
+                captured.fetch_add(1, Ordering::SeqCst);
+            }
+        }));
+    })
+    .await;
+    let routes = &fixture.routes;
+    let lease = routes.admit("owner", "session", false).unwrap();
+    let ticket = Arc::new(crate::providers::steering_dispatcher::SteeringTicket::default());
+    routes
+        .active
+        .turns
+        .lock()
+        .unwrap()
+        .get_mut("session")
+        .unwrap()
+        .pending_steers
+        .track("held", &ticket);
+    let before = fixture
+        .auth
+        .with_database(|db| {
+            chat_queue::store(
+                db,
+                "session",
+                &[
+                    json!({"id":"a","content":"first"}),
+                    json!({"id":"held","content":"second","pendingSteer":true}),
+                ],
+                &["past".into()],
+            )?;
+            db.execute_batch(
+                // Let both writes succeed and force SQLite to fail only at COMMIT.
+                "PRAGMA foreign_keys=ON;
+                 CREATE TABLE queue_parent(id INTEGER PRIMARY KEY);
+                 CREATE TABLE queue_child(parent INTEGER REFERENCES queue_parent(id)
+                     DEFERRABLE INITIALLY DEFERRED);
+                 CREATE TRIGGER reject_queue AFTER UPDATE ON session_state
+                 WHEN NEW.key='queued_messages' BEGIN INSERT INTO queue_child VALUES(1); END;",
+            )?;
+            Ok(chat_queue::read(db, "session")?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        routes
+            .select_queued_now("owner", "session", "held")
+            .await
+            .unwrap_err()
+            .status(),
+        500
+    );
+    assert!(!ticket.withdrawn());
+    assert!(!lease.cancellation.is_cancelled());
+    let after = fixture
+        .auth
+        .with_database(|db| Ok(chat_queue::read(db, "session")?))
+        .await
+        .unwrap();
+    assert_eq!(after, before);
+    assert_eq!(updates.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
+    drop(lease);
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn queue_authority_stop_and_send_keeps_attachment_and_held_sibling_order() {
+    let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
+    let mut first = fixture
+        .post("/api/chat")
+        .json(&json!({"sessionId":"session","content":"active"}))
+        .send()
+        .await
+        .unwrap();
+    first.chunk().await.unwrap().unwrap();
+    let siblings = vec![
+        json!({"id":"a","content":"one","held":true}),
+        json!({"id":"b","content":"two","held":true}),
+    ];
+    let mut queue = siblings.clone();
+    queue.insert(
+        1,
+        json!({"id":"chosen","content":"selected","held":true,
+        "attachments":[{"name":"note.txt","mimeType":"text/plain","data":"bm90ZQ=="}]}),
+    );
+    fixture
+        .auth
+        .with_database(move |db| Ok(chat_queue::store(db, "session", &queue, &[])?))
+        .await
+        .unwrap();
+    let sent = fixture
+        .post("/api/sessions/session/cancel")
+        .json(&json!({"queuedMessageId":"chosen"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sent.status(), 200);
+    wait_for_running_turn(&fixture, "selected [attached: note.txt]").await;
+    let (left, used) = fixture
+        .auth
+        .with_database(|db| Ok(chat_queue::read(db, "session")?))
+        .await
+        .unwrap();
+    assert_eq!(left, siblings);
+    assert_eq!(used, ["chosen"]);
+    let messages: Value = fixture
+        .get("/api/sessions/session/messages?limit=10")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let selected = messages["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["content"] == "selected [attached: note.txt]")
+        .unwrap();
+    assert!(
+        selected["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|segment| segment["name"] == "note.txt" && segment["data"] == "bm90ZQ==")
+    );
+    let retry = fixture
+        .post("/api/chat")
+        .json(&json!({"sessionId":"session","content":"selected","queuedMessageId":"chosen"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(retry.status(), 202);
+    assert_eq!(
+        retry.json::<Value>().await.unwrap()["skipped"],
+        "queue-already-consumed"
+    );
+    assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 2);
+    fixture
+        .post("/api/sessions/session/cancel")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    fixture.finish().await;
 }
 
 #[tokio::test]
@@ -2106,6 +2722,283 @@ async fn stop_and_send_moves_the_selected_entry_to_the_front_and_runs_it_next() 
     assert_eq!(stopped["cancelled"], true);
     fixture.finish().await;
 }
+#[tokio::test]
+async fn chat_restart_reconciles_owned_terminal_settlements_before_dispatch() {
+    use crate::{
+        runtime::chat_projection::record_terminal_receipt,
+        services::background_command_monitor::ExecutionSnapshot,
+    };
+
+    for case in [
+        "settled",
+        "no_result",
+        "expired",
+        "foreign",
+        "other_call",
+        "stopped",
+    ] {
+        let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+        let checkpoint =
+            SqliteTurnStore::new(fixture.auth.clone(), "owner".into(), "session".into())
+                .unwrap()
+                .with_turn()
+                .with_recovery("{}".into(), 0, ProcessCancellation::default());
+        checkpoint
+            .append(TurnEvent::User {
+                content: "Finish the build".into(),
+            })
+            .await
+            .unwrap();
+        checkpoint.append(serde_json::from_value(json!({
+            "type":"assistant", "content":"", "thinking":"",
+            "tool_calls":[{"id":"command", "type":"function", "function":{"name":"terminal_run","arguments":"{}"}}]
+        })).unwrap()).await.unwrap();
+        checkpoint
+            .append_stream_event(json!({
+                "type":"tool_start", "tool":"terminal.run", "call_id":"command", "args":{}
+            }))
+            .await
+            .unwrap();
+        if case != "no_result" {
+            checkpoint.append(TurnEvent::Tool {
+                tool_call_id: "command".into(),
+                name: "terminal.run".into(),
+                result: ToolResult {
+                    ok: true,
+                    message: "Command is running".into(),
+                    data: Some(json!({"terminalId":"terminal-1", "executionId":"action-1", "isBackground":true,"watched":true})),
+                },
+            }).await.unwrap();
+        }
+        if case != "no_result" {
+            let receipt = ExecutionSnapshot {
+                terminal_id: "terminal-1".into(),
+                execution_id: if case == "other_call" {
+                    "action-2"
+                } else {
+                    "action-1"
+                }
+                .into(),
+                status: "completed".into(),
+                exit_code: Some(0.0),
+                duration_ms: 100.0,
+                output: "fixture output excluded from recovery".into(),
+            };
+            let (owner, session) = if case == "foreign" {
+                ("other", "foreign")
+            } else {
+                ("owner", "session")
+            };
+            record_terminal_receipt(
+                &fixture.auth,
+                fixture.routes.events.clone(),
+                owner.into(),
+                session.into(),
+                &receipt,
+                "Test terminal receipt".into(),
+            )
+            .await
+            .unwrap();
+            if case == "expired" {
+                fixture
+                    .auth
+                    .with_database(|db| {
+                        assert_eq!(
+                            db.execute(
+                                "DELETE FROM rust_chat_terminal_outputs WHERE session_id='session'",
+                                []
+                            )?,
+                            1
+                        );
+                        Ok(())
+                    })
+                    .await
+                    .unwrap();
+            }
+        }
+        crate::runtime::execution_sessions::prepare(&fixture.auth, Arc::new(()))
+            .await
+            .unwrap();
+        if case == "stopped" {
+            fixture
+                .post("/api/sessions/session/cancel")
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+        }
+        fixture
+            .routes
+            .recover_interrupted_chats(&ProcessCancellation::default())
+            .await;
+        if case == "settled" {
+            let bodies = tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    let bodies = fixture.bodies();
+                    if !bodies.is_empty() {
+                        break bodies;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            let body = bodies[0].to_string();
+            assert!(
+                body.contains("Terminal terminal-1, execution action-1: completed (exit code 0)."),
+                "{body}"
+            );
+            assert!(!body.contains("fixture output excluded from recovery"));
+            assert!(!body.contains("Test terminal receipt"));
+        } else {
+            assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0, "{case}");
+            if case != "stopped" {
+                let blocked = || {
+                    fixture.auth.with_database(|db| {
+                    Ok(db.query_row(
+                        "SELECT attempts,json_extract(metadata,'$.chat.lastError'),json_extract(metadata,'$.chat.lastErrorAt')
+                         FROM rust_chat_recovery JOIN sessions ON sessions.id=rust_chat_recovery.session_id WHERE sessions.id='session'",
+                        [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)),
+                    )?)
+                })
+                };
+                let first = blocked().await.unwrap();
+                assert_eq!(first.0, 0);
+                assert!(
+                    first
+                        .1
+                        .contains("terminal command's outcome could not be verified")
+                );
+                fixture
+                    .routes
+                    .recover_interrupted_chats(&ProcessCancellation::default())
+                    .await;
+                assert_eq!(blocked().await.unwrap(), first);
+                assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0, "{case}");
+            }
+        }
+        fixture.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn chat_stop_withdraws_queued_and_claimed_restart_recovery() {
+    for claimed in [false, true] {
+        let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+        fixture
+            .auth
+            .with_database(|db| {
+                db.execute(
+                    "INSERT INTO users(id,username,password_hash,created_at,updated_at)
+                     VALUES('intruder','intruder','unused','now','now')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let intruder = sign_auth_token(
+            &AuthUser {
+                id: "intruder".into(),
+                username: "intruder".into(),
+            },
+            "fixture-key",
+        )
+        .unwrap();
+
+        let checkpoint =
+            SqliteTurnStore::new(fixture.auth.clone(), "owner".into(), "session".into())
+                .unwrap()
+                .with_turn()
+                .with_recovery("{}".into(), 0, ProcessCancellation::default());
+        checkpoint
+            .append(TurnEvent::User {
+                content: "Remember the original request".into(),
+            })
+            .await
+            .unwrap();
+        crate::runtime::execution_sessions::prepare(&fixture.auth, Arc::new(()))
+            .await
+            .unwrap();
+
+        let path = "/api/sessions/session/cancel";
+        let denied = fixture
+            .client
+            .post(format!("{}{path}", fixture.url))
+            .bearer_auth(intruder)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), 404);
+
+        let lease = claimed.then(|| fixture.routes.admit("owner", "session", false).unwrap());
+        let candidate = fixture
+            .auth
+            .with_database(move |db| {
+                let mut candidates = chat_store::list_restart_candidates(db, None)?;
+                assert_eq!(candidates.len(), 1);
+                let mut candidate = candidates.pop().unwrap();
+                assert_eq!(candidate.owner.id, "owner");
+                if claimed {
+                    assert!(chat_store::claim_restart(db, &candidate)?.is_some());
+                    candidate.attempts += 1;
+                }
+                Ok(candidate)
+            })
+            .await
+            .unwrap();
+
+        let accepted: Value = fixture
+            .post(path)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(accepted, json!({"ok":true,"cancelled":claimed}));
+        if let Some(lease) = lease {
+            assert!(lease.cancellation.is_cancelled());
+            let started =
+                SqliteTurnStore::new(fixture.auth.clone(), "owner".into(), "session".into())
+                    .unwrap()
+                    .with_turn()
+                    .with_recovery("{}".into(), 1, lease.cancellation.clone())
+                    .append(TurnEvent::User {
+                        content: "Stale retry".into(),
+                    })
+                    .await;
+            assert!(started.is_err());
+        }
+        fixture
+            .auth
+            .with_database(move |db| {
+                assert!(chat_store::claim_restart(db, &candidate)?.is_none());
+                assert!(chat_store::list_restart_candidates(db, None)?.is_empty());
+                Ok(())
+            })
+            .await
+            .unwrap();
+        fixture
+            .routes
+            .recover_interrupted_chats(&ProcessCancellation::default())
+            .await;
+        assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
+        let history = fixture.events().await;
+        assert!(matches!(
+            history.as_slice(),
+            [TurnEvent::User { content }] if content == "Remember the original request"
+        ));
+        fixture.finish().await;
+    }
+}
+
 #[test]
 fn a_path_cancel_reads_only_the_queued_message_id_as_node_does() {
     assert_eq!(send_now_target(&json!(null)).ok().flatten(), None);
@@ -2286,12 +3179,179 @@ fn acp_capacity_failures_report_gateway_delivery() {
             "The gateway could not keep up with provider events."
         );
     }
+    use crate::providers::acp_provider::{
+        ACP_DELIVERY_FULL, ACP_DELIVERY_IO, ACP_DELIVERY_STALLED, is_local_delivery_error,
+    };
+    for (reason, detail) in [
+        (ACP_DELIVERY_FULL, "buffer filled"),
+        (ACP_DELIVERY_STALLED, "60 seconds"),
+        (ACP_DELIVERY_IO, "on disk"),
+    ] {
+        assert!(is_local_delivery_error(reason));
+        let error = SessionTurnError::Turn(TurnError::Provider(reason.into()));
+        assert!(public_error(&error).contains(detail));
+    }
     let at_output_limit = SessionTurnError::Turn(TurnError::Provider(
         "Partial response exceeds persistence limit".into(),
     ));
     assert_eq!(
         public_error(&at_output_limit),
         "The reply reached the gateway's output limit."
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn acp_stalled_database_drains_once_before_completion() {
+    use crate::runtime::{chat_acp::backpressure_tests::burst_model, chat_turn::TurnProvider};
+
+    let db = db::open_database(std::path::Path::new(":memory:")).unwrap();
+    db::migrate_database(&db).unwrap();
+    db.execute_batch(
+        "INSERT INTO users (id, username, password_hash, created_at, updated_at)
+            VALUES ('owner', 'owner', 'unused', 'now', 'now');
+         INSERT INTO sessions (id, user_id, created_at, last_active_at, status)
+            VALUES ('gateway', 'owner', 'now', 'now', 'active');",
+    )
+    .unwrap();
+    let auth = AuthState::new(db, "fixture-key".into()).unwrap();
+    let store = SqliteTurnStore::new(auth.clone(), "owner".into(), "gateway".into())
+        .unwrap()
+        .with_immediate_stream_writes();
+    let (sender, _unread) = mpsc::channel(1);
+    let (terminal, _end) = ChatStreamEnd::channel();
+    let flags = StreamFlags {
+        acp_live: Some(AcpLiveStream {
+            terminal,
+            bytes: Arc::new(Semaphore::new(ACP_LIVE_QUEUE_BYTES)),
+        }),
+        ..StreamFlags::default()
+    };
+    let cancel = ProcessCancellation::default();
+    let serial = Arc::new(tokio::sync::Mutex::new(()));
+    let sink = event_sink(
+        sender.clone(),
+        cancel.clone(),
+        ChatLimits::default(),
+        store.clone(),
+        serial.clone(),
+        flags.clone(),
+        None,
+    );
+    let scoped = ScopedBatchSink {
+        sink_ptr: Arc::as_ptr(&sink) as *const () as usize,
+        batch: event_batch_sink(
+            sender,
+            cancel.clone(),
+            ChatLimits::default(),
+            store,
+            serial,
+            flags.clone(),
+            None,
+        ),
+    };
+    // Stop the real database worker inside its first transaction, not the
+    // provider. The release guard is dropped even if the test times out.
+    let (started, entered) = oneshot::channel();
+    let (release, gate) = std::sync::mpsc::channel();
+    auth.worker()
+        .run_mut(move |db| {
+            let mut first = Some(started);
+            db.progress_handler(
+                1,
+                Some(move || {
+                    if let Some(first) = first.take() {
+                        let _ = first.send(());
+                        let _ = gate.recv_timeout(Duration::from_secs(12));
+                    }
+                    false
+                }),
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut model = burst_model(600);
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/disposable")
+        .join(format!("acp-sqlite-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let audit = dir.join("attempts");
+    model.config.args.push(audit.to_string_lossy().into_owned());
+    model.config.args[1] = model.config.args[1].replace(
+        "IFS= read -r prompt",
+        r#"IFS= read -r prompt; echo prompt >> "$2""#,
+    );
+    let tool = r#"
+if [ "$i" = 300 ]; then
+echo tool >> "$2"
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"c1","title":"Read","kind":"read","status":"in_progress"}}}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed"}}}'
+fi
+"#;
+    model.config.args[1] =
+        model.config.args[1].replace("i=$((i + 1))", &format!("i=$((i + 1))\n{tool}"));
+    let run = tokio::spawn(async move {
+        ACTIVE_BATCH_SINK
+            .scope(
+                scoped,
+                model.stream(
+                    json!({"messages":[{"role":"user","content":"read status"}]}),
+                    &cancel,
+                    sink,
+                ),
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), entered)
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(!run.is_finished());
+    release.send(()).unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(10), run)
+        .await
+        .unwrap()
+        .unwrap();
+    let rows = auth
+        .worker()
+        .run_mut(|db| {
+            db.progress_handler(0, None::<fn() -> bool>)?;
+            let mut query = db.prepare(
+                "SELECT payload FROM session_events WHERE session_id='gateway'
+             AND type='rust.chat.stream' ORDER BY log_id",
+            )?;
+            let rows = query
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+        .await
+        .unwrap();
+    let frames: Vec<Value> = rows
+        .iter()
+        .map(|row| serde_json::from_str(row).unwrap())
+        .collect();
+    assert_eq!(frames.len(), 602, "lost or duplicated provider events");
+    assert_eq!(std::fs::read_to_string(audit).unwrap(), "prompt\ntool\n");
+    std::fs::remove_dir_all(dir).unwrap();
+    // These are persisted provider frames, before the client projection.
+    assert_eq!(frames[300]["type"], "tool.start");
+    assert_eq!(frames[301]["type"], "tool.result");
+    assert_eq!(frames[300]["callId"], "c1");
+    assert_eq!(frames[301]["callId"], "c1");
+    assert_eq!(frames.iter().filter(|f| f["type"] == "token").count(), 600);
+    for (i, event) in frames.iter().filter(|f| f["type"] == "token").enumerate() {
+        assert_eq!(event["content"], i.to_string());
+    }
+    assert!(
+        flags.delivery_failed.load(Ordering::Acquire),
+        "unread client should replay"
+    );
+    assert_eq!(
+        result.unwrap().content_text,
+        (0..600).map(|i| i.to_string()).collect::<String>()
     );
 }
 
@@ -3714,6 +4774,190 @@ async fn wait_for_thread_completed(fixture: &Fixture) {
 }
 
 #[tokio::test]
+async fn local_team_steering_preserves_the_delivery_and_respects_newer_stops() {
+    use crate::routes::threads::ThreadRoutes;
+    use tower::ServiceExt;
+
+    async fn state(fixture: &Fixture) -> (String, String, Vec<Value>) {
+        fixture
+            .auth
+            .with_database(|db| {
+                let statuses = db.query_row(
+                    "SELECT t.status,d.status FROM agent_threads t
+                 JOIN team_room_deliveries d ON d.session_id=t.id WHERE d.id='delivery'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                let mut query = db.prepare(
+                    "SELECT data FROM team_room_messages WHERE room_id='room' ORDER BY rowid",
+                )?;
+                let mut messages = Vec::new();
+                for row in query.query_map([], |row| row.get::<_, String>(0))? {
+                    messages.push(serde_json::from_str(&row?)?);
+                }
+                assert_eq!(
+                    db.query_row(
+                        "SELECT status FROM team_room_deliveries WHERE id='independent'",
+                        [],
+                        |row| row.get::<_, String>(0),
+                    )?,
+                    "queued"
+                );
+                Ok((statuses.0, statuses.1, messages))
+            })
+            .await
+            .unwrap()
+    }
+
+    let path = "/api/threads/team-thread/steer";
+    for (outcome, expected_status) in [
+        ("applied", 200),
+        ("stop", 409),
+        ("scope changed", 409),
+        ("refused", 503),
+    ] {
+        let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
+        let session = super::team_execution::start_test_local_assignment(&fixture.routes).await;
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !fixture.factory.provider.started.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+
+        let foreign = sign_auth_token(
+            &AuthUser {
+                id: "other".into(),
+                username: "other".into(),
+            },
+            "fixture-key",
+        )
+        .unwrap();
+        let request = json!({"message":"Private correction for this Thread."});
+        assert_eq!(
+            fixture
+                .client
+                .post(format!("{}{path}", fixture.url))
+                .bearer_auth(foreign)
+                .json(&request)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            404
+        );
+        assert_eq!(state(&fixture).await.1, "running");
+
+        let gate = Arc::new(TestPrepareGate {
+            fail: outcome == "refused",
+            ..Default::default()
+        });
+        *fixture.factory.next_prepare.lock().unwrap() = Some(gate.clone());
+        let steer = fixture.post(path).json(&request);
+        let pending = tokio::spawn(async move { steer.send().await.unwrap() });
+        tokio::time::timeout(Duration::from_secs(3), gate.entered.notified())
+            .await
+            .unwrap();
+        let (thread, delivery, messages) = state(&fixture).await;
+        assert_eq!(thread, "interrupted", "{outcome}");
+        assert_eq!(delivery, "running", "{outcome}");
+        assert_eq!(messages.len(), 1, "{outcome}");
+
+        if outcome == "stop" {
+            // Leave provider preparation held until the stop commits. The
+            // replacement observes cancellation through its own session lease.
+            let routes = fixture.routes.clone();
+            let stop = ThreadRoutes::new(fixture.auth.clone())
+                .with_turn_cancel(Arc::new(move |owner, session| {
+                    routes.cancel_thread_turn(owner, session)
+                }))
+                .router();
+            let stopped = stop
+                .oneshot(
+                    axum::http::Request::builder()
+                        .method("POST")
+                        .uri("/api/threads/team-thread/stop")
+                        .header("authorization", format!("Bearer {}", fixture.token))
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(stopped.status(), 200);
+        } else if outcome == "scope changed" {
+            fixture.auth.with_database(move |db| {
+                db.execute("UPDATE sessions SET metadata=json_set(metadata,'$.teamWork.messageId','changed') WHERE id=?1", [session])?;
+                Ok(())
+            }).await.unwrap();
+        }
+        fixture
+            .factory
+            .provider
+            .pause
+            .store(false, Ordering::SeqCst);
+        gate.release.notify_one();
+        let response = pending.await.unwrap();
+        // Common preparation returns the existing CHAT_CANCELLED status when
+        // Stop signals the replacement lease before it reaches the writer.
+        assert_eq!(
+            response.status(),
+            expected_status,
+            "{outcome}: {}",
+            response.text().await.unwrap()
+        );
+
+        let delivery_status = if outcome == "applied" {
+            "completed"
+        } else {
+            "cancelled"
+        };
+        let (thread, _, messages) = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let snapshot = state(&fixture).await;
+                if snapshot.1 == delivery_status {
+                    break snapshot;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        if outcome == "applied" {
+            assert_eq!(thread, "completed");
+            assert_eq!(fixture.bodies().len(), 2);
+            assert!(
+                fixture.bodies()[1]
+                    .to_string()
+                    .contains("Private correction")
+            );
+            assert_eq!(messages.len(), 3);
+            assert_eq!(messages[1]["sender"]["kind"], "system");
+            assert_eq!(messages[1]["parentMessageId"], "assignment");
+            assert_eq!(messages[1]["recipientIds"], json!([]));
+            assert_eq!(
+                messages[1]["content"],
+                "Work on this assignment was redirected."
+            );
+            assert_eq!(messages[2]["kind"], "result");
+        } else {
+            assert_eq!(thread, "interrupted");
+            assert_eq!(fixture.bodies().len(), 1);
+            if outcome == "stop" {
+                assert_eq!(messages.len(), 2);
+                assert_eq!(
+                    messages[1]["content"],
+                    "The owner stopped work on this assignment."
+                );
+            } else {
+                assert_eq!(messages.len(), 1);
+            }
+        }
+        fixture.finish().await;
+    }
+}
+
+#[tokio::test]
 async fn thread_send_with_new_provider_continues_the_same_thread() {
     let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
     seed_selected_thread(&fixture, "error").await;
@@ -4296,6 +5540,183 @@ async fn supervision_stopping_a_side_question_keeps_the_parent_streaming() {
             assert!(!source.to_string().contains("what changed?"));
         }
     }
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn supervision_review_rechecks_retained_sources_at_each_request() {
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    fixture
+        .auth
+        .with_database(|db| {
+            db.execute_batch(
+                "INSERT INTO messages(id,session_id,role,content,created_at)
+             VALUES ('first-user','session','user','original prompt','now'),
+                    ('assistant','session','assistant','original answer','now'),
+                    ('foreign-user','foreign','user','foreign prompt','now');",
+            )?;
+            let calls = json!([
+                {"callId":"original-call","result":"private output"},
+                {"callId":"keep-call","result":"another output"},
+                {"callId":"ambiguous-call"},{"callId":"ambiguous-call"}
+            ]);
+            db.execute(
+                "UPDATE messages SET tool_calls=?1 WHERE id='assistant'",
+                [calls.to_string()],
+            )?;
+
+            for id in 1..=4 {
+                let boundary = match id {
+                    3 => json!({"chatId":"foreign","firstRetainedMessageId":"first-user"}),
+                    4 => json!({"chatId":"session","firstRetainedMessageId":"foreign-user"}),
+                    _ => json!({"chatId":"session","firstRetainedMessageId":"first-user"}),
+                };
+                let mut checkpoint = boundary;
+                checkpoint["selectionReason"] = json!("compacted-conversation-history");
+                checkpoint["estimatedTokens"] = json!(17);
+                checkpoint["shortened"] = json!(false);
+                let tool_source = |chat, call| {
+                    json!({
+                        "trace":{"chatId":chat,"messageId":"assistant","callId":call},
+                        "selectionReason":"paired-tool-result","estimatedTokens":25,"shortened":true
+                    })
+                };
+                let tool_sources = if id == 3 {
+                    vec![
+                        tool_source("foreign", "original-call"),
+                        tool_source("session", ""),
+                    ]
+                } else {
+                    vec![
+                        tool_source("session", "original-call"),
+                        tool_source("session", "ambiguous-call"),
+                    ]
+                };
+                let (prior_chat, prior_id) = match id {
+                    3 => ("foreign", "first-user"),
+                    4 => ("session", "assistant"),
+                    _ => ("session", "first-user"),
+                };
+                let event = json!({
+                    "type":"context_usage","total":116,
+                    "composition":{
+                        "checkpointSource":checkpoint,
+                        "toolSources":tool_sources,
+                        "priorUserSource":{"chatId":prior_chat,"messageId":prior_id,
+                            "selectionReason":"retained-prior-instruction","estimatedTokens":12}
+                    }
+                });
+                db.execute(
+                    "INSERT INTO session_events(session_id,log_id,type,payload,created_at)
+                 VALUES('session',?1,'rust.chat.stream',?2,?1)",
+                    rusqlite::params![id, event.to_string()],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let read = || async {
+        fixture
+            .get("/api/sessions/session/review")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let before = read().await;
+    for index in 0..2 {
+        let composition = &before["requests"][index]["composition"];
+        assert_eq!(composition["checkpointSource"]["availability"], "available");
+        assert_eq!(
+            composition["checkpointSource"]["firstRetainedMessageId"],
+            "first-user"
+        );
+        assert_eq!(composition["priorUserSource"]["availability"], "available");
+        assert_eq!(composition["priorUserSource"]["messageId"], "first-user");
+        assert_eq!(composition["toolSources"][0]["availability"], "available");
+        assert_eq!(
+            composition["toolSources"][0]["trace"]["callId"],
+            "original-call"
+        );
+        assert_eq!(composition["toolSources"][1]["availability"], "unavailable");
+        assert!(composition["toolSources"][1].get("trace").is_none());
+    }
+    for index in 2..4 {
+        let composition = &before["requests"][index]["composition"];
+        let prior = &composition["priorUserSource"];
+        assert_eq!(prior["availability"], "unavailable");
+        assert!(prior.get("messageId").is_none());
+        assert!(prior.get("chatId").is_none());
+        let boundary = &composition["checkpointSource"];
+        assert_eq!(boundary["availability"], "unavailable");
+        assert!(boundary.get("firstRetainedMessageId").is_none());
+        assert!(boundary.get("chatId").is_none());
+    }
+    for source in before["requests"][2]["composition"]["toolSources"]
+        .as_array()
+        .unwrap()
+    {
+        assert_eq!(source["availability"], "unavailable");
+        assert!(source.get("trace").is_none());
+    }
+    assert!(!before.to_string().contains("private output"));
+    let denied = fixture
+        .get("/api/sessions/foreign/review")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), 404);
+    assert_eq!(
+        denied.json::<Value>().await.unwrap(),
+        json!({"error":"NOT_FOUND"})
+    );
+
+    fixture
+        .auth
+        .with_database(|db| {
+            db.execute_batch("DELETE FROM messages WHERE id='first-user';")?;
+            db.execute(
+                "UPDATE messages SET tool_calls=?1 WHERE id='assistant'",
+                [json!([{"callId":"keep-call"}]).to_string()],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let after = read().await;
+    for index in 0..2 {
+        let request = &after["requests"][index];
+        assert_eq!(request["tokens"], before["requests"][index]["tokens"]);
+        assert_eq!(
+            request["composition"]["checkpointSource"],
+            json!({
+                "availability":"unavailable","selectionReason":"compacted-conversation-history",
+                "estimatedTokens":17,"shortened":false
+            })
+        );
+        assert_eq!(
+            request["composition"]["priorUserSource"],
+            json!({
+                "availability":"unavailable","selectionReason":"retained-prior-instruction",
+                "estimatedTokens":12
+            })
+        );
+        assert_eq!(
+            request["composition"]["toolSources"][0],
+            json!({
+                "availability":"unavailable","selectionReason":"paired-tool-result",
+                "estimatedTokens":25,"shortened":true
+            })
+        );
+    }
+    assert!(!after.to_string().contains("original-call"));
     fixture.finish().await;
 }
 

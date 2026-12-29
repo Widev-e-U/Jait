@@ -1,11 +1,11 @@
 //! Composition rule for agent-generated mail. This is intentionally separate
 //! from the HTTP editor, where the owner may choose their own formatting.
-use crate::text::js_trim;
+use crate::text::{js_trim, js_whitespace};
 use html5ever::tokenizer::{
     BufferQueue, CharacterTokens, StartTag, TagToken, Token, TokenSink, TokenSinkResult, Tokenizer,
     states::RawKind,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 pub(super) const GUIDANCE: &str = "Use at least two lines of new content for a non-empty body; quoted history and signatures do not count. Use actual newlines in plain text, or separate paragraphs or <br> tags in HTML, and separate paragraphs with a blank line in a longer body. Preserve the user's words and avoid duplicating a saved signature.";
 pub(super) const PLAIN_GUIDANCE: &str = "Use actual newline characters between lines of text. Use at least two lines of content for a non-empty body. Keep the greeting, message, and closing on separate lines when present. Use blank lines between paragraphs and put the sender name on its own line when appropriate. Preserve the user's wording and avoid duplicating a saved signature.";
@@ -13,9 +13,8 @@ pub(super) const PLAIN_GUIDANCE: &str = "Use actual newline characters between l
 #[derive(Default)]
 struct VisibleLines {
     ignored: Cell<usize>,
-    started: Cell<bool>,
-    lines: Cell<u8>,
-    separated: Cell<bool>,
+    quoted: Cell<bool>,
+    text: RefCell<String>,
 }
 
 impl TokenSink for VisibleLines {
@@ -25,7 +24,9 @@ impl TokenSink for VisibleLines {
         match token {
             TagToken(tag) => {
                 let name = tag.name.as_ref();
-                if matches!(name, "head" | "script" | "style" | "template") {
+                if name == "blockquote" {
+                    self.quoted.set(tag.kind == StartTag);
+                } else if matches!(name, "head" | "script" | "style" | "template") {
                     let level = self.ignored.get();
                     if tag.kind == StartTag {
                         self.ignored.set(level + 1);
@@ -39,11 +40,11 @@ impl TokenSink for VisibleLines {
                         self.ignored.set(level.saturating_sub(1));
                     }
                 } else if self.ignored.get() == 0
+                    && !self.quoted.get()
                     && ((name == "br" && tag.kind == StartTag)
                         || matches!(
                             name,
                             "address"
-                                | "blockquote"
                                 | "div"
                                 | "h1"
                                 | "h2"
@@ -57,17 +58,18 @@ impl TokenSink for VisibleLines {
                                 | "tr"
                         ))
                 {
-                    if !self.started.get() && self.lines.get() > 0 {
-                        self.separated.set(true);
-                    }
-                    self.started.set(false);
+                    self.text.borrow_mut().push('\n');
                 }
             }
-            CharacterTokens(text)
-                if self.ignored.get() == 0 && !self.started.get() && !js_trim(&text).is_empty() =>
-            {
-                self.started.set(true);
-                self.lines.set(self.lines.get().saturating_add(1));
+            CharacterTokens(text) if self.ignored.get() == 0 && !self.quoted.get() => {
+                let mut visible = self.text.borrow_mut();
+                for ch in text.chars() {
+                    if !js_whitespace(ch) {
+                        visible.push(ch);
+                    } else if !visible.ends_with(' ') {
+                        visible.push(' ');
+                    }
+                }
             }
             _ => {}
         }
@@ -80,61 +82,60 @@ impl TokenSink for VisibleLines {
 /// counting the history it quotes.
 fn is_history_marker(line: &str) -> bool {
     let trimmed = js_trim(line);
+    if trimmed.starts_with('>') || trimmed == "--" {
+        return true;
+    }
+    if let Some(sender) = trimmed
+        .strip_prefix("On ")
+        .and_then(|line| line.strip_suffix(" wrote:"))
+    {
+        return !sender.is_empty() && !sender.contains(['\u{2028}', '\u{2029}']);
+    }
+    if !trimmed.starts_with("--") {
+        return false;
+    }
     let lower = trimmed.to_lowercase();
-    trimmed.starts_with('>')
-        || trimmed == "--"
-        || (trimmed.starts_with("On ") && trimmed.ends_with("wrote:"))
-        || (trimmed.starts_with("--")
-            && (lower.contains("original message") || lower.contains("ursprüngliche nachricht")))
-        || lower.starts_with("--- begin forwarded message")
-        || lower.starts_with("--- ursprüngliche nachricht")
+    lower.contains("original message")
+        || lower.contains("ursprüngliche nachricht")
+        || lower.strip_prefix("---").is_some_and(|rest| {
+            rest.trim_start_matches(js_whitespace)
+                .starts_with("begin forwarded message")
+        })
 }
 
-fn html_new_text(body: &str) -> &str {
-    let needle = b"<blockquote";
-    let haystack = body.as_bytes();
-    let found = haystack
-        .windows(needle.len())
-        .position(|window| window.eq_ignore_ascii_case(needle));
-    match found {
-        Some(index) => &body[..index],
-        None => body,
-    }
+fn html_body_lines(body: &str) -> String {
+    let input = BufferQueue::default();
+    input.push_back(body.into());
+    let tokenizer = Tokenizer::new(VisibleLines::default(), Default::default());
+    let _ = tokenizer.feed(&input);
+    tokenizer.end();
+    tokenizer.sink.text.into_inner()
 }
 
 pub(crate) fn check(body: &str, html: bool) -> Result<(), String> {
     if js_trim(body).is_empty() {
         return Ok(());
     }
-    let (content, separated) = if html {
-        let input = BufferQueue::default();
-        input.push_back(html_new_text(body).into());
-        let tokenizer = Tokenizer::new(VisibleLines::default(), Default::default());
-        let _ = tokenizer.feed(&input);
-        tokenizer.end();
-        (tokenizer.sink.lines.get(), tokenizer.sink.separated.get())
+    // A marker can span several inline tags, so check the assembled visible lines.
+    let normalized = if html {
+        html_body_lines(body)
     } else {
-        let normalized = body.replace("\r\n", "\n").replace('\r', "\n");
-        let mut lines: Vec<&str> = normalized.split('\n').collect();
-        if let Some(marker) = lines.iter().position(|line| is_history_marker(line)) {
-            lines.truncate(marker);
-        }
-        let first = lines.iter().position(|line| !js_trim(line).is_empty());
-        let last = lines.iter().rposition(|line| !js_trim(line).is_empty());
-        let separated = match (first, last) {
-            (Some(first), Some(last)) => lines[first..=last]
-                .iter()
-                .any(|line| js_trim(line).is_empty()),
-            _ => false,
-        };
-        (
-            lines
-                .iter()
-                .filter(|line| !js_trim(line).is_empty())
-                .count() as u8,
-            separated,
-        )
+        body.replace("\r\n", "\n")
     };
+    let mut content = 0usize;
+    let mut pending_break = false;
+    let mut separated = false;
+    for line in normalized.split(['\n', '\r']) {
+        if is_history_marker(line) {
+            break;
+        }
+        if js_trim(line).is_empty() {
+            pending_break = content > 0;
+        } else {
+            content += 1;
+            separated |= pending_break;
+        }
+    }
     if content < 2 {
         let guidance = if html {
             "Use separate HTML paragraphs or a <br> between lines."
@@ -215,6 +216,28 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn html_quote_boundaries_and_signature_markers_follow_visible_lines() {
+        for body in [
+            "<p>First</p><blockquote>History</blockquote><p>Second</p>",
+            "First<!-- <blockquote> --><br>Second",
+            "First<br>On topic",
+            "First<br>On wrote:",
+        ] {
+            assert!(check(body, true).is_ok(), "{body}");
+        }
+        for body in [
+            "First<br>&gt; Quoted",
+            "First<br><span>On Tue,</span> Sam wrote:<br>History",
+            "First<br>-<b>-</b><br>Signature",
+            "<p>First</p><p>---Begin forwarded message</p><p>Old</p>",
+        ] {
+            assert!(check(body, true).is_err(), "{body}");
+        }
+        assert!(check("First\n---\tBegin forwarded message\nOld", false).is_err());
+        assert!(check("First\nOn wrote:", false).is_ok());
     }
 
     #[test]

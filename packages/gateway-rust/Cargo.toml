@@ -7,6 +7,8 @@ members = [
     "crates/db",
     "crates/evaluation",
     "crates/execution",
+    "crates/node-command",
+    "crates/prompts",
     "crates/providers",
     "crates/security",
 ]
@@ -18,6 +20,8 @@ default-members = [
     "crates/db",
     "crates/evaluation",
     "crates/execution",
+    "crates/node-command",
+    "crates/prompts",
     "crates/providers",
     "crates/security",
 ]
@@ -61,6 +65,8 @@ jait-gateway-core = { path = "crates/core" }
 jait-gateway-db = { path = "crates/db" }
 jait-gateway-evaluation = { path = "crates/evaluation" }
 jait-gateway-execution = { path = "crates/execution" }
+jait-gateway-node-command = { path = "crates/node-command" }
+jait-gateway-prompts = { path = "crates/prompts" }
 jait-gateway-providers = { path = "crates/providers" }
 jait-gateway-security = { path = "crates/security" }
 agent-client-protocol = "5.10.0"
@@ -73,7 +79,6 @@ icu_collator = "2"
 icu_normalizer = "2"
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "tiff", "webp"] }
 libc.workspace = true
-rpassword = "7.5.5"
 # Stream HTML text for the agent mail format rules. Draft MIME is built in memory.
 html5ever = "0.40.1"
 mail-builder = { version = "2.0.1", default-features = false }
@@ -95,6 +100,7 @@ url.workspace = true
 percent-encoding = "2.3"
 scrypt = { version = "0.11", default-features = false }
 getrandom.workspace = true
+sha1 = "0.11"
 sha2.workspace = true
 aes-gcm = "0.10"
 hex.workspace = true

@@ -411,6 +411,72 @@ mod tests {
     }
 
     #[test]
+    fn scope_teardown_rejects_non_scope_names_before_invoking_systemctl() {
+        for name in [
+            None,
+            Some(""),
+            Some("fixture.service"),
+            Some("fixture/other.scope"),
+            Some("bad name.scope"),
+            Some("fixture.scope\n"),
+            Some("name;other.scope"),
+        ] {
+            assert_eq!(scope_to_stop(name), None);
+        }
+        let valid = Some("jait-acp-terminal-job@1.scope");
+        let supported = cfg!(target_os = "linux") && Path::new(SYSTEMCTL_PATH).exists();
+        assert_eq!(scope_to_stop(valid), if supported { valid } else { None });
+    }
+
+    #[test]
+    fn probe_and_terminal_scopes_keep_literal_arguments_and_reference_code_units() {
+        let args = ["--literal=two words".to_owned(), "x@y".to_owned()];
+        for (kind, key, expected) in [
+            (
+                AgentIsolationKind::Probe,
+                "   ",
+                "jait-agent-probe-unknown.scope",
+            ),
+            (
+                AgentIsolationKind::Terminal,
+                "x😀y",
+                "jait-acp-terminal-x--y.scope",
+            ),
+        ] {
+            let env = env_lookup(&[
+                ("JAIT_UNIT", "gateway.service"),
+                ("JAIT_AGENT_MEMORY_HIGH", "\u{feff}75m\u{feff}"),
+            ]);
+            let spec = resolve_agent_spawn_spec_with(
+                "/opt/agent provider",
+                &args,
+                key,
+                kind,
+                "linux",
+                true,
+                &env,
+            );
+            assert_eq!(spec.scope_unit.as_deref(), Some(expected));
+            assert!(
+                spec.args
+                    .iter()
+                    .any(|arg| arg == "--property=MemoryHigh=75m")
+            );
+            assert!(
+                spec.args
+                    .iter()
+                    .any(|arg| arg == "--property=PartOf=gateway.service")
+            );
+            assert!(spec.args.ends_with(&[
+                "--".into(),
+                "/opt/agent provider".into(),
+                args[0].clone(),
+                args[1].clone()
+            ]));
+        }
+    }
+
+    #[test]
     fn skips_systemd_isolation_on_non_linux_platforms() {
         for platform in ["macos", "windows"] {
             let spec = resolve_agent_spawn_spec_with(

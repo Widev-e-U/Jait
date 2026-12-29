@@ -1214,6 +1214,10 @@
         {
           "file": "tests/binary_floorplan.rs",
           "name": "floorplan_status_uses_recorded_graph_build_time"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_status_accepts_one_utf8_byte_order_mark"
         }
       ]
     },
@@ -1274,6 +1278,10 @@
         {
           "file": "tests/binary_floorplan.rs",
           "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_export_refreshes_health_dismissals_without_private_reasons"
         }
       ]
     },
@@ -1378,6 +1386,54 @@
         {
           "file": "tests/binary_floorplan.rs",
           "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_respect_claude_note_opt_out"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_honor_configured_agent_modes"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_preserve_dotted_file_labels"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_preserve_nested_index_screens"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_confirmed_supabase_routes"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_inline_bun_route_tables"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_recheck_csharp_comment_guards"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_literal_fetch_bodies"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_direct_serverless_handlers"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_nuxt_literal_links"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_resolve_typed_module_imports"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_link_explicit_express_all_calls"
         }
       ]
     },
@@ -1388,6 +1444,10 @@
         {
           "file": "tests/binary_floorplan.rs",
           "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_viewer_opens_only_the_scoped_built_page"
         }
       ]
     },
@@ -1402,6 +1462,70 @@
         {
           "file": "tests/binary_floorplan.rs",
           "name": "floorplan_refresh_build_excludes_same_project_scan"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_blueprint_refresh_validates_plan_before_replacing_artifacts"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_blueprint_refresh_holds_script_lock_through_build"
+        },
+        {
+          "file": "tests/binary_floorplan_blueprint_aliases.rs",
+          "name": "floorplan_blueprint_refresh_rejects_duplicate_file_identities"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_respect_claude_note_opt_out"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_note_opt_out_preserves_other_builder_mode_reports"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_honor_configured_agent_modes"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_preserve_dotted_file_labels"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_preserve_nested_index_screens"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_confirmed_supabase_routes"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_inline_bun_route_tables"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_recheck_csharp_comment_guards"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_literal_fetch_bodies"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_direct_serverless_handlers"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_nuxt_literal_links"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_resolve_typed_module_imports"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_link_explicit_express_all_calls"
         }
       ]
     },
@@ -1412,6 +1536,10 @@
         {
           "file": "tests/binary_floorplan.rs",
           "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        },
+        {
+          "file": "tests/binary_desktop_host.rs",
+          "name": "desktop_floorplan_node_cache_uses_the_exact_private_state_directory"
         }
       ]
     },
@@ -3370,6 +3498,10 @@
         {
           "file": "tests/binary_sessions_projects.rs",
           "name": "sessions_and_projects_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_project_membership.rs",
+          "name": "project_membership_is_owner_managed_and_revocable"
         }
       ]
     },
@@ -4630,6 +4762,10 @@
         {
           "file": "tests/binary_tool_policy.rs",
           "name": "direct_execution_tracks_live_disabled_tool_settings"
+        },
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "session_creation_rejects_repeated_routing_fields"
         }
       ]
     },
@@ -5154,6 +5290,10 @@
         {
           "file": "tests/binary_thread_routes.rs",
           "name": "team_room_delivery_waits_for_resume_and_runs_once_in_its_own_worktree"
+        },
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "unbound_team_delivery_validates_private_replies_through_the_binary"
         }
       ]
     },
@@ -5472,6 +5612,10 @@
         {
           "file": "tests/binary_utcp_approval.rs",
           "name": "utcp_listing_requires_canonical_saved_approval"
+        },
+        {
+          "file": "tests/binary_utcp_approval.rs",
+          "name": "utcp_manual_write_remains_unmounted_after_owner_consent"
         }
       ]
     },
@@ -5592,6 +5736,10 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "misc_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/user_question_requests.rs",
+          "name": "pending_questions_are_answered_and_cancelled_by_their_owner_only"
         }
       ]
     },

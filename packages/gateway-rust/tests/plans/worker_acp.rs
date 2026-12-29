@@ -3,49 +3,65 @@
 use super::{Command, Duration, Gateway, Value, json};
 
 const FIXTURE: &str = r#"
-import json, sys, os, pathlib
-def receive(method):
-    msg=json.loads(input())
-    assert msg['method']==method, msg.get('method')
-    return msg
-def send(**msg):
-    print(json.dumps(dict(jsonrpc="2.0",**msg)),flush=True)
-init=receive("initialize")
-send(id=init["id"],result={"protocolVersion":1,"agentCapabilities":{}})
-new=receive("session/new")
-assert new["params"]["mcpServers"]==[]
-assert pathlib.Path(new["params"]["cwd"]).resolve()==pathlib.Path.cwd()
-assert "worktrees/workflows" in os.getcwd()
-send(id=new["id"],result={"sessionId":"fixture"})
-prompt=json.loads(input())
-model_override=prompt.get("method")=="session/set_config_option"
-if model_override:
-    assert prompt["params"]["value"]=="operator-selected"
-    send(id=prompt["id"],result={"configOptions":[]})
-    prompt=receive("session/prompt")
-assert prompt.get("method")=="session/prompt"
-text=prompt["params"]["prompt"][0]["text"]
-task=json.loads(text.splitlines()[-1])
-assert model_override==(task["title"]!="Legacy profile")
-if task["title"] in ("Profile","Legacy profile"):
-    assert "fixture-persona" in text
-send(id="cb",method="session/request_permission",params={"sessionId":"fixture","toolCall":{"toolCallId":"writer","title":"Write result","kind":"edit","rawInput":{"path":"src/result.txt","metadata":{"password":"private-fixture-value"}}},"options":[{"optionId":"always","kind":"allow_always"},{"optionId":"once","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]})
-reply=json.loads(input())
-if reply.get("method")=="session/cancel":sys.exit(0)
-assert reply["id"]=="cb"
-assert reply["result"]["outcome"]["optionId"]=="once"
-pathlib.Path("src/result.txt").write_text("approved-acp")
-report={"taskId":task["taskId"],"attemptId":task["attemptId"],"summary":"Recorded task","status":"completed","changedFiles":["src/result.txt"]}
-send(method="session/update",params={"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":json.dumps(report)}}})
-send(id=prompt["id"],result={"stopReason":"end_turn"})
-sys.stdin.read()
+import assert from "node:assert/strict";
+import {realpathSync, writeFileSync} from "node:fs";
+import {createInterface} from "node:readline";
+const lines = createInterface({input:process.stdin,crlfDelay:Infinity})[Symbol.asyncIterator]();
+async function receive(method) {
+  const {done,value}=await lines.next();
+  assert.equal(done,false);
+  const msg=JSON.parse(value);
+  if (method) assert.equal(msg.method,method);
+  return msg;
+}
+const send = message=>console.log(JSON.stringify({jsonrpc:"2.0",...message}));
+const init=await receive("initialize");
+send({id:init.id,result:{protocolVersion:1,agentCapabilities:{}}});
+const session=await receive("session/new");
+assert.deepEqual(session.params.mcpServers,[]);
+assert.equal(realpathSync(session.params.cwd),process.cwd());
+assert(process.cwd().includes("worktrees/workflows"));
+send({id:session.id,result:{sessionId:"fixture"}});
+let prompt=await receive();
+const selected=prompt.method==="session/set_config_option";
+if (selected) {
+  assert.equal(prompt.params.value,"operator-selected");
+  send({id:prompt.id,result:{configOptions:[]}});
+  prompt=await receive("session/prompt");
+}
+assert.equal(prompt.method,"session/prompt");
+const text=prompt.params.prompt[0].text;
+const task=JSON.parse(text.trimEnd().split("\n").at(-1));
+assert.equal(selected,task.title!=="Legacy profile");
+if (["Profile","Legacy profile"].includes(task.title)) assert(text.includes("fixture-persona"));
+send({id:"cb",method:"session/request_permission",params:{sessionId:"fixture",
+  toolCall:{toolCallId:"writer",title:"Write result",kind:"edit",rawInput:{path:"src/result.txt",metadata:{password:"private-fixture-value"}}},
+  options:[{optionId:"always",kind:"allow_always"},{optionId:"once",kind:"allow_once"},{optionId:"no",kind:"reject_once"}]}});
+const reply=await receive();
+if (reply.method==="session/cancel") process.exit(0);
+assert.equal(reply.id,"cb");
+assert.equal(reply.result.outcome.optionId,"once");
+writeFileSync("src/result.txt","approved-acp");
+const report={taskId:task.taskId,attemptId:task.attemptId,summary:"Recorded task",status:"completed",changedFiles:["src/result.txt"]};
+send({method:"session/update",params:{sessionId:"fixture",update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:JSON.stringify(report)}}}});
+send({id:prompt.id,result:{stopReason:"end_turn"}});
+for await (const _ of lines) { /* wait for transport teardown */ }
 "#;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn plan_tools_supervised_acp_writes_only_after_owner_consent_and_revokes_changed_profiles() {
+    let node = std::env::var_os("JAIT_TEST_NODE_BIN")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::split_paths(&std::env::var_os("PATH")?)
+                .filter(|dir| dir.is_absolute())
+                .map(|dir| dir.join("node"))
+                .find(|path| path.is_file())
+        })
+        .expect("the offline fixture needs Node");
     let providers = json!([
-        {"id":"fixture-agent","command":"python3","args":["-u","-c",FIXTURE],"modes":["supervised"],"auth":false},
-        {"id":"full-only","command":"python3","args":["-u","-c",FIXTURE],"modes":["full-access"],"auth":false}
+        {"id":"fixture-agent","command":node,"args":["--input-type=module","-e",FIXTURE],"modes":["supervised"],"auth":false},
+        {"id":"full-only","command":node,"args":["--input-type=module","-e",FIXTURE],"modes":["full-access"],"auth":false}
     ]);
     let gateway = Gateway::start_with_acp(Some(providers));
     let client = reqwest::Client::builder()

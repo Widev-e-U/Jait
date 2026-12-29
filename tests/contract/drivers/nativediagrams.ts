@@ -13,7 +13,9 @@ export async function dispatch(call:any) {
     const results=[];
     for(const step of call.steps) {
       try {
-        const path=step.symlink?await g.validateWithSymlinkCheck(step.target):g.validate(step.target);
+        const path=step.canonical
+          ? await g.validateCanonicalPath(step.target,step.allowMissing===true)
+          : step.symlink?await g.validateWithSymlinkCheck(step.target):g.validate(step.target);
         results.push({path,allowed:g.isAllowed(step.target),root:g.projectRoot});
       }catch(e:any) {
         results.push(e.code==='PATH_TRAVERSAL'?{error:e.message,name:e.name,code:e.code,path:e.path,boundary:e.boundary,allowed:g.isAllowed(step.target)}:{error:true});

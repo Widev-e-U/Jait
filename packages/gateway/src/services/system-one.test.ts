@@ -84,6 +84,13 @@ describe("System One Model", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it("excludes unscored skills when a relevance threshold is required", async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response("outage", { status: 503 }));
+    vi.stubGlobal("fetch", fetcher);
+    expect(await rankSystemOne(keys(), "read my mail", ["email"], x => x, "skill", undefined, undefined, 0.7)).toEqual([]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it("falls back to the original memory order on malformed results", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({ item0: { type: "noul", noul: 4 } })));
     const memories = ["prefers concise replies", "uses Linux"];

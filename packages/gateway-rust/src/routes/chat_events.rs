@@ -864,6 +864,9 @@ mod tests {
                 .is_some()
         );
         assert!(shared_event(r#"{"type":"tool_result","content":"secret"}"#).is_none());
+        assert!(shared_event(
+            r#"{"type":"context_usage","composition":{"toolSources":[{"trace":{"messageId":"owner-only"}}],"checkpointSource":{"firstRetainedMessageId":"private-boundary"},"priorUserSource":{"messageId":"private-prior"}}}"#
+        ).is_none());
         assert!(shared_event("invalid").is_none());
         assert_eq!(
             shared_event(r#"{"type":"done","secret":"no"}"#).unwrap(),

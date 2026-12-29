@@ -96,7 +96,7 @@ impl ChatRoutes {
         let active = self.active.clone();
         let expected_for_pause = expected.clone();
         let promoted = send_now.is_some();
-        let paused = self
+        let stopped = self
             .auth
             .with_database(move |db| {
                 let Some(row) = SessionService::new(db).get(&id, Some(&who))?.filter(|s| {
@@ -114,7 +114,7 @@ impl ChatRoutes {
                         // A promoted message is already durable. A successor may have
                         // started draining it before the pause reached the DB worker.
                         if promoted {
-                            return Ok(Some(Ok(())));
+                            return Ok(Some((Ok(()), Some(false))));
                         }
                         return Ok(None);
                     }
@@ -128,37 +128,36 @@ impl ChatRoutes {
                 } else {
                     Ok(())
                 };
-                Ok(Some(result))
+                let active = active.turns.lock().unwrap();
+                let turn = active
+                    .get(&id)
+                    .filter(|turn| turn.owner == who && !turn.cancellation.is_cancelled());
+                if let Some(binding) = expected
+                    && turn.map(|turn| &turn.control_id) != binding.as_ref()
+                {
+                    return Ok(Some((result, promoted.then_some(false))));
+                }
+                // Serialize the durable withdrawal and live signal with recovery claims
+                // and first writes, even if the request disconnects or the process restarts.
+                chat_store::discard_restart(db, &who, &id)?;
+                if let Some(turn) = turn {
+                    turn.cancellation.cancel();
+                }
+                Ok(Some((result, Some(turn.is_some()))))
             })
             .await
             .map_err(|_| Box::new(auth::internal_error()))?;
-        let Some(paused) = paused else {
+        let Some((paused, cancelled)) = stopped else {
             return Err(Box::new(response(
                 404,
                 json!({"error":"SESSION_NOT_FOUND"}),
             )));
         };
-        let cancelled = {
-            let active = self.active.turns.lock().unwrap();
-            let turn = active
-                .get(session)
-                .filter(|turn| turn.owner == owner && !turn.cancellation.is_cancelled());
-            if let Some(binding) = expected
-                && turn.map(|t| &t.control_id) != binding.as_ref()
-            {
-                if !promoted {
-                    return Err(Box::new(response(
-                        409,
-                        json!({"error":"CHAT_TURN_CHANGED"}),
-                    )));
-                }
-                false
-            } else if let Some(turn) = turn {
-                turn.cancellation.cancel();
-                true
-            } else {
-                false
-            }
+        let Some(cancelled) = cancelled else {
+            return Err(Box::new(response(
+                409,
+                json!({"error":"CHAT_TURN_CHANGED"}),
+            )));
         };
         // The entry moved but no turn was left to end and drain it.
         if send_now.is_some() && !cancelled {

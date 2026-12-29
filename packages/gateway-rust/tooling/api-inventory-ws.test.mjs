@@ -7,6 +7,18 @@ import { clientOnlyWsEntries, clientWsLiterals, nodeWsOutboundTypes, relayedWsTy
 
 const here = dirname(fileURLToPath(import.meta.url));
 
+test('private candidates require fresh review if they become outbound messages', () => {
+  const checkpoint = { path: 'routes/chat.ts', text: 'persistStreamEvent(id, { type: "chat.shutdown" }, now);' };
+  assert.deepEqual([...nodeWsOutboundTypes([checkpoint])], ['chat.shutdown']);
+  for (const text of [
+    'ws.send({ type: "chat.shutdown" });',
+    'ws.broadcastAll({ type: "resource.worker-changed" });',
+    'function emit(event: "shutdown") { ws.send({ type: `chat.${event}` }); }',
+  ]) {
+    assert.throws(() => nodeWsOutboundTypes([checkpoint, { path: 'routes/chat.ts', text }]), /private candidate/);
+  }
+});
+
 test('templated WS frames expand from a literal union or from helper call sites', () => {
   const files = [
     {

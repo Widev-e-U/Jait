@@ -6,15 +6,16 @@
 //! /api/consent/pending. Provider-owned actions that do not request permission are not controlled
 //! by this callback, and the gateway's disabled-tool policy does not govern the provider's tools.
 //! The command is chosen by the gateway operator; users can only select it, never supply one.
+mod delivery;
+
 use super::chat_turn::TurnProvider;
 use crate::{
     execution::process_runner::ProcessCancellation,
     providers::{
         acp_provider::{
-            AcpEvent, AcpOwnedEvent, AcpOwnerEvent, AcpProviderConfig, AcpSessionOwner,
-            AcpSteeringMessage, AcpSteeringMode, AcpTransport, AcpTransportEventReceiver,
-            AcpTurnOptions, ReusableAcpTransport, TransportError, find_reasoning_effort_config,
-            model_config,
+            AcpEvent, AcpOwnerEvent, AcpProviderConfig, AcpSessionOwner, AcpSteeringMessage,
+            AcpSteeringMode, AcpTransport, AcpTransportEventReceiver, AcpTurnOptions,
+            ReusableAcpTransport, TransportError, find_reasoning_effort_config, model_config,
         },
         codex_event_mapper::ProviderEvent as MappedEvent,
         contracts::{ProviderEvent, RuntimeMode},
@@ -42,7 +43,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 
 pub(crate) type Authority = std::sync::Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
 pub(crate) struct WorkflowApproval {
@@ -1005,59 +1006,6 @@ enum AcpDeltaKind {
     Thinking,
 }
 
-fn acp_stream_delta(update: &AcpEvent) -> Option<(AcpDeltaKind, &str)> {
-    match update {
-        AcpEvent::Provider(MappedEvent::Token { content, .. }) => {
-            Some((AcpDeltaKind::Token, content))
-        }
-        AcpEvent::Thinking { content, .. } => Some((AcpDeltaKind::Thinking, content)),
-        _ => None,
-    }
-}
-
-fn collect_ready_acp_deltas(
-    first: &AcpEvent,
-    owned: &mut mpsc::Receiver<AcpOwnedEvent>,
-    pending: &mut Option<AcpOwnedEvent>,
-    content: &mut String,
-    thinking: &mut String,
-) -> Option<Vec<Value>> {
-    let (kind, first_text) = acp_stream_delta(first)?;
-    let target = match kind {
-        AcpDeltaKind::Token => content,
-        AcpDeltaKind::Thinking => thinking,
-    };
-    let mut bytes = first_text.len();
-    // The caller has already appended this delta. Send the first of each
-    // kind immediately and batch only consecutive deltas already queued.
-    if target.len() == bytes || bytes >= ACP_STREAM_BATCH_TEXT_BYTES {
-        return None;
-    }
-
-    let mut frames = Vec::new();
-    for _ in 1..ACP_STREAM_BATCH_EVENTS {
-        let Ok(next) = owned.try_recv() else { break };
-        if let AcpOwnerEvent::Update(update) = &next.event
-            && let Some((next_kind, text)) = acp_stream_delta(update)
-            && next_kind == kind
-            && text.len() <= ACP_STREAM_BATCH_TEXT_BYTES - bytes
-        {
-            if frames.is_empty() {
-                frames.push(first.to_value());
-            }
-            bytes += text.len();
-            target.push_str(text);
-            frames.push(update.to_value());
-        } else {
-            // Keep approvals, steering receipts, and other events in FIFO order.
-            *pending = Some(next);
-            break;
-        }
-    }
-
-    (!frames.is_empty()).then_some(frames)
-}
-
 impl TurnProvider for AcpModel {
     fn stream<'a>(
         &'a self,
@@ -1251,6 +1199,20 @@ impl AcpModel {
                     (t, ev, s, sm, lease, false, id, live_mode, muse_revoke)
                 };
 
+                #[cfg(target_os = "linux")]
+                let vibe_usage = if self.config.provider_type == "mistral-vibe"
+                    && let Some(account) = &self.account
+                    && crate::providers::vibe_usage::uses_default_home(&self.env)
+                {
+                    crate::providers::vibe_usage::TurnJournal::start(
+                        account.clone(),
+                        acp_session.clone(),
+                    )
+                    .await
+                } else {
+                    None
+                };
+
                 if let Some(allowed) = approval_authority
                     && (cancellation.is_cancelled() || !allowed().await)
                 {
@@ -1337,10 +1299,16 @@ impl AcpModel {
                 let mut generation_message = String::new();
                 let mut thinking = String::new();
                 let mut emitted_output = false;
-                let mut pending = None;
+                let mut delivery = batch_sink
+                    .as_ref()
+                    .map(|batch| delivery::Delivery::new(sink.clone(), batch.clone()));
+                let mut approvals = std::collections::VecDeque::<(usize, RequestConsent)>::new();
                 let mut waiting = FuturesUnordered::new();
                 let mut interrupted = false;
-                loop {
+                let delivery_error = 'stream: loop {
+                    if interrupted {
+                        delivery = None;
+                    }
                     tokio::select! {
                         biased;
                         _ = cancellation.wait_cancelled(), if !interrupted => {
@@ -1367,28 +1335,73 @@ impl AcpModel {
                                 .resolve_approval(self.session_id.clone(), request_id.clone(), approved)
                                 .await
                             {
-                                tokio::select! {
-                                    biased;
-                                    _ = cancellation.wait_cancelled() => continue,
-                                    result = sink(json!({
-                                        "type": "tool.approval-response",
-                                        "sessionId": self.session_id,
-                                        "requestId": request_id,
-                                        "approved": approved,
-                                    })) => result.map_err(failure)?,
+                                let response = json!({
+                                    "type": "tool.approval-response",
+                                    "sessionId": self.session_id,
+                                    "requestId": request_id,
+                                    "approved": approved,
+                                });
+                                if let Some(writer) = &mut delivery {
+                                    if let Err(error) = writer.push(response).await {
+                                        break 'stream Some(error);
+                                    }
+                                } else {
+                                    tokio::select! {
+                                        biased;
+                                        _ = cancellation.wait_cancelled() => continue,
+                                        result = sink(response) => result.map_err(failure)?,
+                                    }
                                 }
                             }
                         }
-                        event = async {
-                            match pending.take() {
-                                Some(event) => Some(event),
-                                None => owned.recv().await,
+                        // A pending write must never stop us polling the owner or consent.
+                        result = async {
+                            match &mut delivery {
+                                Some(writer) => writer.progress(&mut content, &mut thinking).await,
+                                None => std::future::pending().await,
                             }
                         } => {
-                            let Some(event) = event else { break };
+                            let committed = match result {
+                                Ok(committed) => committed,
+                                Err(error) => break 'stream Some(error),
+                            };
+                            // Consent must be visible in saved history first. Keep taking updates
+                            // and answering earlier requests while this marker waits for storage.
+                            if let Some((_, request)) = approvals.pop_front_if(|(at, _)| *at <= committed) {
+                                if cancellation.is_cancelled() || muse_revoke.as_ref().is_some_and(ProcessCancellation::is_cancelled) {
+                                    continue;
+                                }
+                                let id = request.action_id.clone();
+                                let handle = match self.consent.request_consent(request) {
+                                    Ok(handle) => handle,
+                                    Err(error) => break 'stream Some(error),
+                                };
+                                waiting.push(wait_for_acp_consent(self.consent.clone(), handle, id, false));
+                            }
+                        }
+                        event = owned.recv() => {
+                            let Some(event) = event else {
+                                if let Some(writer) = &mut delivery {
+                                    tokio::select! {
+                                        biased;
+                                        _ = cancellation.wait_cancelled() => interrupted = true,
+                                        _ = wait_optional_cancel(muse_revoke.as_ref()) => interrupted = true,
+                                        result = writer.drain(&mut content, &mut thinking) => break 'stream result.err(),
+                                    }
+                                }
+                                break 'stream None;
+                            };
                             match event.event {
                                 AcpOwnerEvent::Update(update) => {
                                     if interrupted {
+                                        continue;
+                                    }
+                                    if let Some(writer) = &mut delivery {
+                                        // Fence replays at admission, even before the first commit.
+                                        emitted_output |= update.blocks_prompt_retry();
+                                        if let Err(error) = writer.push(update.to_value()).await {
+                                            break 'stream Some(error);
+                                        }
                                         continue;
                                     }
                                     match &update {
@@ -1431,16 +1444,6 @@ impl AcpModel {
                                             .into_iter().any(|length| length > 512 * 1024)) {
                                         interrupted=true;waiting.clear();owner.cancel();continue;
                                     }
-                                    let delivery = batch_sink.as_ref().and_then(|batch| {
-                                        collect_ready_acp_deltas(
-                                            &update,
-                                            &mut owned,
-                                            &mut pending,
-                                            &mut content,
-                                            &mut thinking,
-                                        )
-                                        .map(|frames| batch(frames))
-                                    }).unwrap_or_else(|| sink(update.to_value()));
                                     tokio::select! {
                                         biased;
                                         _ = cancellation.wait_cancelled() => {
@@ -1448,11 +1451,20 @@ impl AcpModel {
                                             waiting.clear();
                                             owner.cancel();
                                         }
-                                        result = delivery => result.map_err(failure)?,
+                                        result = sink(update.to_value()) => result.map_err(failure)?,
                                     }
                                 }
                                 AcpOwnerEvent::Steering(receipt) => {
+                                    if interrupted {
+                                        continue;
+                                    }
                                     emitted_output = true;
+                                    if let Some(writer) = &mut delivery {
+                                        if let Err(error) = writer.push(receipt).await {
+                                            break 'stream Some(error);
+                                        }
+                                        continue;
+                                    }
                                     tokio::select! {
                                         biased;
                                         _ = cancellation.wait_cancelled() => continue,
@@ -1503,13 +1515,18 @@ impl AcpModel {
                                             .map_err(failure)?;
                                         continue;
                                     }
-                                    // Commit thread activity before notifying the user through consent.
                                     let event = serde_json::to_value(&approval).map_err(failure)?;
-                                    tokio::select! {
-                                        biased;
-                                        _ = cancellation.wait_cancelled() => continue,
-                                        _ = wait_optional_cancel(muse_revoke.as_ref()) => continue,
-                                        result = sink(event) => result.map_err(failure)?,
+                                    if let Some(writer) = &mut delivery {
+                                        if let Err(error) = writer.push(event).await {
+                                            break 'stream Some(error);
+                                        }
+                                    } else {
+                                        tokio::select! {
+                                            biased;
+                                            _ = cancellation.wait_cancelled() => continue,
+                                            _ = wait_optional_cancel(muse_revoke.as_ref()) => continue,
+                                            result = sink(event) => result.map_err(failure)?,
+                                        }
                                     }
                                     if cancellation.is_cancelled()
                                         || muse_revoke
@@ -1560,6 +1577,10 @@ impl AcpModel {
                                     }else{
                                         preview.insert("args".into(),args.clone());
                                         request.preview=preview;
+                                        if let Some(writer) = &delivery {
+                                            approvals.push_back((writer.submitted(), request));
+                                            continue;
+                                        }
                                         self.consent.request_consent(request)
                                     };
                                     let handle=match handle{
@@ -1581,20 +1602,27 @@ impl AcpModel {
                             }
                         }
                     }
-                }
+                };
                 waiting.clear();
+                drop(delivery);
+                if delivery_error.is_some() {
+                    owner.cancel();
+                }
                 let settled = owner.settle().await.map_err(|e| {
                     if let (Some(pool), Some(id)) = (reusable_pool, pool_identity.as_ref()) {
                         pool.discard(&self.session_id, id);
                     }
                     failure(e)
                 })?;
-                if interrupted {
+                if delivery_error.is_some() || interrupted {
                     if let (Some(pool), Some(id)) = (reusable_pool, pool_identity.as_ref()) {
                         pool.discard(&self.session_id, id);
                     }
                     if let Some(ReusableAcpTransport { mut transport, .. }) = settled.reusable {
                         transport.shutdown().await;
+                    }
+                    if let Some(error) = delivery_error {
+                        return Err(failure(error));
                     }
                     return Ok(ParsedStream {
                         content_text: content,
@@ -1616,6 +1644,8 @@ impl AcpModel {
                         if reused
                             && !emitted_output
                             && !settled.steering_started
+                            && !settled.compaction_aborted
+                            && !err.starts_with("Individual quota reached.")
                             && !cancellation.is_cancelled()
                             && !muse_revoke
                                 .as_ref()
@@ -1647,6 +1677,17 @@ impl AcpModel {
                         content = generation_message;
                     }
                 }
+                let mut usage = crate::providers::openai_stream::ReportedTokens::default();
+                usage.add_acp(&result["usage"]);
+                let reported_usage = usage.stream_usage();
+                #[cfg(target_os = "linux")]
+                let reported_usage = crate::providers::vibe_usage::fallback(
+                    reported_usage,
+                    &result["usage"],
+                    vibe_usage,
+                )
+                .await;
+
                 if let (Some(pool), Some(id), Some(ReusableAcpTransport { transport, events })) =
                     (reusable_pool, pool_identity.as_ref(), settled.reusable)
                 {
@@ -1664,10 +1705,8 @@ impl AcpModel {
                 } else if let (Some(pool), Some(id)) = (reusable_pool, pool_identity.as_ref()) {
                     pool.discard(&self.session_id, id);
                 }
-                let mut usage = crate::providers::openai_stream::ReportedTokens::default();
-                usage.add_acp(&result["usage"]);
                 return Ok(ParsedStream {
-                    usage: usage.stream_usage(),
+                    usage: reported_usage,
                     content_text: content,
                     thinking_text: thinking,
                     finish_reason: Some("stop".into()),
@@ -1678,66 +1717,13 @@ impl AcpModel {
     }
 }
 
+#[cfg(all(test, unix))]
+pub(crate) mod backpressure_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::security::consent_manager::ConsentManagerOptions;
-
-    #[test]
-    fn ready_acp_delta_batch_keeps_first_token_and_control_events_in_order() {
-        let (events, mut owned) = mpsc::channel(8);
-        let token = |text: &str| {
-            AcpEvent::Provider(MappedEvent::Token {
-                session_id: "chat".into(),
-                content: text.into(),
-            })
-        };
-        for event in [
-            AcpOwnerEvent::Update(token("b")),
-            AcpOwnerEvent::Update(token("c")),
-            AcpOwnerEvent::Steering(json!({"type": "steering"})),
-            AcpOwnerEvent::Update(token("d")),
-        ] {
-            events
-                .try_send(AcpOwnedEvent {
-                    turn_id: "turn".into(),
-                    event,
-                })
-                .unwrap();
-        }
-
-        let mut content = "a".into();
-        let mut thinking = String::new();
-        let mut pending = None;
-        assert!(
-            collect_ready_acp_deltas(
-                &token("a"),
-                &mut owned,
-                &mut pending,
-                &mut content,
-                &mut thinking,
-            )
-            .is_none()
-        );
-        assert_eq!(owned.len(), 4);
-
-        let AcpOwnerEvent::Update(second) = owned.try_recv().unwrap().event else {
-            panic!("expected second token");
-        };
-        content.push('b');
-        let frames = collect_ready_acp_deltas(
-            &second,
-            &mut owned,
-            &mut pending,
-            &mut content,
-            &mut thinking,
-        )
-        .unwrap();
-        assert_eq!(frames, [token("b").to_value(), token("c").to_value()]);
-        assert_eq!(content, "abc");
-        assert!(matches!(pending.unwrap().event, AcpOwnerEvent::Steering(_)));
-        assert_eq!(owned.len(), 1);
-    }
 
     fn request(manager: &ConsentManager, action_id: &str) -> ConsentHandle {
         manager

@@ -2265,4 +2265,33 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    id: 101, name: "project_skill_proposal_revisions",
+    run(db) {
+      db.exec(`CREATE TABLE IF NOT EXISTS project_skill_proposal_revisions (
+        proposal_id TEXT PRIMARY KEY REFERENCES project_skill_proposals(id) ON DELETE CASCADE,
+        reverts_proposal_id TEXT,
+        publication_order INTEGER UNIQUE
+      )`);
+    },
+  },
+  {
+    id: 102, name: "agent_project_reviews",
+    run(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS agent_project_reviews (
+          user_id TEXT NOT NULL,
+          agent_id TEXT NOT NULL REFERENCES persona_agents(id) ON DELETE CASCADE,
+          room_id TEXT NOT NULL REFERENCES team_rooms(id) ON DELETE CASCADE,
+          goal_revision INTEGER NOT NULL,
+          token TEXT NOT NULL,
+          reason TEXT NOT NULL,
+          due_ms INTEGER NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY(user_id,agent_id,room_id)
+        );
+        CREATE INDEX IF NOT EXISTS agent_project_reviews_due ON agent_project_reviews(due_ms);
+      `);
+    },
+  },
 ];

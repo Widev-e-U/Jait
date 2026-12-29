@@ -167,12 +167,21 @@ async fn register_two_users(client: &reqwest::Client, base: &str) -> (String, St
 #[tokio::test]
 async fn network_ssh_test_and_deploy_enforce_scope_and_work_through_the_binary() {
     let fixture = scratch_dir("batch2-ssh-fixture");
-    let fake_ssh = fixture.join("fake-ssh");
-    write_executable(
-        &fake_ssh,
-        "#!/bin/sh\necho 'Jait Gateway deployed successfully'\nexit 0\n",
-    );
-
+    let script = include_str!("fixtures/offline-commands/fake-ssh");
+    let fake_ssh = if let Some(path) = std::env::var_os("JAIT_TEST_FAKE_SSH") {
+        let path = PathBuf::from(path);
+        assert_eq!(
+            path,
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/offline-commands/fake-ssh")
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), script.as_bytes());
+        path
+    } else {
+        let fake_ssh = fixture.join("fake-ssh");
+        write_executable(&fake_ssh, script);
+        fake_ssh
+    };
     let gateway = Gateway::spawn(
         "batch2-network",
         &[("JAIT_SSH_BIN", fake_ssh.to_string_lossy().into_owned())],

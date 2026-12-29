@@ -336,15 +336,14 @@ export function useAutomation(enabled = true, authToken?: string | null) {
     }
   }, [refreshProviderSnapshot])
 
-  /** Lightweight refresh of just providers + repos (used when FsNodes connect/disconnect). */
-  const refreshProviders = useCallback(async () => {
+  // The shared provider store handles device changes for every picker.
+  const refreshRepositories = useCallback(async () => {
     if (!getAuthToken()) return
     try {
-      refreshProviderSnapshot({ fresh: true })
       const repos = await agentsApi.listRepos()
       setLocalRepositories(repos.map(mapDbRepoToAutomationRepository))
     } catch { /* best-effort */ }
-  }, [refreshProviderSnapshot])
+  }, [])
 
   const getRuntimeInfoForRepository = useCallback(
     (repository: RepositoryConnection) => getRepositoryRuntimeInfo(repository, {
@@ -508,10 +507,9 @@ export function useAutomation(enabled = true, authToken?: string | null) {
         }
         break
       }
-      // ── FsNode events — re-fetch providers so online/offline updates ──
       case 'fs.node-registered':
       case 'fs.node-disconnected': {
-        void refreshProviders()
+        void refreshRepositories()
         break
       }
       case 'node.registry': {
@@ -527,9 +525,7 @@ export function useAutomation(enabled = true, authToken?: string | null) {
           ? prev.map((entry) => entry.id === node.id ? node : entry)
           : [...prev, node])
         setNodeRegistryLoaded(true)
-        // A device that just appeared may host provider accounts the gateway
-        // has not probed yet.
-        void refreshProviders()
+        void refreshRepositories()
         break
       }
       case 'node.disconnected': {
@@ -540,7 +536,7 @@ export function useAutomation(enabled = true, authToken?: string | null) {
         break
       }
     }
-  }, [refreshProviders])
+  }, [refreshRepositories])
 
   const refreshSelectedThread = useCallback(async (signal?: AbortSignal, refreshMetadata = true) => {
     const threadId = selectedThreadIdRef.current

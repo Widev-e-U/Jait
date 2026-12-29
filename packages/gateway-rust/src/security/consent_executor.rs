@@ -129,7 +129,7 @@ pub(crate) type ActionReviewer = Arc<
 
 /// Only the gateway can bind the reviewed browser action to its effect. No
 /// review, consent decision or browser handle is accepted from tool arguments.
-pub(crate) struct ReviewedClick {
+pub(crate) struct ReviewedBrowserAction {
     pub summary: String,
     pub preview: Map<String, Value>,
     pub navigates: bool,
@@ -137,8 +137,12 @@ pub(crate) struct ReviewedClick {
     pub effect: ToolDelegate,
 }
 
-pub(crate) type ClickReviewer = Arc<
-    dyn for<'a> Fn(&'a Value, &'a ToolExecutionContext) -> BoxFuture<'a, Option<ReviewedClick>>
+pub(crate) type BrowserActionReviewer = Arc<
+    dyn for<'a> Fn(
+            &'a str,
+            &'a Value,
+            &'a ToolExecutionContext,
+        ) -> BoxFuture<'a, Option<ReviewedBrowserAction>>
         + Send
         + Sync,
 >;
@@ -221,7 +225,7 @@ pub struct ConsentAwareExecutor {
     personal_reviewer: Option<ActionReviewer>,
     web_reviewer: Option<ActionReviewer>,
     device_reviewer: Option<ActionReviewer>,
-    click_reviewer: Option<ClickReviewer>,
+    browser_action_reviewer: Option<BrowserActionReviewer>,
     #[cfg(unix)]
     browser_operation: Option<BrowserOperation>,
     permits: Arc<Semaphore>,
@@ -232,6 +236,7 @@ pub struct ConsentAwareExecutor {
     /// are keyed to it instead of the executing thread session, as in the reference.
     consent_session_id: Option<String>,
     supervised_team_handoff: bool,
+    review_cached_status: bool,
 }
 impl ConsentAwareExecutor {
     pub fn new(
@@ -256,7 +261,7 @@ impl ConsentAwareExecutor {
             personal_reviewer: None,
             web_reviewer: None,
             device_reviewer: None,
-            click_reviewer: None,
+            browser_action_reviewer: None,
             #[cfg(unix)]
             browser_operation: None,
             permits,
@@ -265,15 +270,24 @@ impl ConsentAwareExecutor {
             individual_tools: &[],
             consent_session_id: None,
             supervised_team_handoff: false,
+            review_cached_status: false,
         }
     }
+    pub(crate) fn with_reviewed_cached_status(mut self, enabled: bool) -> Self {
+        self.review_cached_status = enabled;
+        self
+    }
+
     pub fn with_disabled_tools(mut self, disabled_tools: HashSet<String>) -> Self {
         self.disabled_tools = disabled_tools;
         self
     }
     #[cfg(unix)]
-    pub(crate) fn with_click_reviewer(mut self, review: Option<ClickReviewer>) -> Self {
-        self.click_reviewer = review;
+    pub(crate) fn with_browser_action_reviewer(
+        mut self,
+        review: Option<BrowserActionReviewer>,
+    ) -> Self {
+        self.browser_action_reviewer = review;
         self
     }
 
@@ -504,6 +518,23 @@ impl ConsentAwareExecutor {
         }
         let targeted =
             crate::tools::remote_executor::supports_target(name) || name == "file.write_secret";
+        // This terminal host has no SSH transport. Never drop an SSH
+        // selector and execute the submitted command on the gateway or on
+        // a paired device, even under a saved approval or full access.
+        if targeted && crate::tools::remote_executor::has_ssh_target(input) {
+            if input.get("nodeId").is_some_and(|node| !node.is_null()) {
+                return Ok(ToolResult::message(
+                    false,
+                    crate::tools::remote_executor::CONFLICTING_TARGETS,
+                ));
+            }
+            if crate::tools::remote_executor::terminal(name) {
+                return Ok(ToolResult::message(
+                    false,
+                    "SSH terminal execution is unavailable on this host.",
+                ));
+            }
+        }
         if targeted
             && input.get("nodeId").is_some_and(|node| {
                 !node.is_null()
@@ -757,6 +788,31 @@ impl ConsentAwareExecutor {
                 "Changes saved browser profiles or defaults, including access to saved sign-ins",
             );
         }
+        let navigation = open_url || name == "browser.navigate";
+        if navigation {
+            irreversible = Some(
+                "Approve this URL. A public site opens in an isolated browser shared with this chat and can load other public resources. Changing sites replaces the public session. Local previews stay on their approved origin.",
+            );
+        }
+        let evaluation = name == "browser.eval";
+        if evaluation {
+            // Evaluation can read storage, submit forms and navigate. A restricted
+            // tool set must not regain those effects through JavaScript.
+            for required in [
+                "browser.navigate",
+                "browser.click",
+                "browser.type",
+                "browser.select",
+                "browser.network",
+            ] {
+                if let Some(reason) = self.tool_policy_denial(required) {
+                    return Ok(ToolResult::message(false, reason));
+                }
+            }
+            irreversible = Some(
+                "Run this JavaScript once in the displayed page. It can read storage, send data and change the site.",
+            );
+        }
         let click = name == "browser.click";
         if click {
             irreversible = Some("Approve this exact browser action");
@@ -868,7 +924,9 @@ impl ConsentAwareExecutor {
             || external_utcp
             || context.origin == ExecutionOrigin::AcpTerminal
             || profile_change
+            || navigation
             || click
+            || evaluation
             || task
             || discovery
             || task_image;
@@ -968,11 +1026,11 @@ impl ConsentAwareExecutor {
         if context.cancellation.is_cancelled() {
             return Ok(cancelled());
         }
-        let reviewed = if click {
-            let Some(reviewer) = &self.click_reviewer else {
+        let reviewed = if click || evaluation {
+            let Some(reviewer) = &self.browser_action_reviewer else {
                 return Ok(ToolResult::message(
                     false,
-                    "Browser click review is unavailable.",
+                    "Browser action review is unavailable.",
                 ));
             };
             if !matches!(
@@ -987,7 +1045,7 @@ impl ConsentAwareExecutor {
             {
                 return Ok(ToolResult::message(
                     false,
-                    "Browser clicks require an interactive chat.",
+                    "Browser actions require an interactive chat.",
                 ));
             }
             if let Some(authority) = &self.authority
@@ -997,12 +1055,16 @@ impl ConsentAwareExecutor {
             }
             let review = tokio::select! { biased;
                 ()=context.cancellation.wait_cancelled()=>return Ok(cancelled()),
-                result=reviewer(input,context)=>result,
+                result=reviewer(name,input,context)=>result,
             };
             let Some(review) = review.filter(|r| !r.revoked.is_cancelled()) else {
                 return Ok(ToolResult::message(
                     false,
-                    "Could not verify a unique, visible control on this shared preview.",
+                    if evaluation {
+                        "JavaScript needs a fresh, shared public browser with a verified current page and no private handoff."
+                    } else {
+                        "Could not verify a unique, visible control on this shared preview."
+                    },
                 ));
             };
             if review.navigates
@@ -1096,6 +1158,26 @@ impl ConsentAwareExecutor {
                 .request_outgoing_consent(request, context.user_id.clone(), key)?
         } else if individual {
             self.consent.request_individual_consent(request)?
+        } else if self.review_cached_status
+            && Arc::ptr_eq(delegate, &self.delegate)
+            && context.origin == ExecutionOrigin::Agent
+            && context.runtime_mode == RuntimeMode::Guarded
+            && self.consent_session_id.is_none()
+            && !self.supervised_team_handoff
+            && !self.external_tools.contains(name)
+            && !context.user_id.is_empty()
+            && request.policy.known_tool
+            && request.risk == Risk::Low
+            && irreversible.is_none()
+            && !separate_effect
+            && crate::routes::messenger::NativeMessengerService::is_cached_status_call(name, input)
+        {
+            self.consent.request_reviewed_cached_status(
+                request,
+                context.user_id.clone(),
+                context.cancellation.clone(),
+                approval_user_id,
+            )?
         } else {
             self.consent
                 .request_consent_for_user(request, approval_user_id)?
@@ -1439,6 +1521,75 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn explicit_ssh_never_runs_on_the_gateway_shell_or_a_paired_device() {
+        let names = ["execute", "terminal.run", "jait.terminal"];
+        let permissions = names
+            .into_iter()
+            .map(|name| {
+                (
+                    name.to_owned(),
+                    tool_permissions::resolve_tool_permission(name, &HashMap::new()).permission,
+                )
+            })
+            .collect();
+        let executor = ConsentAwareExecutor::new(
+            ConsentExecutorOptions {
+                user_id: "owner".into(),
+                session_id: "s".into(),
+                permissions,
+                session_approvals: HashSet::new(),
+                profile_name: None,
+                max_concurrent: NonZeroU16::MIN,
+            },
+            ConsentManager::default(),
+            Arc::new(Untrusted),
+            Arc::new(|_, _, _, _| panic!("misdirected terminal dispatch")),
+        );
+        let context = ToolExecutionContext {
+            user_id: "owner".into(),
+            session_id: "s".into(),
+            action_id: "target".into(),
+            project_root: PathBuf::from("/project"),
+            origin: ExecutionOrigin::Agent,
+            runtime_mode: RuntimeMode::FullAccess,
+            cancellation: ProcessCancellation::default(),
+            on_output: None,
+            on_nested_event: None,
+        };
+        for name in names {
+            for ssh in [
+                Value::Null,
+                json!("fixture"),
+                json!({"host":"fixture.invalid"}),
+            ] {
+                for node in [None, Some("local"), Some("other")] {
+                    let mut input = json!({"command":"never run","ssh":ssh});
+                    if let Some(id) = node {
+                        input["nodeId"] = json!(id);
+                    }
+                    let result = executor
+                        .execute(name, &input, &context, Default::default())
+                        .await
+                        .unwrap();
+                    assert!(!result.ok);
+                    if node.is_some() {
+                        assert_eq!(
+                            result.message,
+                            crate::tools::remote_executor::CONFLICTING_TARGETS
+                        );
+                    } else {
+                        assert!(
+                            result
+                                .message
+                                .contains("SSH terminal execution is unavailable")
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn exact_tool_scope_blocks_unlisted_calls_and_batch_steps() {
         let consent = ConsentManager::default();
         let executor = ConsentAwareExecutor::new(
@@ -1518,9 +1669,8 @@ mod tests {
         assert_eq!(consent.pending_count(), 0);
     }
 
-    #[cfg(unix)]
     #[tokio::test]
-    async fn click_review_is_individual_and_expires_when_browser_sharing_ends() {
+    async fn browser_navigation_requires_individual_review_even_with_full_access() {
         let (send, mut pending) = tokio::sync::mpsc::unbounded_channel();
         let consent = ConsentManager::new(ConsentManagerOptions {
             on_request: Some(Arc::new(move |request| {
@@ -1529,13 +1679,82 @@ mod tests {
             })),
             ..Default::default()
         });
-        let name = "browser.click";
+        consent.enable_approve_all_for_session("session").unwrap();
+        let executor = ConsentAwareExecutor::new(
+            ConsentExecutorOptions {
+                user_id: "owner".into(),
+                session_id: "session".into(),
+                permissions: HashMap::new(),
+                session_approvals: HashSet::new(),
+                profile_name: None,
+                max_concurrent: NonZeroU16::MIN,
+            },
+            consent.clone(),
+            Arc::new(Untrusted),
+            Arc::new(|_, _, _, _| Box::pin(async { Ok(ToolResult::message(true, "ran")) })),
+        );
+        let mut ctx = ToolExecutionContext {
+            user_id: "owner".into(),
+            session_id: "session".into(),
+            action_id: "read".into(),
+            project_root: PathBuf::from("/project"),
+            origin: ExecutionOrigin::Agent,
+            runtime_mode: RuntimeMode::FullAccess,
+            cancellation: ProcessCancellation::default(),
+            on_output: None,
+            on_nested_event: None,
+        };
+        let read = executor
+            .execute("browser.open", &json!({}), &ctx, Default::default())
+            .await
+            .unwrap();
+        assert!(read.ok && pending.try_recv().is_err());
+        for url in ["http://localhost:3000/page", "https://example.com/public"] {
+            let args = json!({"url":url});
+            for name in ["browser.open", "browser.inspect", "browser.navigate"] {
+                ctx.action_id = name.into();
+                let respond = async {
+                    let request = tokio::time::timeout(Duration::from_secs(3), pending.recv())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(request.preview["url"], args["url"]);
+                    assert!(consent.batch_candidates("session").is_empty());
+                    assert!(consent.reject(&request.id, None, None).unwrap());
+                };
+                let (result, ()) = tokio::join!(
+                    executor.execute(name, &args, &ctx, Default::default()),
+                    respond
+                );
+                assert!(!result.unwrap().ok);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn click_review_is_individual_and_expires_when_browser_sharing_ends() {
+        reviewed_browser_consent("browser.click", json!({"selector":"#button"})).await;
+        reviewed_browser_consent("browser.eval", json!({"expression":"document.title"})).await;
+    }
+
+    #[cfg(unix)]
+    async fn reviewed_browser_consent(name: &'static str, args: Value) {
+        let (send, mut pending) = tokio::sync::mpsc::unbounded_channel();
+        let consent = ConsentManager::new(ConsentManagerOptions {
+            on_request: Some(Arc::new(move |request| {
+                send.send(request.snapshot()).unwrap();
+                Ok(())
+            })),
+            ..Default::default()
+        });
         let token = ProcessCancellation::default();
         let revoked = token.clone();
-        let reviewed: ClickReviewer = Arc::new(move |_, _| {
+        let reviewed: BrowserActionReviewer = Arc::new(move |tool, _, _| {
+            assert_eq!(tool, name);
             let revoked = revoked.clone();
             Box::pin(async move {
-                Some(ReviewedClick {
+                Some(ReviewedBrowserAction {
                     summary: "Checked button".into(),
                     preview: Map::from_iter([("action".into(), json!("Save draft"))]),
                     navigates: true,
@@ -1563,7 +1782,7 @@ mod tests {
             Arc::new(|_, _, _, _| panic!("a generic call cannot perform this action")),
         )
         .with_consent_session(Some("original".into()))
-        .with_click_reviewer(Some(reviewed));
+        .with_browser_action_reviewer(Some(reviewed));
         let mut ctx = ToolExecutionContext {
             user_id: "owner".into(),
             session_id: "worker".into(),
@@ -1575,7 +1794,6 @@ mod tests {
             on_output: None,
             on_nested_event: None,
         };
-        let args = json!({"selector":"#button"});
         consent.enable_approve_all_for_session("original").unwrap();
         assert!(!supports_permanent_tool_approval(name));
         let executor = executor.with_allowed_tools(Some(HashSet::from([name.into()])));

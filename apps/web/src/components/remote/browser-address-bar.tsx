@@ -1,4 +1,4 @@
-import { subscribeGatewayEvents, subscribeGatewayRefresh } from '@/lib/gateway-events'
+import { browserSessionForChat } from '@/lib/browser-panel-state'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, RefreshCw, Wrench, MoreVertical, Settings2 } from 'lucide-react'
 import { apiFetch } from '@/lib/api-fetch'
@@ -7,9 +7,11 @@ import { TooltipHint } from '@/components/ui/tooltip'
 
 export interface BrowserAddressBarProps {
   sessionId: string
+  browserId?: string
   authToken?: string | null
   currentUrl?: string | null
   sharedWithAgent: boolean
+  devtoolsAvailable?: boolean
   disabled?: boolean
   menuControls?: ReactNode
   primaryControl?: ReactNode
@@ -18,7 +20,7 @@ export interface BrowserAddressBarProps {
   leading?: ReactNode
 }
 
-export function BrowserAddressBar({ sessionId, authToken, currentUrl, sharedWithAgent, disabled = false, controls, menuControls, primaryControl, overflowControl, leading, toolsOpen, onToggleTools }: BrowserAddressBarProps & {
+export function BrowserAddressBar({ sessionId, browserId, authToken, currentUrl, sharedWithAgent, devtoolsAvailable = true, disabled = false, controls, menuControls, primaryControl, overflowControl, leading, toolsOpen, onToggleTools }: BrowserAddressBarProps & {
   toolsOpen: boolean
   onToggleTools: () => void
 }) {
@@ -37,9 +39,9 @@ export function BrowserAddressBar({ sessionId, authToken, currentUrl, sharedWith
   const showBack = width >= 400
   const showForward = width >= 450
   const showRefresh = width >= 500
-  const showTools = width >= 550
+  const showTools = devtoolsAvailable && width >= 550
   const showPrimary = width >= 600
-  const hasOverflow = !showBack || !showForward || !showRefresh || !showTools || (!!overflowControl && !showPrimary)
+  const hasOverflow = !showBack || !showForward || !showRefresh || (devtoolsAvailable && !showTools) || (!!overflowControl && !showPrimary)
   const menuRef = useRef<HTMLDetailsElement>(null)
   const editing = useRef(false)
   const latestUrl = useRef(currentUrl ?? '')
@@ -54,38 +56,7 @@ export function BrowserAddressBar({ sessionId, authToken, currentUrl, sharedWith
     return () => { document.removeEventListener('pointerdown', outside); window.removeEventListener('blur', blur) }
   }, [])
 
-  useEffect(() => {
-    let cancelled = false
-    const controller = new AbortController()
-    let pushedRevision = 0
-    const applyUrl = (url: unknown) => {
-      if (cancelled || typeof url !== 'string') return
-      latestUrl.current = url
-      if (!editing.current) setValue(url)
-    }
-    const load = async () => {
-      const revision = pushedRevision
-      try {
-        const response = await apiFetch(`${getApiUrl()}/api/preview/session/${encodeURIComponent(sessionId)}`, {
-          headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
-          signal: controller.signal,
-        })
-        if (response.ok) {
-          const { session } = await response.json()
-          if (revision === pushedRevision) applyUrl(session?.metrics?.url)
-        }
-      } catch { /* Keep the last URL during a temporary disconnect. */ }
-    }
-    const stopReading = subscribeGatewayRefresh([], load)
-    const stopUpdates = subscribeGatewayEvents(['preview.session'], ({ payload }) => {
-      const session = (payload as { session?: { sessionId?: string; metrics?: { url?: string } } } | undefined)?.session
-      if (!session || session.sessionId !== sessionId) return
-      pushedRevision++
-      applyUrl(session.metrics?.url)
-    })
-    return () => { cancelled = true; controller.abort(); stopReading(); stopUpdates() }
-  }, [sessionId, authToken])
-
+  // ChatBrowserView owns the session request and live updates for this address.
   useEffect(() => {
     latestUrl.current = currentUrl ?? ''
     if (!editing.current) setValue(currentUrl ?? '')
@@ -96,17 +67,20 @@ export function BrowserAddressBar({ sessionId, authToken, currentUrl, sharedWith
     setBusy(true)
     setError('')
     try {
-      const target = reload ? latestUrl.current : value.trim()
-      const url = new URL(/^[a-z][a-z\d+.-]*:/i.test(target) ? target : `https://${target}`)
-      if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Enter an HTTP or HTTPS URL.')
+      // Refresh only needs the active session, even before page metrics arrive.
+      const target = value.trim()
+      const url = reload ? null : new URL(/^[a-z][a-z\d+.-]*:/i.test(target) ? target : `https://${target}`)
+      if (url && !['http:', 'https:'].includes(url.protocol)) throw new Error('Enter an HTTP or HTTPS URL.')
       const response = await apiFetch(`${getApiUrl()}/api/preview/${reload ? 'reload' : 'navigate'}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}) },
-        body: JSON.stringify(reload ? { sessionId } : { sessionId, url: url.href }),
+        body: JSON.stringify(url ? { sessionId, url: url.href } : { sessionId }),
       })
       const data = await response.json()
       if (!response.ok) throw new Error(data.error ?? 'Could not navigate.')
-      latestUrl.current = data.session?.metrics?.url ?? url.href
+      const session = browserSessionForChat(data.session, sessionId, browserId)
+      if (!session) throw new Error('Browser session unavailable.')
+      latestUrl.current = session.metrics?.url ?? url?.href ?? latestUrl.current
       setValue(latestUrl.current)
       editing.current = false
     } catch (cause) {
@@ -126,7 +100,9 @@ export function BrowserAddressBar({ sessionId, authToken, currentUrl, sharedWith
       })
       const data = await response.json()
       if (!response.ok) throw new Error(data.error ?? 'Could not navigate history.')
-      const url = data.session?.metrics?.url
+      const session = browserSessionForChat(data.session, sessionId, browserId)
+      if (!session) throw new Error('Browser session unavailable.')
+      const url = session.metrics?.url
       if (typeof url === 'string') { latestUrl.current = url; setValue(url); editing.current = false }
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not navigate history.') }
     finally { setBusy(false) }
@@ -174,7 +150,7 @@ export function BrowserAddressBar({ sessionId, authToken, currentUrl, sharedWith
             {!showBack && <button type="button" disabled={disabled || busy} onClick={() => void history('back')} className="flex w-full items-center gap-2 rounded px-2 py-2 text-left hover:bg-muted disabled:opacity-50"><ArrowLeft className="h-4 w-4" /> Back</button>}
             {!showForward && <button type="button" disabled={disabled || busy} onClick={() => void history('forward')} className="flex w-full items-center gap-2 rounded px-2 py-2 text-left hover:bg-muted disabled:opacity-50"><ArrowRight className="h-4 w-4" /> Forward</button>}
             {!showRefresh && <button type="button" disabled={disabled || busy} onClick={() => void navigate(true)} className="flex w-full items-center gap-2 rounded px-2 py-2 text-left hover:bg-muted disabled:opacity-50"><RefreshCw className="h-4 w-4" /> Refresh</button>}
-            {!showTools && <button type="button" aria-expanded={toolsOpen} disabled={disabled} onClick={onToggleTools} className="flex w-full items-center gap-2 rounded px-2 py-2 text-left hover:bg-muted disabled:opacity-50"><Wrench className="h-4 w-4" /> Browser tools</button>}
+            {devtoolsAvailable && !showTools && <button type="button" aria-expanded={toolsOpen} disabled={disabled} onClick={onToggleTools} className="flex w-full items-center gap-2 rounded px-2 py-2 text-left hover:bg-muted disabled:opacity-50"><Wrench className="h-4 w-4" /> Browser tools</button>}
             <div onClick={event => {
               if ((event.target as HTMLElement).closest('[data-browser-close-menu]') && menuRef.current) menuRef.current.open = false
             }}>{!showPrimary && overflowControl}{menuControls}</div>

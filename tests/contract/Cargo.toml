@@ -14,6 +14,18 @@ path = "../../packages/gateway-rust/src/bin/jait-local-deploy.rs"
 name = "gateway-native"
 path = "../../packages/gateway-rust/src/main.rs"
 
+[[test]]
+name = "gateway_rust_chat_sessions"
+path = "../../packages/gateway-rust/tests/binary_chat_session_routes.rs"
+
+[[test]]
+name = "gateway_rust_thread_turns"
+path = "../../packages/gateway-rust/tests/binary_thread_turns.rs"
+
+[[test]]
+name = "gateway_rust_ws_remote_ops"
+path = "../../packages/gateway-rust/tests/binary_ws_remote_ops.rs"
+
 [lib]
 name = "jait_contract_cache"
 path = "src/bun_cache.rs"
@@ -47,3 +59,4 @@ ed25519-dalek = "3"
 futures-util = "0.3"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 tokio = { version = "1.0", features = ["test-util"] }
+tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"] }

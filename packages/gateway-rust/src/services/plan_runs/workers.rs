@@ -353,3 +353,7 @@ mod tests {
         assert_eq!(resolved.tools, Some(vec![]));
     }
 }
+
+#[cfg(test)]
+#[path = "worker_reference_tests.rs"]
+mod worker_reference_tests;

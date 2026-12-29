@@ -3,6 +3,8 @@
 #[cfg(unix)]
 #[path = "nodes/command.rs"]
 mod node_command;
+#[path = "nodes/resource_workers.rs"]
+mod resource_workers;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
@@ -76,13 +78,7 @@ impl Drop for Gateway {
     }
 }
 
-#[tokio::test]
-async fn authenticated_node_hello_bootstraps_a_revocable_credential() {
-    let gateway = Gateway::start();
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(8))
-        .build()
-        .unwrap();
+async fn register_node_users(gateway: &Gateway, client: &reqwest::Client) -> (Value, Value) {
     let owner = client
         .post(format!("{}/api/auth/register", gateway.base))
         .json(&json!({"username":"owner", "password":"owner-pass-123"}))
@@ -112,6 +108,18 @@ async fn authenticated_node_hello_bootstraps_a_revocable_credential() {
         .json(&json!({"username":"foreign", "password":"foreign-pass-123", "invitation":invitation["invitation"]}))
         .send().await.unwrap().error_for_status().unwrap()
         .json::<Value>().await.unwrap();
+    (owner, foreign)
+}
+
+#[tokio::test]
+async fn authenticated_node_hello_bootstraps_a_revocable_credential() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+    let (owner, foreign) = register_node_users(&gateway, &client).await;
+    let owner_token = owner["access_token"].as_str().unwrap();
     let foreign_token = foreign["access_token"].as_str().unwrap();
     let mut issuer = node_ws_connect(&gateway.base, Some(owner_token)).await;
     assert_eq!(
@@ -129,7 +137,8 @@ async fn authenticated_node_hello_bootstraps_a_revocable_credential() {
         .unwrap(),
         2
     );
-    let usage_profile = |token, username: &str| {
+    let usage_profile = |token, username: &str, added: Option<&str>| {
+        let added = added.map(str::to_owned);
         let request = client
             .get(format!(
                 "{}/api/provider-usage/summary?refresh=0",
@@ -148,6 +157,27 @@ async fn authenticated_node_hello_bootstraps_a_revocable_credential() {
                 .await
                 .unwrap();
             let profiles = summary["profiles"].as_array().unwrap();
+            if let Some(added) = added {
+                assert_eq!(profiles.len(), 2, "{summary}");
+                let mut ids = profiles
+                    .iter()
+                    .map(|p| p["id"].as_str().unwrap())
+                    .collect::<Vec<_>>();
+                ids.sort_unstable();
+                let mut expected = [account_id.as_str(), added.as_str()];
+                expected.sort_unstable();
+                assert_eq!(ids, expected);
+                for profile in profiles {
+                    assert_eq!(profile["nodeId"], "bootstrap-node");
+                    assert_eq!(profile["nodeName"], "bootstrap-node");
+                    assert_eq!(profile["providerType"], "codex");
+                }
+                return profiles
+                    .iter()
+                    .find(|p| p["id"] == account_id)
+                    .unwrap()
+                    .clone();
+            }
             assert_eq!(profiles.len(), 1, "{summary}");
             assert_eq!(profiles[0]["id"], account_id);
             assert_eq!(profiles[0]["nodeId"], "bootstrap-node");
@@ -237,11 +267,11 @@ async fn authenticated_node_hello_bootstraps_a_revocable_credential() {
     assert_eq!(registration["payload"]["ok"], true);
 
     assert_eq!(
-        usage_profile(owner_token, "owner").await["nodeName"],
+        usage_profile(owner_token, "owner", None).await["nodeName"],
         "Bootstrap Node"
     );
     assert_eq!(
-        usage_profile(foreign_token, "foreign").await["nodeName"],
+        usage_profile(foreign_token, "foreign", None).await["nodeName"],
         "bootstrap-node"
     );
 
@@ -347,6 +377,36 @@ async fn authenticated_node_hello_bootstraps_a_revocable_credential() {
     let gateway_project = create_project(owner_token, "gateway").await;
     move_chat(owner_token, &gateway_project, provider, "jait").await;
 
+    // A device can advertise arbitrary strings, including another user's account ID.
+    let hidden = client
+        .post(format!("{}/api/provider-accounts", gateway.base))
+        .bearer_auth(foreign_token)
+        .json(&json!({"providerType":"codex","label":"Foreign paired account","nodeId":"bootstrap-node"}))
+        .send().await.unwrap().error_for_status().unwrap()
+        .json::<Value>().await.unwrap();
+    let hidden_id = hidden["account"]["id"].as_str().unwrap();
+    assert_ne!(hidden_id, provider);
+    node_ws_send(
+        &mut issuer,
+        json!({"type":"fs.register-node", "payload":{
+            "id":"bootstrap-node", "name":"Bootstrap Node", "platform":"linux",
+            "providers":["node-only-provider", "codex", hidden_id], "confirmRegistration":true
+        }}),
+    )
+    .await;
+    let refreshed = node_ws_read(&mut issuer).await;
+    assert_eq!(refreshed["type"], "node.registration");
+    assert_eq!(refreshed["payload"]["ok"], true);
+    move_chat(owner_token, &owner_project, hidden_id, "jait").await;
+    move_chat(owner_token, &owner_project, provider, provider).await;
+    move_chat(
+        owner_token,
+        &owner_project,
+        "node-only-provider",
+        "node-only-provider",
+    )
+    .await;
+
     let save_profile = |token, id| {
         client
             .put(format!("{}/api/persona-agents/{id}", gateway.base))
@@ -398,7 +458,11 @@ async fn authenticated_node_hello_bootstraps_a_revocable_credential() {
     move_chat(owner_token, &owner_project, "node-only-provider", "jait").await;
     move_chat(owner_token, &owner_project, provider, "jait").await;
     assert_eq!(
-        usage_profile(owner_token, "owner").await["nodeName"],
+        usage_profile(owner_token, "owner", Some(provider)).await["nodeName"],
+        "bootstrap-node"
+    );
+    assert_eq!(
+        usage_profile(foreign_token, "foreign", Some(hidden_id)).await["nodeName"],
         "bootstrap-node"
     );
     let rejected = save_profile(owner_token, "revoked-agent").await.unwrap();
@@ -881,7 +945,7 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
     )
     .await;
     let legacy_outputs = [
-        "  legacy-branch\u{feff}abc1234 branch --list subject\n   padded abc1234\n  uppercase ABC1234\n",
+        "  legacy-branch\u{feff}abc1234 branch --list subject\n   padded abc1234\n  uppercase ABC1234\n* current   cba1234\n+ linked\tabc1234\n!?invented abc1234\n",
         "  origin/HEAD -> origin/legacy-branch\n  origin/legacy-branch def5678 branch --remotes subject\n",
         "worktree \0HEAD abc1234\0\0worktree C:\\project\0HEAD abc1234\0branch refs/heads/legacy-branch\0\0",
         "C:\\project\n",
@@ -917,6 +981,8 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         json!({
             "branches": [
                 {"name": "legacy-branch", "remote": false, "head": "abc1234"},
+                {"name": "current", "remote": false, "head": "cba1234"},
+                {"name": "linked", "remote": false, "head": "abc1234"},
                 {"name": "origin/legacy-branch", "remote": true, "head": "def5678"},
             ],
             "worktrees": [{
@@ -2003,13 +2069,24 @@ async fn outbound_primary_link_reconnects_with_saved_credential_after_registrati
         serde_json::from_str(frame.to_text().unwrap()).unwrap()
     }
 
-    let gateway = Gateway::start();
+    // The listener below is the primary. Only the reconnecting gateway needs a server slot.
+    struct Home(PathBuf);
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/binary-node-credentials-tests")
+        .join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&directory).unwrap();
+    let home = Home(directory.canonicalize().unwrap());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("ws://{}", listener.local_addr().unwrap());
-    let state = gateway.directory.join("second-gateway");
+    let state = home.0.join("gateway-state");
     let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
         .env_clear()
-        .env("HOME", &gateway.directory)
+        .env("HOME", &home.0)
         .env("JAIT_STATE_DIR", &state)
         .env("JAIT_PRIMARY_GATEWAY", &endpoint)
         .env("JAIT_PRIMARY_TOKEN", "bootstrap")
@@ -2049,7 +2126,7 @@ async fn outbound_primary_link_reconnects_with_saved_credential_after_registrati
         json!({"type":"fs.roots-request","payload":{"requestId":"early"}}),
         json!({"type":"node.credential","payload":credential}),
         json!({"type":"node.registration","payload":{"id":id,"ok":true}}),
-        json!({"type":"fs.op-request","payload":{"requestId":"unsupported","op":"write","path":gateway.directory.join("unexpected")}}),
+        json!({"type":"fs.op-request","payload":{"requestId":"unsupported","op":"write","path":home.0.join("unexpected")}}),
         json!({"type":"fs.roots-request","payload":{"requestId":"active"}}),
     ] {
         first
@@ -2065,15 +2142,15 @@ async fn outbound_primary_link_reconnects_with_saved_credential_after_registrati
             .as_array()
             .unwrap()
             .iter()
-            .any(|entry| { entry["path"] == json!(gateway.directory) })
+            .any(|entry| { entry["path"] == json!(home.0) })
     );
-    assert!(!gateway.directory.join("unexpected").exists());
+    assert!(!home.0.join("unexpected").exists());
 
-    let marker = gateway.directory.join("filesystem-wire-marker");
+    let marker = home.0.join("filesystem-wire-marker");
     std::fs::write(&marker, "fixture").unwrap();
     for (request_id, path, exists) in [
         ("present", marker, true),
-        ("missing", gateway.directory.join("unexpected"), false),
+        ("missing", home.0.join("unexpected"), false),
     ] {
         let request = json!({
             "type":"fs.op-request", "payload":{"requestId":request_id,"op":"exists","path":path},
@@ -2097,7 +2174,7 @@ async fn outbound_primary_link_reconnects_with_saved_credential_after_registrati
     let browse = next_message(&mut first).await;
     assert_eq!(browse["type"], "fs.browse-response");
     assert_eq!(browse["payload"]["requestId"], "browse");
-    assert_eq!(browse["payload"]["path"], json!(gateway.directory));
+    assert_eq!(browse["payload"]["path"], json!(home.0));
     assert!(
         browse["payload"]["entries"]
             .as_array()
@@ -2125,7 +2202,8 @@ async fn assert_terminal_device_chat(
     gateway: &Gateway,
     client: &reqwest::Client,
     owner: &str,
-    chat_token: &str,
+    node_id: &str,
+    authorize: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
 ) {
     use axum::{Json, Router, response::IntoResponse, routing::post};
     use reqwest::{Method, StatusCode};
@@ -2161,12 +2239,10 @@ async fn assert_terminal_device_chat(
     let model_task = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
     let api = |method, route| client.request(method, format!("{}/api/{route}", gateway.base));
     let scoped = |method, route| {
-        client
-            .request(
-                method,
-                format!("{}/api/terminal-chat/{route}", gateway.base),
-            )
-            .bearer_auth(chat_token)
+        authorize(client.request(
+            method,
+            format!("{}/api/terminal-chat/{route}", gateway.base),
+        ))
     };
     api(Method::PATCH, "auth/settings")
         .bearer_auth(owner)
@@ -2242,7 +2318,7 @@ async fn assert_terminal_device_chat(
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
-    let create = || scoped(Method::POST, "sessions").json(&session_body("terminal-device"));
+    let create = || scoped(Method::POST, "sessions").json(&session_body(node_id));
     let response = create().send().await.unwrap();
     assert_eq!(response.status(), StatusCode::CREATED);
     let session = response.json::<Value>().await.unwrap();
@@ -2256,7 +2332,7 @@ async fn assert_terminal_device_chat(
         .await
         .unwrap();
     assert_eq!(session["projectId"], next["projectId"]);
-    let mut elsewhere = session_body("terminal-device");
+    let mut elsewhere = session_body(node_id);
     elsewhere["projectPath"] = json!("/home/approved/other");
     let other = scoped(Method::POST, "sessions")
         .json(&elsewhere)
@@ -2314,7 +2390,7 @@ async fn assert_terminal_device_chat(
         .json::<Value>()
         .await
         .unwrap();
-    assert_eq!(project["nodeId"], "terminal-device");
+    assert_eq!(project["nodeId"], node_id);
     assert_eq!(project["rootPath"], "/home/approved/notes");
 
     let response = scoped(Method::POST, "chat")
@@ -2339,6 +2415,106 @@ async fn assert_terminal_device_chat(
         .unwrap();
     assert_eq!(seen["model"], "fixture-model");
     model_task.abort();
+}
+
+#[tokio::test]
+async fn account_paired_terminal_chat_requires_active_matching_credentials() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .build()
+        .unwrap();
+    let (owner, foreign) = register_node_users(&gateway, &client).await;
+    let owner_token = owner["access_token"].as_str().unwrap();
+    let foreign_token = foreign["access_token"].as_str().unwrap();
+    let mut issuer = node_ws_connect(&gateway.base, Some(owner_token)).await;
+    assert_eq!(
+        node_ws_read(&mut issuer).await["payload"]["authenticated"],
+        true
+    );
+    let hello = json!({"type":"node.hello", "payload":{
+        "id":"bootstrap-node", "name":"Terminal", "platform":"linux", "role":"remote"
+    }});
+    let mut enroll = hello.clone();
+    enroll["payload"]["pairCredential"] = json!(true);
+    node_ws_send(&mut issuer, enroll).await;
+    let issued = node_ws_read(&mut issuer).await;
+    assert_eq!(issued["type"], "node.credential");
+    let credential = issued["payload"]["credential"].as_str().unwrap();
+    drop(issuer);
+
+    let mut node = node_ws_connect(&gateway.base, Some(credential)).await;
+    assert_eq!(
+        node_ws_read(&mut node).await["payload"]["authenticated"],
+        true
+    );
+    node_ws_send(&mut node, hello).await;
+    node_ws_send(
+        &mut node,
+        json!({"type":"fs.register-node", "payload":{
+            "id":"bootstrap-node", "name":"Terminal", "platform":"linux", "confirmRegistration":true
+        }}),
+    )
+    .await;
+    assert_eq!(node_ws_read(&mut node).await["payload"]["ok"], true);
+
+    // Account-paired nodes have no browser-issued terminal chat token.
+    let settings = || client.get(format!("{}/api/terminal-chat/auth/settings", gateway.base));
+    let node_header = "X-Jait-Node-Credential";
+    let paired_chat = |request: reqwest::RequestBuilder| {
+        request
+            .bearer_auth(owner_token)
+            .header(node_header, credential)
+    };
+    let probe = client
+        .head(format!("{}/api/terminal-chat/auth/settings", gateway.base))
+        .bearer_auth(owner_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(probe.status(), reqwest::StatusCode::UNAUTHORIZED);
+    assert_eq!(probe.headers()["www-authenticate"], "Jait-Paired-Node");
+    for request in [
+        settings().header(node_header, credential),
+        settings()
+            .header("cookie", format!("jait_token={owner_token}"))
+            .header(node_header, credential),
+        settings()
+            .bearer_auth(owner_token)
+            .header(node_header, format!("jait-node-{}", "A".repeat(43))),
+        settings()
+            .bearer_auth(foreign_token)
+            .header(node_header, credential),
+    ] {
+        assert_eq!(
+            request.send().await.unwrap().status(),
+            reqwest::StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_terminal_device_chat(
+        &gateway,
+        &client,
+        owner_token,
+        "bootstrap-node",
+        paired_chat,
+    )
+    .await;
+
+    client
+        .delete(format!(
+            "{}/api/nodes/bootstrap-node/credential",
+            gateway.base
+        ))
+        .bearer_auth(owner_token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(
+        paired_chat(settings()).send().await.unwrap().status(),
+        reqwest::StatusCode::UNAUTHORIZED
+    );
 }
 
 #[tokio::test]
@@ -2505,6 +2681,17 @@ async fn terminal_pairing_requires_browser_approval_and_revokes_both_credentials
             .status(),
         StatusCode::UNAUTHORIZED
     );
+    assert_eq!(
+        client
+            .get(format!("{}/api/terminal-chat/auth/settings", gateway.base))
+            .bearer_auth(chat_token)
+            .header("X-Jait-Node-Credential", credential)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
     let node_hello = json!({"type": "node.hello", "payload": {
         "id": "terminal-device", "name": "terminal-device", "platform": "linux", "role": "remote"
     }});
@@ -2535,7 +2722,8 @@ async fn terminal_pairing_requires_browser_approval_and_revokes_both_credentials
         &gateway,
         &client,
         owner["access_token"].as_str().unwrap(),
-        chat_token,
+        "terminal-device",
+        |request| request.bearer_auth(chat_token),
     )
     .await;
 

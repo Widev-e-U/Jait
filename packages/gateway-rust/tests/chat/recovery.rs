@@ -230,7 +230,7 @@ async fn active_chats_resume(graceful: bool) {
     let model = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
     let mut gateway = Gateway::start();
     let client = client();
-    let (owner, _) = owner_and_intruder(&client, &gateway.base).await;
+    let (owner, intruder) = owner_and_intruder(&client, &gateway.base).await;
     let (status, settings) = call(
         &client,
         &gateway.base,
@@ -266,17 +266,44 @@ async fn active_chats_resume(graceful: bool) {
     }
 
     let (stopped, _) = sessions.pop().unwrap();
+    let stop_path = format!("/api/sessions/{stopped}/cancel");
+    let retry_exists = || {
+        gateway
+            .db()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM rust_chat_recovery WHERE session_id=?1)",
+                [&stopped],
+                |row| row.get::<_, bool>(0),
+            )
+            .unwrap()
+    };
+    let (status, response) = call(
+        &client,
+        &gateway.base,
+        Some(&intruder),
+        "POST",
+        &stop_path,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 404, "{response}");
+    assert!(retry_exists(), "the denied stop must preserve the retry");
+
     let (status, response) = call(
         &client,
         &gateway.base,
         Some(&owner),
         "POST",
-        &format!("/api/sessions/{stopped}/cancel"),
+        &stop_path,
         json!({}),
     )
     .await;
     assert_eq!(status, 200, "{response}");
     assert_eq!(response["cancelled"], true);
+    assert!(
+        !retry_exists(),
+        "the acknowledged stop must remove the retry"
+    );
 
     #[cfg(unix)]
     if graceful {
@@ -298,25 +325,7 @@ async fn active_chats_resume(graceful: bool) {
         .expect("graceful gateway shutdown");
     }
     if !graceful {
-        // Wait for the acknowledged stop to become durable before simulating a crash.
-        tokio::time::timeout(WAIT, async {
-            loop {
-                let state: String = gateway
-                    .db()
-                    .query_row(
-                        "SELECT state FROM rust_chat_turns WHERE session_id=?",
-                        [&stopped],
-                        |row| row.get(0),
-                    )
-                    .unwrap();
-                if state == "finished" {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("durable stop");
+        // Crash after the stop response without waiting for a terminal frame.
         gateway.child.kill().unwrap();
         gateway.child.wait().unwrap();
     }

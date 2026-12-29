@@ -6,9 +6,9 @@ mod replay;
 use super::chat_events::{EventBus, client_stream_frame};
 use super::chat_projection::{
     RuntimeTables, StreamStats, advance_stream_stats_max_log, classify_stream_event,
-    has_foreign_history_with_tables, projected_user_id, read_fresh_stream_stats,
-    recompute_stream_stats, require_native_history, runtime_tables, save_stream_stats,
-    try_project_incremental_assistant, try_project_incremental_user,
+    has_foreign_history_with_tables, projected_assistant_id, projected_user_id,
+    read_fresh_stream_stats, recompute_stream_stats, require_native_history, runtime_tables,
+    save_stream_stats, try_project_incremental_assistant, try_project_incremental_user,
 };
 use super::{
     chat_history_import::{MAX_SUMMARIZED_PROMPTS, valid_summary},
@@ -276,6 +276,48 @@ impl ThreadActivity {
     }
 }
 
+// Timestamp the boundaries inside the worker. A slow connection queue, SQLite
+// writer lock, transaction and subscriber callback have different remedies.
+struct StreamWriteTiming {
+    queued: std::time::Instant,
+    worker: std::time::Instant,
+    acquired: Option<std::time::Instant>,
+    committed: Option<std::time::Instant>,
+    frames: usize,
+}
+
+impl StreamWriteTiming {
+    fn new(queued: std::time::Instant, frames: usize) -> Self {
+        Self {
+            queued,
+            worker: std::time::Instant::now(),
+            acquired: None,
+            committed: None,
+            frames,
+        }
+    }
+}
+
+impl Drop for StreamWriteTiming {
+    fn drop(&mut self) {
+        let end = std::time::Instant::now();
+        if end.duration_since(self.queued) < std::time::Duration::from_millis(250) {
+            return;
+        }
+        let acquired = self.acquired.unwrap_or(end);
+        let committed = self.committed.unwrap_or(end);
+        eprintln!(
+            "[chat_store] slow stream write frames={} worker_wait_ms={} begin_ms={} transaction_ms={} publish_ms={} committed={}",
+            self.frames,
+            (self.worker - self.queued).as_millis(),
+            (acquired - self.worker).as_millis(),
+            (committed - acquired).as_millis(),
+            (end - committed).as_millis(),
+            self.committed.is_some(),
+        );
+    }
+}
+
 /// Construct only after HTTP authentication. Neither identity comes from model arguments.
 #[derive(Clone)]
 pub struct SqliteTurnStore {
@@ -284,7 +326,7 @@ pub struct SqliteTurnStore {
     session: String,
     events: Arc<EventBus>,
     turn_id: Option<String>,
-    recovery: Option<(String, i64)>,
+    recovery: Option<(String, i64, ProcessCancellation)>,
     database_owner: Option<Arc<dyn Send + Sync>>,
     immediate_stream_writes: bool,
     queued_message_id: Option<String>,
@@ -499,8 +541,13 @@ impl SqliteTurnStore {
         self
     }
 
-    pub(crate) fn with_recovery(mut self, selection: String, attempts: i64) -> Self {
-        self.recovery = Some((selection, attempts));
+    pub(crate) fn with_recovery(
+        mut self,
+        selection: String,
+        attempts: i64,
+        cancellation: ProcessCancellation,
+    ) -> Self {
+        self.recovery = Some((selection, attempts, cancellation));
         self
     }
 
@@ -621,7 +668,7 @@ pub(crate) fn load_history_on_db(
         while let Some(row) = rows.next()? {
             let content = row.get(1)?;
             if row.get::<_, String>(0)? == "user" {
-                window.push(TurnEvent::User { content }, Some(row.get(3)?))?;
+                window.push(TurnEvent::User { content }, Some(row.get(3)?), None)?;
             } else {
                 window.push(
                     TurnEvent::Assistant {
@@ -629,6 +676,7 @@ pub(crate) fn load_history_on_db(
                         thinking: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
                         tool_calls: vec![],
                     },
+                    None,
                     None,
                 )?;
             }
@@ -700,19 +748,20 @@ pub(crate) fn load_history_on_db(
         let mut batch = Vec::new();
         provider.finish_turn(&mut batch);
         for event in batch {
-            window.push(event, None)?;
+            window.push(event, None, None)?;
         }
         while briefing
             .as_ref()
             .is_some_and(|(log, _)| before.is_none_or(|id| *log < id))
         {
             let (_, event) = briefing.take().expect("checked above");
-            window.push(event, None)?;
+            window.push(event, None, None)?;
             briefing = briefings.next().transpose()?;
         }
         Ok(())
     };
     let mut has_request = false;
+    let mut trace_message = None;
     #[derive(serde::Deserialize)]
     struct StoredEventEnvelope<'a> {
         version: Value,
@@ -745,6 +794,8 @@ pub(crate) fn load_history_on_db(
             let log = row.get::<_, i64>(0)?;
             finish_turn(&mut provider, &mut window, Some(log))?;
             has_request = true;
+            trace_message =
+                model_budget.map(|_| Arc::<str>::from(projected_assistant_id(session, log)));
             if matches!(event, TurnEvent::SyntheticUser { .. }) {
                 continue;
             }
@@ -753,11 +804,31 @@ pub(crate) fn load_history_on_db(
         let duplicate = matches!(&event, TurnEvent::Tool { tool_call_id, .. }
             if !seen_tool_results.insert(tool_call_id.clone()));
         if !duplicate {
-            window.push(event, prompt)?;
+            let source = if matches!(event, TurnEvent::Tool { .. }) {
+                trace_message.clone()
+            } else {
+                None
+            };
+            window.push(event, prompt, source)?;
         }
     }
     finish_turn(&mut provider, &mut window, None)?;
     window.finish()
+}
+
+// The request frame follows the durable user event in the same transaction.
+fn active_turn_source_log(
+    db: &Connection,
+    turn_id: &str,
+    session: &str,
+    owner: &str,
+) -> rusqlite::Result<Option<i64>> {
+    db.prepare_cached(
+        "SELECT request_log_id-1 FROM rust_chat_turns
+         WHERE turn_id=?1 AND session_id=?2 AND owner_id=?3 AND state='started'",
+    )?
+    .query_row(params![turn_id, session, owner], |row| row.get(0))
+    .optional()
 }
 
 impl SqliteTurnStore {
@@ -782,14 +853,7 @@ impl SqliteTurnStore {
             let tx = db.unchecked_transaction()?;
             require_owner(&tx, &owner, &session)?;
             require_native_history(&tx, &session)?;
-            // The request frame follows the durable user event in the same
-            // transaction. The active turn supplies the source identity.
-            let Some(source_log) = tx.query_row(
-                "SELECT request_log_id-1 FROM rust_chat_turns
-                 WHERE turn_id=?1 AND session_id=?2 AND owner_id=?3 AND state='started'",
-                params![turn_id, session, owner],
-                |row| row.get::<_, i64>(0),
-            ).optional()? else {
+            let Some(source_log) = active_turn_source_log(&tx, &turn_id, &session, &owner)? else {
                 return Ok(());
             };
             let source = projected_user_id(&session, source_log);
@@ -1010,8 +1074,11 @@ impl SqliteTurnStore {
         let turn_id = self.turn_id.clone();
         let thread_activity = self.thread_activity.clone();
         let immediate = self.immediate_stream_writes;
+        let queued = std::time::Instant::now();
         self.with_database(move |db| {
+            let mut timing = StreamWriteTiming::new(queued, batch_len);
             let tx = Self::begin_stream_write(db, immediate)?;
+            timing.acquired = Some(std::time::Instant::now());
             let mut fast_stats: Option<StreamStats> = None;
             let combined_ok = if let Some(ref turn_id) = turn_id {
                 match tx.prepare_cached(
@@ -1211,6 +1278,7 @@ impl SqliteTurnStore {
             }
             save_stream_stats(&tx, &session, stats)?;
             tx.commit()?;
+            timing.committed = Some(std::time::Instant::now());
             sync_queue(session_events, &owner, &session, queue);
             let _ = events.publish_serialized_batch(&session, publish_frames);
             for (publish, activity, todo) in activities {
@@ -1325,8 +1393,11 @@ impl SqliteTurnStore {
         };
         let (valid_type, is_rollback, is_provider, is_special) = classify_stream_event(&event);
         let immediate = self.immediate_stream_writes;
+        let queued = std::time::Instant::now();
         self.with_database(move |db| {
+            let mut timing = StreamWriteTiming::new(queued, 1);
             let tx = Self::begin_stream_write(db, immediate)?;
+            timing.acquired = Some(std::time::Instant::now());
             let mut turn_started = false;
             let mut fast_stats: Option<StreamStats> = None;
             // Fast combined lookup: verify session ownership, active turn record, max log_id,
@@ -1589,6 +1660,7 @@ impl SqliteTurnStore {
             };
             let queue = consume_steer(&tx, &session, &event)?;
             tx.commit()?;
+            timing.committed = Some(std::time::Instant::now());
             // Release admission before any subscriber can observe done.
             drop(lease);
             sync_queue(session_events, &owner, &session, queue);
@@ -1738,6 +1810,13 @@ impl SqliteTurnStore {
             None
         };
         self.with_database(move |db| {
+            if start.is_some()
+                && recovery
+                    .as_ref()
+                    .is_some_and(|(_, _, cancellation)| cancellation.is_cancelled())
+            {
+                return Err("Chat stopped before start".into());
+            }
             let tx = db.unchecked_transaction()?;
             require_owner(&tx, &owner, &session)?;
             let tables = runtime_tables(&tx)?;
@@ -1796,7 +1875,7 @@ impl SqliteTurnStore {
                         "INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id) VALUES(?,?,?,'started',?)",
                     )?
                     .execute(params![turn_id, session, owner, next + 1])?;
-                    if let Some((selection, attempts)) = &recovery {
+                    if let Some((selection, attempts, _)) = &recovery {
                         tx.prepare_cached(
                             "INSERT INTO rust_chat_recovery(session_id,turn_id,selection,attempts) VALUES(?,?,?,?)
                              ON CONFLICT(session_id) DO UPDATE SET turn_id=excluded.turn_id, selection=excluded.selection, attempts=excluded.attempts",
@@ -2009,6 +2088,22 @@ impl TurnPersistence for SqliteTurnStore {
     fn append(&self, event: TurnEvent) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(self.append_event(event))
     }
+    fn active_trace_message(&self) -> BoxFuture<'_, Option<Arc<str>>> {
+        Box::pin(async move {
+            let turn_id = self.turn_id.clone()?;
+            let (owner, session) = (self.owner.clone(), self.session.clone());
+            self.with_read_database(move |db| {
+                let tx = db.unchecked_transaction()?;
+                require_owner(&tx, &owner, &session)?;
+                Ok(active_turn_source_log(&tx, &turn_id, &session, &owner)?
+                    .map(|log| Arc::from(projected_assistant_id(&session, log))))
+            })
+            .await
+            .ok()
+            .flatten()
+        })
+    }
+
     fn save_history_checkpoint(
         &self,
         checkpoint: GeneratedCheckpoint,
@@ -2091,6 +2186,18 @@ pub(crate) struct RestartCandidate {
 
 const PENDING_CHAT: &str = "t.state='interrupted' AND s.status='active' AND t.owner_id=s.user_id";
 
+pub(crate) fn discard_restart(db: &Connection, owner: &str, session: &str) -> Result<(), Error> {
+    ensure_lifecycle_schema(db)?;
+    db.prepare_cached(
+        "DELETE FROM rust_chat_recovery AS r WHERE r.session_id=?1
+         AND EXISTS (SELECT 1 FROM rust_chat_turns t JOIN sessions s ON s.id=t.session_id
+                     WHERE t.turn_id=r.turn_id AND t.session_id=r.session_id
+                     AND t.owner_id=?2 AND s.user_id=?2 AND s.status='active')",
+    )?
+    .execute(params![session, owner])?;
+    Ok(())
+}
+
 pub(crate) fn list_restart_candidates(
     db: &Connection,
     after: Option<&str>,
@@ -2131,14 +2238,63 @@ pub(crate) fn list_restart_candidates(
 pub(crate) fn claim_restart(
     db: &Connection,
     candidate: &RestartCandidate,
-) -> rusqlite::Result<bool> {
-    Ok(db.execute(&format!(
-        "UPDATE rust_chat_recovery AS r SET attempts=attempts+1
-         WHERE r.session_id=?1 AND r.turn_id=?2 AND r.attempts=?3 AND r.attempts < ?5
-         AND EXISTS (SELECT 1 FROM rust_chat_turns t JOIN sessions s ON s.id=t.session_id
-                     WHERE t.turn_id=r.turn_id AND t.session_id=r.session_id AND t.owner_id=?4 AND {PENDING_CHAT})"
-    ), params![candidate.session_id, candidate.turn_id, candidate.attempts, candidate.owner.id,
-               super::execution_sessions::MAX_RESTART_ATTEMPTS])? == 1)
+) -> Result<Option<Vec<String>>, Error> {
+    let tx = db.unchecked_transaction()?;
+    let pending = format!(
+        "r.session_id=?1 AND r.turn_id=?2 AND r.attempts=?3 AND r.attempts < ?5
+         AND t.turn_id=r.turn_id AND t.session_id=r.session_id AND t.owner_id=?4 AND {PENDING_CHAT}"
+    );
+    let args = params![
+        candidate.session_id,
+        candidate.turn_id,
+        candidate.attempts,
+        candidate.owner.id,
+        super::execution_sessions::MAX_RESTART_ATTEMPTS,
+    ];
+    let bounds: Option<(i64, Option<i64>)> = tx
+        .query_row(
+            &format!(
+                "SELECT t.request_log_id,t.terminal_log_id FROM rust_chat_recovery r
+         JOIN rust_chat_turns t ON t.turn_id=r.turn_id JOIN sessions s ON s.id=r.session_id
+         WHERE {pending}"
+            ),
+            args,
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((request, interrupted)) = bounds else {
+        return Ok(None);
+    };
+    use super::chat_recovery::terminal_work::{BLOCKED, reconcile};
+    let evidence = match interrupted {
+        Some(end) => reconcile(&tx, candidate, request, end)?,
+        // The handoff bridge imports a Node checkpoint without a native stream boundary.
+        None if candidate.turn_id.starts_with("node:") => Some(Vec::new()),
+        None => None,
+    };
+    let Some(evidence) = evidence else {
+        let already_reported: bool = tx.query_row(
+            "SELECT COALESCE(json_extract(CASE WHEN json_valid(metadata) THEN metadata END,
+                    '$.chat.lastError')=?2,0) FROM sessions WHERE id=?1 AND user_id=?3",
+            params![candidate.session_id, BLOCKED, candidate.owner.id],
+            |row| row.get(0),
+        )?;
+        if !already_reported {
+            crate::services::sessions::SessionService::new(&tx).update_chat_error(
+                &candidate.session_id,
+                Some(BLOCKED),
+                Some(&candidate.owner.id),
+            )?;
+        }
+        tx.commit()?;
+        return Ok(None);
+    };
+    tx.execute(
+        "UPDATE rust_chat_recovery SET attempts=attempts+1 WHERE session_id=?1 AND turn_id=?2",
+        params![candidate.session_id, candidate.turn_id],
+    )?;
+    tx.commit()?;
+    Ok(Some(evidence))
 }
 
 /// Close the last tool batch with an explicit unknown outcome for each missing result.
@@ -2686,7 +2842,11 @@ mod tests {
             ("tool.result", true, 300_000, 0),
             ("tool_result", true, 300_001, 0),
         ] {
-            let turn = store(&auth).with_turn().with_recovery("{}".into(), 3);
+            let turn = store(&auth).with_turn().with_recovery(
+                "{}".into(),
+                3,
+                ProcessCancellation::default(),
+            );
             turn.append(TurnEvent::User {
                 content: "resume".into(),
             })
@@ -3616,7 +3776,7 @@ mod tests {
         turn.save_checkpoint(
             GeneratedCheckpoint {
                 first_retained: 1,
-                first_retained_id: Some(boundary),
+                first_retained_id: Some(boundary.clone()),
                 summary: summary.clone(),
                 summarized_prompts: 1,
             },
@@ -3630,9 +3790,13 @@ mod tests {
         let saved = short.checkpoint.unwrap();
         assert_eq!(saved.summary, summary);
         assert_eq!(saved.first_retained, 0);
+        assert_eq!(saved.first_retained_id, boundary);
         assert!(matches!(
             short.messages.first(),
-            Some(TurnEvent::HistoryCheckpoint { .. })
+            Some(TurnEvent::HistoryCheckpoint {
+                first_retained_id: None,
+                ..
+            })
         ));
         assert_eq!(loaded.messages.len(), 513);
         assert!(matches!(

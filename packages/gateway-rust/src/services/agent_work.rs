@@ -5,7 +5,8 @@ use crate::{
     execution::process_runner::ProcessCancellation,
     services::{
         jait_llm::{
-            JaitLlmConfig, ResolveJaitLlmOptions, call_jait_llm_completion, resolve_jait_llm_config,
+            JaitLlmConfig, ResolveJaitLlmOptions, call_private_jait_llm_completion,
+            resolve_jait_llm_config,
         },
         jait_models::JaitBackend,
         users::UserService,
@@ -131,9 +132,12 @@ fn finish(db: &mut Connection, w: &Work, answer: &str, now: i64) -> rusqlite::Re
     };
     let result = out.result.trim();
     if result.is_empty()
+        || result.contains('\0')
+        || out.note.contains('\0')
         || result.encode_utf16().count() > 12000
         || out.note.encode_utf16().count() > 4000
         || out.questions.len() > 4
+        || out.questions.iter().any(|q| q.question.contains('\0'))
         || out.wait_minutes.is_some_and(|n| !(5..=1440).contains(&n))
     {
         return Ok(false);
@@ -240,7 +244,7 @@ pub(crate) async fn complete(
     .map_err(|e| e.to_string())?;
     tokio::time::timeout(
         Duration::from_secs(90),
-        call_jait_llm_completion(
+        call_private_jait_llm_completion(
             &llm,
             vec![
                 json!({"role":"system","content":instruction}),
@@ -400,6 +404,20 @@ mod tests {
             );
         }
         let first = claim(&mut db, now).unwrap().unwrap();
+        let mut malformed = f["consult"].clone();
+        malformed["questions"][1]["question"] = json!("Which decisions are open?\0hidden suffix");
+        assert!(!finish(&mut db, &first, &malformed.to_string(), now).unwrap());
+        let children: i64 = db
+            .query_row(
+                "SELECT count(*) FROM agent_work WHERE parent_id=?",
+                [&first.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(children, 0);
+        let unchanged = load(&db, &first.id, now).unwrap().unwrap();
+        assert_eq!(unchanged.note, first.note);
+        assert_eq!(unchanged.note_revision, first.note_revision);
         assert!(finish(&mut db, &first, &f["consult"].to_string(), now).unwrap());
         let a = claim(&mut db, now).unwrap().unwrap();
         let b = claim(&mut db, now).unwrap().unwrap();

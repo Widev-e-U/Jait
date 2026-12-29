@@ -62,34 +62,35 @@ async fn model(
 }
 async fn start(
     path: &Path,
-    model_url: &str,
+    model_url: Option<&str>,
 ) -> (String, oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
-    let configuration = ChatConfiguration::from_lookup(|key| match key {
-        "JAIT_RUST_CHAT" | "JAIT_RUST_APPLICATION" => Some("1".into()),
-        "JAIT_RUST_CHAT_BASE_URL" => Some(model_url.into()),
-        "JAIT_RUST_CHAT_MODEL" => Some("fixture".into()),
-        _ => None,
-    })
-    .unwrap()
-    .unwrap();
-    let application = Application::bind_with_chat(
-        GatewayConfig {
-            address: "127.0.0.1:0".parse().unwrap(),
-            allow_non_loopback: false,
-        },
-        ApplicationConfig {
-            database_path: path.join("application.sqlite"),
-            project_root: path.into(),
-            jwt_secret: "fixture-signing-secret".into(),
-            cors_origin: String::new(),
-            auth_origin: None,
-            auth_oidc: None,
-            web_root: None,
-            health: None,
-        },
-        Some(configuration.factory()),
-    )
-    .await
+    let listener = GatewayConfig {
+        address: "127.0.0.1:0".parse().unwrap(),
+        allow_non_loopback: false,
+    };
+    let config = ApplicationConfig {
+        database_path: path.join("application.sqlite"),
+        project_root: path.into(),
+        jwt_secret: "fixture-signing-secret".into(),
+        cors_origin: String::new(),
+        auth_origin: None,
+        auth_oidc: None,
+        web_root: None,
+        health: None,
+    };
+    let application = if let Some(model_url) = model_url {
+        let configuration = ChatConfiguration::from_lookup(|key| match key {
+            "JAIT_RUST_CHAT" | "JAIT_RUST_APPLICATION" => Some("1".into()),
+            "JAIT_RUST_CHAT_BASE_URL" => Some(model_url.into()),
+            "JAIT_RUST_CHAT_MODEL" => Some("fixture".into()),
+            _ => None,
+        })
+        .unwrap()
+        .unwrap();
+        Application::bind_with_chat(listener, config, Some(configuration.factory())).await
+    } else {
+        Application::bind_with_settings_chat(listener, config).await
+    }
     .unwrap();
     let base = format!("http://{}", application.local_addr().unwrap());
     let (send, receive) = oneshot::channel();
@@ -155,7 +156,7 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
         .timeout(Duration::from_secs(10))
         .build()
         .unwrap();
-    let (base, stop, app) = start(&work, &model_url).await;
+    let (base, stop, app) = start(&work, Some(&model_url)).await;
     let registration: Value = client
         .post(format!("{base}/api/auth/register"))
         .json(&json!({"username":"fixture-user","password":"fixture password"}))
@@ -449,7 +450,7 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
         .await
         .unwrap()
         .unwrap();
-    let (restarted, stop, app) = start(&work, &model_url).await;
+    let (restarted, stop, app) = start(&work, Some(&model_url)).await;
     let reopened: Value = client
         .get(format!("{restarted}/api/sessions/{id}/messages"))
         .bearer_auth(token)
@@ -496,7 +497,7 @@ async fn configured_http_chat_restarts_with_ui_rows_and_shutdown_preserves_live_
         .timeout(Duration::from_secs(10))
         .build()
         .unwrap();
-    let (base, stop, app) = start(&work, &model_url).await;
+    let (base, stop, app) = start(&work, Some(&model_url)).await;
     let registration: Value = client
         .post(format!("{base}/api/auth/register"))
         .json(&json!({"username":"fixture-user","password":"fixture password"}))
@@ -683,7 +684,7 @@ async fn configured_http_chat_restarts_with_ui_rows_and_shutdown_preserves_live_
         .await
         .unwrap()
         .unwrap();
-    let (base, stop, app) = start(&work, &model_url).await;
+    let (base, stop, app) = start(&work, Some(&model_url)).await;
     let restored: Value = client
         .get(format!("{base}/api/sessions/{id}/messages"))
         .bearer_auth(token)
@@ -783,7 +784,7 @@ async fn configured_http_chat_restarts_with_ui_rows_and_shutdown_preserves_live_
         .await
         .unwrap()
         .unwrap();
-    let (base, stop, app) = start(&work, &model_url).await;
+    let (base, stop, app) = start(&work, Some(&model_url)).await;
     let restored: Value = client
         .get(format!("{base}/api/sessions/{id}/messages"))
         .bearer_auth(token)
@@ -823,4 +824,214 @@ async fn configured_http_chat_restarts_with_ui_rows_and_shutdown_preserves_live_
         .unwrap()
         .unwrap()
         .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn native_usage_labels_estimates_and_protects_the_reported_summary() {
+    let model = Router::new().route(
+        "/v1/chat/completions",
+        post(|Json(body): Json<Value>| async move {
+            if body["stream"] != true {
+                return Json(json!({"choices":[{"message":{"content":"Fixture complete"}}]}))
+                    .into_response();
+            }
+            let reported = body["messages"].as_array().unwrap().last().unwrap()["content"]
+                == "Include provider usage.";
+            let content = if reported {
+                "Reported fixture"
+            } else {
+                "Unreported fixture"
+            };
+            let mut chunk =
+                json!({"choices":[{"delta":{"content":content},"finish_reason":"stop"}]});
+            if reported {
+                chunk["usage"] = json!({"prompt_tokens":913,"completion_tokens":37});
+            }
+            (
+                [("content-type", "text/event-stream")],
+                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+            )
+                .into_response()
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
+    let work = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/gateway-rust/chat-native-usage")
+        .join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&work).unwrap();
+    let (base, stop, app) = start(&work, None).await;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let post = |path: &str, body: Value, token: Option<&str>| {
+        let request = client.post(format!("{base}{path}")).json(&body);
+        match token {
+            Some(token) => request.bearer_auth(token).send(),
+            None => request.send(),
+        }
+    };
+    let owner = post(
+        "/api/auth/register",
+        json!({"username":"usage-owner","password":"fixture password"}),
+        None,
+    )
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json::<Value>()
+    .await
+    .unwrap();
+    let owner_token = owner["access_token"].as_str().unwrap();
+    client
+        .patch(format!("{base}/api/auth/settings"))
+        .bearer_auth(owner_token)
+        .json(&json!({
+            "api_keys":{"OPENAI_API_KEY":"fixture-key","OPENAI_BASE_URL":model_url},
+            "selected_model":"fixture-model",
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let invite = post("/api/auth/invitations", Value::Null, Some(owner_token))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let foreign = post(
+        "/api/auth/register",
+        json!({"username":"usage-foreign","password":"fixture password","invitation":invite["invitation"]}),
+        None,
+    )
+    .await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
+    let foreign_token = foreign["access_token"].as_str().unwrap();
+    let mut sessions = Vec::new();
+    for token in [owner_token, foreign_token] {
+        let session = post(
+            "/api/sessions",
+            json!({"name":"Usage fixture"}),
+            Some(token),
+        )
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+        sessions.push(session["id"].as_str().unwrap().to_owned());
+    }
+    let [session, foreign_session] = sessions.as_slice() else {
+        unreachable!()
+    };
+    for prompt in ["Include provider usage.", "Omit provider usage."] {
+        let stream = post(
+            "/api/chat",
+            json!({"sessionId":session,"content":prompt}),
+            Some(owner_token),
+        )
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+        let frames: Vec<Value> = stream
+            .lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .map(|payload| serde_json::from_str(payload).unwrap())
+            .collect();
+        let estimate = frames
+            .iter()
+            .find(|frame| frame["type"] == "context_usage")
+            .unwrap();
+        assert_eq!(estimate["tokenUsageEstimated"], true);
+        assert!(estimate["composition"].get("checkpointSource").is_none());
+        let tokens = ["system", "history", "toolResults", "tools"]
+            .map(|category| estimate[category].as_u64().unwrap());
+        assert!(tokens[0] > 0 && tokens[1] > 0);
+        assert_eq!(estimate["total"], tokens.into_iter().sum::<u64>());
+        assert!(estimate.get("promptTokens").is_none());
+        assert_eq!(frames.last().unwrap()["type"], "done");
+    }
+    let trace = |session_id: &str, token: &str, include: bool| {
+        post(
+            "/api/tools/execute",
+            json!({"tool":"chat.traces","sessionId":session_id,
+            "input":{"chatId":session,"includeContextFlow":include,"includeThreads":false}}),
+            Some(token),
+        )
+    };
+    let owner_trace = trace(session, owner_token, true)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(owner_trace["ok"], true, "{owner_trace}");
+    let replies: Vec<_> = owner_trace["data"]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["role"] == "assistant")
+        .collect();
+    assert_eq!(replies.len(), 2);
+    let usage_for = |text| {
+        &replies
+            .iter()
+            .find(|reply| reply["content"] == text)
+            .unwrap()["contextFlow"]["usageSummary"]
+    };
+    assert_eq!(
+        *usage_for("Reported fixture"),
+        json!({"promptTokens":913,"completionTokens":37,"totalTokens":950,
+               "tokenUsageEstimated":false,"costStatus":"unknown"})
+    );
+    assert!(usage_for("Unreported fixture").is_null());
+
+    let ordinary_trace = trace(session, owner_token, false)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(ordinary_trace["ok"], true, "{ordinary_trace}");
+    assert!(
+        ordinary_trace["data"]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|message| message.get("contextFlow").is_none())
+    );
+
+    let foreign_trace = trace(foreign_session, foreign_token, true)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(foreign_trace["ok"], false, "{foreign_trace}");
+    assert_eq!(
+        foreign_trace["data"],
+        json!({"chatId":session,"found":false,
+            "pageLinks":[{"pageId":"chat","title":"Chat","href":"/"}]})
+    );
+    stop.send(()).unwrap();
+    app.await.unwrap();
+    server.abort();
 }

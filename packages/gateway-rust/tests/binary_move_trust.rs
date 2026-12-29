@@ -241,6 +241,50 @@ async fn session_move_trust_and_project_search_through_the_binary() {
     .await;
     assert_eq!(status, 404);
 
+    // A repeated destination must neither detach the chat nor file it under a project.
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let stored_project = || {
+        db.query_row(
+            "SELECT project_id FROM sessions WHERE id = ?1",
+            [&id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .unwrap()
+    };
+    let move_raw = |body: String| {
+        client
+            .post(url(&path))
+            .bearer_auth(&owner)
+            .header("content-type", "application/json")
+            .body(body)
+    };
+    assert_eq!(stored_project().as_deref(), Some(pid.as_str()));
+    let detach = format!(r#"{{"projectId":"{pid}","project\u0049d":null}}"#);
+    let rejected = move_raw(detach).send().await.unwrap();
+    assert_eq!(rejected.status(), 400);
+    assert_eq!(
+        rejected.json::<Value>().await.unwrap()["code"],
+        "FST_ERR_CTP_INVALID_JSON_BODY"
+    );
+    assert_eq!(stored_project().as_deref(), Some(pid.as_str()));
+
+    let detached = move_raw(r#"{"projectId":null}"#.into())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(detached.status(), 200);
+    assert_eq!(stored_project(), None);
+    let attach = format!(r#"{{"projectId":null,"projectId":"{pid}"}}"#);
+    let rejected = move_raw(attach).send().await.unwrap();
+    assert_eq!(rejected.status(), 400);
+    assert_eq!(stored_project(), None);
+
+    let nested =
+        format!(r#"{{"metadata":{{"projectId":null,"projectId":"ignored"}},"projectId":"{pid}"}}"#);
+    let moved = move_raw(nested).send().await.unwrap();
+    assert_eq!(moved.status(), 200);
+    assert_eq!(stored_project().as_deref(), Some(pid.as_str()));
+
     // Project search is owner-scoped.
     let (status, found) = call(
         M::GET,

@@ -63,6 +63,7 @@ pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const CLOSE_WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 const NODE_UPDATE_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_PENDING_NODE_UPDATES: usize = 128;
+const RECONNECT_SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(2);
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -2455,7 +2456,7 @@ impl WsHub {
     }
 
     pub(crate) async fn clear_chat_notification(
-        &self,
+        self: &Arc<Self>,
         user: &str,
         session: &str,
         id: &str,
@@ -2464,11 +2465,17 @@ impl WsHub {
         let Some(authority) = &self.config.session_authority else {
             return false;
         };
-        match authority.read_chat_notification(user, session, id).await {
+        let hub = self.clone();
+        match authority
+            .read_chat_notification(user, session, id, move |owner, session, state| {
+                hub.publish_notification_cleared(&owner, &session, state);
+            })
+            .await
+        {
             ChatNotificationRead::Forbidden => false,
             ChatNotificationRead::Unchanged => true,
-            ChatNotificationRead::Cleared(state) => {
-                self.publish_notification_cleared(user, session, state);
+            ChatNotificationRead::Cleared(delivery) => {
+                let _ = delivery.await;
                 true
             }
         }
@@ -3950,129 +3957,265 @@ fn current_identity(hub: &WsHub, client_id: &str) -> Option<(String, u64)> {
     })
 }
 
-/// Queue `value` for `client_id` only while it is still the same authenticated connection.
-fn send_to_identity(
+#[derive(Clone)]
+struct SnapshotSocket {
+    user: String,
+    generation: u64,
+    sender: mpsc::Sender<OutboundMessage>,
+}
+
+impl SnapshotSocket {
+    fn current(hub: &WsHub, client_id: &str) -> Option<Self> {
+        let inner = hub.inner.lock().expect("hub state");
+        let client = inner
+            .clients
+            .get(client_id)
+            .filter(|c| c.node.is_none() && WsHub::credential_current(c))?;
+        Some(Self {
+            user: client.user_id.clone()?,
+            generation: client.generation,
+            sender: client.outbound.clone(),
+        })
+    }
+
+    fn matches(&self, client: &ClientEntry) -> bool {
+        client.node.is_none()
+            && client.outbound.same_channel(&self.sender)
+            && client.generation == self.generation
+            && WsHub::credential_current(client)
+            && client.user_id.as_deref() == Some(&self.user)
+    }
+}
+
+/// Publish current question identities in order with the live registry events.
+async fn send_pending_question_snapshot(
     hub: &WsHub,
     client_id: &str,
-    user: &str,
-    generation: u64,
-    value: Value,
-    scope: DeliveryScope,
+    questions: &crate::services::input_requests::UserQuestionService,
 ) {
-    let mut inner = hub.inner.lock().expect("hub state");
-    if let Some(client) = inner.clients.get_mut(client_id)
-        && client.generation == generation
-        && WsHub::credential_current(client)
-        && client.user_id.as_deref() == Some(user)
-        && client
-            .outbound
-            .try_send(OutboundMessage { value, scope })
-            .is_err()
-    {
-        inner.clients.remove(client_id);
+    let Some(socket) = SnapshotSocket::current(hub, client_id) else {
+        return;
+    };
+    let deadline = tokio::time::Instant::now() + RECONNECT_SNAPSHOT_TIMEOUT;
+    let mut checked_sessions = HashMap::new();
+    while tokio::time::Instant::now() < deadline {
+        let unchecked_sessions: HashSet<_> = {
+            let mut inner = hub.inner.lock().expect("hub state");
+            let Some(client) = inner
+                .clients
+                .get(client_id)
+                .filter(|client| socket.matches(client))
+            else {
+                return;
+            };
+
+            // Live events take this same hub lock when they enqueue. The registry
+            // releases its lock before observers call into the hub.
+            let pending = questions.owned_pending_identities(&socket.user);
+            let unchecked = pending
+                .iter()
+                .filter(|(_, session)| !checked_sessions.contains_key(session))
+                .map(|(_, session)| session.clone())
+                .collect::<HashSet<_>>();
+            if unchecked.is_empty() {
+                let mut requests = Vec::new();
+                let mut session_ids = HashSet::new();
+                for (id, session) in pending {
+                    if checked_sessions[&session] {
+                        requests.push(json!({"id": id, "sessionId": session}));
+                        session_ids.insert(session);
+                    }
+                }
+                let message = OutboundMessage {
+                    value: envelope(
+                        "user-question.pending-snapshot",
+                        Some(""),
+                        json!({"requests": requests}),
+                    ),
+                    scope: DeliveryScope::OwnerSessions {
+                        user_id: socket.user,
+                        session_ids: session_ids.into_iter().collect(),
+                        generation: socket.generation,
+                    },
+                };
+                if client.outbound.try_send(message).is_err() {
+                    inner.clients.remove(client_id);
+                }
+                return;
+            }
+            unchecked
+        };
+
+        // New questions can arrive while these lookups run. Recheck the pending
+        // IDs under the hub lock, with one permission check per distinct session.
+        for session in unchecked_sessions {
+            let scope = DeliveryScope::OwnerSessions {
+                user_id: socket.user.clone(),
+                session_ids: vec![session.clone()],
+                generation: socket.generation,
+            };
+            let mut allowed = hub.authorized(&scope);
+            if allowed && let Some(authority) = &hub.config.session_authority {
+                let Ok(owned) = tokio::time::timeout_at(
+                    deadline,
+                    authority.session_owned(&socket.user, &session),
+                )
+                .await
+                else {
+                    return;
+                };
+                allowed = owned;
+            }
+            checked_sessions.insert(session, allowed);
+        }
     }
 }
 
 /// Replay the owner's notification read states and unscoped deliveries upon subscription.
 async fn send_chat_notification_snapshot(
-    hub: &WsHub,
+    hub: &Arc<WsHub>,
     client_id: &str,
     authority: &crate::ws_user_authority::WsUserAuthority,
 ) {
-    let Some((user, generation)) = current_identity(hub, client_id) else {
+    let Some(socket) = SnapshotSocket::current(hub, client_id) else {
         return;
     };
-    // A failed lookup sends nothing rather than an empty list that would clear the client.
-    let Some(snapshot) = authority.notification_snapshot(&user).await else {
-        return;
-    };
-    let session_ids = snapshot
-        .notifications
-        .iter()
-        .filter_map(|state| state["sessionId"].as_str().map(str::to_owned))
-        .collect();
-    send_to_identity(
-        hub,
-        client_id,
-        &user,
-        generation,
-        envelope(
-            "notification.snapshot",
-            Some(""),
-            json!({ "notifications": snapshot.notifications, "deliveries": snapshot.deliveries }),
-        ),
-        DeliveryScope::OwnerSessions {
-            user_id: user.clone(),
-            session_ids,
-            generation,
-        },
-    );
+    let hub = Arc::downgrade(hub);
+    let client_id = client_id.to_owned();
+    // An already running SQLite job can outlive a cancelled subscription.
+    let (request, _subscription) = oneshot::channel::<()>();
+    authority
+        .publish_notification_snapshot(socket.user.clone(), move |snapshot, deadline| {
+            let Some(hub) = hub.upgrade() else { return };
+            let session_ids = snapshot.notifications.iter()
+                .filter_map(|state| state["sessionId"].as_str().map(str::to_owned))
+                .collect();
+            let value = envelope(
+                "notification.snapshot",
+                Some(""),
+                json!({ "notifications": snapshot.notifications, "deliveries": snapshot.deliveries }),
+            );
+            let scope = DeliveryScope::OwnerSessions {
+                user_id: socket.user.clone(),
+                session_ids,
+                generation: socket.generation,
+            };
+            let mut inner = hub.inner.lock().expect("hub state");
+            if let Some(client) = inner.clients.get(&client_id)
+                && socket.matches(client)
+                && !request.is_closed()
+                && tokio::time::Instant::now() < deadline
+            {
+                WsHub::enqueue_client(&mut inner, &client_id, value, scope);
+            }
+        })
+        .await;
 }
 
 /// `resource.subscribe` of `root:/session-wait`: every open wait of a chat the user can
 /// access (`ws.ts` `session-wait.snapshot`).
 async fn send_session_wait_snapshot(
-    hub: &WsHub,
+    hub: &Arc<WsHub>,
     client_id: &str,
     waits: &crate::runtime::session_waits_host::SessionWaits,
 ) {
-    let Some((user, generation)) = current_identity(hub, client_id) else {
+    let Some(socket) = SnapshotSocket::current(hub, client_id) else {
         return;
     };
-    // A lost registry sends nothing rather than an empty list that would clear the client.
-    let Some(waits) = waits.snapshot().await else {
-        return;
-    };
-    let mut checked = std::collections::HashMap::<String, bool>::new();
-    let mut visible = Vec::new();
-    for wait in waits {
-        let session = String::from_utf16_lossy(&wait.session_id.0);
-        let permitted = match checked.get(&session) {
-            Some(permitted) => *permitted,
-            None => {
-                let scope = DeliveryScope::OwnerSessions {
-                    user_id: user.clone(),
-                    session_ids: vec![session.clone()],
-                    generation,
-                };
-                let mut permitted = (hub.config.authorizer.is_some()
-                    || hub.config.session_authority.is_some())
-                    && hub.authorized(&scope);
-                if permitted && let Some(authority) = &hub.config.session_authority {
-                    permitted = authority.session_owned(&user, &session).await;
+    let deadline = Instant::now() + RECONNECT_SNAPSHOT_TIMEOUT;
+    let mut checked = HashMap::<String, bool>::new();
+    while Instant::now() < deadline {
+        let snapshot = waits.request_snapshot({
+            let hub = Arc::downgrade(hub);
+            let client_id = client_id.to_owned();
+            let socket = socket.clone();
+            let checked = checked.clone();
+            move |pending| {
+                let pending: Vec<_> = pending
+                    .into_iter()
+                    .map(|wait| (String::from_utf16_lossy(&wait.session_id.0), wait))
+                    .collect();
+                let unchecked: HashSet<_> = pending
+                    .iter()
+                    .filter(|(session, _)| !checked.contains_key(session))
+                    .map(|(session, _)| session.clone())
+                    .collect();
+                if !unchecked.is_empty() {
+                    return unchecked;
                 }
-                checked.insert(session.clone(), permitted);
-                permitted
+                let Some(hub) = hub.upgrade() else {
+                    return unchecked;
+                };
+                let mut session_ids = HashSet::new();
+                let visible: Vec<_> = pending
+                    .into_iter()
+                    .filter_map(|(session, wait)| {
+                        checked[&session].then(|| {
+                            session_ids.insert(session);
+                            wait
+                        })
+                    })
+                    .collect();
+                let message = OutboundMessage {
+                    value: envelope(
+                        "session-wait.snapshot",
+                        Some(""),
+                        json!({ "waits": visible }),
+                    ),
+                    scope: DeliveryScope::OwnerSessions {
+                        user_id: socket.user.clone(),
+                        session_ids: session_ids.into_iter().collect(),
+                        generation: socket.generation,
+                    },
+                };
+                let mut inner = hub.inner.lock().expect("hub state");
+                if let Some(client) = inner.clients.get(client_id.as_str())
+                    && socket.matches(client)
+                    && Instant::now() < deadline
+                    && client.outbound.try_send(message).is_err()
+                {
+                    inner.clients.remove(client_id.as_str());
+                }
+                unchecked
             }
+        });
+        let Some(snapshot) = snapshot else {
+            return;
         };
-        if permitted {
-            visible.push(wait);
+        let Ok(Ok(unchecked)) = tokio::time::timeout_at(deadline.into(), snapshot).await else {
+            return;
+        };
+        if unchecked.is_empty() {
+            return;
+        }
+        for session in unchecked {
+            let scope = DeliveryScope::OwnerSessions {
+                user_id: socket.user.clone(),
+                session_ids: vec![session.clone()],
+                generation: socket.generation,
+            };
+            let mut permitted = (hub.config.authorizer.is_some()
+                || hub.config.session_authority.is_some())
+                && hub.authorized(&scope);
+            if permitted && let Some(authority) = &hub.config.session_authority {
+                let lookup = authority.session_owned(&socket.user, &session);
+                let Ok(owned) = tokio::time::timeout_at(deadline.into(), lookup).await else {
+                    return;
+                };
+                permitted = owned;
+            }
+            checked.insert(session, permitted);
         }
     }
-    let session_ids = checked
-        .into_iter()
-        .filter_map(|(session, permitted)| permitted.then_some(session))
-        .collect();
-    send_to_identity(
-        hub,
-        client_id,
-        &user,
-        generation,
-        envelope(
-            "session-wait.snapshot",
-            Some(""),
-            json!({ "waits": visible }),
-        ),
-        DeliveryScope::OwnerSessions {
-            user_id: user.clone(),
-            session_ids,
-            generation,
-        },
-    );
 }
 
 /// Clear the user's exact notification and notify their authorized clients.
-async fn read_notification(hub: &WsHub, client_id: &str, session: Option<&Value>, payload: &Value) {
+async fn read_notification(
+    hub: &Arc<WsHub>,
+    client_id: &str,
+    session: Option<&Value>,
+    payload: &Value,
+) {
     let deny = |code: &str| {
         let bound = hub.session_binding(client_id);
         let _ = hub.send_to_client(
@@ -4111,16 +4254,12 @@ async fn read_notification(hub: &WsHub, client_id: &str, session: Option<&Value>
         deny("SESSION_FORBIDDEN");
         return;
     };
-    if authority
-        .read_user_notification(user.clone(), id.to_owned())
-        .await
-    {
-        hub.publish_notification_cleared(
-            &user,
-            "",
-            crate::services::notification_delivery::receipt(id),
-        );
-    }
+    let hub = hub.clone();
+    authority
+        .read_user_notification(user, id.to_owned(), move |owner, receipt| {
+            hub.publish_notification_cleared(&owner, "", receipt);
+        })
+        .await;
 }
 
 /// The current share for a signaling payload's `sessionId` (`screenShareSessionLookup`).
@@ -4749,23 +4888,25 @@ async fn handle_message(
             } else if resource == "root:/pending-consents"
                 && let Some(consent) = &hub.config.pending_consents
             {
+                let Some(socket) = SnapshotSocket::current(hub, client_id) else {
+                    return Ok(Disposition::Continue);
+                };
                 // Serialize the snapshot with bridge delivery. A bounded timeout
                 // prevents slow ownership checks from stalling event delivery.
-                let snapshot = tokio::time::timeout(Duration::from_secs(2), async {
+                let snapshot = tokio::time::timeout(RECONNECT_SNAPSHOT_TIMEOUT, async {
                     let _order = hub.consent_order.lock().await;
-                    let identity = {
-                        let inner = hub.inner.lock().expect("hub state");
-                        inner.clients.get(client_id).and_then(|client| {
-                            if WsHub::credential_current(client) && client.node.is_none() {
-                                client.user_id.clone().map(|user| (user, client.generation))
-                            } else {
-                                None
-                            }
-                        })
-                    };
-                    let Some((user, generation)) = identity else {
+                    if !hub
+                        .inner
+                        .lock()
+                        .expect("hub state")
+                        .clients
+                        .get(client_id)
+                        .is_some_and(|client| socket.matches(client))
+                    {
                         return Ok::<(), ()>(());
-                    };
+                    }
+                    let user = &socket.user;
+                    let generation = socket.generation;
                     let identities = consent.pending_snapshot().map_err(|_| ())?;
                     let mut requests = Vec::new();
                     let mut session_ids = Vec::new();
@@ -4808,7 +4949,7 @@ async fn handle_message(
                                     None => None,
                                 };
                                 match owner {
-                                    Some(owner) if owner.user_id == user => {
+                                    Some(owner) if &owner.user_id == user => {
                                         (true, owner.origin_session_id)
                                     }
                                     _ => (false, None),
@@ -4823,7 +4964,7 @@ async fn handle_message(
                                 if permitted && let Some(authority) = &hub.config.session_authority
                                 {
                                     permitted =
-                                        authority.session_owned(&user, &identity.session_id).await;
+                                        authority.session_owned(user, &identity.session_id).await;
                                 }
                                 (permitted, None)
                             };
@@ -4851,10 +4992,8 @@ async fn handle_message(
                         }
                     }
                     let mut inner = hub.inner.lock().expect("hub state");
-                    if let Some(client) = inner.clients.get_mut(client_id)
-                        && client.generation == generation
-                        && WsHub::credential_current(client)
-                        && client.user_id.as_deref() == Some(&user)
+                    if let Some(client) = inner.clients.get(client_id)
+                        && socket.matches(client)
                     {
                         let result = client.outbound.try_send(OutboundMessage {
                             value: envelope(
@@ -4863,7 +5002,7 @@ async fn handle_message(
                                 json!({"requests": requests}),
                             ),
                             scope: DeliveryScope::ConsentSessions {
-                                user_id: user,
+                                user_id: user.clone(),
                                 session_ids,
                                 generation,
                             },
@@ -4876,72 +5015,19 @@ async fn handle_message(
                 })
                 .await;
                 if !matches!(snapshot, Ok(Ok(()))) {
-                    hub.inner
-                        .lock()
-                        .expect("hub state")
+                    let mut inner = hub.inner.lock().expect("hub state");
+                    if inner
                         .clients
-                        .remove(client_id);
+                        .get(client_id)
+                        .is_some_and(|client| socket.matches(client))
+                    {
+                        inner.clients.remove(client_id);
+                    }
                 }
             } else if resource == "root:/pending-questions"
                 && let Some(questions) = &hub.config.questions
             {
-                // Bind the snapshot to the exact authenticated connection generation.
-                let identity = {
-                    let inner = hub.inner.lock().expect("hub state");
-                    inner.clients.get(client_id).and_then(|client| {
-                        if WsHub::credential_current(client) {
-                            client.user_id.clone().map(|user| (user, client.generation))
-                        } else {
-                            None
-                        }
-                    })
-                };
-                if let Some((user, generation)) = identity {
-                    let mut requests = Vec::new();
-                    let mut session_ids = Vec::new();
-                    for request in questions.list_pending(None, Some(&user)) {
-                        if request.user_id.as_deref() != Some(&user) {
-                            continue;
-                        }
-                        let scope = DeliveryScope::OwnerSessions {
-                            user_id: user.clone(),
-                            session_ids: vec![request.session_id.clone()],
-                            generation,
-                        };
-                        if !hub.authorized(&scope) {
-                            continue;
-                        }
-                        if let Some(authority) = &hub.config.session_authority
-                            && !authority.session_owned(&user, &request.session_id).await
-                        {
-                            continue;
-                        }
-                        session_ids.push(request.session_id.clone());
-                        requests.push(json!({"id": request.id, "sessionId": request.session_id}));
-                    }
-                    let mut inner = hub.inner.lock().expect("hub state");
-                    if let Some(client) = inner.clients.get_mut(client_id)
-                        && client.generation == generation
-                        && WsHub::credential_current(client)
-                        && client.user_id.as_deref() == Some(&user)
-                    {
-                        let result = client.outbound.try_send(OutboundMessage {
-                            value: envelope(
-                                "user-question.pending-snapshot",
-                                Some(""),
-                                json!({"requests": requests}),
-                            ),
-                            scope: DeliveryScope::OwnerSessions {
-                                user_id: user.clone(),
-                                session_ids,
-                                generation,
-                            },
-                        });
-                        if result.is_err() {
-                            inner.clients.remove(client_id);
-                        }
-                    }
-                }
+                send_pending_question_snapshot(hub, client_id, questions).await;
             } else {
                 let _ = hub.send_to_client(
                     client_id,
@@ -5812,25 +5898,16 @@ mod tests {
         assert!(node_rx.try_recv().is_err());
     }
 
-    #[tokio::test]
-    async fn consent_snapshot_filters_sessions_and_revalidates_identity() {
+    const SUBSCRIBE_PENDING_CONSENTS: &str =
+        r#"{"type":"resource.subscribe","payload":{"resource":"root:/pending-consents"}}"#;
+
+    fn snapshot_consent_request(session: &str) -> crate::security::consent_manager::RequestConsent {
         use crate::security::{
-            consent_manager::{ConsentManager, ConsentRequestPolicy, RequestConsent},
+            consent_manager::{ConsentRequestPolicy, RequestConsent},
             contracts::Risk,
             tool_permissions::{ConsentLevel, PolicySource},
         };
-        struct Authority;
-        impl WsAuthorizer for Authority {
-            fn can_access_session(&self, user: &str, session: &str) -> Result<bool, String> {
-                Ok((user == "alice" && session == "alice-session")
-                    || (user == "bob" && session == "bob-session"))
-            }
-            fn can_access_resource(&self, _: &str, _: &str) -> Result<bool, String> {
-                Ok(false)
-            }
-        }
-        let consent = ConsentManager::default();
-        let request = |session: &str| RequestConsent {
+        RequestConsent {
             action_id: session.into(),
             tool_name: "terminal.run".into(),
             summary: "test".into(),
@@ -5844,9 +5921,29 @@ mod tests {
             },
             session_id: session.into(),
             timeout_ms: None,
-        };
-        let alice = consent.request_consent(request("alice-session")).unwrap();
-        let bob = consent.request_consent(request("bob-session")).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn consent_snapshot_filters_sessions_and_revalidates_identity() {
+        use crate::security::consent_manager::ConsentManager;
+        struct Authority;
+        impl WsAuthorizer for Authority {
+            fn can_access_session(&self, user: &str, session: &str) -> Result<bool, String> {
+                Ok((user == "alice" && session == "alice-session")
+                    || (user == "bob" && session == "bob-session"))
+            }
+            fn can_access_resource(&self, _: &str, _: &str) -> Result<bool, String> {
+                Ok(false)
+            }
+        }
+        let consent = ConsentManager::default();
+        let alice = consent
+            .request_consent(snapshot_consent_request("alice-session"))
+            .unwrap();
+        let bob = consent
+            .request_consent(snapshot_consent_request("bob-session"))
+            .unwrap();
         let hub = Arc::new(WsHub::new(WsHubConfig {
             pending_consents: Some(consent),
             authorizer: Some(Arc::new(Authority)),
@@ -5862,13 +5959,9 @@ mod tests {
                 expires_at: u64::MAX,
             },
         );
-        handle_message(
-            &hub,
-            "client",
-            r#"{"type":"resource.subscribe","payload":{"resource":"root:/pending-consents"}}"#,
-        )
-        .await
-        .unwrap();
+        handle_message(&hub, "client", SUBSCRIBE_PENDING_CONSENTS)
+            .await
+            .unwrap();
         let snapshot = rx.try_recv().unwrap();
         assert_eq!(snapshot.value["type"], "consent.pending-snapshot");
         let requests = snapshot.value["payload"]["requests"].as_array().unwrap();
@@ -5885,13 +5978,9 @@ mod tests {
             },
         );
         assert!(!hub.may_deliver("client", &snapshot.scope));
-        handle_message(
-            &hub,
-            "client",
-            r#"{"type":"resource.subscribe","payload":{"resource":"root:/pending-consents"}}"#,
-        )
-        .await
-        .unwrap();
+        handle_message(&hub, "client", SUBSCRIBE_PENDING_CONSENTS)
+            .await
+            .unwrap();
         let snapshot = rx.try_recv().unwrap();
         assert_eq!(
             snapshot.value["payload"]["requests"]
@@ -5901,6 +5990,129 @@ mod tests {
             1
         );
         assert_eq!(snapshot.value["payload"]["requests"][0]["id"], bob.id);
+    }
+
+    #[tokio::test]
+    async fn consent_snapshot_stays_with_original_socket_during_lookup() {
+        use crate::security::consent_manager::ConsentManager;
+        use crate::ws_user_authority::WsUserAuthority;
+
+        let db = snapshot_database();
+        let consent = ConsentManager::default();
+        let pending = consent
+            .request_consent(snapshot_consent_request("first"))
+            .unwrap();
+        let hub = Arc::new(WsHub::new(WsHubConfig {
+            pending_consents: Some(consent),
+            session_authority: Some(Arc::new(WsUserAuthority::new(
+                db.clone(),
+                Duration::from_secs(5),
+            ))),
+            ..Default::default()
+        }));
+        let original = register_snapshot_client(&hub);
+        let generation = SnapshotSocket::current(&hub, "client").unwrap().generation;
+        let release = block_snapshot_database(&db).await;
+        let subscription = handle_message(&hub, "client", SUBSCRIBE_PENDING_CONSENTS);
+        tokio::pin!(subscription);
+        wait_until_snapshot_lookup_is_queued(subscription.as_mut(), &db).await;
+
+        let mut replacement = register_snapshot_client(&hub);
+        assert_eq!(
+            SnapshotSocket::current(&hub, "client").unwrap().generation,
+            generation
+        );
+        release.send(()).unwrap();
+        subscription.await.unwrap();
+        assert!(original.is_empty());
+        assert!(replacement.is_empty());
+
+        handle_message(&hub, "client", SUBSCRIBE_PENDING_CONSENTS)
+            .await
+            .unwrap();
+        let snapshot = replacement.try_recv().unwrap();
+        assert_eq!(snapshot.value["type"], "consent.pending-snapshot");
+        assert_eq!(snapshot.value["payload"]["requests"][0]["id"], pending.id);
+        assert!(
+            hub.may_deliver_with_session_authority("client", &snapshot.scope)
+                .await
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn consent_snapshot_stays_with_original_credentials_and_socket_while_queued() {
+        use crate::security::consent_manager::ConsentManager;
+
+        let hub = Arc::new(WsHub::new(WsHubConfig {
+            pending_consents: Some(ConsentManager::default()),
+            ..Default::default()
+        }));
+        for timeout in [false, true] {
+            for replace in [false, true] {
+                let original = register_snapshot_client(&hub);
+                let order = hub.consent_order.lock().await;
+                let subscription = handle_message(&hub, "client", SUBSCRIBE_PENDING_CONSENTS);
+                tokio::pin!(subscription);
+                assert!(futures_util::poll!(&mut subscription).is_pending());
+
+                let mut active = if replace {
+                    let replacement = register_snapshot_client(&hub);
+                    assert!(original.is_empty());
+                    replacement
+                } else {
+                    hub.authenticate_client(
+                        "client",
+                        WsIdentity {
+                            user_id: "alice".into(),
+                            session_id: None,
+                            expires_at: u64::MAX,
+                        },
+                    );
+                    original
+                };
+
+                if timeout {
+                    tokio::time::advance(RECONNECT_SNAPSHOT_TIMEOUT).await;
+                    subscription.await.unwrap();
+                    drop(order);
+                } else {
+                    drop(order);
+                    subscription.await.unwrap();
+                }
+
+                assert!(active.is_empty(), "timeout={timeout}, replace={replace}");
+                handle_message(&hub, "client", SUBSCRIBE_PENDING_CONSENTS)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    active.try_recv().unwrap().value["type"],
+                    "consent.pending-snapshot"
+                );
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn consent_snapshot_timeout_retires_the_current_socket() {
+        use crate::security::consent_manager::ConsentManager;
+
+        let hub = Arc::new(WsHub::new(WsHubConfig {
+            pending_consents: Some(ConsentManager::default()),
+            ..Default::default()
+        }));
+        let mut original = register_snapshot_client(&hub);
+        let _order = hub.consent_order.lock().await;
+        let subscription = handle_message(&hub, "client", SUBSCRIBE_PENDING_CONSENTS);
+        tokio::pin!(subscription);
+        assert!(futures_util::poll!(&mut subscription).is_pending());
+        tokio::time::advance(RECONNECT_SNAPSHOT_TIMEOUT).await;
+        subscription.await.unwrap();
+
+        assert!(!hub.has_authority("client"));
+        assert!(matches!(
+            original.try_recv(),
+            Err(mpsc::error::TryRecvError::Disconnected)
+        ));
     }
 
     #[tokio::test]
@@ -6422,6 +6634,769 @@ mod tests {
         .unwrap();
         drop(replacement);
         assert!(!hub.has_session_subscriber("alice", "chat").await);
+    }
+
+    const SUBSCRIBE_PENDING_QUESTIONS: &str =
+        r#"{"type":"resource.subscribe","payload":{"resource":"root:/pending-questions"}}"#;
+
+    fn snapshot_database() -> crate::db::worker::DatabaseWorker {
+        use crate::db::worker::DatabaseWorker;
+        use std::num::NonZeroU16;
+
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id TEXT, project_id TEXT,
+                 name TEXT, project_path TEXT, created_at TEXT, last_active_at TEXT, viewed_at TEXT,
+                 status TEXT, metadata TEXT, shared_with_project INTEGER DEFAULT 0);
+                 INSERT INTO sessions VALUES
+                   ('first', 'alice', NULL, 'chat', NULL, 'now', 'now', NULL, 'active', NULL, 0),
+                   ('new', 'alice', NULL, 'chat', NULL, 'now', 'now', NULL, 'active', NULL, 0),
+                   ('denied', 'bob', NULL, 'chat', NULL, 'now', 'now', NULL, 'active', NULL, 0);",
+            )
+            .unwrap();
+        DatabaseWorker::new(connection, NonZeroU16::new(4).unwrap()).unwrap()
+    }
+
+    fn question_snapshot_fixture() -> (
+        Arc<WsHub>,
+        crate::db::worker::DatabaseWorker,
+        crate::services::input_requests::UserQuestionService,
+    ) {
+        use crate::services::input_requests::UserQuestionService;
+        use crate::ws_user_authority::WsUserAuthority;
+
+        let db = snapshot_database();
+        let questions = UserQuestionService::default();
+        let hub = Arc::new(WsHub::new(WsHubConfig {
+            questions: Some(questions.clone()),
+            session_authority: Some(Arc::new(WsUserAuthority::new(
+                db.clone(),
+                Duration::from_secs(5),
+            ))),
+            ..Default::default()
+        }));
+        (hub, db, questions)
+    }
+
+    async fn block_snapshot_database(
+        db: &crate::db::worker::DatabaseWorker,
+    ) -> oneshot::Sender<()> {
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        let db = db.clone();
+        tokio::spawn(async move {
+            db.run(move |_| {
+                let _ = entered_tx.send(());
+                let _ = release_rx.blocking_recv();
+                Ok(())
+            })
+            .await
+            .unwrap();
+        });
+        entered_rx.await.unwrap();
+        release_tx
+    }
+
+    #[tokio::test]
+    async fn question_snapshot_orders_answers_and_new_requests_during_lookup() {
+        use crate::services::input_requests::{QuestionInput, SubmitOutcome};
+
+        let (hub, db, questions) = question_snapshot_fixture();
+        let ask = |session: &str| {
+            questions.ask(QuestionInput {
+                session_id: session.into(),
+                user_id: Some("alice".into()),
+                ..Default::default()
+            })
+        };
+        let answered = ask("first");
+        let (tx, mut rx) = mpsc::channel(8);
+        hub.register("client", "unknown", tx);
+        hub.authenticate_client(
+            "client",
+            WsIdentity {
+                user_id: "alice".into(),
+                session_id: None,
+                expires_at: u64::MAX,
+            },
+        );
+
+        let release = block_snapshot_database(&db).await;
+        let subscription = handle_message(&hub, "client", SUBSCRIBE_PENDING_QUESTIONS);
+        tokio::pin!(subscription);
+        assert!(futures_util::poll!(&mut subscription).is_pending());
+
+        // Registry observers enqueue these events while the ownership query waits.
+        let answer = json!({"answers": {"q": {"selected": ["continue"]}}});
+        assert_eq!(
+            questions.resolve_owned(&answered.id, Some(answer.clone()), "alice"),
+            SubmitOutcome::Submitted
+        );
+        assert_eq!(
+            questions.resolve_owned(&answered.id, Some(json!({"late": true})), "alice"),
+            SubmitOutcome::Answered
+        );
+        assert_eq!(answered.result.await.unwrap(), Some(answer));
+        assert_eq!(
+            hub.broadcast_to_user_session(
+                "alice",
+                "first",
+                "user-question.resolved",
+                json!({"id": answered.id, "sessionId": "first", "status": "submitted"}),
+            ),
+            1
+        );
+        let same_session = ask("first");
+        let new_session = ask("new");
+        let denied = ask("denied");
+        for (request, session) in [
+            (&same_session, "first"),
+            (&new_session, "new"),
+            (&denied, "denied"),
+        ] {
+            assert_eq!(
+                hub.broadcast_to_user_session(
+                    "alice",
+                    session,
+                    "user-question.requested",
+                    json!({"id": request.id, "sessionId": session}),
+                ),
+                1
+            );
+        }
+        release.send(()).unwrap();
+        subscription.await.unwrap();
+
+        let resolved = rx.try_recv().unwrap();
+        assert_eq!(resolved.value["type"], "user-question.resolved");
+        assert_eq!(resolved.value["payload"]["id"], answered.id);
+        assert!(
+            hub.may_deliver_with_session_authority("client", &resolved.scope)
+                .await
+        );
+        for (id, allowed) in [
+            (&same_session.id, true),
+            (&new_session.id, true),
+            (&denied.id, false),
+        ] {
+            let event = rx.try_recv().unwrap();
+            assert_eq!(event.value["type"], "user-question.requested");
+            assert_eq!(event.value["payload"]["id"].as_str(), Some(id.as_str()));
+            assert_eq!(
+                hub.may_deliver_with_session_authority("client", &event.scope)
+                    .await,
+                allowed
+            );
+        }
+        let snapshot = rx.try_recv().unwrap();
+        assert_eq!(snapshot.value["type"], "user-question.pending-snapshot");
+        assert_eq!(
+            snapshot.value["payload"]["requests"],
+            json!([
+                {"id":same_session.id, "sessionId":"first"},
+                {"id":new_session.id, "sessionId":"new"},
+            ])
+        );
+        assert!(
+            hub.may_deliver_with_session_authority("client", &snapshot.scope)
+                .await
+        );
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn question_snapshot_stays_with_original_credentials_and_socket() {
+        use crate::services::input_requests::QuestionInput;
+
+        let (hub, db, questions) = question_snapshot_fixture();
+        let _pending = questions.ask(QuestionInput {
+            session_id: "first".into(),
+            user_id: Some("alice".into()),
+            ..Default::default()
+        });
+        let identity = || WsIdentity {
+            user_id: "alice".into(),
+            session_id: None,
+            expires_at: u64::MAX,
+        };
+
+        for replace_socket in [false, true] {
+            let (tx, mut original) = mpsc::channel(8);
+            hub.register("client", "unknown", tx);
+            hub.authenticate_client("client", identity());
+            let release = block_snapshot_database(&db).await;
+            let subscription = handle_message(&hub, "client", SUBSCRIBE_PENDING_QUESTIONS);
+            tokio::pin!(subscription);
+            assert!(futures_util::poll!(&mut subscription).is_pending());
+
+            let replacement = replace_socket.then(|| {
+                let (tx, rx) = mpsc::channel(8);
+                hub.register("client", "unknown", tx);
+                rx
+            });
+            hub.authenticate_client("client", identity());
+            release.send(()).unwrap();
+            subscription.await.unwrap();
+            assert!(original.try_recv().is_err());
+            if let Some(mut replacement) = replacement {
+                assert!(replacement.try_recv().is_err());
+            }
+        }
+    }
+
+    const SUBSCRIBE_CHAT_NOTIFICATIONS: &str =
+        r#"{"type":"resource.subscribe","payload":{"resource":"root:/chat-notifications"}}"#;
+
+    async fn notification_snapshot_fixture() -> (Arc<WsHub>, crate::db::worker::DatabaseWorker) {
+        use crate::services::{
+            chat_notifications::ChatNotificationsService, json_state::SessionStateService,
+            notification_delivery,
+        };
+        use crate::ws_user_authority::WsUserAuthority;
+
+        let db = snapshot_database();
+        db.run(|db| {
+            db.execute_batch(
+                "CREATE TABLE session_state(session_id TEXT NOT NULL, key TEXT NOT NULL,
+                 value TEXT, updated_at TEXT NOT NULL, PRIMARY KEY(session_id, key));",
+            )?;
+            let mut notifications =
+                ChatNotificationsService::new(Some(SessionStateService::new(db)));
+            for session in ["first", "denied"] {
+                notifications.set(
+                    "alice",
+                    &json!({
+                        "id": format!("result-{session}"),
+                        "sessionId": session,
+                        "replaceId": format!("chat-complete:{session}"),
+                        "read": false,
+                    }),
+                )?;
+            }
+            notification_delivery::publish(db, "alice", "alice-notice", &json!({"title":"Alice"}))?;
+            notification_delivery::publish(db, "bob", "bob-notice", &json!({"title":"Bob"}))?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let hub = Arc::new(WsHub::new(WsHubConfig {
+            session_authority: Some(Arc::new(WsUserAuthority::new(
+                db.clone(),
+                Duration::from_secs(5),
+            ))),
+            ..Default::default()
+        }));
+
+        (hub, db)
+    }
+
+    #[tokio::test]
+    async fn notification_read_committed_while_handler_is_suspended_still_dismisses_once() {
+        let (mut hub, db) = notification_snapshot_fixture().await;
+        let (sent, mut phone) = mpsc::unbounded_channel();
+        Arc::get_mut(&mut hub)
+            .unwrap()
+            .config
+            .chat_notification_read = Some(Arc::new(move |owner, receipt| {
+            sent.send((owner, receipt)).unwrap();
+        }));
+        let mut recipient = register_snapshot_client(&hub);
+        let (sender, mut foreign) = mpsc::channel(8);
+        hub.register("other", "unknown", sender);
+        hub.authenticate_client(
+            "other",
+            WsIdentity {
+                user_id: "bob".into(),
+                session_id: None,
+                expires_at: u64::MAX,
+            },
+        );
+
+        for (session, id) in [("first", "result-first"), ("", "alice-notice")] {
+            let request =
+                json!({"type":"notification.read","sessionId":session,"payload":{"id":id}})
+                    .to_string();
+            let release = block_snapshot_database(&db).await;
+            let mut reader = Box::pin(handle_message(&hub, "client", &request));
+            wait_until_snapshot_lookup_is_queued(reader.as_mut(), &db).await;
+            release.send(()).unwrap();
+            // The writer barrier runs after the receipt job. Never poll its
+            // handler again, even to observe a successful write.
+            db.run(|_| Ok(())).await.unwrap();
+            drop(reader);
+            let (owner, state) = tokio::time::timeout(Duration::from_secs(2), phone.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(owner, "alice");
+            let replace_id = if session.is_empty() {
+                id
+            } else {
+                "chat-complete:first"
+            };
+            assert_eq!(
+                state,
+                json!({"id":id, "sessionId":session,"replaceId":replace_id,"read":true})
+            );
+            let event = recipient.try_recv().unwrap().value;
+            assert_eq!(event["type"], "notification.cleared");
+            assert_eq!(event["payload"], state);
+            handle_message(&hub, "client", &request).await.unwrap();
+            assert!(recipient.is_empty() && foreign.is_empty() && phone.is_empty());
+        }
+        handle_message(&hub, "client", SUBSCRIBE_CHAT_NOTIFICATIONS)
+            .await
+            .unwrap();
+        let latest = recipient.try_recv().unwrap().value;
+        assert_eq!(latest["payload"]["notifications"][0]["read"], true);
+        assert!(
+            latest["payload"]["deliveries"][0]
+                .get("notification")
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn notification_read_cancelled_before_dispatch_or_rejected_never_dismisses() {
+        let (mut hub, db) = notification_snapshot_fixture().await;
+        let (sent, mut phone) = mpsc::unbounded_channel();
+        Arc::get_mut(&mut hub)
+            .unwrap()
+            .config
+            .chat_notification_read = Some(Arc::new(move |_, receipt| {
+            sent.send(receipt).unwrap();
+        }));
+        let mut recipient = register_snapshot_client(&hub);
+        let reads = [
+            r#"{"type":"notification.read","sessionId":"first","payload":{"id":"result-first"}}"#,
+            r#"{"type":"notification.read","payload":{"id":"alice-notice"}}"#,
+        ];
+        for read in reads {
+            let release = block_snapshot_database(&db).await;
+            let mut reader = Box::pin(handle_message(&hub, "client", read));
+            wait_until_snapshot_lookup_is_queued(reader.as_mut(), &db).await;
+            drop(reader);
+            release.send(()).unwrap();
+            db.run(|_| Ok(())).await.unwrap();
+        }
+        for denied in [
+            r#"{"type":"notification.read","sessionId":"first","payload":{"id":"stale"}}"#,
+            r#"{"type":"notification.read","payload":{"id":"bob-notice"}}"#,
+        ] {
+            handle_message(&hub, "client", denied).await.unwrap();
+        }
+        db.run(|db| {
+            db.execute_batch(
+                "CREATE TRIGGER reject_read BEFORE UPDATE ON session_state
+                BEGIN SELECT RAISE(ABORT,'receipt unavailable'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        for read in reads {
+            handle_message(&hub, "client", read).await.unwrap();
+        }
+        handle_message(&hub, "client", SUBSCRIBE_CHAT_NOTIFICATIONS)
+            .await
+            .unwrap();
+        let event = recipient.try_recv().unwrap().value;
+        assert_eq!(event["type"], "notification.snapshot");
+        assert_eq!(event["payload"]["notifications"][0]["read"], false);
+        assert_eq!(
+            event["payload"]["deliveries"][0]["notification"]["title"],
+            "Alice"
+        );
+        assert!(recipient.is_empty() && phone.is_empty());
+    }
+
+    #[tokio::test]
+    async fn notification_snapshot_precedes_later_clears_while_subscription_is_suspended() {
+        let (hub, db) = notification_snapshot_fixture().await;
+        let mut recipient = register_snapshot_client(&hub);
+        let (tx, _reader) = mpsc::channel(8);
+        hub.register("reader", "unknown", tx);
+        hub.authenticate_client(
+            "reader",
+            WsIdentity {
+                user_id: "alice".into(),
+                session_id: None,
+                expires_at: u64::MAX,
+            },
+        );
+
+        let release = block_snapshot_database(&db).await;
+        let subscription = handle_message(&hub, "client", SUBSCRIBE_CHAT_NOTIFICATIONS);
+        tokio::pin!(subscription);
+        wait_until_snapshot_lookup_is_queued(subscription.as_mut(), &db).await;
+        release.send(()).unwrap();
+
+        // Both reads use the same writer after the lookup. Deliberately leave
+        // the subscription future unpolled until both clearances are queued.
+        for read in [
+            r#"{"type":"notification.read","sessionId":"first","payload":{"id":"result-first"}}"#,
+            r#"{"type":"notification.read","payload":{"id":"alice-notice"}}"#,
+        ] {
+            handle_message(&hub, "reader", read).await.unwrap();
+        }
+        let first = recipient.try_recv().unwrap().value;
+        assert_eq!(first["type"], "notification.snapshot");
+        assert_eq!(first["payload"]["notifications"][0]["read"], false);
+        assert_eq!(
+            first["payload"]["deliveries"][0]["notification"]["title"],
+            "Alice"
+        );
+        for id in ["result-first", "alice-notice"] {
+            let event = recipient.try_recv().unwrap().value;
+            assert_eq!(event["type"], "notification.cleared");
+            assert_eq!(event["payload"]["id"], id);
+            assert_eq!(event["payload"]["read"], true);
+        }
+        subscription.await.unwrap();
+        assert!(recipient.is_empty());
+
+        handle_message(&hub, "client", SUBSCRIBE_CHAT_NOTIFICATIONS)
+            .await
+            .unwrap();
+        let latest = recipient.try_recv().unwrap().value;
+        assert_eq!(latest["type"], "notification.snapshot");
+        assert_eq!(latest["payload"]["notifications"][0]["read"], true);
+        let saved = &latest["payload"]["deliveries"][0];
+        assert_eq!(saved["id"], "alice-notice");
+        assert!(saved.get("notification").is_none());
+    }
+
+    #[tokio::test]
+    async fn notification_snapshot_failure_preserves_client_and_full_queue_retires_it() {
+        let (hub, db) = notification_snapshot_fixture().await;
+        let original = register_snapshot_client(&hub);
+        db.run(|db| {
+            db.execute_batch("ALTER TABLE session_state RENAME TO unavailable")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        handle_message(&hub, "client", SUBSCRIBE_CHAT_NOTIFICATIONS)
+            .await
+            .unwrap();
+        assert!(original.is_empty());
+        assert!(hub.has_authority("client"));
+        db.run(|db| {
+            db.execute_batch("ALTER TABLE unavailable RENAME TO session_state")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        for _ in 0..original.max_capacity() {
+            assert!(hub.send_to_client("client", json!({"type":"queued"})));
+        }
+        handle_message(&hub, "client", SUBSCRIBE_CHAT_NOTIFICATIONS)
+            .await
+            .unwrap();
+        assert!(!hub.has_authority("client"));
+        assert!(original.is_closed());
+    }
+
+    #[tokio::test]
+    async fn notification_snapshot_stays_with_original_credentials_and_socket() {
+        let (hub, db) = notification_snapshot_fixture().await;
+        for replace in [false, true] {
+            let original = register_snapshot_client(&hub);
+            let generation = SnapshotSocket::current(&hub, "client").unwrap().generation;
+            let release = block_snapshot_database(&db).await;
+            let subscription = handle_message(&hub, "client", SUBSCRIBE_CHAT_NOTIFICATIONS);
+            tokio::pin!(subscription);
+            wait_until_snapshot_lookup_is_queued(subscription.as_mut(), &db).await;
+
+            let mut active = if replace {
+                let replacement = register_snapshot_client(&hub);
+                assert_eq!(
+                    SnapshotSocket::current(&hub, "client").unwrap().generation,
+                    generation,
+                );
+                replacement
+            } else {
+                hub.authenticate_client(
+                    "client",
+                    WsIdentity {
+                        user_id: "alice".into(),
+                        session_id: None,
+                        expires_at: u64::MAX,
+                    },
+                );
+                original
+            };
+            release.send(()).unwrap();
+            subscription.await.unwrap();
+            assert!(active.is_empty());
+
+            handle_message(&hub, "client", SUBSCRIBE_CHAT_NOTIFICATIONS)
+                .await
+                .unwrap();
+            let snapshot = active.try_recv().unwrap();
+            assert_eq!(snapshot.value["type"], "notification.snapshot");
+            let payload = &snapshot.value["payload"];
+            assert_eq!(
+                payload["notifications"],
+                json!([{
+                    "id": "result-first",
+                    "sessionId": "first",
+                    "replaceId": "chat-complete:first",
+                    "read": false,
+                }])
+            );
+            assert_eq!(payload["deliveries"].as_array().unwrap().len(), 1);
+            assert_eq!(payload["deliveries"][0]["id"], "alice-notice");
+            assert!(
+                hub.may_deliver_with_session_authority("client", &snapshot.scope)
+                    .await
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn notification_snapshot_sends_nothing_when_lookup_expires() {
+        let (hub, db) = notification_snapshot_fixture().await;
+        let mut original = register_snapshot_client(&hub);
+        let release = block_snapshot_database(&db).await;
+        let subscription = handle_message(&hub, "client", SUBSCRIBE_CHAT_NOTIFICATIONS);
+        tokio::pin!(subscription);
+        wait_until_snapshot_lookup_is_queued(subscription.as_mut(), &db).await;
+
+        tokio::time::advance(Duration::from_secs(5)).await;
+        subscription.await.unwrap();
+        release.send(()).unwrap();
+        tokio::time::resume();
+        // Drain the writer before checking silence, then prove the stored
+        // notifications were available and the original socket still works.
+        db.run(|_| Ok(())).await.unwrap();
+        assert!(original.is_empty());
+        assert!(hub.has_authority("client"));
+        handle_message(&hub, "client", SUBSCRIBE_CHAT_NOTIFICATIONS)
+            .await
+            .unwrap();
+        let snapshot = original.try_recv().unwrap().value;
+        assert_eq!(snapshot["payload"]["deliveries"][0]["id"], "alice-notice");
+    }
+
+    #[tokio::test]
+    async fn notification_snapshot_cancelled_while_queued_leaves_no_late_delivery() {
+        let (hub, db) = notification_snapshot_fixture().await;
+        let original = register_snapshot_client(&hub);
+        let release = block_snapshot_database(&db).await;
+        {
+            let subscription = handle_message(&hub, "client", SUBSCRIBE_CHAT_NOTIFICATIONS);
+            tokio::pin!(subscription);
+            wait_until_snapshot_lookup_is_queued(subscription.as_mut(), &db).await;
+        }
+        release.send(()).unwrap();
+        db.run(|_| Ok(())).await.unwrap();
+        assert!(original.is_empty());
+        assert!(hub.has_authority("client"));
+    }
+
+    const SUBSCRIBE_SESSION_WAITS: &str =
+        r#"{"type":"resource.subscribe","payload":{"resource":"root:/session-wait"}}"#;
+
+    fn session_wait_snapshot_fixture() -> (
+        Arc<WsHub>,
+        crate::db::worker::DatabaseWorker,
+        crate::runtime::session_waits_host::SessionWaits,
+    ) {
+        use crate::runtime::session_waits_host::SessionWaits;
+        use crate::ws_user_authority::WsUserAuthority;
+        use std::sync::{OnceLock, Weak};
+
+        let db = snapshot_database();
+        let hub_slot = Arc::new(OnceLock::<Weak<WsHub>>::new());
+        let waits = SessionWaits::spawn(
+            {
+                let hub_slot = hub_slot.clone();
+                Arc::new(move |session, payload| {
+                    if let Some(hub) = hub_slot.get().and_then(Weak::upgrade) {
+                        hub.broadcast_to_session_owners(session, "session-wait.updated", payload);
+                    }
+                })
+            },
+            None,
+        )
+        .unwrap();
+        let hub = Arc::new(WsHub::new(WsHubConfig {
+            session_waits: Some(waits.clone()),
+            session_authority: Some(Arc::new(WsUserAuthority::new(
+                db.clone(),
+                Duration::from_secs(5),
+            ))),
+            ..Default::default()
+        }));
+        assert!(hub_slot.set(Arc::downgrade(&hub)).is_ok());
+        (hub, db, waits)
+    }
+
+    fn register_snapshot_client(hub: &WsHub) -> mpsc::Receiver<OutboundMessage> {
+        let (tx, rx) = mpsc::channel(8);
+        hub.register("client", "unknown", tx);
+        hub.authenticate_client(
+            "client",
+            WsIdentity {
+                user_id: "alice".into(),
+                session_id: None,
+                expires_at: u64::MAX,
+            },
+        );
+        rx
+    }
+
+    async fn wait_until_snapshot_lookup_is_queued(
+        subscription: Pin<&mut impl Future<Output = Result<Disposition, WsError>>>,
+        db: &crate::db::worker::DatabaseWorker,
+    ) {
+        tokio::time::timeout(Duration::from_secs(1), async {
+            tokio::select! {
+                _ = subscription => panic!("snapshot completed before its ownership lookup"),
+                _ = async {
+                    while db.queued_jobs() == 0 {
+                        tokio::task::yield_now().await;
+                    }
+                } => {}
+            }
+        })
+        .await
+        .expect("snapshot queues its session lookup");
+    }
+
+    #[tokio::test]
+    async fn session_wait_snapshot_orders_clears_and_new_waits_during_lookup() {
+        let (hub, db, waits) = session_wait_snapshot_fixture();
+        let mut rx = register_snapshot_client(&hub);
+        waits.consent_required("settled", "first", "file.write");
+        waits.snapshot().await.unwrap();
+        assert_eq!(
+            rx.try_recv().unwrap().value["payload"]["waits"][0]["key"],
+            "consent:settled"
+        );
+
+        let release = block_snapshot_database(&db).await;
+        let subscription = handle_message(&hub, "client", SUBSCRIBE_SESSION_WAITS);
+        tokio::pin!(subscription);
+        wait_until_snapshot_lookup_is_queued(subscription.as_mut(), &db).await;
+
+        waits.consent_resolved("settled");
+        waits.consent_required("new", "new", "file.write");
+        waits.consent_required("denied", "denied", "terminal.run");
+        waits.snapshot().await.unwrap();
+        release.send(()).unwrap();
+        subscription.await.unwrap();
+
+        let cleared = rx.try_recv().unwrap();
+        assert_eq!(cleared.value["type"], "session-wait.updated");
+        assert_eq!(
+            cleared.value["payload"],
+            json!({"sessionId":"first", "waits":[]})
+        );
+        assert!(
+            hub.may_deliver_with_session_authority("client", &cleared.scope)
+                .await
+        );
+        let raised = rx.try_recv().unwrap();
+        assert_eq!(raised.value["type"], "session-wait.updated");
+        assert_eq!(raised.value["payload"]["waits"][0]["key"], "consent:new");
+        assert!(
+            hub.may_deliver_with_session_authority("client", &raised.scope)
+                .await
+        );
+        let denied = rx.try_recv().unwrap();
+        assert_eq!(denied.value["sessionId"], "denied");
+        assert!(
+            !hub.may_deliver_with_session_authority("client", &denied.scope)
+                .await
+        );
+        let snapshot = rx.try_recv().unwrap();
+        assert_eq!(snapshot.value["type"], "session-wait.snapshot");
+        assert_eq!(
+            snapshot.value["payload"]["waits"],
+            raised.value["payload"]["waits"]
+        );
+        assert!(
+            hub.may_deliver_with_session_authority("client", &snapshot.scope)
+                .await
+        );
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn session_wait_snapshot_stays_with_original_credentials_and_socket() {
+        let (hub, db, waits) = session_wait_snapshot_fixture();
+        waits.consent_required("pending", "first", "file.write");
+        waits.snapshot().await.unwrap();
+
+        for replace_socket in [false, true] {
+            let mut original = register_snapshot_client(&hub);
+            let release = block_snapshot_database(&db).await;
+            let subscription = handle_message(&hub, "client", SUBSCRIBE_SESSION_WAITS);
+            tokio::pin!(subscription);
+            wait_until_snapshot_lookup_is_queued(subscription.as_mut(), &db).await;
+
+            let replacement = if replace_socket {
+                Some(register_snapshot_client(&hub))
+            } else {
+                hub.authenticate_client(
+                    "client",
+                    WsIdentity {
+                        user_id: "alice".into(),
+                        session_id: None,
+                        expires_at: u64::MAX,
+                    },
+                );
+                None
+            };
+            release.send(()).unwrap();
+            subscription.await.unwrap();
+            assert!(original.try_recv().is_err());
+            if let Some(mut replacement) = replacement {
+                assert!(replacement.try_recv().is_err());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn session_wait_snapshot_expires_while_registry_is_busy() {
+        let (hub, _db, waits) = session_wait_snapshot_fixture();
+        let mut rx = register_snapshot_client(&hub);
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        let blocked = waits
+            .request_snapshot(move |_| {
+                let _ = entered_tx.send(());
+                let _ = release_rx.blocking_recv();
+            })
+            .unwrap();
+        entered_rx.await.unwrap();
+
+        tokio::time::timeout(
+            RECONNECT_SNAPSHOT_TIMEOUT + Duration::from_secs(2),
+            handle_message(&hub, "client", SUBSCRIBE_SESSION_WAITS),
+        )
+        .await
+        .expect("snapshot preparation expires")
+        .unwrap();
+        release_tx.send(()).unwrap();
+        blocked.await.unwrap();
+
+        waits.consent_required("after-expiry", "first", "file.write");
+        waits.snapshot().await.unwrap();
+        let update = rx.try_recv().unwrap();
+        assert_eq!(update.value["type"], "session-wait.updated");
+        assert_eq!(
+            update.value["payload"]["waits"][0]["key"],
+            "consent:after-expiry"
+        );
+        assert!(
+            hub.may_deliver_with_session_authority("client", &update.scope)
+                .await
+        );
+        assert!(rx.try_recv().is_err());
     }
 
     #[tokio::test]

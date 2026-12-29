@@ -20,6 +20,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::cli_doctor::{CliCommand, CliFlags, CliParseError, DaemonCommand, parse_cli};
 
+#[cfg(target_os = "linux")]
+pub mod npm_inventory;
+
 /// Service name used for the systemd user unit.
 pub const SERVICE_NAME: &str = "jait-gateway";
 

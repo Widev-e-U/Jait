@@ -1,12 +1,15 @@
 //! Native, account/repository-scoped GitHub PR service. All commands share the
 //! forge's canonical authority/process path; remote writes are never retried.
 //! Conflict effects require a runtime-owned exclusive disposable workspace lease.
+use super::calendar::{js_text, truthy};
 use super::git_forge::{
     ForgeError, ForgeResult, ForgeSession, MAX_PR_NUMBER, bounded_text, validate_pr_identity,
 };
 use crate::execution::process_runner::ProcessCancellation;
+use crate::text::{js_trim, parse_js_number_string};
 use serde_json::{Value, json};
 
+const MAX_DIFF_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
 pub const GITHUB_TOKEN_SECRET_TYPE: &str = "forge-token";
 pub const GITHUB_TOKEN_SECRET_KEY: &str = "github.com";
 pub(crate) const LIST_FIELDS: &str = "number,title,state,url,author,baseRefName,headRefName,isDraft,reviewDecision,mergeStateStatus,additions,deletions,changedFiles,createdAt,updatedAt,labels,statusCheckRollup";
@@ -106,7 +109,7 @@ impl GitHubPullRequestService {
         args.push("--patch".into());
         match self
             .session
-            .gh("pr-diff", args, None, 2 * 1024 * 1024, cancel)
+            .gh("pr-diff", args, None, MAX_DIFF_OUTPUT_BYTES, cancel)
             .await
         {
             Ok(patch) => Ok(json!({"patch":patch,"truncated":false})),
@@ -146,7 +149,7 @@ impl GitHubPullRequestService {
             }
             .into(),
         );
-        let input = if body.trim().is_empty() {
+        let input = if js_trim(body).is_empty() {
             None
         } else {
             args.extend(["--body-file".into(), "-".into()]);
@@ -238,39 +241,36 @@ impl GitHubPullRequestService {
 fn string<'a>(p: &'a Value, key: &str) -> &'a str {
     p[key].as_str().unwrap_or("")
 }
+// Presentation only. list/get validate the repository and PR number first.
 fn numeric(p: &Value, key: &str) -> Value {
-    if let Some(number) = p[key].as_number() {
-        return Value::Number(number.clone());
-    }
-    let Some(text) = p[key].as_str() else {
-        return json!(0);
+    let value = match &p[key] {
+        Value::Null => return json!(0),
+        Value::Bool(flag) => return json!(u8::from(*flag)),
+        Value::Number(number) => number.as_f64().unwrap_or(f64::NAN),
+        Value::String(text) => parse_js_number_string(text),
+        value @ Value::Array(_) => parse_js_number_string(&js_text(value)),
+        Value::Object(_) => return Value::Null,
     };
-    if let Ok(number) = text.trim().parse::<i64>() {
-        return json!(number);
+    // JSON.stringify emits null for NaN and infinities and normalizes -0.
+    if value.is_finite() {
+        serde_json::from_str(ryu_js::Buffer::new().format(value)).unwrap_or(Value::Null)
+    } else {
+        Value::Null
     }
-    if let Ok(number) = text.trim().parse::<u64>() {
-        return json!(number);
-    }
-    text.trim()
-        .parse::<f64>()
-        .ok()
-        .and_then(serde_json::Number::from_f64)
-        .map(Value::Number)
-        .unwrap_or_else(|| json!(0))
 }
 fn array(p: &Value) -> &[Value] {
     p.as_array().map(Vec::as_slice).unwrap_or(&[])
 }
 fn actor(p: &Value) -> Value {
-    let login = string(p, "login").trim();
+    let login = js_trim(string(p, "login"));
     if login.is_empty() {
         return Value::Null;
     }
-    let name = string(p, "name").trim();
+    let name = js_trim(string(p, "name"));
     json!({"login":login,"name":if name.is_empty() {None} else {Some(name)}})
 }
 fn maybe_text(p: &Value, key: &str) -> Option<String> {
-    let s = string(p, key).trim();
+    let s = js_trim(string(p, key));
     if s.is_empty() { None } else { Some(s.into()) }
 }
 fn summary(p: &Value) -> Value {
@@ -292,7 +292,7 @@ fn summary(p: &Value) -> Value {
                 if s.is_empty() { string(v, b) } else { s }
             };
             let name = first("name", "context");
-            let url = first("detailsUrl", "targetUrl").trim();
+            let url = js_trim(first("detailsUrl", "targetUrl"));
             json!({"name":if name.is_empty() {"Check"} else {name},
             "status":first("status","state"),"conclusion":first("conclusion","state"),
             "detailsUrl":if url.is_empty() {None} else {Some(url)}})
@@ -300,7 +300,7 @@ fn summary(p: &Value) -> Value {
         .collect();
     json!({"number":numeric(p,"number"),"title":string(p,"title"),"state":state,"url":string(p,"url"),
         "author":actor(&p["author"]),"baseBranch":string(p,"baseRefName"),"headBranch":string(p,"headRefName"),
-        "isDraft":p["isDraft"].as_bool().unwrap_or(false),"reviewDecision":string(p,"reviewDecision"),
+        "isDraft":truthy(&p["isDraft"]),"reviewDecision":string(p,"reviewDecision"),
         "mergeStateStatus":string(p,"mergeStateStatus"),"additions":numeric(p,"additions"),"deletions":numeric(p,"deletions"),
         "changedFiles":numeric(p,"changedFiles"),"createdAt":string(p,"createdAt"),"updatedAt":string(p,"updatedAt"),
         "labels":labels,"checks":checks})
@@ -309,7 +309,7 @@ fn detail(p: &Value) -> Value {
     let mut out = summary(p);
     out["body"] = json!(string(p, "body"));
     out["mergeable"] = json!(string(p, "mergeable"));
-    out["maintainerCanModify"] = json!(p["maintainerCanModify"].as_bool().unwrap_or(false));
+    out["maintainerCanModify"] = json!(truthy(&p["maintainerCanModify"]));
     out["comments"] = Value::Array(
         array(&p["comments"])
             .iter()
@@ -1966,3 +1966,7 @@ esac
 #[cfg(all(test, unix))]
 #[path = "github_pull_requests_real_git_tests.rs"]
 mod real_git_tests;
+
+#[cfg(test)]
+#[path = "github_pull_requests_reference_tests.rs"]
+mod reference_tests;

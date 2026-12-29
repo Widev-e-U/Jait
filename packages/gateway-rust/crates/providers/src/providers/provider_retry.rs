@@ -105,7 +105,9 @@ pub(crate) const FREE_USAGE_LIMIT: &str = "The provider's free usage limit has b
 pub fn is_free_usage_limit_message(message: &str) -> bool {
     message == FREE_USAGE_LIMIT
         || message.contains(FREE_USAGE_LIMIT_ERROR_TYPE)
-        || message.to_ascii_lowercase().contains("free usage limit reached")
+        || message
+            .to_ascii_lowercase()
+            .contains("free usage limit reached")
 }
 
 const NON_RETRYABLE_PATTERNS: &[&str] = &[
@@ -258,6 +260,34 @@ fn is_overloaded_text(lower: &str) -> bool {
         || contains_word(lower, "529")
 }
 
+// The reference's non-Unicode JavaScript pattern measures its 120-character
+// gap in UTF-16 code units. A dot cannot cross any JavaScript line terminator.
+fn compaction_busy(lower: &str) -> bool {
+    if !lower.contains("compact") {
+        return false;
+    }
+    static COMPACTION_BUSY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"session (?:is )?busy with other work, such as (?:a )?compaction|",
+            r"compact(?:ion)?.{0,120}(?:in progress|still running|still active|ongoing)|",
+            r"(?:in progress|still running|still active|ongoing).{0,120}compact(?:ion)?",
+        ))
+        .expect("valid compaction retry pattern")
+    });
+    if lower.is_ascii() && !lower.contains('\r') {
+        return COMPACTION_BUSY.is_match(lower);
+    }
+    let units: String = lower
+        .encode_utf16()
+        .map(|unit| match unit {
+            0x0d | 0x2028 | 0x2029 => '\n',
+            0..=127 => unit as u8 as char,
+            _ => '\u{fffd}',
+        })
+        .collect();
+    COMPACTION_BUSY.is_match(&units)
+}
+
 /// Classify a provider failure as worth retrying, or `None` when the turn
 /// should surface it immediately.
 pub fn classify(status: Option<u16>, message: Option<&str>) -> Option<ProviderRetryClassification> {
@@ -320,15 +350,7 @@ pub fn classify(status: Option<u16>, message: Option<&str>) -> Option<ProviderRe
         _ => {}
     }
     // A generic busy session can still be executing the original prompt.
-    static COMPACTION_BUSY: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(concat!(
-            r"session (?:is )?busy with other work, such as (?:a )?compaction|",
-            r"compact(?:ion)?.{0,120}(?:in progress|still running|still active|ongoing)|",
-            r"(?:in progress|still running|still active|ongoing).{0,120}compact(?:ion)?",
-        ))
-        .expect("valid compaction retry pattern")
-    });
-    if COMPACTION_BUSY.is_match(&lower) {
+    if compaction_busy(&lower) {
         return Some(ProviderRetryClassification {
             reason: ProviderRetryReason::Compaction,
             retry_after_ms: stated_wait_ms,
@@ -562,6 +584,26 @@ mod tests {
 
         let bare_status = classify(None, Some("HTTP 429 from gateway")).unwrap();
         assert_eq!(bare_status.reason, ProviderRetryReason::RateLimit);
+    }
+
+    #[test]
+    fn only_a_specific_busy_compaction_can_extend_acp_retries() {
+        for message in [
+            "session busy with other work",
+            "compact\rongoing",
+            "compact\u{2029}ongoing",
+            &format!("compact{}ongoing", "😀".repeat(61)),
+        ] {
+            assert_eq!(classify(None, Some(message)), None, "{message:?}");
+        }
+        let busy = format!("compact{}ongoing", "😀".repeat(60));
+        let retry = classify(None, Some(&busy)).unwrap();
+        assert_eq!(retry.reason, ProviderRetryReason::Compaction);
+        assert_eq!(retry.reason.acp_retry_limit(), 10);
+        let limit = classify(Some(429), Some(&busy)).unwrap();
+        assert_eq!(limit.reason, ProviderRetryReason::RateLimit);
+        assert_eq!(limit.reason.acp_retry_limit(), 5);
+        assert!(classify(Some(429), Some("FreeUsageLimitError")).is_none());
     }
 
     #[test]

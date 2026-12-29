@@ -1,0 +1,11 @@
+# Consent reconnect socket verification
+
+Strict OpenSpec validation passed in execution `80db6b6b-7e6c-4eb5-bb8d-7d84acbddd9d` on terminal `term-01a2be5a-1502-7e25-876b-40ae82926620` before runtime edits.
+
+Source inspection found that the old consent subscription took the consent ordering lock before capturing identity. Its publication check compared the user and generation without checking the original outbound channel. Registration starts generation numbering again. Failure cleanup removed a client ID without checking the socket or credentials that started the subscription. The existing lock correctly coordinates snapshot and live consent delivery. The subscription now captures the exact user socket before waiting on that lock. The gateway rechecks the channel and generation after acquiring the lock, at publication, and under the hub lock during failure cleanup. The scope still checks direct and virtual session ownership when a frame leaves the outbound queue. The request size cap and two-second timeout still apply.
+
+Formatting and whitespace checks passed in execution `ab7ef22e-ea72-4e57-a1f8-dd81af5064f5` on terminal `term-01a2be5f-f1a0-7538-9b4d-544d281e6037`. The combined reconnect run is tracked under execution `09e1f719-b608-4e3b-ab18-68f77bf11304` on that terminal.
+
+Four consent snapshot cases and both consent bridge cases passed in the combined library run. They checked authorized session and virtual workflow visibility, same-user socket replacement, credential changes on the same socket, expired subscriptions, and live settlement ordering. The subsequent host Thread binary tests stopped at startup and prevented the ordinary binary subscription case from running in that batch. The isolated retry is tracked in execution `7ef50dc2-6ffb-4e46-8bad-200b06bffda7` on terminal `term-01a2be66-49d2-7ba4-b63e-16912ef4b30a`.
+
+The isolated gateway subscription case passed in execution `7ef50dc2-6ffb-4e46-8bad-200b06bffda7`. This checked the normal consent snapshot contract through the binary. The [matrix report](../../../.jait/artifacts/gateway-rust/matrix-batch-xyqtv97o/report.json) records this passing case and a separate ordinary chat notification fixture failure.

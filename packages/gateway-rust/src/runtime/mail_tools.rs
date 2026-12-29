@@ -9,7 +9,7 @@ use crate::{
         ToolResult,
     },
     services::{
-        email::{EmailAccount, EmailService},
+        email::{EmailAccount, EmailProvider, EmailService, imap::SmtpMessage},
         users::UserService,
     },
     tools::email_tools::{self, EmailToolContext, EmailTools},
@@ -118,7 +118,7 @@ impl MailTools {
         if let Some(spec) = email_tools::outlook::find(name) {
             return self.outlook(spec, input, ctx, None, None).await;
         }
-        self.execute(name, input, ctx, None).await
+        self.execute(name, input, ctx, None, None).await
     }
 
     async fn execute(
@@ -127,6 +127,7 @@ impl MailTools {
         input: &Value,
         ctx: &ToolExecutionContext,
         approved: Option<&EmailAccount>,
+        reviewed_reply: Option<&SmtpMessage>,
     ) -> ToolResult {
         let service = self.clone();
         let bound = ctx.clone();
@@ -185,7 +186,7 @@ impl MailTools {
         tokio::select! {
             biased;
             ()=ctx.cancellation.wait_cancelled()=>invalid("Email operation cancelled. An in-flight operation may already have completed."),
-            result=tools.execute_reviewed(name,input,&context,approved)=>serde_json::from_value(result)
+            result=tools.execute_reviewed(name,input,&context,approved,reviewed_reply)=>serde_json::from_value(result)
                 .unwrap_or_else(|_|invalid("Invalid mail tool response")),
         }
     }
@@ -220,9 +221,27 @@ impl MailTools {
                     "mailbox".into(),
                     json!({"email":account.email,"provider":account.provider}),
                 );
+                let mut reviewed_reply = None;
                 if let Some(message) = composed {
-                    let final_message = EmailService::with_signature(&account, message);
-                    preview.insert("body".into(), json!(final_message.body));
+                    if name == "email_send"
+                        && account.provider == EmailProvider::Imap
+                        && message.reply_to_message_id.is_some()
+                    {
+                        let target = service
+                            .email
+                            .write_target(Some(&ctx.user_id), Some(&account.id), Some(&account))
+                            .await
+                            .map_err(invalid)?;
+                        let reply = target.prepare_imap_reply(message).await.map_err(invalid)?;
+                        service.authorize(name, ctx).await?;
+                        preview.insert("to".into(), json!(reply.to));
+                        preview.insert("subject".into(), json!(reply.subject));
+                        preview.insert("body".into(), json!(reply.body));
+                        reviewed_reply = Some(Arc::new(reply));
+                    } else {
+                        let final_message = EmailService::with_signature(&account, message);
+                        preview.insert("body".into(), json!(final_message.body));
+                    }
                 }
                 let approved = if outlook.is_some() {
                     Some(Arc::new(
@@ -263,6 +282,7 @@ impl MailTools {
                     let account = account.clone();
                     let pinned = pinned.clone();
                     let approved = approved.clone();
+                    let reviewed_reply = reviewed_reply.clone();
                     Box::pin(async move {
                         if !matches || ctx.cancellation.is_cancelled() {
                             return Ok(denied());
@@ -272,7 +292,15 @@ impl MailTools {
                                 .outlook(spec, &pinned, ctx, Some(&account), approved.as_deref())
                                 .await);
                         }
-                        Ok(service.execute(tool, &pinned, ctx, Some(&account)).await)
+                        Ok(service
+                            .execute(
+                                tool,
+                                &pinned,
+                                ctx,
+                                Some(&account),
+                                reviewed_reply.as_deref(),
+                            )
+                            .await)
                     })
                 });
                 Ok(ReviewedAction {

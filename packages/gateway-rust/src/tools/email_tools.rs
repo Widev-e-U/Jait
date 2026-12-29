@@ -7,6 +7,7 @@ use crate::{
     services::email::{
         EmailService, connection,
         contracts::{EmailAccount, ListMessagesOptions, SendMessageInput},
+        imap::SmtpMessage,
         service::Error,
     },
     tools::list_preview::{ellipsize_text, format_ellipsed_list},
@@ -293,7 +294,8 @@ impl EmailTools {
         .map_err(|_| "Email page control timed out".to_string())?
     }
     pub async fn execute(&self, name: &str, input: &Value, context: &EmailToolContext) -> Value {
-        self.execute_reviewed(name, input, context, None).await
+        self.execute_reviewed(name, input, context, None, None)
+            .await
     }
     pub(crate) async fn execute_reviewed(
         &self,
@@ -301,6 +303,7 @@ impl EmailTools {
         input: &Value,
         context: &EmailToolContext,
         expected: Option<&EmailAccount>,
+        reviewed_reply: Option<&SmtpMessage>,
     ) -> Value {
         if *context.cancelled.borrow() {
             return failure("Email operation cancelled");
@@ -318,7 +321,8 @@ impl EmailTools {
             )
             .await?;
             validate(name, input)?;
-            self.dispatch(name, input, context, expected).await
+            self.dispatch(name, input, context, expected, reviewed_reply)
+                .await
         };
         tokio::select! {
             biased;
@@ -332,6 +336,7 @@ impl EmailTools {
         input: &Value,
         context: &EmailToolContext,
         expected: Option<&EmailAccount>,
+        reviewed_reply: Option<&SmtpMessage>,
     ) -> Result<Value, Error> {
         if !input.is_object() {
             return Err("Email tool input must be an object".into());
@@ -444,7 +449,25 @@ impl EmailTools {
                         let message = message.ok_or("Missing email input")?;
                         let reply = message.reply_to_message_id.is_some();
                         let to = message.to.clone();
-                        target.send(message).await?;
+                        if let Some(reviewed) = reviewed_reply {
+                            const REVIEW_REQUIRED: &str = "The IMAP reply could not be verified against the approval. Review the current reply and try again.";
+                            let prepared = target
+                                .prepare_imap_reply(message)
+                                .await
+                                .map_err(|_| REVIEW_REQUIRED)?;
+                            if &prepared != reviewed {
+                                return Err(REVIEW_REQUIRED.into());
+                            }
+                            (self.authorize)(
+                                name.into(),
+                                context.user_id.clone(),
+                                context.session_id.clone(),
+                            )
+                            .await?;
+                            target.send_prepared_imap_reply(prepared).await?;
+                        } else {
+                            target.send(message).await?;
+                        }
                         success(if reply {
                             "Reply sent.".into()
                         } else {

@@ -19,8 +19,8 @@ struct Gateway {
 impl Gateway {
     fn start() -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/binary-chat-session-tests")
-            .join(uuid::Uuid::new_v4().to_string());
+            .join("../../.jait/artifacts/disposable")
+            .join(format!("binary-chat-session-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
         let (child, base) = Self::launch(&directory);
@@ -32,7 +32,11 @@ impl Gateway {
     }
 
     fn launch(directory: &std::path::Path) -> (Child, String) {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+        // The contract build uses an isolated server slot on a managed Linux host.
+        let binary = option_env!("CARGO_BIN_EXE_gateway-native")
+            .or(option_env!("CARGO_BIN_EXE_jait-gateway"))
+            .expect("gateway binary built for the session fixture");
+        let mut child = Command::new(binary)
             .env_clear()
             .env("HOME", directory)
             .env("JAIT_RUST_APPLICATION", "1")

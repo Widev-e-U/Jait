@@ -124,6 +124,15 @@ export async function dispatch(call: any): Promise<any> {
       try { await compactProviderContext(state, async command => { commands.push(command); if (call.fail) throw new Error('provider failure'); }, call.now ?? 100000); } catch { error = true; } finally { Date.now = originalNow; }
       return { state, commands, error };
     }
+    case 'contextbudget.unavailable': {
+      const store = new ContextEvidence({
+        get: () => ({}),
+        set: () => { throw new Error('test store is read-only'); },
+      });
+      const result = { ok: true, message: call.oversized ? '🦀'.repeat(500_000) : 'unavailable' };
+      const projection = store.project(result, { sessionId: 'session', userId: 'owner' }, 2048);
+      return { notice: JSON.parse(projection.content).contextEvidence, saved: !!projection.reference };
+    }
     case 'contextbudget.evidence': {
       let now = call.now ?? 1000;
       let state: Record<string, unknown> = {};

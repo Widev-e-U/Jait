@@ -1174,18 +1174,19 @@ body:has([data-desktop-titlebar]) [data-notification-corner] {
   overflow: visible;
 }
 
-[data-desktop-shell] [data-desktop-side-panel='navigation'] {
+[data-desktop-shell] [data-desktop-side-panel] {
   position: relative;
-  margin-top: calc(-1 * var(--desktop-header-height));
-}
-
-[data-desktop-shell] [data-desktop-side-panel]:not([data-desktop-side-panel='navigation']) {
   margin-top: calc(-1 * var(--desktop-header-height));
   background-color: hsl(var(--background));
 }
 
-/* Keep window controls reachable beside resized panels without covering the drag area. */
+/* Match bg-muted/50 over an opaque surface so the title bar cannot show through. */
+[data-desktop-shell] [data-desktop-side-panel='navigation'] {
+  background-color: color-mix(in srgb, hsl(var(--muted)) 50%, hsl(var(--background)));
+}
+
+/* Raise only the controls. The gradient paints before the overlapping side panels. */
 [data-desktop-titlebar] > * {
   position: relative;
-  z-index: 1;
+  z-index: 90;
 }

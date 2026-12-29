@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 const sourcePath = fileURLToPath(new URL('../../gateway/src/db/migrations.ts', import.meta.url));
-const outputPath = fileURLToPath(new URL('../src/db/migrations.json', import.meta.url));
+const outputPath = fileURLToPath(new URL('../crates/db/src/db/migrations.json', import.meta.url));
 const source = readFileSync(sourcePath, 'utf8');
 const ast = ts.createSourceFile(sourcePath, source, ts.ScriptTarget.Latest, true);
 let array;

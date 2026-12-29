@@ -577,6 +577,7 @@ export function useUserQuestionPrompt({
     request: UserQuestionRequest,
     requestAnswers: Record<string, UserQuestionAnswer>,
   ) => {
+    setSubmitting(true)
     try {
       const res = await fetch(`${API_URL}/api/user-questions/requests/${request.id}/submit`, {
         method: 'POST',

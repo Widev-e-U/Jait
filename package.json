@@ -68,6 +68,9 @@
     "dev:gateway:rust": "node packages/gateway-rust/run.mjs run",
     "build:gateway:rust": "node packages/gateway-rust/run.mjs build --bin jait-gateway",
     "test:gateway:rust": "node packages/gateway-rust/tooling/check-native.mjs",
+    "test:gateway:batch": "node packages/gateway-rust/tooling/verify-batch.mjs",
+    "test:gateway:matrix": "bash packages/gateway-rust/tooling/verify-matrix-binaries.sh",
+    "test:gateway:reviews": "python3 -B packages/gateway-rust/tooling/matrix_reviews.py",
     "test:gateway:migration": "node tests/contract/migration.mjs",
     "test:gateway:migration:types": "tsc --project tests/contract/tsconfig.migration.json --noEmit",
     "bench:browser": "JAIT_BROWSER_BENCH=1 vitest run packages/gateway/src/surfaces/browser-bench/browser-flow.bench.test.ts"

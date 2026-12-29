@@ -163,11 +163,15 @@ fn sign_webhook(secret: &str, body: &[u8]) -> String {
 
 #[tokio::test]
 async fn agent_github_app_routes_and_intake_work_through_the_binary() {
-    let key_output = Command::new("openssl")
-        .args(["genrsa", "2048"])
+    // Use the same built-in crypto library as the Teams test in the offline image.
+    let key_output = Command::new("node")
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .args(["-e", r#"const {privateKey} = require('node:crypto').generateKeyPairSync('rsa', {modulusLength: 2048});
+process.stdout.write(privateKey.export({type: 'pkcs8', format: 'pem'}));"#])
         .output()
-        .expect("openssl genrsa");
-    assert!(key_output.status.success(), "openssl genrsa failed");
+        .expect("start the test key generator");
+    assert!(key_output.status.success(), "test key generation failed");
     let pem = String::from_utf8(key_output.stdout).unwrap();
 
     let (github_api_url, _mock_github) = start_mock_github(pem.clone()).await;

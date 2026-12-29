@@ -1,0 +1,7 @@
+## Decisions
+
+Apply the correction to the bundled Floorplan scanner and builder. Check the scanner, extractor, and route matcher against the supported bundled versions. Read small regular source files through the project scope and match each file's byte count and content identifier to the saved scan.
+
+Recognize a bounded, single-line bare Fetch call with a literal request URL and a direct string body option. Require a single static body path segment distinct from the request URL. The supported statement is a single awaited call with two direct string options, the method and the body. A single-segment, case-sensitive destination lets the correction preserve a link whenever the caller contains another possible spelling of that destination. Match the inferred link by its caller, call line, literal path, and uniquely attributed destination route. Check the available caller source for other possible requests to the same route. The scanner can keep only the first inferred link for a caller and destination route, so a later real request may share a link with an earlier body value. Preserve the link if another request could account for it or the source cannot be interpreted with confidence.
+
+Remove only the proven body link in the builder's private scan input. Use the same check during source-backed refresh after its new scan. Keep the saved scan, route entries, and authored files intact.

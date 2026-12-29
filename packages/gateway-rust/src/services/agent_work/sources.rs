@@ -82,11 +82,15 @@ fn project(source: &str, rule: &Value, data: &Value, now: i64) -> Option<Items> 
             .take(50)
         {
             let id = m["id"].as_str()?;
+            let evidence = json!([m["from"], m["subject"], m["date"], m["snippet"]]).to_string();
+            if items.get(id).is_some_and(|item| item.evidence != evidence) {
+                return None;
+            }
             items.insert(
                 id.into(),
                 Item {
                     revision: id.into(),
-                    evidence: json!([m["from"], m["subject"], m["date"], m["snippet"]]).to_string(),
+                    evidence,
                     start: None,
                 },
             );
@@ -114,8 +118,12 @@ fn project(source: &str, rule: &Value, data: &Value, now: i64) -> Option<Items> 
                 clip(&e["description"], 3000)
             ])
             .to_string();
+            let id = e["id"].as_str()?;
+            if items.get(id).is_some_and(|item| item.evidence != evidence) {
+                return None;
+            }
             items.insert(
-                e["id"].as_str()?.into(),
+                id.into(),
                 Item {
                     revision: digest(&evidence),
                     evidence,
@@ -134,8 +142,15 @@ fn persist(
 ) -> rusqlite::Result<bool> {
     let (user, source, resource) = &row.key;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // A profile may pause while its connector request is in flight.
+    let active_registration = format!(
+        "{} AND EXISTS (SELECT 1 FROM persona_agents p
+            WHERE p.user_id=s.user_id AND p.id=s.agent_id
+            AND coalesce(json_extract(p.data,'$.paused'),0)=0)",
+        SQL["register"]
+    );
     if !tx
-        .prepare(&SQL["register"])?
+        .prepare(&active_registration)?
         .exists(params![user, source, resource])?
     {
         return Ok(false);
@@ -342,5 +357,208 @@ mod tests {
         assert!(project("messenger", &rule, &data, 0).unwrap().is_empty());
         data["assistantAccess"] = json!(false);
         assert!(project("messenger", &rule, &data, 0).is_none());
+    }
+
+    #[test]
+    fn paused_profile_discards_pending_inbox_refresh() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            r#"INSERT INTO persona_agents VALUES('manager','owner','{"providerId":"jait"}','v1');"#,
+        )
+        .unwrap();
+        let mut row = Source {
+            key: ("owner".into(), "email".into(), "mail".into()),
+            rule: json!({"accountId":"mail","resource":"mail"}),
+            cursor: None,
+            synced: 0,
+        };
+        db.execute(
+            &SQL["create"],
+            params![
+                "sub",
+                "owner",
+                "manager",
+                "email",
+                "mail",
+                row.rule.to_string(),
+                0,
+                None::<String>
+            ],
+        )
+        .unwrap();
+
+        let read_cursor = |db: &Connection| {
+            db.query_row(
+                "SELECT cursor,synced_ms,gap FROM agent_source_cursors",
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                    ))
+                },
+            )
+            .unwrap()
+        };
+        let count_events = |db: &Connection| {
+            db.query_row("SELECT count(*) FROM agent_events", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        let old = json!({"id":"old","snippet":"Accepted baseline"});
+        let baseline = project("email", &row.rule, &json!({"messages":[old]}), 0).unwrap();
+        assert!(persist(&mut db, &row, Some(&baseline), 0).unwrap());
+        let before = read_cursor(&db);
+        row.cursor = Some(before.0.clone());
+
+        let snapshot = json!({"messages":[old, {"id":"late","snippet":"Fetched before pause"}]});
+        let late = project("email", &row.rule, &snapshot, 61_000).unwrap();
+        db.execute(
+            "UPDATE persona_agents SET data=json_set(data,'$.paused',json('true')) WHERE id='manager'",
+            [],
+        )
+        .unwrap();
+        for items in [Some(&late), None] {
+            assert!(!persist(&mut db, &row, items, 61_000).unwrap());
+            assert_eq!(read_cursor(&db), before);
+            assert_eq!(count_events(&db), 0);
+        }
+
+        db.execute(
+            "UPDATE persona_agents SET data=json_set(data,'$.paused',json('false')) WHERE id='manager'",
+            [],
+        )
+        .unwrap();
+        assert!(persist(&mut db, &row, Some(&late), 122_000).unwrap());
+        assert_ne!(read_cursor(&db).0, before.0);
+        assert_eq!(count_events(&db), 1);
+    }
+
+    #[test]
+    fn conflicting_email_items_preserve_cursor_until_valid_refresh() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            r#"INSERT INTO persona_agents VALUES('manager','owner','{"providerId":"jait"}','v1');"#,
+        )
+        .unwrap();
+        let mut row = Source {
+            key: ("owner".into(), "email".into(), "mail".into()),
+            rule: json!({"accountId":"mail","resource":"mail"}),
+            cursor: None,
+            synced: 0,
+        };
+        db.execute(
+            &SQL["create"],
+            params![
+                "sub",
+                "owner",
+                "manager",
+                "email",
+                "mail",
+                row.rule.to_string(),
+                0,
+                None::<String>
+            ],
+        )
+        .unwrap();
+
+        let cursor = |db: &Connection| {
+            db.query_row(&SQL["synced"], params!["owner", "email", "mail"], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap()
+        };
+        let count_events = |db: &Connection| {
+            db.query_row("SELECT count(*) FROM agent_events", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        let old = json!({"id":"old","snippet":"Accepted baseline"});
+        let first = json!({"id":"new","snippet":"First projection"});
+        let second = json!({"id":"new","snippet":"Second projection"});
+        let project_messages =
+            |messages: &[Value]| project("email", &row.rule, &json!({"messages":messages}), 0);
+
+        let baseline = project_messages(&[old.clone()]).unwrap();
+        assert!(persist(&mut db, &row, Some(&baseline), 0).unwrap());
+        row.cursor = Some(cursor(&db));
+        for messages in [
+            [old.clone(), first.clone(), second.clone()],
+            [old.clone(), second, first.clone()],
+        ] {
+            let items = project_messages(&messages);
+            assert!(items.is_none());
+            assert!(!persist(&mut db, &row, items.as_ref(), 61_000).unwrap());
+            assert_eq!(Some(cursor(&db)), row.cursor);
+            assert_eq!(count_events(&db), 0);
+        }
+
+        let recovered = project_messages(&[old, first.clone(), first]).unwrap();
+        assert_eq!(recovered.len(), 2);
+        assert!(persist(&mut db, &row, Some(&recovered), 122_000).unwrap());
+        assert_ne!(Some(cursor(&db)), row.cursor);
+        assert_eq!(count_events(&db), 1);
+    }
+
+    #[test]
+    fn conflicting_calendar_items_preserve_cursor_and_events() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            r#"INSERT INTO persona_agents VALUES('manager','owner','{"providerId":"jait"}','v1');"#,
+        )
+        .unwrap();
+        let mut row = Source {
+            key: ("owner".into(), "calendar".into(), "primary".into()),
+            rule: json!({"accountId":"cal","resource":"primary"}),
+            cursor: None,
+            synced: 0,
+        };
+        db.execute(
+            &SQL["create"],
+            params![
+                "sub",
+                "owner",
+                "manager",
+                "calendar",
+                "primary",
+                row.rule.to_string(),
+                0,
+                None::<String>
+            ],
+        )
+        .unwrap();
+        let first = json!({"id":"meeting","calendarId":"primary","start":"2026-12-29T01:00:00Z"});
+        let second = json!({"id":"meeting","calendarId":"primary","start":"2026-12-29T02:00:00Z"});
+        let snapshot = json!({"events":[first.clone(),first.clone()]});
+        let items = project("calendar", &row.rule, &snapshot, 0).unwrap();
+        assert_eq!(items.len(), 1);
+        assert!(persist(&mut db, &row, Some(&items), 0).unwrap());
+        let cursor = |db: &Connection| {
+            db.query_row(
+                &SQL["synced"],
+                params!["owner", "calendar", "primary"],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+        };
+        row.cursor = Some(cursor(&db));
+        for events in [[first.clone(), second.clone()], [second, first]] {
+            let items = project("calendar", &row.rule, &json!({"events":events}), 0);
+            assert!(items.is_none());
+            assert!(!persist(&mut db, &row, items.as_ref(), 1).unwrap());
+            assert_eq!(Some(cursor(&db)), row.cursor);
+            assert_eq!(
+                db.query_row("SELECT count(*) FROM agent_events", [], |r| r
+                    .get::<_, i64>(0))
+                    .unwrap(),
+                1
+            );
+        }
     }
 }

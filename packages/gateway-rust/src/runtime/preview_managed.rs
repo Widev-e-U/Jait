@@ -1,4 +1,4 @@
-//! Own the isolated browser and the relay for a single admitted local origin.
+//! Own an isolated browser and its project or public relay for one authorized origin.
 use super::{
     preview_authority::LocalPreviewSessionAuthority, preview_docker::LocalPreviewDockerHost,
     preview_origin_relay::PreviewOriginRelay,
@@ -36,6 +36,11 @@ impl PreviewBrowserAuthority for OriginAuthority {
     fn authorize_start(&self) -> BoxFuture<'_, Result<()>> {
         Box::pin(async move {
             require_current(&self.origin)?;
+            if self.origin.peer().is_none() {
+                // A public browser must also lose network access when the
+                // owner makes the session secret, even between interactions.
+                return self.authorize_capture().await;
+            }
             self.session.authorize_start().await?;
             require_current(&self.origin)
         })
@@ -225,9 +230,15 @@ impl ManagedPreviewLease {
         docker: &LocalPreviewDockerHost,
         database: DatabaseWorker,
         origin: ReadyPreviewOrigin,
+        public_grant: Option<ProcessCancellation>,
     ) -> Result<Self> {
         let owner = origin.owner().to_owned();
-        let network_grant = NetworkGrant::default();
+        let network_grant = NetworkGrant::new(std::sync::Mutex::new(public_grant.map(|revoked| {
+            Arc::new(PreviewNetworkGrant {
+                started_at: std::time::SystemTime::now(),
+                revoked,
+            })
+        })));
         let authority = Arc::new(OriginAuthority {
             network_grant: network_grant.clone(),
             session: LocalPreviewSessionAuthority::new(
@@ -238,14 +249,28 @@ impl ManagedPreviewLease {
             origin,
         });
         let url = authority.origin.url();
-        let peer = authority.origin.peer();
-        let mut relay =
-            PreviewOriginRelay::start(state_dir, url, peer.port(), peer, authority.clone())
-                .await
-                .map_err(|error| HostError::Error(format!("Preview relay startup: {error}")))?;
-        let mut browser = launcher
-            .start_isolated(authority.clone(), relay.socket_path(), url)
-            .await?;
+        let relay_error = |error| HostError::Error(format!("Browser relay startup: {error}"));
+        let (mut relay, mut browser) = match authority.origin.peer() {
+            Some(peer) => {
+                let relay =
+                    PreviewOriginRelay::start(state_dir, url, peer.port(), peer, authority.clone())
+                        .await
+                        .map_err(relay_error)?;
+                let browser = launcher
+                    .start_isolated(authority.clone(), relay.socket_path(), url)
+                    .await?;
+                (relay, browser)
+            }
+            None => {
+                let relay = PreviewOriginRelay::start_public(state_dir, authority.clone())
+                    .await
+                    .map_err(relay_error)?;
+                let browser = launcher
+                    .start_public(authority.clone(), relay.socket_path(), url)
+                    .await?;
+                (relay, browser)
+            }
+        };
         let (focus, mut focus_requests) = mpsc::channel(1);
         let rfb_access = browser.rfb_access().with_focus(focus);
         let initial_page = browser.take_initial_page();

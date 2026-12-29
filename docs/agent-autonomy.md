@@ -24,6 +24,14 @@ Webhook creation returns a secret once. Send it over HTTPS in `X-Hook-Token` to 
 - Inbox and Messenger listeners start with a baseline, then inspect recent changes. They read up to 50 inbox summaries or 200 visible incoming messages. Calendar reads the next seven days and rejects a potentially truncated 250-event snapshot. Polls do not guarantee complete history across outages. A gap requires review. Memory listeners only use records with captured chat provenance. Each rule and source item has its own work history. There is no automatic association across mail, meetings and conversations.
 - Memory, reminder and job rules still require IDs. A conversational rule editor, an approval broker for external effects, independent Git event adapters, complete catch-up and operational measurements remain future work. The design below describes the wider target. The feature switch does not establish production readiness or Rust replacement coverage.
 
+### Project reviews in the Rust gateway
+
+For an active goal in a local project, a change to an open milestone can prompt its owner to review it. If a delegated assignment ends and ordinary team coordination has no response queued, the coordinator can review the outcome. A previous delivery can still say “blocked” after its Thread ends. The scheduler checks whether work or recovery is still active. An explicit stop stays in effect.
+
+Migration 102 stores one pending review per user, agent and room. Relevant changes replace a pending timer. A decision can start supervised work, stay idle or request another check in 15 minutes, an hour or a day. Waiting starts no Thread. The gateway checks for due events and follow-ups every five seconds. Startup and periodic checks also catch missed work, so restarting a gateway with eligible saved agents can start a run.
+
+The saved agent needs a current assignment or an authorized adaptive rule. Before starting a Thread the gateway checks the project, profile, workload and permissions again. Private subscription rules keep their separate provider restrictions. See the [design](../openspec/changes/restore-project-agent-checks/design.md) and [isolated tests](../openspec/changes/restore-project-agent-checks/verification.md).
+
 ## What the user sets up
 
 > Prepare my client meetings 30 minutes beforehand. Watch the client room and the work mailbox for changes. Ask the scheduling and account specialists for help. Give me one private brief. Ask before contacting anyone.
@@ -138,7 +146,7 @@ Keep one behavior specification and two native implementations. Use the existing
 | Teams and execution | [TeamChatService](../packages/gateway/src/services/team-chat.ts), Thread start, send and steer, [AgentControl](../packages/gateway/src/services/agent-control.ts) | [Team service](../packages/gateway-rust/src/services/team_chat.rs), [delivery runtime](../packages/gateway-rust/src/routes/team_execution.rs), [AgentControl](../packages/gateway-rust/src/services/agent_control.rs) |
 | Outbound operations | [Agent action policy](../packages/gateway/src/security/agent-outgoing.ts), consent and broker | [Agent action policy](../packages/gateway-rust/src/security/agent_outgoing.rs), [sandbox](../packages/gateway-rust/src/security/sandbox_manager.rs), equivalent consent and broker contract |
 
-**Resolve the existing difference first.** [TypeScript](../packages/gateway/src/server.ts) calls the Thread start route. The Rust self-check decision path records an idle Thread and returns. Its choice set also differs. The [native ledger](../packages/gateway-rust/native-coverage.json) marks self-check and team chat partial. Test actual provider invocation, scoped tool execution, cancellation, completion and recovery before relying on either path for new triggers. An inserted Thread row does not prove execution.
+**Check dispatch in each gateway.** [TypeScript](../packages/gateway/src/server.ts) calls the Thread start route. [Rust](../packages/gateway-rust/src/services/persona_self_check.rs) can start supervised project work after a second permission check. The [native ledger](../packages/gateway-rust/native-coverage.json) still marks self-check and team chat partial. Verify provider invocation, scoped tool execution, cancellation, completion and recovery before extending these paths to new triggers.
 
 ### Proposed client and tool contract
 

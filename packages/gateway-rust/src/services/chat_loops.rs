@@ -20,6 +20,7 @@ pub(crate) use progress::ProgressTracker;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 pub type IdGenerator = Arc<dyn Fn() -> String + Send + Sync>;
@@ -582,6 +583,43 @@ pub fn read_chat_loop(metadata: Option<&str>) -> Option<ChatLoop> {
     let doc = JsonDocument::parse(metadata?).ok()?;
     parse_at(&doc, field(&doc, doc.root, "loop")?)
 }
+
+/// Carry only the settled goal identity to the asynchronous notification writer.
+/// The retry fingerprint and check results stay in session metadata.
+#[derive(PartialEq)]
+pub(crate) struct LoopVerificationPause {
+    id: Utf16Text,
+    revision: f64,
+}
+
+impl LoopVerificationPause {
+    fn for_settled_loop(state: &ChatLoop) -> Option<Self> {
+        (state.status == "paused" && state.checked_iteration == state.iteration - 1.0).then(|| {
+            Self {
+                id: state.id.clone(),
+                revision: state.revision,
+            }
+        })
+    }
+
+    pub(crate) fn matches(&self, metadata: Option<&str>) -> bool {
+        let Some(doc) = metadata.and_then(|raw| JsonDocument::parse(raw).ok()) else {
+            return false;
+        };
+        let Some(loop_id) = field(&doc, doc.root, "loop") else {
+            return false;
+        };
+        let paused =
+            field(&doc, loop_id, "completionRetry").and_then(|retry| field(&doc, retry, "paused"));
+        paused.is_some_and(|node| matches!(doc.nodes[node], JsonValue::Boolean(true)))
+            && parse_at(&doc, loop_id)
+                .as_ref()
+                .and_then(Self::for_settled_loop)
+                .as_ref()
+                == Some(self)
+    }
+}
+
 fn history_nodes(doc: &JsonDocument) -> &[usize] {
     match doc
         .field(doc.root, "loopHistory")
@@ -1119,7 +1157,37 @@ enum LoopWrite {
         completion_attempt: bool,
         expected: Box<LoopVerification>,
         check_results: Option<String>,
+        completion_retry: Option<CompletionRetry>,
     },
+}
+
+#[derive(Serialize)]
+struct CompletionRetry {
+    fingerprint: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    paused: Option<bool>,
+}
+
+fn completion_fingerprint(
+    source: [u8; 32],
+    evidence: &[Utf16Text],
+    execution_evidence: &[ExecutionEvidence],
+    gate: Option<&LoopGateOutcome>,
+) -> String {
+    let gate = gate.map(|gate| {
+        let checks: Vec<_> = gate
+            .results
+            .iter()
+            .map(|result| (&result.id, result.passed, result.exit_code))
+            .collect();
+        json!({
+            "checks": checks,
+            "guard": [gate.guard.passed, gate.guard.changed, gate.guard.reason],
+        })
+    });
+    let evidence: Vec<_> = evidence.iter().map(|text| clean(&text.0)).collect();
+    let comparable = json!([source, evidence, execution_evidence, gate]);
+    format!("{:x}", Sha256::digest(comparable.to_string()))
 }
 
 const CHECKS_UNSUPPORTED: &str =
@@ -1306,7 +1374,16 @@ fn update_loop_metadata(
         LoopWrite::Checkpoint {
             check_results: Some(_),
             ..
-        } => &["waitForExecution", "checkResults", "measurement"],
+        } => &[
+            "waitForExecution",
+            "checkResults",
+            "measurement",
+            "completionRetry",
+        ],
+        LoopWrite::Checkpoint {
+            completion_attempt: true,
+            ..
+        } => &["waitForExecution", "measurement", "completionRetry"],
         LoopWrite::Checkpoint { .. } => &["waitForExecution", "measurement"],
         _ => &[],
     };
@@ -1332,6 +1409,14 @@ fn update_loop_metadata(
     {
         updated.push_str(",\"checkResults\":");
         updated.push_str(check_results);
+    }
+    if let LoopWrite::Checkpoint {
+        completion_retry: Some(retry),
+        ..
+    } = &write
+    {
+        updated.push_str(",\"completionRetry\":");
+        updated.push_str(&wire(retry));
     }
     updated.push('}');
     Ok(merge_metadata(metadata, updated))
@@ -1395,6 +1480,21 @@ impl<'a> ChatLoopService<'a> {
                 state
             }))
     }
+    pub(crate) fn verification_pause(
+        &self,
+        id: &str,
+        owner: &str,
+        state: &ChatLoop,
+    ) -> rusqlite::Result<Option<LoopVerificationPause>> {
+        let Some(pause) = LoopVerificationPause::for_settled_loop(state) else {
+            return Ok(None);
+        };
+        let session = SessionService::new(self.db).get(id, Some(owner))?;
+        Ok(session
+            .filter(|s| pause.matches(s.metadata.as_deref()))
+            .map(|_| pause))
+    }
+
     /// Advance continuation bookkeeping for a turn that needs no external review.
     /// A missing result leaves dispatch idle, including when a configured review is due.
     pub fn prepare_local_continuation(
@@ -2113,7 +2213,16 @@ impl<'a> ChatLoopService<'a> {
             return Ok(None);
         };
         if error {
-            return self.finish_turn(id, Some(message), false, None, None, false);
+            return self.finish_selected_turn(
+                id,
+                Some(owner),
+                state,
+                Some(message),
+                false,
+                None,
+                None,
+                false,
+            );
         }
         state.status = "paused".into();
         state.summary = message.into();
@@ -2243,6 +2352,9 @@ impl<'a> ChatLoopService<'a> {
             monitor,
             gate: None,
             gate_prepared: mode == LoopCheckMode::PrepareGate,
+            retry_source: None,
+            #[cfg(target_os = "linux")]
+            source_binding: None,
         })
     }
     pub fn commit_review(&self, review: PreparedLoopCheck) -> Result<ChatLoop, String> {
@@ -2256,7 +2368,21 @@ impl<'a> ChatLoopService<'a> {
             gate,
             gate_prepared: _,
             execution_evidence: _,
+            retry_source,
+            #[cfg(target_os = "linux")]
+            source_binding,
         } = review;
+        #[cfg(target_os = "linux")]
+        if let Some(binding) = source_binding
+            && user
+                .as_deref()
+                .is_none_or(|owner| !binding.is_current(self.db, owner, &id))
+        {
+            return Err(
+                "Loop workspace authorization changed. Read loop.status before checking again."
+                    .into(),
+            );
+        }
         let mode = if gate.is_some() {
             LoopCheckMode::PrepareGate
         } else {
@@ -2272,6 +2398,7 @@ impl<'a> ChatLoopService<'a> {
                 verification,
                 monitor,
                 gate,
+                retry_source,
             }),
         )
     }
@@ -2609,8 +2736,9 @@ impl<'a> ChatLoopService<'a> {
             None => None,
         };
         state.wait_for_execution = wait_for_execution;
-        let gate = reviewed.as_ref().and_then(|commit| commit.gate.clone());
-        let reviewed = reviewed.map(|commit| commit.monitor);
+        let (gate, reviewed, retry_source) = reviewed.map_or((None, None, None), |commit| {
+            (commit.gate, Some(commit.monitor), commit.retry_source)
+        });
         let monitored = mode != LoopCheckMode::Direct;
         let outcome = input["outcome"].as_str().unwrap_or_default();
         let completion_accepted = outcome == "complete" && !monitored;
@@ -2652,9 +2780,9 @@ impl<'a> ChatLoopService<'a> {
             completion_attempt: outcome == "complete",
             expected: Box::new(verification.clone()),
             check_results: None,
+            completion_retry: None,
         };
         if monitored && outcome != "waiting" {
-            state.execution_evidence = Some(execution_evidence);
             let mut monitor = reviewed.unwrap_or(LoopMonitor {
                 status: "disabled".into(),
                 model: None,
@@ -2703,11 +2831,39 @@ impl<'a> ChatLoopService<'a> {
             let unconfirmed = monitor.status == "unavailable" && outcome == "complete";
             let accepted =
                 outcome == "complete" && matches!(monitor.status.as_str(), "accepted" | "disabled");
-            if let LoopWrite::Checkpoint { check_results, .. } = &mut write
-                && let Some(gate) = &gate
+            let retry = if outcome == "complete" && !accepted {
+                retry_source.map(|source| {
+                    let fingerprint = completion_fingerprint(
+                        source,
+                        &evidence,
+                        &execution_evidence,
+                        gate.as_ref(),
+                    );
+                    let repeated = verification.0[7]
+                        .as_deref()
+                        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                        .is_some_and(|retry| retry["fingerprint"] == fingerprint);
+                    CompletionRetry {
+                        fingerprint,
+                        paused: repeated.then_some(true),
+                    }
+                })
+            } else {
+                None
+            };
+            let paused = retry
+                .as_ref()
+                .is_some_and(|retry| retry.paused == Some(true));
+            if let LoopWrite::Checkpoint {
+                check_results,
+                completion_retry,
+                ..
+            } = &mut write
             {
-                *check_results = Some(gate.persisted_json(accepted));
+                *check_results = gate.as_ref().map(|gate| gate.persisted_json(accepted));
+                *completion_retry = retry;
             }
+            state.execution_evidence = Some(execution_evidence);
             let rejected = monitor.status == "rejected";
             let reason = String::from_utf16_lossy(&monitor.reason.0);
             let missing = monitor
@@ -2731,9 +2887,22 @@ impl<'a> ChatLoopService<'a> {
                 .measurement
                 .filter(|m| m.milestone.is_none_or(|i| done == Some(i)));
             state.monitor = Some(monitor);
-            state.status = if accepted { "completed" } else { "running" }.into();
+            state.status = if accepted {
+                "completed"
+            } else if paused {
+                "paused"
+            } else {
+                "running"
+            }
+            .into();
             state.checked_iteration = state.iteration;
-            state.summary = Utf16Text::from(summary);
+            state.summary = if paused {
+                Utf16Text::from(format!(
+                    "Automatic retries paused after two completion attempts on the same source and evidence. {reason}"
+                ))
+            } else {
+                Utf16Text::from(summary)
+            };
             state.next_message = Utf16Text::from(if accepted {
                 String::new()
             } else if let Some(gate_reason) = &gate_failure {
@@ -2781,9 +2950,38 @@ impl<'a> ChatLoopService<'a> {
         turn_summary: Option<&str>,
         blocking_question: bool,
     ) -> Result<Option<ChatLoop>, String> {
-        let Some(mut state) = self.get(id, None)? else {
+        let Some(state) = self.get(id, None)? else {
             return Ok(None);
         };
+        self.finish_selected_turn(
+            id,
+            None,
+            state,
+            error,
+            cancelled,
+            duration_ms,
+            turn_summary,
+            blocking_question,
+        )
+    }
+
+    /// Keep the selected revision and owner through the conditional update.
+    /// A concurrent replacement must never receive the previous turn's result.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn finish_selected_turn(
+        &self,
+        id: &str,
+        owner: Option<&str>,
+        mut state: ChatLoop,
+        error: Option<&str>,
+        cancelled: bool,
+        duration_ms: Option<f64>,
+        turn_summary: Option<&str>,
+        blocking_question: bool,
+    ) -> Result<Option<ChatLoop>, String> {
+        if owner == Some("") {
+            return Err("Active chat not found".into());
+        }
         if matches!(state.status.as_str(), "stopped" | "completed") {
             return Ok(Some(state));
         }
@@ -2851,7 +3049,7 @@ impl<'a> ChatLoopService<'a> {
                 )
             };
         }
-        self.save(id, state, None, LoopWrite::Update).map(Some)
+        self.save(id, state, owner, LoopWrite::Update).map(Some)
     }
     pub fn running(&self) -> Result<Vec<RunningLoop>, String> {
         Ok(SessionService::new(self.db)
@@ -3016,6 +3214,9 @@ pub struct PreparedLoopCheck {
     monitor: LoopMonitor,
     gate: Option<LoopGateOutcome>,
     gate_prepared: bool,
+    retry_source: Option<[u8; 32]>,
+    #[cfg(target_os = "linux")]
+    source_binding: Option<crate::runtime::preview_authority::LocalWorkspaceBinding>,
 }
 
 struct PreparedCommit {
@@ -3023,6 +3224,7 @@ struct PreparedCommit {
     verification: LoopVerification,
     monitor: LoopMonitor,
     gate: Option<LoopGateOutcome>,
+    retry_source: Option<[u8; 32]>,
 }
 
 /// Raw per-check results from the host runner, before hidden details are stripped.
@@ -3310,6 +3512,43 @@ impl PreparedLoopCheck {
     #[cfg(target_os = "linux")]
     pub(crate) fn is_gate_prepared(&self) -> bool {
         self.gate_prepared
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn completion_workspace(
+        &self,
+        context_root: Option<&std::path::Path>,
+        context_node: Option<&str>,
+    ) -> Option<std::path::PathBuf> {
+        let [_, _, workspace, node, ..] = &self.verification.0;
+        if self.input["outcome"] != "complete"
+            || self.owner().is_none_or(str::is_empty)
+            || !context_node.is_none_or(|node| node == "gateway")
+            || !matches!(node.as_deref(), None | Some("null" | r#""gateway""#))
+        {
+            return None;
+        }
+        let root: std::path::PathBuf = match workspace.as_deref() {
+            None | Some("null") => context_root?.to_owned(),
+            Some(raw) => serde_json::from_str(raw).ok()?,
+        };
+        root.is_absolute().then_some(root)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn may_need_completion_retry(&self) -> bool {
+        matches!(self.monitor.status.as_str(), "unavailable" | "rejected")
+            || self.gate.as_ref().is_some_and(|gate| !gate.passed)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn attach_completion_source(
+        &mut self,
+        binding: crate::runtime::preview_authority::LocalWorkspaceBinding,
+        stable_source: Option<[u8; 32]>,
+    ) {
+        self.source_binding = Some(binding);
+        self.retry_source = stable_source;
     }
 
     /// Attach host-run gate results. Hidden details never leave this module:
@@ -5055,6 +5294,63 @@ mod loop_budget_tests {
         assert_eq!(finished.revision, completed.revision);
         assert_eq!(finished.iteration, completed.iteration);
         assert!(service.running().unwrap().is_empty());
+    }
+
+    #[test]
+    fn selected_turn_cannot_advance_a_changed_goal_or_owner() {
+        let db = budget_db(40.0);
+        db.execute_batch(
+            "INSERT INTO users(id,username,password_hash,created_at,updated_at)
+            VALUES('other','other','unused','now','now');",
+        )
+        .unwrap();
+        let service = ChatLoopService::new(&db, Default::default());
+        let selected = service.get("chat", Some("owner")).unwrap().unwrap();
+        let finish = |owner: &str| {
+            service.finish_selected_turn(
+                "chat",
+                Some(owner),
+                selected.clone(),
+                None,
+                false,
+                None,
+                Some("private turn"),
+                false,
+            )
+        };
+        let metadata = || {
+            db.query_row("SELECT metadata FROM sessions WHERE id='chat'", [], |row| {
+                row.get::<_, String>(0)
+            })
+            .unwrap()
+        };
+        let saved = metadata();
+        assert!(finish("").is_err());
+        for mutation in [
+            "user_id='other'",
+            "status='deleted'",
+            "metadata=json_set(metadata,'$.loop.id','replacement')",
+            "metadata=json_set(metadata,'$.loop.revision',999)",
+        ] {
+            db.execute(
+                &format!("UPDATE sessions SET {mutation} WHERE id='chat'"),
+                [],
+            )
+            .unwrap();
+            let changed = metadata();
+            assert!(finish("owner").is_err(), "{mutation}");
+            assert_eq!(metadata(), changed, "{mutation}");
+            db.execute(
+                "UPDATE sessions SET user_id='owner',status='active',metadata=?1 WHERE id='chat'",
+                [&saved],
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            finish("owner").unwrap().unwrap().iteration,
+            selected.iteration + 1.0
+        );
+        assert!(finish("owner").is_err());
     }
 
     #[test]

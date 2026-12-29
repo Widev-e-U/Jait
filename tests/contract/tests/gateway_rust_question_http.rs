@@ -63,6 +63,12 @@ fn normalize(value: &mut Value, labels: &HashMap<String, String>) {
     }
 }
 async fn scenario(call: Value) -> Value {
+    let (actual, expected) = observe_scenario(call).await;
+    assert_eq!(actual, expected);
+    actual
+}
+
+async fn observe_scenario(call: Value) -> (Value, Value) {
     let expected = reference(call.clone());
     let db = db::open_database(std::path::Path::new(":memory:")).unwrap();
     db::migrate_database(&db).unwrap();
@@ -216,12 +222,11 @@ async fn scenario(call: Value) -> Value {
     send.send(()).unwrap();
     task.await.unwrap().unwrap();
     auth.shutdown().await.unwrap();
-    assert_eq!(actual, expected);
-    actual
+    (actual, expected)
 }
 #[tokio::test]
 async fn question_requests_enforce_owners_cookie_auth_session_filters_and_resolution() {
-    scenario(json!({"op":"nativequestionhttp.routes","steps":[
+    let (actual, mut expected) = observe_scenario(json!({"op":"nativequestionhttp.routes","steps":[
   {"ask":{"sessionId":"a","userId":"owner","questions":[]}},{"ask":{"sessionId":"b","userId":"other","questions":[]}},{"ask":{"sessionId":"open","questions":[]}},
   {"method":"GET","path":"/api/user-questions/requests"},
   {"method":"GET","path":"/api/user-questions/requests","user":"owner"},
@@ -236,6 +241,74 @@ async fn question_requests_enforce_owners_cookie_auth_session_filters_and_resolu
   {"method":"GET","path":"/api/user-questions/requests?sessionId=b","cookie":"other"},
   {"method":"GET","path":"/api/user-questions/requests","user":"missing"}
  ]})).await;
+
+    let unowned = json!({
+        "id":"<request:open>", "sessionId":"open", "userId":null, "threadId":null,
+        "requestedBy":null, "title":"Input requested", "attention":"normal",
+        "questions":[], "createdAt":"<time>", "expiresAt":null, "status":"pending"
+    });
+    let results = expected["results"].as_array_mut().unwrap();
+    // The unfiltered and repeated-session-filter reference lists both include it.
+    for index in [4, 6] {
+        let requests = results[index]["body"]["requests"].as_array_mut().unwrap();
+        assert_eq!(requests.pop().as_ref(), Some(&unowned));
+    }
+    assert_eq!(results[12], json!({"status":200,"body":{"ok":true}}));
+    results[12] = json!({"status":409,"body":{"error":"Question request already resolved"}});
+
+    let mut cancelled = unowned.clone();
+    cancelled["status"] = json!("cancelled");
+    assert_eq!(
+        expected["events"].as_array_mut().unwrap().pop(),
+        Some(json!({"kind":"resolved","request":cancelled}))
+    );
+    assert_eq!(
+        expected["answers"].as_object_mut().unwrap().remove("open"),
+        Some(Value::Null)
+    );
+    expected["pending"].as_array_mut().unwrap().push(unowned);
+
+    // Every other response and side effect must still match the reference.
+    assert_eq!(actual, expected);
+}
+#[tokio::test]
+async fn question_submit_keeps_unowned_request_pending() {
+    let (actual, reference) = observe_scenario(json!({
+        "op": "nativequestionhttp.routes",
+        "steps": [
+            {"ask":{"sessionId":"open","questions":[]}},
+            {"method":"POST","path":"/api/user-questions/requests/$open/submit",
+             "user":"other","body":{"answers":{"q":{"selected":["a"]}}}}
+        ]
+    }))
+    .await;
+
+    let pending = json!({
+        "id":"<request:open>", "sessionId":"open", "userId":null, "threadId":null,
+        "requestedBy":null, "title":"Input requested", "attention":"normal",
+        "questions":[], "createdAt":"<time>", "expiresAt":null, "status":"pending"
+    });
+    let mut submitted = pending.clone();
+    submitted["status"] = json!("submitted");
+
+    assert_eq!(
+        reference,
+        json!({
+            "results":[null,{"status":200,"body":{"ok":true}}],
+            "events":[{"kind":"resolved","request":submitted}],
+            "answers":{"open":{"answers":{"q":{"selected":["a"],"freeText":null,"skipped":false}}}},
+            "pending":[]
+        })
+    );
+    assert_eq!(
+        actual,
+        json!({
+            "results":[null,{"status":409,"body":{"error":"Question request already resolved"}}],
+            "events":[],
+            "answers":{},
+            "pending":[pending]
+        })
+    );
 }
 #[tokio::test]
 async fn questions_validate_answer_objects_and_preserve_array_entries() {

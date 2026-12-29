@@ -220,6 +220,8 @@ export function ToolSettings({ token }: ToolSettingsProps) {
               <div className="space-y-1">
                 {items.map((tool) => {
                   const tierInfo = TIER_BADGE[tool.tier] ?? TIER_BADGE.standard
+                  const label = tool.displayName?.trim()
+                  const descriptionId = `tool-description-${encodeURIComponent(tool.name)}`
                   return (
                     <div
                       key={tool.name}
@@ -230,11 +232,18 @@ export function ToolSettings({ token }: ToolSettingsProps) {
                         onCheckedChange={(checked) => { void toggleTool(tool.name, checked) }}
                         disabled={tool.locked || saving}
                         aria-label={`Toggle ${tool.name}`}
+                        aria-describedby={descriptionId}
                       />
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-medium">{tool.displayName ?? tool.name}</span>
-                          <span className="font-mono text-xs text-muted-foreground">{tool.name}</span>
+                      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          {label && label !== tool.name ? (
+                            <>
+                              <span className="text-sm font-medium">{label}</span>
+                              <span className="font-mono text-xs text-muted-foreground">{tool.name}</span>
+                            </>
+                          ) : (
+                            <span className="font-mono text-sm font-medium">{tool.name}</span>
+                          )}
                           <Badge
                             variant={tierInfo.variant}
                             className="text-2xs px-1.5 py-0"
@@ -247,7 +256,7 @@ export function ToolSettings({ token }: ToolSettingsProps) {
                             </Badge>
                           )}
                         </div>
-                        <p className="text-xs text-muted-foreground truncate">{tool.description}</p>
+                        <p id={descriptionId} className="text-xs text-muted-foreground">{tool.description}</p>
                       </div>
                     </div>
                   )

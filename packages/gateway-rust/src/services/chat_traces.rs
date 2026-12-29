@@ -1,7 +1,7 @@
 //! Read-only persisted chat traces. Run on the bounded database worker.
 //! Optional fields retain the reference's omission semantics for invalid JSON.
-use rusqlite::{Connection, params};
-use serde::Deserialize;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -10,6 +10,10 @@ use sha2::{Digest, Sha256};
 pub struct ChatTracesOptions {
     pub chat_id: String,
     pub user_id: Option<String>,
+    #[serde(deserialize_with = "trace_selector")]
+    pub message_id: Option<String>,
+    #[serde(deserialize_with = "trace_selector")]
+    pub call_id: Option<String>,
     pub include_messages: Option<bool>,
     pub include_threads: Option<bool>,
     pub include_tool_calls: Option<bool>,
@@ -18,6 +22,10 @@ pub struct ChatTracesOptions {
     pub message_limit: Option<f64>,
     pub activity_limit: Option<f64>,
 }
+fn trace_selector<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
 pub(crate) fn limit(value: Option<f64>, default: u32, max: u32) -> u32 {
     value
         .filter(|v| v.is_finite() && *v > 0.0)
@@ -151,6 +159,9 @@ impl<'a> ChatTracesService<'a> {
         options: &ChatTracesOptions,
         session_only: bool,
     ) -> rusqlite::Result<Value> {
+        if options.message_id.is_some() || options.call_id.is_some() {
+            return self.tool_attempt(options);
+        }
         let session = rows(self.db, "SELECT id,user_id AS userId,project_id AS projectId,name,project_path AS projectPath,status,created_at AS createdAt,last_active_at AS lastActiveAt FROM sessions WHERE id=?1 AND (?2 IS NULL OR user_id=?2) LIMIT 1", params![options.chat_id,options.user_id])?.into_iter().next();
         let mut messages = vec![];
         let mut threads = vec![];
@@ -224,5 +235,78 @@ impl<'a> ChatTracesService<'a> {
             result["notFoundHint"] = json!(format!(r#"'{}' is a team room, not a chat session. Use team.chat with action="get" and roomId="{}" (with optional limit/beforeId) to read team room messages."#, options.chat_id, options.chat_id));
         }
         Ok(result)
+    }
+
+    fn tool_attempt(&self, options: &ChatTracesOptions) -> rusqlite::Result<Value> {
+        let unavailable = || {
+            json!({
+                "chatId":options.chat_id,
+                "found":false,
+                "notFoundHint":"The recorded tool attempt is unavailable in this chat."
+            })
+        };
+        let (Some(owner), Some(message), Some(call)) = (
+            options.user_id.as_deref(),
+            options.message_id.as_deref(),
+            options.call_id.as_deref(),
+        ) else {
+            return Ok(unavailable());
+        };
+        if options.include_messages == Some(false) || options.include_tool_calls == Some(false) {
+            return Ok(unavailable());
+        }
+        let Some((attempt, created_at)) =
+            self.retained_tool_attempt(&options.chat_id, owner, message, call)?
+        else {
+            return Ok(unavailable());
+        };
+        Ok(json!({
+            "chatId":options.chat_id,
+            "found":true,
+            "messageId":message,
+            "messageCreatedAt":created_at,
+            "toolCall":attempt
+        }))
+    }
+
+    pub(crate) fn retained_tool_attempt(
+        &self,
+        chat: &str,
+        owner: &str,
+        message: &str,
+        call: &str,
+    ) -> rusqlite::Result<Option<(Value, String)>> {
+        if owner.is_empty()
+            || message.is_empty()
+            || message.len() > 512
+            || call.is_empty()
+            || call.len() > 512
+        {
+            return Ok(None);
+        }
+        let row: Option<(Option<String>, String)> = self
+            .db
+            .prepare_cached(
+                "SELECT m.tool_calls, m.created_at
+                 FROM messages m JOIN sessions s ON s.id=m.session_id
+                 WHERE s.id=? AND s.user_id=? AND m.id=? AND s.status IS NOT 'deleted'",
+            )?
+            .query_row(params![chat, owner, message], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .optional()?;
+        let Some((Some(recorded), created_at)) = row else {
+            return Ok(None);
+        };
+        let Ok(Value::Array(calls)) = serde_json::from_str::<Value>(&recorded) else {
+            return Ok(None);
+        };
+        let mut matches = calls
+            .into_iter()
+            .filter(|item| item["callId"].as_str() == Some(call));
+        Ok(match (matches.next(), matches.next()) {
+            (Some(attempt), None) => Some((attempt, created_at)),
+            _ => None,
+        })
     }
 }

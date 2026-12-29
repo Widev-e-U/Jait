@@ -434,12 +434,14 @@ mod tests {
         let (entered, committing) = tokio::sync::oneshot::channel();
         let (release, proceed) = std::sync::mpsc::channel();
         let mut entered = Some(entered);
-        connection.commit_hook(Some(move || {
-            let Some(entered) = entered.take() else {
-                return false;
-            };
-            entered.send(()).is_err() || proceed.recv_timeout(timeout).is_err()
-        }));
+        connection
+            .commit_hook(Some(move || {
+                let Some(entered) = entered.take() else {
+                    return false;
+                };
+                entered.send(()).is_err() || proceed.recv_timeout(timeout).is_err()
+            }))
+            .expect("install commit hook for cancellation test");
 
         let worker =
             DatabaseWorker::new(connection, std::num::NonZeroU16::new(4).unwrap()).unwrap();

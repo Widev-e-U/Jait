@@ -1,8 +1,26 @@
-// A fixed CDP function evaluated in an isolated world on the owned main frame.
+// A fixed CDP function evaluated on the owned main frame.
 // Keep selectors as arguments and never read user-entered field values.
 // oxlint-disable-next-line no-unused-vars -- Chromium invokes this declaration via Runtime.callFunctionOn.
 function inspectPreview(expectedUrl, requestedSelector, operation) {
+  'use strict';
   if (location.href !== expectedUrl) return null;
+  let guard = null;
+  if (operation?.kind === 'reviewClick' || operation?.kind === 'click') {
+    if (typeof operation.ticket !== 'string' || !operation.ticket) return null;
+    // The Obscura bridge supplies a lexical reference. Missing or invalid
+    // preloads must never fall back to Chromium's isolated-world storage.
+    try {
+      const provided = /* JAIT_CLICK_GUARD */ null;
+      if (provided !== null) {
+        guard = provided[0];
+        if (guard?.version !== 1) return null;
+      }
+    } catch { return null; }
+  }
+  const queryAll = guard ? guard.queryAll : query => document.querySelectorAll(query);
+  const cssEscape = value => typeof globalThis.CSS?.escape === 'function'
+    ? CSS.escape(value)
+    : value.replace(/^[0-9]|[^a-zA-Z0-9_]/gu, c => '\\' + c.codePointAt(0).toString(16) + ' ');
 
   // Normalize first, then slice (as TS normalize+slice call sites do):
   // pre-slicing could cut away real content behind long whitespace runs.
@@ -17,18 +35,44 @@ function inspectPreview(expectedUrl, requestedSelector, operation) {
     ?? document.getElementById(el.getAttribute('aria-labelledby') ?? '')?.textContent
     ?? el.querySelector('h1,h2,h3,[data-dialog-title]')?.textContent
     ?? el.innerText, 200);
-  const describe = (el) => {
+  const controls = 'a,button,input:not([type="hidden"]),textarea,select,summary,[role],[tabindex],[onclick],[contenteditable="true"]';
+  const identityOf = (el) => {
     const tagName = el.localName;
     const role = el.getAttribute('role') ?? ({ a: 'link', textarea: 'textbox' })[tagName]
       ?? (tagName === 'input' ? (el.type === 'checkbox' ? 'checkbox' : 'textbox') : tagName);
     const inner = text(el.innerText ?? el.textContent, 200);
     const name = text(el.getAttribute('aria-label') ?? el.getAttribute('aria-labelledby') ?? el.getAttribute('name')
       ?? el.getAttribute('title') ?? el.getAttribute('placeholder') ?? inner, 200);
+    return { tagName, role, inner, name };
+  };
+  const quote = (value) => value.replace(/"/g, '\\"');
+  const roleSelector = (role, name) => 'role=' + role + '[name="' + quote(name) + '"]';
+  // Snapshot role selectors are data, not CSS. Resolve by the exact identity
+  // used to produce them, without interpolating page text into a CSS query.
+  const uniqueTarget = (selector) => {
+    if (!selector.startsWith('role=')) {
+      try {
+        const matches = queryAll(selector);
+        return matches.length === 1 ? matches[0] : null;
+      } catch { return null; }
+    }
+    const candidates = queryAll(controls);
+    if (candidates.length > 10000) return null;
+    let found = null;
+    for (const candidate of candidates) {
+      const { role, name } = identityOf(candidate);
+      if (!name || roleSelector(role, name) !== selector) continue;
+      if (found) return null;
+      found = candidate;
+    }
+    return found;
+  };
+  const describe = (el, identity = identityOf(el)) => {
+    const { tagName, role, inner, name } = identity;
     const id = el.id && el.id.length <= 96 ? el.id : undefined;
     const testId = el.getAttribute('data-testid');
     // Mirror TS buildSelectors so fast-click can prefer stable identities
     // (testId, then id, then role) over the bare-tag fallback above.
-    const quote = (value) => value.replace(/"/g, '\\"');
     const suggestions = [];
     const pushSel = (kind, value, sel) => {
       if (!value || !sel || suggestions.some((item) => item.selector === sel)) return;
@@ -36,13 +80,13 @@ function inspectPreview(expectedUrl, requestedSelector, operation) {
     };
     const fieldName = el.getAttribute('name');
     const placeholderAttr = el.getAttribute('placeholder');
-    if (role && name) pushSel('role', `${role}:${name}`, `role=${role}[name="${quote(name)}"]`);
+    if (role && name) pushSel('role', `${role}:${name}`, roleSelector(role, name));
     if (fieldName) pushSel('name', fieldName, `${tagName}[name="${quote(fieldName)}"]`);
-    if (placeholderAttr) pushSel('placeholder', placeholderAttr, `${tagName}[placeholder=${CSS.escape(placeholderAttr)}]`);
+    if (placeholderAttr) pushSel('placeholder', placeholderAttr, `${tagName}[placeholder=${cssEscape(placeholderAttr)}]`);
     if (testId) pushSel('testId', testId, `[data-testid="${quote(testId)}"]`);
-    if (id) pushSel('id', id, `#${CSS.escape(id)}`);
+    if (id) pushSel('id', id, `#${cssEscape(id)}`);
     const css = id
-      ? `#${CSS.escape(id)}`
+      ? `#${cssEscape(id)}`
       : testId
         ? `${tagName}[data-testid="${quote(testId)}"]`
         : `${tagName}${fieldName ? `[name="${quote(fieldName)}"]` : ''}`;
@@ -87,12 +131,14 @@ function inspectPreview(expectedUrl, requestedSelector, operation) {
     const elements = [];
     for (const el of document.querySelectorAll('a,button,input,[role],[onclick],[tabindex]')) {
       if (!(el instanceof HTMLElement) || el.matches(':disabled,[aria-disabled="true"]')) continue;
-      const { tagName, role, name, text: inner, selectors } = describe(el);
+      const identity = identityOf(el);
+      const { tagName, role, name, inner } = identity;
       if (!clickRoles.has(role.toLowerCase()) && tagName !== 'button' && tagName !== 'a') continue;
       const label = name || inner;
       if (label.length >= 200) continue;
       const match = normalizeMatch(label);
       if (!match || !intent.includes(` ${match} `) || !visible(el)) continue;
+      const { selectors } = describe(el, identity);
       elements.push({ tagName, role, name, text: inner, selectors });
       // A 32nd visible match lets the gateway reject overflow and ambiguity.
       if (elements.length === 32) break;
@@ -104,17 +150,14 @@ function inspectPreview(expectedUrl, requestedSelector, operation) {
       elements,
     }, target: null };
   }
-  // Keep the identity check and the effect in the same isolated-world call.
+  // Keep the identity check and the effect in the same call.
   // The page can replace a control from a focus handler, so check it again.
-  let clickReview;
   if (operation?.kind === 'reviewClick' || operation?.kind === 'click') {
-    // This WeakMap lives in the gateway's isolated world. A visually identical
-    // replacement element does not inherit approval from the original node.
-    const tickets = globalThis[Symbol.for('jait.reviewedControls')] ??= new WeakMap();
+    // Only Chromium has a truly separate JavaScript world for this script.
+    const tickets = guard ? null : (globalThis[Symbol.for('jait.reviewedControls')] ??= new WeakMap());
     const candidates = 'button,a[href],summary,input[type="button"],input[type="submit"],input[type="reset"],input[type="image"],input[type="checkbox"],input[type="radio"],label,[role="button"]';
     if (!requestedSelector) return null;
-    const matches = document.querySelectorAll(requestedSelector);
-    if (!matches.length || matches.length > 1000) return null;
+    const el = uniqueTarget(requestedSelector);
     const labelOf = el => text(
       el.getAttribute('aria-label')
         || el.innerText
@@ -129,8 +172,6 @@ function inspectPreview(expectedUrl, requestedSelector, operation) {
         || el.tagName,
       200,
     );
-    if (matches.length !== 1) return null;
-    const el = matches[0];
     if (!(el instanceof HTMLElement) || !el.matches(candidates) || !visible(el) || !el.isConnected
         || el.matches(':disabled,[aria-disabled="true"],textarea,select,option,output')
         // A role alone cannot make a native field safe.
@@ -158,9 +199,8 @@ function inspectPreview(expectedUrl, requestedSelector, operation) {
         // TS matchesGuard: a falsy guard inputType (absent, null, "")
         // skips the type check entirely.
         || (expected.inputType && expected.inputType !== identity.inputType))) return null;
-    const selector = requestedSelector || identity.selector;
-    const resolved = document.querySelectorAll(selector);
-    if (resolved.length !== 1 || resolved[0] !== el || !labelOf(el)) return null;
+    const selector = requestedSelector;
+    if (uniqueTarget(selector) !== el || !labelOf(el)) return null;
     const link = el instanceof HTMLAnchorElement;
     // A label's default action activates its associated control.
     const control = el instanceof HTMLLabelElement ? el.control : el;
@@ -179,7 +219,7 @@ function inspectPreview(expectedUrl, requestedSelector, operation) {
     const destination = new URL(link ? el.href : submits ? (control.hasAttribute('formaction') ? control.formAction : form.action) : location.href);
     if (!['http:', 'https:'].includes(destination.protocol)
         || destination.username || destination.password) return null;
-    clickReview = {
+    const clickReview = {
       selector, documentUrl: location.href, documentTimeOrigin: performance.timeOrigin,
       label: labelOf(el), tagName: identity.tagName, name: identity.name, text: identity.text,
       type: el.getAttribute('type'), role: identity.role, kind: submits ? 'submit' : link ? 'link' : 'control',
@@ -189,7 +229,19 @@ function inspectPreview(expectedUrl, requestedSelector, operation) {
       activatedTag: control.localName, activatedType: control.type ?? null,
     };
     if (operation.kind === 'reviewClick') {
-      tickets.set(el, { ticket: operation.ticket, control, form });
+      // Approval consumes only this review. A full snapshot here would
+      // scan the page twice and could expose unrelated content.
+      if (location.href !== expectedUrl) return null;
+      if (guard) {
+        if (!guard.ready(el, candidates)) return null;
+        if (!guard.review(el, control, form, operation.ticket, clickReview)) return null;
+      } else {
+        tickets.set(el, { ticket: operation.ticket, control, form });
+      }
+      return { page: { url: location.href, interactionApplied: true, clickReview }, target: null };
+    } else if (guard) {
+      return guard.activate(el, control, form, operation.ticket, clickReview, operation.review, candidates)
+        ? { clickApplied: true } : null;
     } else {
       const prior = tickets.get(el);
       if (!prior || prior.ticket !== operation.ticket || prior.control !== control || prior.form !== form || !operation.review
@@ -206,10 +258,7 @@ function inspectPreview(expectedUrl, requestedSelector, operation) {
   } else if (operation) {
     const { kind, value, expected } = operation;
     if (!requestedSelector || typeof value !== 'string') return null;
-    const unique = () => {
-      const matches = document.querySelectorAll(requestedSelector);
-      return matches.length === 1 ? matches[0] : null;
-    };
+    const unique = () => uniqueTarget(requestedSelector);
     const el = unique();
     const valid = () => {
       if (!el || !el.isConnected || location.href !== expectedUrl || !visible(el)
@@ -269,20 +318,40 @@ function inspectPreview(expectedUrl, requestedSelector, operation) {
     open: el.hasAttribute('open') || el.getAttribute('aria-hidden') !== 'true',
   }));
   const dialogSet = new Set(dialogElements);
-  const topLayer = [...dialogElements, ...visibleElements('body *', 256).filter((el) =>
-    !dialogSet.has(el) && ['fixed', 'sticky'].includes(getComputedStyle(el).position))].slice(0, 6).map((el) => ({
+  // Sample the viewport, including the edges where late-mounted consent
+  // banners commonly appear. Bound both the hit stacks and ancestor walks.
+  const layers = dialogElements.slice(0, 6);
+  const checked = new Set(dialogElements);
+  if (innerWidth > 0 && innerHeight > 0) {
+    points: for (const fy of [0.98, 0.02, 0.5, 0.18, 0.34, 0.66, 0.82]) {
+      for (const fx of [0.5, 0.17, 0.83]) {
+        if (layers.length >= 6 || checked.size >= 256) break points;
+        const hits = document.elementsFromPoint(innerWidth * fx, innerHeight * fy);
+        for (const hit of hits.slice(0, 12)) {
+          for (let el = hit; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+            if (layers.length >= 6 || checked.size >= 256) break points;
+            if (checked.has(el)) break;
+            checked.add(el);
+            const style = getComputedStyle(el);
+            if ((style.position === 'fixed' || style.position === 'sticky')
+                && style.pointerEvents !== 'none' && visible(el)) layers.push(el);
+          }
+        }
+      }
+    }
+  }
+  const topLayer = layers.map((el) => ({
     ...describe(el), reason: dialogSet.has(el) ? 'open dialog' : 'fixed or sticky overlay',
     zIndex: Number.parseInt(getComputedStyle(el).zIndex, 10) || 0,
   }));
   const page = {
     interactionApplied: Boolean(operation),
-    clickReview: operation?.kind === 'reviewClick' ? clickReview : undefined,
     url: location.href,
     title: text(document.title, 512),
     text: text(document.body?.innerText, 12000),
     documentTimeOrigin: performance.timeOrigin,
     scrollPosition: { x: scrollX, y: scrollY, height: innerHeight },
-    elements: visibleElements('a,button,input:not([type="hidden"]),textarea,select,summary,[role],[tabindex],[contenteditable="true"]', 40).map(describe),
+    elements: visibleElements(controls, 40).map(el => describe(el)),
     visualContent: { canvas: visibleElements('canvas', 1).length > 0, iframe: visibleElements('iframe', 1).length > 0 },
     activeElement: document.activeElement && !document.activeElement.matches('body,html') ? { ...describe(document.activeElement), type: document.activeElement.getAttribute('type') ?? undefined, isContentEditable: document.activeElement.isContentEditable === true } : null,
     dialogs,
@@ -296,7 +365,11 @@ function inspectPreview(expectedUrl, requestedSelector, operation) {
   };
   if (!requestedSelector) return { page, target: null };
   let element;
-  try { element = document.querySelector(requestedSelector); } catch { /* Invalid CSS matches nothing. */ }
+  try {
+    element = requestedSelector.startsWith('role=')
+      ? uniqueTarget(requestedSelector)
+      : document.querySelector(requestedSelector);
+  } catch { /* Invalid CSS matches nothing. */ }
   if (!element) return { page, target: { selector: requestedSelector, found: false } };
   const rect = element.getBoundingClientRect();
   const hit = document.elementFromPoint(

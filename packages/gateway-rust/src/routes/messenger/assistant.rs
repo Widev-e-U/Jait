@@ -25,6 +25,17 @@ impl NativeMessengerService {
         })
     }
 
+    pub(crate) fn is_cached_status_call(name: &str, input: &Value) -> bool {
+        name == "messenger.status" && input.as_object().is_some_and(|args| args.is_empty())
+    }
+
+    pub(crate) async fn cached_status(&self, owner: &str, signal: &MessengerAbortSignal) -> Value {
+        let response = self
+            .assistant_command(owner, &json!({"action": "status"}), Some(signal))
+            .await;
+        serde_json::to_value(response).expect("Messenger status has JSON output")
+    }
+
     async fn assistant_command(
         &self,
         owner: &str,
@@ -292,6 +303,186 @@ fn limited(text: &str, units: usize) -> String {
 mod tests {
     use super::*;
     use crate::services::messenger_bridge::{BrowserClient, MessengerBridge};
+
+    #[tokio::test]
+    async fn reviewed_consent_selection_dispatches_only_the_cached_native_read() {
+        use crate::{
+            runtime::chat_tools::{ProjectToolOptions, project_tools_with_terminals},
+            security::{
+                consent_executor::{
+                    ExecuteOptions, ExecutionOrigin, RuntimeMode, ToolExecutionContext,
+                },
+                consent_manager::{
+                    ConsentManager, ConsentQueueEvent, ReviewedSelectionItem,
+                    ReviewedSelectionStatus, finalize_decision_batch,
+                },
+            },
+        };
+
+        let service = Arc::new(NativeMessengerService::new(
+            Default::default(),
+            Default::default(),
+        ));
+        let mut session: PersistedSession = serde_json::from_value(json!({
+            "owner_id":"alice", "homeserver":"https://matrix.invalid", "user_id":"@alice:local",
+            "device_id":"ALICE", "access_token":"secret-access-token", "assistant_access":true,
+        }))
+        .unwrap();
+        session.sync_readiness = SyncReadiness::Ready;
+        service
+            .sessions
+            .lock()
+            .unwrap()
+            .insert("alice".into(), session);
+        let bridge = Arc::new(MessengerBridge::new());
+        bridge.register(
+            "browser".into(),
+            BrowserClient {
+                user_id: "alice".into(),
+                active: Arc::new(|| Ok(true)),
+                send: Arc::new(|_| panic!("a reviewed cached read must never reach browser RPC")),
+            },
+        );
+        let manager = ConsentManager::default();
+        let (_, executor) = project_tools_with_terminals(
+            "alice",
+            "chat",
+            manager.clone(),
+            ProjectToolOptions {
+                messenger: Some(bridge.clone()),
+                reviewed_messenger: Some(service.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let (_, legacy) = project_tools_with_terminals(
+            "alice",
+            "chat",
+            manager.clone(),
+            ProjectToolOptions {
+                messenger: Some(bridge),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut context = ToolExecutionContext {
+            user_id: "alice".into(),
+            session_id: "chat".into(),
+            action_id: "status".into(),
+            project_root: Default::default(),
+            origin: ExecutionOrigin::Agent,
+            runtime_mode: RuntimeMode::Guarded,
+            cancellation: Default::default(),
+            on_output: None,
+            on_nested_event: None,
+        };
+        let empty = json!({});
+        let (_, mut events) = manager.try_subscribe_pending_changes().unwrap();
+        let select = |request: &crate::security::consent_manager::ConsentRequest| {
+            let item = ReviewedSelectionItem {
+                request_id: request.id.clone(),
+                revision: request.id.clone(),
+            };
+            manager
+                .claim_reviewed_selection(
+                    "chat",
+                    "alice",
+                    vec![item],
+                    manager.prepare_decision_time().unwrap(),
+                )
+                .unwrap()
+        };
+
+        // A bridge-only mount cannot certify the same name and arguments.
+        let mut pending = Box::pin(legacy.execute(
+            "messenger.status",
+            &empty,
+            &context,
+            ExecuteOptions::default(),
+        ));
+        assert!(futures_util::poll!(&mut pending).is_pending());
+        let ConsentQueueEvent::Required(request) = events.try_recv().unwrap() else {
+            panic!("expected prompt")
+        };
+        assert!(request.batch_eligible.is_none());
+        let (outcomes, claims) = select(&request);
+        assert!(outcomes[0].status == ReviewedSelectionStatus::IndividualReviewRequired);
+        assert!(claims.is_empty());
+        drop(pending);
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !matches!(
+                events.recv().await.unwrap(),
+                ConsentQueueEvent::FinalizationComplete
+            ) {}
+        })
+        .await
+        .unwrap();
+
+        for allowed in [true, false] {
+            let (_, mut events) = manager.try_subscribe_pending_changes().unwrap();
+            let mut pending = Box::pin(executor.execute(
+                "messenger.status",
+                &empty,
+                &context,
+                ExecuteOptions::default(),
+            ));
+            assert!(futures_util::poll!(&mut pending).is_pending());
+            let ConsentQueueEvent::Required(request) = events.try_recv().unwrap() else {
+                panic!("expected prompt")
+            };
+            assert_eq!(
+                request.reviewed_revision.as_deref(),
+                Some(request.id.as_str())
+            );
+            let (outcomes, claims) = select(&request);
+            assert!(outcomes[0].status == ReviewedSelectionStatus::Approved);
+            assert!(finalize_decision_batch(claims).is_empty());
+            if !allowed {
+                service
+                    .sessions
+                    .lock()
+                    .unwrap()
+                    .get_mut("alice")
+                    .unwrap()
+                    .assistant_access = false;
+            }
+            let result = tokio::time::timeout(std::time::Duration::from_secs(5), pending)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(result.ok, allowed);
+            let page_links =
+                json!([{"pageId":"messenger", "title":"Messenger", "href":"/messenger"}]);
+            if allowed {
+                assert_eq!(
+                    result.data.unwrap(),
+                    json!({
+                        "status":"ready", "homeserver":"https://matrix.invalid",
+                        "userId":"@alice:local", "deviceId":"ALICE",
+                        "pageLinks":page_links,
+                    })
+                );
+            } else {
+                assert_eq!(result.data, Some(json!({"pageLinks":page_links})));
+                assert_eq!(result.message, OPT_IN);
+            }
+            assert!(executor.session_approvals().is_empty());
+        }
+
+        context.origin = ExecutionOrigin::Mcp;
+        let (_, mut events) = manager.try_subscribe_pending_changes().unwrap();
+        let mut pending = Box::pin(executor.execute(
+            "messenger.status",
+            &empty,
+            &context,
+            ExecuteOptions::default(),
+        ));
+        assert!(futures_util::poll!(&mut pending).is_pending());
+        let ConsentQueueEvent::Required(request) = events.try_recv().unwrap() else {
+            panic!("expected prompt")
+        };
+        assert!(request.batch_eligible.is_none());
+    }
 
     #[tokio::test]
     async fn gateway_reads_honor_owner_opt_in_and_hide_private_attachment_data() {

@@ -233,7 +233,7 @@ export async function evaluateDecision(
   }
 }
 
-/** Ranks already-authorized candidates, optionally filtering low relevance. Failures preserve the input. */
+/** Ranks already-authorized candidates, optionally filtering low relevance. On failure, preserve input order unless a threshold requires verified scores. */
 export async function rankSystemOne<T>(
   apiKeys: Record<string, string> | undefined, query: string, candidates: T[],
   describe: (item: T) => string, purpose: string, signal?: AbortSignal,
@@ -253,5 +253,5 @@ export async function rankSystemOne<T>(
       .filter(({ score }) => minimumRelevance == null || score >= minimumRelevance)
       .sort((a, b) => b.score - a.score || a.i - b.i).map(({ item }) => item)
       .concat(minimumRelevance == null ? candidates.slice(48) : []);
-  } catch { return candidates; }
+  } catch { return minimumRelevance == null ? candidates : []; }
 }

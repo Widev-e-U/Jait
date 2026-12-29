@@ -1,21 +1,33 @@
 {
   "format": 1,
   "inventory": "tests/contract/coverage.json",
-  "inventory_total": 539,
+  "inventory_total": 540,
   "inventory_total_note": "All unique reference paths in tests/contract/coverage.json. Every inventoried path has a ledger row. Only verified rows receive credit.",
   "metric": "Equal weight per inventoried gateway source component with native implementation and reviewed focused contracts; not an estimate of effort or cutover readiness.",
   "components": [
     {
       "reference": "packages/gateway/bin/compile-cache.mjs",
       "reference_sha256": "31895501daeee912f6e3c3cfbe0a4afaa0e39f6adc9b2df32f83e03afe3b63d3",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "2026-02-14 audit verdict ABSENT: Node compile-cache bootstrap; no Rust analogue.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "No native implementation; component remains unported."
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/desktop_host.rs",
+        "packages/gateway-rust/src/runtime/application.rs",
+        "packages/gateway-rust/src/services/floorplan.rs",
+        "packages/gateway-rust/src/update/compile_cache.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_desktop_host.rs"
+      ],
+      "targets": [
+        "binary_desktop_host"
+      ],
+      "review": "Managed Linux desktop Floorplan Node children use a default cache beneath the exact private state path through an opened directory. Configured and disabled caches keep their existing behavior.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline Node compile-cache directory comparison, cycle-143-compile-cache-reference-zTzNXe",
+        "Isolated Rust gateway binary, Jait terminal 5907df00-66ac-4506-94f3-08db65df6757"
+      ],
+      "remaining": "The bundled Node launcher still initializes its own module cache. Other gateways and Node surfaces keep their existing cache setup."
     },
     {
       "reference": "packages/gateway/bin/desktop-host.mjs",
@@ -36,14 +48,25 @@
     {
       "reference": "packages/gateway/bin/gateway-switch-supervisor.mjs",
       "reference_sha256": "b6ab6e95f36e33643ea0eeac6f5bf56eaf51b72e23c503f7852a956e1f232cb7",
-      "status": "unreviewed",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Awaiting initial review.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Map native behavior and verify against the reference."
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/chat_history_import.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/thread/sealed_history.rs"
+      ],
+      "targets": [
+        "sealed_history::offline_node_history_import_rejects_an_invalid_sealed_envelope"
+      ],
+      "review": "Reviewed the sealed transcript boundary consumed by the offline Rust importer. The JavaScript supervisor seals the latest native event without inspecting its payload. Rust refuses to import a boundary backed by malformed JSON, a non-object payload, or an unrecognized event kind. The importer accepts the existing message, stream, and terminal receipt kinds.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "Offline JavaScript supervisor, terminal execution 7b1e7a61-4d8f-4947-85f1-f7b67986a854",
+        "Isolated Rust gateway, terminal execution 32bfb02f-968a-47b5-a213-e3675232ce6f",
+        "Offline JavaScript event-kind comparison, terminal execution d0346d12-ca19-4b2d-9ecd-176d68aa36b9",
+        "Isolated Rust gateway, terminal execution 3fd4249c-c11e-4b3c-b230-c9a7ff866f9d"
+      ],
+      "remaining": "Native coverage for the live switch proxy, backend lifecycle, backup and rollback, and the remaining history sealing behavior still needs separate verification."
     },
     {
       "reference": "packages/gateway/bin/install-runtime.mjs",
@@ -94,14 +117,28 @@
     {
       "reference": "packages/gateway/bin/node-browser-approval.mjs",
       "reference_sha256": "c5f4fcacea0ca4b0a0db8bb4ac037eba511b22959db7ce4ddf0bd2276658e239",
-      "status": "unreviewed",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Awaiting initial review.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Map native behavior and verify against the reference."
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/crates/node-command/src/lib.rs",
+        "packages/gateway-rust/src/runtime/primary_link/command.rs",
+        "packages/gateway-rust/src/runtime/primary_link/command/browser_approval.rs",
+        "packages/gateway-rust/crates/node-command/src/console.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/nodes/browser_approval.rs"
+      ],
+      "targets": [
+        "node_command::browser_approval::node_command_browser_approval_requires_owner_decision_and_reconnects",
+        "node_command::browser_approval::node_command_browser_approval_denial_and_cancellation_leave_no_credentials",
+        "node_command::browser_approval::node_command_browser_approval_rejects_json_prefix_media_type"
+      ],
+      "review": "The explicit Rust node command requests browser approval, polls the selected gateway and persists a node credential after acknowledged registration. Both valid owner approval and reconnect are covered, as are denial and local cancellation. Rust rejects an application/jsonp response that the JavaScript helper accepted.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "Offline JavaScript response comparison, terminal execution 6811ed3c-68ae-468f-b3ad-15f0469ebf65",
+        "Isolated Rust gateway, terminal execution b4ea6ef7-871a-4d7f-8efb-12c4d4668eff"
+      ],
+      "remaining": "Saved terminal-chat approval checks, terminal-chat setup, and legacy browser probe fallback are still supplied by the JavaScript workflow."
     },
     {
       "reference": "packages/gateway/bin/node-connect.mjs",
@@ -111,9 +148,10 @@
         "packages/gateway-rust/src/main.rs",
         "packages/gateway-rust/src/runtime/primary_link.rs",
         "packages/gateway-rust/src/services/primary_link.rs",
+        "packages/gateway-rust/crates/node-command/src/lib.rs",
         "packages/gateway-rust/src/runtime/primary_link/command.rs",
         "packages/gateway-rust/src/runtime/primary_link/command/state.rs",
-        "packages/gateway-rust/src/runtime/primary_link/command/console.rs"
+        "packages/gateway-rust/crates/node-command/src/console.rs"
       ],
       "contracts": [],
       "targets": [],
@@ -132,46 +170,86 @@
       ],
       "contracts": [],
       "targets": [],
-      "review": "The native route uses the staging and package validation code. Activation and rollback functions have isolated unit tests.",
-      "reviewed_at": null,
-      "evidence": [],
+      "review": "On Linux the native inspector requires ordinary staged manifests and runtime entries. The offline JavaScript inspector accepts linked entries. The Rust route rejects a linked runtime entry before activation and still hands off a regular candidate.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline JavaScript reference: .jait/artifacts/gateway-rust/cycle-148-update-reference-a3g8C6/reference.log",
+        "Frozen Rust update fixture, terminal execution 70c06bdc-e6a3-4f0f-bf9b-7ae5dcdbd112: .jait/artifacts/gateway-rust/matrix-batch-a0_l6bfo/report.json"
+      ],
       "remaining": "The installed service controller must own restart and recovery. Confirm the whole activation and health rollback path on each supported platform before cutover."
     },
     {
       "reference": "packages/gateway/bin/terminal-auth.mjs",
       "reference_sha256": "fc4a86510cea38fd581859d0981531c678041e57d4b9fbdaa3cacc26aaf57af3",
-      "status": "unreviewed",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Awaiting initial review.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Map native behavior and verify against the reference."
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/crates/node-command/src/console.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/crates/node-command/src/console.rs"
+      ],
+      "targets": [
+        "node_sign_in_requires_one_valid_access_token",
+        "node_sign_in_requires_one_json_content_type"
+      ],
+      "review": "Cycle 184 compared terminal password sign-in with the offline JavaScript helper. The Rust decoder rejects repeated access token fields and accepts a single valid token with unrelated response fields. The isolated binary cases also covered saved connection and admission behavior. Cycle 186 checks the response headers before reading the token. Rust requires one application/json content type, while the offline JavaScript helper accepts the token from text/plain.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "/home/jakob/jait/.jait/artifacts/gateway-rust/cycle-184-node-sign-in-JVFdW7/reference.log",
+        "Focused Rust test, terminal execution 3b90cb91-7937-401f-a970-b4be7e923c07",
+        "Isolated Rust gateway, terminal execution c2462d4f-5c20-4057-9e53-c7518bf3a3b7",
+        "Offline JavaScript sign-in, terminal execution e51e758b-396b-4160-9c01-f6364e9c10ed",
+        "Focused Rust tests, terminal execution e3610d0f-fe5a-433a-9d19-229dfb3e7569",
+        "Isolated Rust gateway, terminal execution a448142e-b658-448b-b267-2c9718488bc0"
+      ],
+      "remaining": "Review account registration, stored sign-in method and username, token prompts, and platform-specific console and cancellation behavior."
     },
     {
       "reference": "packages/gateway/bin/terminal-setup.mjs",
       "reference_sha256": "ee49ff28b2f688711505055c92f35d1bfad22ef051169851f980657054184040",
-      "status": "unreviewed",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Awaiting initial review.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Map native behavior and verify against the reference."
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/crates/node-command/src/lib.rs",
+        "packages/gateway-rust/src/runtime/primary_link/command.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/nodes/command.rs"
+      ],
+      "targets": [
+        "binary_node_credentials"
+      ],
+      "review": "Cycle 185 compared terminal setup's explicit gateway selection when the saved role is node. The Rust node command rejects a missing authority or an empty user-info marker before creating local node state, and accepts an at sign in a valid path. The offline JavaScript setup passed both ambiguous URL forms to node preparation.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "Offline JavaScript terminal setup, terminal execution 3b5a9790-b941-4f03-a4ca-80b3e22af22e",
+        "Focused Rust test, terminal execution 79f8c5ae-84d3-43ce-9b09-9c0d1f7d4af7",
+        "Isolated Rust gateway, terminal execution 4628e79c-5069-4815-8f0e-824088a50fbb"
+      ],
+      "remaining": "Review gateway-role setup, browser approval handoff, account refresh, trusted folders, saved selections and terminal chat integration separately."
     },
     {
       "reference": "packages/gateway/bin/terminal-state.mjs",
       "reference_sha256": "b938299b1e3379be4cf6945dd34382fac7409b916e3c0a03e87507102a087360",
-      "status": "unreviewed",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Awaiting initial review.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Map native behavior and verify against the reference."
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/crates/node-command/src/lib.rs",
+        "packages/gateway-rust/src/runtime/primary_link/command.rs",
+        "packages/gateway-rust/src/runtime/primary_link/command/state.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/nodes/command.rs",
+        "packages/gateway-rust/tests/nodes/admission.rs"
+      ],
+      "targets": [
+        "binary_node_credentials"
+      ],
+      "review": "Cycle 183 compared the private saved node connection reader with the offline JavaScript helper. The Rust node command rejects malformed saved settings before selecting a gateway or credential. The offline binary also verified reconnect with valid state.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "/home/jakob/jait/.jait/artifacts/gateway-rust/cycle-183-node-state-5HEkTy/reference.log",
+        "Isolated Rust gateway, terminal execution a3a2b820-a9f3-4364-a4b1-aed0ffd8e4d8"
+      ],
+      "remaining": "Complete assertion-equivalence review of file ownership, permissions and size checks, atomic writes and all callers' recovery behavior."
     },
     {
       "reference": "packages/gateway/scripts/bundle-messenger-runtime.mjs",
@@ -327,14 +405,20 @@
     {
       "reference": "packages/gateway/skills/dependency-review/scripts/dep-scan.mjs",
       "reference_sha256": "9302fabc0c1887c1c0a8603d99a4421cab7b1e8d20da816d48b37e36ed7fba59",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/cli_host/npm_inventory.rs",
+        "packages/gateway-rust/src/main.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "Retain the Node command with the Dependency Review skill discovered by the Rust registry. A disposable Git project produced the expected direct dependency in JSON and Markdown with all external requests disabled.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed."
+      "review": "The Linux gateway binary can inventory one npm package offline through scoped manifest and lockfile reads. The ordinary package-lock case matches the shared scanner. The native command resolves shrinkwrap-only packages and prefers shrinkwrap when both files exist.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Network-isolated shared scanner comparisons, terminal executions 6d63c599-a30a-4127-8529-29cb7f1ba9d3 and e642ed99-06e6-4ec7-aed2-6694885d4815: .jait/artifacts/gateway-rust/cycle-149-dependency-reference-80E0TJ",
+        "Frozen offline Rust binary regression, terminal execution 0fccbfe3-4856-4335-b4b4-37a2c2a740e6: .jait/artifacts/gateway-rust/matrix-batch-asxtesz1/report.json"
+      ],
+      "remaining": "The shared Dependency Review skill remains the project-wide workflow for workspace discovery, Bun, Cargo, Python, registry signals, advisories and Markdown reporting. The extracted skill package was verified offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6."
     },
     {
       "reference": "packages/gateway/skills/floorplan/assets/graph-query.js",
@@ -445,8 +529,8 @@
     },
     {
       "reference": "packages/gateway/skills/floorplan/assets/ui/06-blueprint.js",
-      "reference_sha256": "f8cce314344a2661c6ef19a1c029b77ec8afbdefb13e32466440457ee705665a",
-      "status": "partial",
+      "reference_sha256": "85db73a7bdbfb86d7372680e52c364fcff7e26bc7614a65c5d8e2868c12efb65",
+      "status": "verified",
       "native": [
         "packages/gateway-rust/src/routes/floorplan.rs",
         "packages/gateway-rust/src/services/floorplan.rs"
@@ -457,10 +541,14 @@
       "targets": [
         "binary_floorplan"
       ],
-      "review": "Rust viewer assembly concatenates this vendored UI asset into the served floorplan viewer. The asset remains vendored JavaScript rather than a Rust reimplementation, so this is implemented rather than verified. Batch 65 (2026-12-18): real_skill_scan_and_build_embed_every_ui_asset_in_the_viewer_page passed on cargo-runs/run-4wdDm8 (binary_floorplan 5/5, exit 0): the native gateway spawned the real reference skill scan/build scripts and the generated viewer page embeds this asset scriptCode-transformed in sorted order, identical to the TS build transform of the reference file; target and contract credited from that suite; reference_sha256 refreshed and remaining cleared.",
-      "remaining": "Reference changed since the recorded review. Revalidate the current behavior before restoring credit. ",
-      "reviewed_at": "2026-12-18",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "review": "The blueprint prompt now uses the shared copyText action. The Rust gateway scan and build test compares every embedded viewer script in order with the escaped bundled JavaScript. The source, native handlers, build transform and test match the passing frozen batch. The review covers asset delivery. Browser clipboard permissions are outside this contract.",
+      "remaining": null,
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "ledger-reconciliation-2026-12-13",
+        "matrix-batch-vpum20qy/report.json",
+        "matrix-batch-vpum20qy/006-binary_floorplan.log"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/assets/ui/10-glossary.js",
@@ -483,8 +571,8 @@
     },
     {
       "reference": "packages/gateway/skills/floorplan/assets/ui/20-health.js",
-      "reference_sha256": "67d8c505ff59222ae1ce410e4d4f265c078b46d1c6ae1b4e250d5850e806fabf",
-      "status": "partial",
+      "reference_sha256": "ceeeae588fea073ad3663479839daa304895d7a9fd3f5f501ccda94da114ea6b",
+      "status": "verified",
       "native": [
         "packages/gateway-rust/src/routes/floorplan.rs",
         "packages/gateway-rust/src/services/floorplan.rs"
@@ -495,10 +583,14 @@
       "targets": [
         "binary_floorplan"
       ],
-      "review": "Rust viewer assembly concatenates this vendored UI asset into the served floorplan viewer. The asset remains vendored JavaScript rather than a Rust reimplementation, so this is implemented rather than verified. Batch 65 (2026-12-18): real_skill_scan_and_build_embed_every_ui_asset_in_the_viewer_page passed on cargo-runs/run-4wdDm8 (binary_floorplan 5/5, exit 0): the native gateway spawned the real reference skill scan/build scripts and the generated viewer page embeds this asset scriptCode-transformed in sorted order, identical to the TS build transform of the reference file; target and contract credited from that suite; reference_sha256 refreshed and remaining cleared.",
-      "remaining": "Reference changed since the recorded review. Revalidate the current behavior before restoring credit. ",
-      "reviewed_at": "2026-12-18",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "review": "The health fix now uses the shared copyText action. The Rust gateway scan and build test compares every embedded viewer script in order with the escaped bundled JavaScript. The source, native handlers, build transform and test match the passing frozen batch. The review covers asset delivery. Browser clipboard permissions are outside this contract.",
+      "remaining": null,
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "ledger-reconciliation-2026-12-13",
+        "matrix-batch-vpum20qy/report.json",
+        "matrix-batch-vpum20qy/006-binary_floorplan.log"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/assets/ui/25-recent.js",
@@ -578,8 +670,8 @@
     },
     {
       "reference": "packages/gateway/skills/floorplan/assets/ui/60-export.js",
-      "reference_sha256": "0ac649030dd593656829af33a2f42e0a603aba35128ea7c133abab8d2a6aa7af",
-      "status": "partial",
+      "reference_sha256": "5fc9967119e92d3941385acd82371034af4cbd91fb65814f1974aa416915c0ba",
+      "status": "verified",
       "native": [
         "packages/gateway-rust/src/routes/floorplan.rs",
         "packages/gateway-rust/src/services/floorplan.rs"
@@ -590,22 +682,35 @@
       "targets": [
         "binary_floorplan"
       ],
-      "review": "Rust viewer assembly concatenates this vendored UI asset into the served floorplan viewer. The asset remains vendored JavaScript rather than a Rust reimplementation, so this is implemented rather than verified. Batch 65 (2026-12-18): real_skill_scan_and_build_embed_every_ui_asset_in_the_viewer_page passed on cargo-runs/run-4wdDm8 (binary_floorplan 5/5, exit 0): the native gateway spawned the real reference skill scan/build scripts and the generated viewer page embeds this asset scriptCode-transformed in sorted order, identical to the TS build transform of the reference file; target and contract credited from that suite; reference_sha256 refreshed and remaining cleared.",
-      "remaining": "Reference changed since the recorded review. Revalidate the current behavior before restoring credit. ",
-      "reviewed_at": "2026-12-18",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "review": "The export command now uses the shared copyText action. The Rust gateway scan and build test compares every embedded viewer script in order with the escaped bundled JavaScript. The source, native handlers, build transform and test match the passing frozen batch. The review covers asset delivery. Browser clipboard permissions are outside this contract.",
+      "remaining": null,
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "ledger-reconciliation-2026-12-13",
+        "matrix-batch-vpum20qy/report.json",
+        "matrix-batch-vpum20qy/006-binary_floorplan.log"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/assets/vendor/elk.bundled.js",
       "reference_sha256": "b0745abd7f23cd91690a1587e377edbe19fd7233c783300290936720546216d4",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a shared Floorplan asset. The offline Node builder produced the map and bundled its viewer assets and local server files.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/floorplan.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "The Linux native gateway builds and serves the bundled shared Floorplan viewer. The generated and authenticated pages each retain the exact escaped ELK bundle once, its script hash, and a policy limiting connections to the page origin.",
+      "remaining": "The layout engine remains a shared vendor asset from the bundled skill. The extracted skill package was verified offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. Standalone distribution and live browser rendering require separate evidence.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Network-isolated shared builder comparison, terminal execution b7102867-c955-49b9-b456-a0949cccb7ad: .jait/artifacts/gateway-rust/cycle-152-elk-reference-iEcVVB/reference.json",
+        "Frozen gateway viewer regression, terminal execution e91e113f-6c02-47e5-b180-8ff55526508b: .jait/artifacts/gateway-rust/cycle-152-floorplan-reviewed-recheck-ihIIRH/reviewed-evidence.sha256"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/build.mjs",
@@ -628,230 +733,471 @@
     {
       "reference": "packages/gateway/skills/floorplan/scripts/describe.mjs",
       "reference_sha256": "90e60818f6dc85ad3a497f91ecb88d9ea1c969f861d77d33aac183f2bf3d8b63",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a command in the shared Floorplan Node skill. Keep the skill directory intact for its relative imports and assets.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/floorplan_tools.rs",
+        "packages/gateway-rust/src/services/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan/worksheets.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "The authenticated managed query previews worksheet groups and counts from a scoped built graph, with bounded output and no file writes. The offline binary covers pending and all modes, invalid limits, oversized output and an unavailable or linked graph.",
+      "remaining": "The bundled command still generates worksheets, quotes source and updates description skeletons. The preview uses path ordering within each node and reports summary counts for oversized output.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        ".jait/artifacts/gateway-rust/cycle-145-describe-reference-9fH0F0/inputs-and-results.sha256",
+        ".jait/artifacts/gateway-rust/cycle-145-describe-reference-9fH0F0/standalone-archived.sha256",
+        ".jait/artifacts/gateway-rust/matrix-batch-or9nkdwn/report.json",
+        "Isolated Rust gateway binary, Jait terminal d7f44f8d-0fa4-4fdf-ba7c-08000b1077fc",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/lib/agent.mjs",
       "reference_sha256": "f5143f79a352c648780178bfbeb7a18f892cede2881ac33bc1860dd5b713a8c1",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a helper module in the shared Floorplan Node skill. Keep its relative location for the skill commands and their transitive imports.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "The shared Rust Floorplan builder honors recognized configured modes with surrounding whitespace or mixed case and retains the project note protections.",
+      "remaining": "The bundled Node helper still owns fallback agent detection, labels, and its standalone CLI behavior.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Six offline bundled builder comparisons, floorplan-agent-mode-reference-qYCmWo.log",
+        "Isolated Rust gateway binary, Jait terminal 1f73d626-76de-4e61-ab0d-b63e9ea7c144",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/lib/blueprint.mjs",
       "reference_sha256": "0cd705247440591764a3387cd9ec0ddb80fe72887728dd4e4b92b6ef6077dc7e",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a helper module in the shared Floorplan Node skill. Keep its relative location for the skill commands and their transitive imports.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/floorplan/blueprint.rs",
+        "packages/gateway-rust/src/services/floorplan/blueprint.mjs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan_blueprint_aliases.rs"
+      ],
+      "targets": [
+        "binary_floorplan_blueprint_aliases"
+      ],
+      "review": "The Rust gateway validates converted blueprint file identities before committing the new scan. Empty and current-directory path segments cannot create duplicate planned entries. The original spelling of a unique path is preserved.",
+      "remaining": "The standalone converter and design-health rules continue to use the bundled Node helper.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Bundled Node reference accepts alternate path spellings as distinct, cycle-127-blueprint-file-aliases-reference-C91llk.json",
+        "Isolated Rust gateway binary, Jait terminal 7e7254d6-507b-4ffc-9c9b-094a10de748c",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/lib/claudemd.mjs",
-      "reference_sha256": "2db69e2bc682c69ea2e1e760bb35badeb7fc035d3d788ee174d183e3128a2056",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a helper module in the shared Floorplan Node skill. Keep its relative location for the skill commands and their transitive imports.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "reference_sha256": "4656199e0d4d46c048b040c9ae1e389e5e5fa2f0242b009787b1991e4996965f",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "The authenticated Rust gateway checks the project Claude note opt-out before enabling legacy note edits in a build or source-backed refresh. It still generates the graph and page and preserves the existing reports and modes.",
+      "remaining": "The standalone skill and Claude note rendering and migration continue to use the bundled Node helper.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline bundled Node builder reference, cycle-128-floorplan-builder-reference-3zE7D3.log",
+        "Isolated Rust gateway binary, Jait terminal db72116f-188c-4cc6-82b4-652f040ba16b",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/lib/common.mjs",
       "reference_sha256": "0d107723f66b079414f04735fc27d8df8d2b190a191d6d0967f938c59ae0addc",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a helper module in the shared Floorplan Node skill. Keep its relative location for the skill commands and their transitive imports.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/floorplan.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "The authenticated Rust status handler accepts a single leading UTF-8 byte order mark in scoped scan, architecture and graph JSON. It keeps strict validation and preserves fallback status for malformed artifacts.",
+      "remaining": "Keep the Node helper for standalone Floorplan commands, legacy-folder migration, Git discovery, extraction helpers and other consumers.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline TypeScript gateway and bundled Node reader, Jait terminal 72cfcf1e-2417-4fee-8f9f-38efade555c0",
+        "Isolated Rust binary, Jait terminal 343da223-7f56-4b86-b992-30bf342b7667",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/lib/extract.mjs",
       "reference_sha256": "c499cb0aa661b8289e701c0c55ca3675be38c3ef31dbba1731e9800f799dedc3",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a helper module in the shared Floorplan Node skill. Keep its relative location for the skill commands and their transitive imports.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan/file_labels.rs",
+        "packages/gateway-rust/src/services/floorplan/fetch_body_links.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "Managed Linux builds and source-backed refreshes remove a bundled HTTP link when verified JavaScript or TypeScript attributes its single-segment path solely to a direct literal Fetch body.",
+      "remaining": "The bundled Node extractor still owns general source extraction and standalone CLI behavior. Ambiguous forms retain the bundled result.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline bundled scanner and builder comparison, cycle-138-fetch-body-reference-DzKKmQ/reference.log",
+        "Isolated Rust gateway binary, Jait terminal 1f0fae92-22fe-4a97-8544-225857613907",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/lib/health-csharp.mjs",
       "reference_sha256": "836b2d635d10aaeff9700e547b3b1f660280970fc1a6afdd6657064e585e39be",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a helper module in the shared Floorplan Node skill. Keep its relative location for the skill commands and their transitive imports.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan/file_labels.rs",
+        "packages/gateway-rust/src/services/floorplan/csharp_comment_guards.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "Authenticated Linux Floorplan builds and source-backed refreshes let the bundled builder re-evaluate a C# inline sign-in finding when a uniquely matched method-group source line has only a trailing comment.",
+      "remaining": "The bundled Node helper still owns general C# route authorization and health analysis, unsupported route forms and standalone CLI behavior.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline bundled scanner and builder comparison, cycle-137-csharp-inline-auth-22mSEK/observation.log",
+        "Isolated Rust gateway binary, Jait terminal 6fc079e5-12e5-462e-8053-b79b981e6238",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/lib/health.mjs",
       "reference_sha256": "2e47dbf734daaf4e613523a75369d6d14029101785495e300f18adfc5b512cc6",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a helper module in the shared Floorplan Node skill. Keep its relative location for the skill commands and their transitive imports.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan/export_health.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "The authenticated Rust export refreshes the selected Health summary from the current project dismissal list. The scoped read rejects links, and the shared copy omits private reasons.",
+      "remaining": "Floorplan still uses the bundled Node helper to scan for Health issues and construct the original graph and page.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline TypeScript export and bundled matcher references, cycle-129-floorplan-export-health-reference-bz3Bdk.log and cycle-129-health-matcher-reference-5PJsRi.log",
+        "Isolated Rust gateway binary, Jait terminal 01d02949-f105-4f0d-b17c-1a6af38d23c9",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/lib/names.mjs",
       "reference_sha256": "d3ed5a3c797d24c264c58181da7fd32c363ccbb515c4e8b90beaaa9782ed36cc",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a helper module in the shared Floorplan Node skill. Keep its relative location for the skill commands and their transitive imports.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan/file_labels.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "The Linux gateway preserves meaningful dotted fallback labels during authenticated Floorplan build and source-backed refresh. Authored descriptions and canonical project inputs are preserved.",
+      "remaining": "The bundled Node helper still owns general file naming and standalone CLI labels.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline bundled builder and private scan comparison, floorplan-file-labels-private-scan-Ch1RUJ.json",
+        "Isolated Rust gateway binary, Jait terminal 3508f0ae-f35c-43b8-8dda-c29d8a2e8b8f",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/lib/nuxt.mjs",
       "reference_sha256": "98e97fb363d9072ae7b577c9b25d24c1c676a8e8dd50ec9649a2273aa1991171",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a helper module in the shared Floorplan Node skill. Keep its relative location for the skill commands and their transitive imports.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan/file_labels.rs",
+        "packages/gateway-rust/src/services/floorplan/nuxt_links.rs",
+        "packages/gateway-rust/src/services/floorplan/bun_route_tables/syntax.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "Managed Linux builds and source-backed refreshes omit a uniquely inferred Nuxt link whose only name is found in quoted call-like text in the exact scanned plain script.",
+      "remaining": "The bundled Node helper owns discovery and general Nuxt graph inference. Explicit and merged imports, genuine calls, Vue and JSX, stale snapshots and unsupported syntax retain the bundled result.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline bundled scanner and builder comparison, cycle-140-nuxt-expanded-reference-adJOJy",
+        "Isolated Rust gateway binary, Jait terminal 5d7f99ec-c9cd-4ed5-9c20-95a407d1e1b2",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/lib/resolve.mjs",
       "reference_sha256": "3728cf1bcfd2d12528fe44373a8a76e9d2263dd63dabc63436dc1122d2584bff",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a helper module in the shared Floorplan Node skill. Keep its relative location for the skill commands and their transitive imports.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan/file_labels.rs",
+        "packages/gateway-rust/src/services/floorplan/typed_module_imports.rs",
+        "packages/gateway-rust/src/services/floorplan/bun_route_tables/syntax.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "Managed Linux builds and source-backed refreshes correct a proven static sibling import recorded against a generic .ts file when the scoped .mts or .cts sibling matches the scan.",
+      "remaining": "The bundled Node helper still owns general import resolution. Runtime files, missing typed candidates, merged links and stale or unsupported sources preserve the bundled result.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline bundled scanner comparison with the installed TypeScript NodeNext resolver, cycle-141-module-resolution-reference-ude8BJ",
+        "Isolated Rust gateway binary, Jait terminal 048713bb-db76-4e97-960e-40341ac863a7",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/lib/route-tables.mjs",
       "reference_sha256": "1a97644419b9168b494201dcccc178da706caf6c4963a467f076d9b817af6c5a",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a helper module in the shared Floorplan Node skill. Keep its relative location for the skill commands and their transitive imports.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan/file_labels.rs",
+        "packages/gateway-rust/src/services/floorplan/bun_route_tables.rs",
+        "packages/gateway-rust/src/services/floorplan/bun_route_tables/syntax.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "Authenticated Linux Floorplan builds and source-backed refreshes omit unsupported Bun route-table declarations and their inferred calls when the scoped source identifies the unrelated object.",
+      "remaining": "The bundled Node helper still owns general route-table extraction, indirect Bun configurations, and standalone CLI behavior.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline bundled scanner and builder comparison, cycle-136-bun-routes-full-reference-1aqGuf.log",
+        "Isolated Rust gateway binary, Jait terminal 397ac770-0f53-41b9-a31a-90d8d5f78bf2",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/lib/routes.mjs",
       "reference_sha256": "246bca462268afa948a078093c2f1b3195335066263c837be82b23186977752c",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a helper module in the shared Floorplan Node skill. Keep its relative location for the skill commands and their transitive imports.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan/file_labels.rs",
+        "packages/gateway-rust/src/services/floorplan/express_all_links.rs",
+        "packages/gateway-rust/src/services/floorplan/bun_route_tables/syntax.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "Managed Linux builds and source-backed refreshes link a proven explicit-method Fetch to an exact and unique ordinary Express app.all route when both scoped sources match the scan.",
+      "remaining": "The bundled Node helper still owns general route resolution and HTTP inference. Existing links, unrecognized syntax, competing destinations, and stale source keep the bundled result.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline bundled scan and build of the identical Express fixture, cycle-142-express-all-controls-kq3vQD",
+        "Isolated Rust gateway binary, Jait terminal c9f2414a-5f5c-4ee5-9732-483468905f70",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/lib/screens.mjs",
       "reference_sha256": "9e971ae17950ba513292a2187fe50e3b483e61b10cb6b909323b46dc91123f6a",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a helper module in the shared Floorplan Node skill. Keep its relative location for the skill commands and their transitive imports.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan/next_pages_screens.rs",
+        "packages/gateway-rust/src/services/floorplan/file_labels.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "The Linux gateway preserves colliding static Next Pages screens under an index directory in authenticated managed builds and source-backed refreshes.",
+      "remaining": "The bundled Node helper still owns general screen extraction and assembly, and standalone CLI screen discovery.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline bundled scanner and builder comparison, floorplan-next-pages-index-reference-eZOdpA.json",
+        "Isolated Rust gateway binary, Jait terminal b2b358de-3f45-44ac-91f9-ea9e5f7aa58c",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/lib/serverless.mjs",
-      "reference_sha256": "0394a9076827398f983eaa656cc70b03516327db6dd9c172b6423109aab5b44c",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a helper module in the shared Floorplan Node skill. Keep its relative location for the skill commands and their transitive imports.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "reference_sha256": "9aac0a7a90704beb61ceab4085247bac8aa2fbea36e7a0dc1b0b6f34f2530bdb",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan/file_labels.rs",
+        "packages/gateway-rust/src/services/floorplan/serverless_routes.rs",
+        "packages/gateway-rust/src/services/floorplan/bun_route_tables/syntax.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "Managed Linux builds and source-backed refreshes omit a uniquely attributed Serverless route when scoped configuration and handler bytes match the scan and the function is proven private.",
+      "remaining": "The bundled Node helper still owns general Serverless extraction and standalone CLI behavior. Unsupported or ambiguous configurations retain the bundled result.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline bundled scanner and builder comparison, cycle-139-serverless-reference-AmRhNR",
+        "Isolated Rust gateway binary, Jait terminal c49b4db2-c1d9-40ef-88cc-9242ecb13541",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/lib/supabase-functions.mjs",
       "reference_sha256": "e3f166ed4ef74948dd05f39327a4c5fdeb763712706cac26870d17eb0e835017",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a helper module in the shared Floorplan Node skill. Keep its relative location for the skill commands and their transitive imports.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan/file_labels.rs",
+        "packages/gateway-rust/src/services/floorplan/supabase_routes.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "Authenticated Linux Floorplan builds and source-backed refreshes keep confirmed Supabase entry routes and their inferred calls within the same function mount.",
+      "remaining": "The bundled Node helper still owns general Edge Function discovery, scanner extraction and standalone CLI behavior.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline bundled scanner and builder comparison, floorplan-supabase-mounted-path-reference-HD6b9F.json",
+        "Isolated Rust gateway binary, Jait terminal 4005c41d-dcbe-404a-aed1-81e47b8e741e",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/open.mjs",
       "reference_sha256": "919721514ed688650039caf4515207650123d823a784555c3d4d2a417f44bb01",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a command in the shared Floorplan Node skill. Keep the skill directory intact for its relative imports and assets.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan.rs",
+        "packages/gateway-rust/src/security/scoped_file.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "The authenticated managed viewer opens a regular built page through the scoped project reader and returns the missing-map response for a linked or missing page.",
+      "remaining": "The bundled command still owns standalone server reuse, startup, editor options and opening a browser.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        ".jait/artifacts/gateway-rust/cycle-144-open-reference-syAUlp/inputs-and-results.sha256",
+        ".jait/artifacts/gateway-rust/matrix-batch-4_cuxs2k/report.json",
+        "Isolated Rust gateway binary, Jait terminal 2e45c354-da8e-4e28-bc33-2b0c91220621",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/plan.mjs",
       "reference_sha256": "c0f9f5f0fff0241a79c8c56d38523a7553e606efd53a23eb4eccf90da826d452",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a command in the shared Floorplan Node skill. Keep the skill directory intact for its relative imports and assets.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan/blueprint.rs",
+        "packages/gateway-rust/src/services/floorplan/blueprint.mjs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "The authenticated Rust refresh route validates the scoped plan and architecture with the bundled converter, replaces the blueprint cache under the project script lock and rebuilds the map. A failed plan validation leaves the existing scan, graph and page intact.",
+      "remaining": "Keep the Node command for standalone conversion and map maintenance. The gateway still uses the bundled converter and builder for their existing behavior.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline TypeScript gateway and bundled Node refresh comparison, Jait terminal b5c693ec-0597-41bd-ba26-3ec5305409cb",
+        "Isolated Rust binary, Jait terminal 2ca22bba-6c5d-4ac5-b0bb-21c2c869b08a",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/recent.mjs",
       "reference_sha256": "6355c172b92dcfc2114ff6802c0151d4c601d7922bb826eebbdf96cc5e62f54f",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Retain as a command in the shared Floorplan Node skill. Keep the skill directory intact for its relative imports and assets.",
-      "remaining": "The current gateway package includes the full shared skill directory. Verified its extracted files offline in terminal execution 01a27e8a-f968-7e84-a248-a785935a40c6. A future standalone Rust distribution must ship the shared skill and Node runtime. No native credit claimed.",
-      "reviewed_at": "2026-12-13",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/floorplan_tools.rs",
+        "packages/gateway-rust/src/services/floorplan.rs",
+        "packages/gateway-rust/src/services/floorplan/cached_changes.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [
+        "binary_floorplan"
+      ],
+      "review": "The authenticated managed query reads bounded refresh caches through the scoped project reader, preserves exact changed-card paths, and treats omitted change lists as empty. The standalone script aborts on the older cache fixture.",
+      "remaining": "The bundled command still supplies Git status, commit history, and highlight authoring.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        ".jait/artifacts/gateway-rust/cycle-146-cached-changes-reference-dwK2gK/inputs-and-results.sha256",
+        ".jait/artifacts/gateway-rust/matrix-batch-mn5420gm/report.json",
+        "Isolated Rust gateway binary, Jait terminal dafab183-4298-42b2-bad2-356f9d333b29",
+        "ledger-reconciliation-2026-12-13"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/refresh.mjs",
@@ -878,7 +1224,7 @@
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/scan.mjs",
-      "reference_sha256": "d7fe9192933ab65ffb8fd62932bfd88fc22ebdd0b09f5f0cdcb7ab2e8ac0d055",
+      "reference_sha256": "3abd10c38482741e1a7c0dd569a5d3a105e331bfe8fc4254c4de7f7b38c7a6ba",
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/services/floorplan.rs"
@@ -889,10 +1235,14 @@
       "targets": [
         "binary_floorplan"
       ],
-      "review": "Rust floorplan service spawns this vendored Node script through its bounded script runner and packages the skill bundle for the native floorplan routes. The script itself remains a Node runtime dependency, so this is implemented rather than verified. Batch 65 (2026-12-18): real_skill_scan_and_build_embed_every_ui_asset_in_the_viewer_page passed on cargo-runs/run-4wdDm8 (binary_floorplan 5/5, exit 0): the native gateway spawned this actual reference script (not a fixture substitute) through its scan/build endpoints on a real project and completed the scan+build workflow against the current reference skill; target and contract credited from that suite; reference_sha256 refreshed and remaining cleared.",
+      "review": "Rust floorplan service spawns this vendored Node script through its bounded script runner and packages the skill bundle for the native floorplan routes. The script itself remains a Node runtime dependency, so this is implemented rather than verified. Batch 65 (2026-12-18): real_skill_scan_and_build_embed_every_ui_asset_in_the_viewer_page passed on cargo-runs/run-4wdDm8 (binary_floorplan 5/5, exit 0): the native gateway spawned this actual reference script (not a fixture substitute) through its scan/build endpoints on a real project and completed the scan+build workflow against the current reference skill; target and contract credited from that suite; reference_sha256 refreshed and remaining cleared. Cycle 139 preserved standalone scan output and verified managed provenance and the existing full skill asset workflow.",
       "remaining": null,
-      "reviewed_at": "2026-12-18",
-      "evidence": "ledger-reconciliation-2026-12-13"
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "ledger-reconciliation-2026-12-13",
+        "Offline standalone equality and managed provenance, cycle-139-serverless-reference-AmRhNR",
+        "Isolated Rust gateway binary, Jait terminal c49b4db2-c1d9-40ef-88cc-9242ecb13541"
+      ]
     },
     {
       "reference": "packages/gateway/skills/floorplan/scripts/status.mjs",
@@ -1120,14 +1470,24 @@
     {
       "reference": "packages/gateway/src/crypto-polyfill.ts",
       "reference_sha256": "eb0164eb2bd4818703cb1f338511995fabbf34d12df8caa824ecd73d7c6d5232",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "2026-02-14 audit verdict ABSENT: Node-only globalThis.crypto/webcrypto shim for jose; Rust gets crypto from crates, so no counterpart file exists or is needed.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "No native implementation; component remains unported."
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/crates/security/src/http_auth.rs",
+        "packages/gateway-rust/crates/security/src/preview_token.rs"
+      ],
+      "contracts": [
+        "tests/contract/tests/native_gateway_transport.rs"
+      ],
+      "targets": [
+        "native_gateway_transport"
+      ],
+      "review": "The Node shim preserves existing Web Crypto and installs it when absent. On ordinary threads, the Rust authentication and preview token helpers sign and verify fixture tokens before gateway or Tokio initialization.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Two independent offline Node startup cases, execution 831ea2a5-73db-4ad2-af28-b02eebb4d834: .jait/artifacts/gateway-rust/cycle-155-startup-reference-GBmTvE/reviewed-evidence.sha256",
+        "Offline native first-use contract, execution 527ece8f-c793-45a5-816a-55d0ed6d963d: .jait/artifacts/gateway-rust/cycle-155-startup-native-W3Cugj/reviewed-evidence.sha256"
+      ],
+      "remaining": "Partial mapping for startup readiness. The JavaScript global exists only in the reference runtime."
     },
     {
       "reference": "packages/gateway/src/db/connection.ts",
@@ -1701,14 +2061,22 @@
     {
       "reference": "packages/gateway/src/meetings/provider.ts",
       "reference_sha256": "d6ab7cf2b7dda26965360deb06281c45c07d2203bdc176f6619d988b11622b0e",
-      "status": "unreviewed",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/meeting_recordings.rs",
+        "packages/gateway-rust/src/routes/meeting_recordings.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "Awaiting initial review.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Map native behavior and verify against the reference."
+      "review": "Cycle 171 verified that native meeting questions and summaries discard provider-filtered text and continue accepting a usable completion without a finish reason.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        ".jait/artifacts/gateway-rust/cycle-171-meeting-qoxu9x",
+        "2f410015-3b2d-4dfe-91a0-9e5e96c19358",
+        "3605585d-f212-471a-88bb-48b3ca41bfce",
+        "39ab804a-7a58-4833-a84c-cbd45a579a7a"
+      ],
+      "remaining": "Transcription, provider-specific configuration and error handling need a full comparative review."
     },
     {
       "reference": "packages/gateway/src/meetings/voice-profile.ts",
@@ -1820,6 +2188,7 @@
         "packages/gateway-rust/src/main.rs",
         "packages/gateway-rust/src/runtime/primary_link.rs",
         "packages/gateway-rust/src/services/primary_link.rs",
+        "packages/gateway-rust/crates/node-command/src/lib.rs",
         "packages/gateway-rust/src/runtime/primary_link/command.rs",
         "packages/gateway-rust/src/runtime/primary_link/terminals.rs",
         "packages/gateway-rust/src/surfaces/local_terminal.rs",
@@ -2325,16 +2694,23 @@
     {
       "reference": "packages/gateway/src/providers/provider-isolation.ts",
       "reference_sha256": "c2c3a525089d2eb15294a0fd9d0060eeb2e7cc49ebbb9b85fe1667ee81e0a838",
-      "status": "implemented",
+      "status": "verified",
       "native": [
         "packages/gateway-rust/crates/providers/src/providers/provider_isolation.rs"
       ],
-      "contracts": [],
-      "targets": [],
-      "review": "2026-12-11 reconciliation: dedicated Rust module(s) implement the TS surface (AgentSpawnSpec, AgentIsolationKind, ResolveAgentSpawnOptions, SYSTEMD_RUN_PATH, SYSTEMCTL_PATH, DEFAULT_AGENT_SLICE) at module level. Not marked verified: focused contracts were not re-run against this revision in this increment, so no verified credit is claimed.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Run the focused isolation contracts before claiming verification. This host denied Bubblewrap user namespace setup with `setting up uid map: Permission denied`. Successful private-account isolation via bind-fd and PID namespaces remains unverified on this host."
+      "contracts": [
+        "packages/gateway-rust/crates/providers/src/providers/provider_isolation.rs"
+      ],
+      "targets": [
+        "providers::provider_isolation::tests::"
+      ],
+      "review": "Reviewed direct and systemd launch paths for agents, probes and terminals. The native callers preserve literal arguments, constrain the unit, slice and memory settings, and guard scope teardown. The six native checks include non-Linux behavior, invalid units and UTF-16 scope names. Private account namespaces are handled separately by the account process launcher.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "cargo-runs/run-UFasKT · providers::provider_isolation::tests::",
+        "provider-reference.log · provider-isolation.test.ts (5 tests)"
+      ],
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/providers/provider-login-terminal.ts",
@@ -2573,14 +2949,23 @@
     {
       "reference": "packages/gateway/src/providers/vibe-usage.ts",
       "reference_sha256": "bc33bdd49fa946413b28a3d20e379bffba2c4b5a53397ddd47d3081c6f3fb5cc",
-      "status": "unreviewed",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/providers/vibe_usage.rs",
+        "packages/gateway-rust/src/providers/account_process.rs",
+        "packages/gateway-rust/src/runtime/chat_acp.rs",
+        "packages/gateway-rust/src/security/scoped_file.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "Awaiting initial review.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Map native behavior and verify against the reference."
+      "review": "Cycle 167 verified bounded root-journal usage for saved Linux Vibe accounts using the default journal. Rust preserved protocol totals and skipped multiply linked files and previously read records after rename in the matched synthetic fixture.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "cycle-167-vibe-links-reference-SisC6L",
+        "cycle-167-vibe-reference-bvGVka",
+        "cycle-167-vibe-native-AaYnI8"
+      ],
+      "remaining": "Custom journal locations and child-session usage have no reviewed native counterpart."
     },
     {
       "reference": "packages/gateway/src/pty-broker-client.ts",
@@ -2668,14 +3053,21 @@
     {
       "reference": "packages/gateway/src/routes/agent-work.ts",
       "reference_sha256": "733242fda3a86225a0f864604c17912a32a75aa4c228713d34ef2f2beacb9879",
-      "status": "unreviewed",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/threads.rs",
+        "packages/gateway-rust/src/routes/threads/responsibilities.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "Awaiting initial review.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Map native behavior and verify against the reference."
+      "review": "Cycle 172 verified authenticated subscription body rejection and cache policy through both gateway implementations. The offline Rust subscription and responsibility webhook cases passed.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        ".jait/artifacts/gateway-rust/cycle-172-subscriptions-SlA3xA",
+        "74d4c50c",
+        "f16a14f1-ce28-46ca-965d-6a262a42477e"
+      ],
+      "remaining": "Complete the comparative review for subscription mutations, source availability, and webhook ingestion."
     },
     {
       "reference": "packages/gateway/src/routes/assistant-profiles.ts",
@@ -3220,16 +3612,26 @@
     {
       "reference": "packages/gateway/src/routes/plan-runs-crash.fixture.ts",
       "reference_sha256": "b3e52fb71842efba7c3ec8a222f707303cfeb0ed04a13da65c655ee3f75b41a2",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Only plan-runs-restart.test.ts launches this child. The supported abrupt-recovery behavior maps to the composed plan regression in 732f5ead.",
-      "reviewed_at": null,
-      "evidence": [
-        "docs/gateway-rust-replacement-board.md"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/tests/binary_plans_routes.rs"
       ],
-      "remaining": "Dispositioned: TS test-only child fixture for abrupt restart tests. No production port is required; compatible crash/interrupted-run recovery is covered by tests/binary_plans_routes.rs."
+      "contracts": [
+        "packages/gateway-rust/tests/binary_plans_routes.rs"
+      ],
+      "targets": [
+        "binary_plans_routes"
+      ],
+      "review": "The isolated native gateway fixture kills the process while a provider attempt is running. It verifies the same interrupted attempt survives a second restart and a resume request without a decision, then checks the owner's explicit retry. The TypeScript crash and restart suite verifies the single-restart contract.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Network-isolated TypeScript restart suite, Jait terminal d39b1b4f-8cb1-4d1a-8d7a-5bd19bb82bde: .jait/artifacts/gateway-rust/cycle-147-plan-restart-reference-NztEyL/vitest.log",
+        "Frozen offline Rust plan binary case, Jait terminal e8fee1cb-1103-4a21-9e7f-8a829b1d66a2: .jait/artifacts/gateway-rust/matrix-batch-e9z4p_q7/report.json",
+        "docs/gateway-rust-replacement-board.md",
+        "Current isolated TypeScript restart suite, terminal execution b6b28abd-8056-4677-9f1e-9505c6b6524d: .jait/artifacts/gateway-rust/cycle-153-plan-restart-reference-host-VPXQxV/reviewed-evidence.sha256",
+        "Frozen native gateway regressions, terminal execution 4d09f7bf-e7d3-41e4-91eb-720bd6ee479e: .jait/artifacts/gateway-rust/cycle-153-plan-native-retry-69qjz1/reviewed-evidence.sha256"
+      ],
+      "remaining": "Test-only translation of abrupt gateway restart behavior. TypeScript's standalone crash-child harness is retained for its own suite. The native repeated-restart assertion has no matching TypeScript comparison."
     },
     {
       "reference": "packages/gateway/src/routes/plan-runs.ts",
@@ -3549,7 +3951,7 @@
         "packages/gateway-rust/src/routes/sessions.rs",
         "packages/gateway-rust/src/services/sessions.rs",
         "packages/gateway-rust/src/services/thread_title.rs",
-        "packages/gateway-rust/src/services/subscription_usage_fetchers.rs"
+        "packages/gateway-rust/crates/providers/src/services/subscription_usage_fetchers.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_session_http.rs",
@@ -4473,38 +4875,67 @@
     {
       "reference": "packages/gateway/src/services/agent-runner.ts",
       "reference_sha256": "06a4193e50f4c83f6013b5fa43d132c153724e4f2e53cd1c39991c6973fafa6f",
-      "status": "unreviewed",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/agent_work.rs",
+        "packages/gateway-rust/src/services/jait_llm.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "Awaiting initial review.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Map native behavior and verify against the reference."
+      "review": "Cycle 176 compared Chat Completions replies through the private runner. The offline TypeScript fixture returned valid result JSON marked content_filter, rejected length, and accepted stop and omitted finish reason. Rust rejected the filtered and token-limited replies and accepted the two compatible replies in a focused library test.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        ".jait/artifacts/gateway-rust/cycle-176-completion-FmEkoJ",
+        "47875a0b",
+        "cee33f17-8e70-4cfc-8905-5d5f61b176d6"
+      ],
+      "remaining": "Complete comparative review of runner claims, cancellation and ownership during execution, result and checkpoint persistence, and run a named binary regression for provider finish reasons."
     },
     {
       "reference": "packages/gateway/src/services/agent-sources.ts",
       "reference_sha256": "7b7b1aee803e74d797425a7a8af001622b37d2e90dbd2a92cf089a1e420e5bda",
-      "status": "unreviewed",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/agent_work/sources.rs",
+        "packages/gateway-rust/src/services/agent_work.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "Awaiting initial review.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Map native behavior and verify against the reference."
+      "review": "Cycle 173 verified calendar snapshot consistency for conflicting copies of an eligible event ID. The isolated TypeScript source scheduled different deadlines for opposite orderings. Rust declined both conflicting snapshots, preserved the saved cursor and event count, and accepted identical copies. Cycle 174 verified the equivalent conflict handling for inbox evidence. TypeScript selected different evidence in opposite fixture orders. Rust declined both snapshots, preserved the saved cursor and event count, and recovered on a valid refresh with identical copies. Cycle 175 verified that Rust discards pending successful and failed inbox refreshes when the only registered profile pauses, preserves the cursor and event count, and resumes refreshes once the profile is active. The isolated TypeScript source advanced the cursor and emitted an event after the pause.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        ".jait/artifacts/gateway-rust/cycle-173-calendar-F6H6mL",
+        "62034cd4-3acc-4021-8e31-7e3fdedcf142",
+        "5337367e-6faf-41f4-ad6c-8d9a31ab2bd0",
+        ".jait/artifacts/gateway-rust/cycle-174-email-hpEYAr",
+        "f82eaf2f-9b48-41e4-967d-96bc41e9e769",
+        "30df4a82-662d-4d4c-99ad-634ab3895822",
+        ".jait/artifacts/gateway-rust/cycle-175-pause-c81jxY",
+        "619890e8",
+        "651d10fb-519f-4abf-a0e3-ca19396cf828"
+      ],
+      "remaining": "Complete comparative review of source selection, account scoping, mail and Messenger snapshots, refresh lifecycle, and named binary regressions for calendar and inbox snapshot consistency."
     },
     {
       "reference": "packages/gateway/src/services/agent-work.ts",
       "reference_sha256": "6489a0b3e88bed3d85becf5c70b8f3eea9087c28ed0f16074a6b4a432c9d11cb",
-      "status": "unreviewed",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Awaiting initial review.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Map native behavior and verify against the reference."
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/agent_work.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_boot_services.rs"
+      ],
+      "targets": [
+        "binary_boot_services"
+      ],
+      "review": "Cycle 182 compares persistence of responsibility peer questions through the TypeScript service and the offline Rust gateway. Rust rejects an outcome with an embedded NUL in one question and queues valid Unicode questions for authorized peers.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "/home/jakob/jait/.jait/artifacts/gateway-rust/cycle-182-peer-question-NTSB3Q/reference.log",
+        "Isolated Rust gateway, terminal execution 42eb7892-5fa3-40a2-8e21-a7af3e3de935"
+      ],
+      "remaining": "Complete assertion-equivalence review of subscription authorization, event ingestion, work recovery, source evidence, and handoff/result transitions across all sources."
     },
     {
       "reference": "packages/gateway/src/services/artificial-analysis.ts",
@@ -4661,7 +5092,7 @@
       "reference_sha256": "0a3584a3f70cf9811f9aed78e2a83abd684a3c38acd6d2ee6bdb0b9fa354c91a",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/services/background_command_monitor.rs",
+        "packages/gateway-rust/crates/execution/src/execution/background_command_monitor.rs",
         "packages/gateway-rust/crates/execution/src/execution/completion_output.rs",
         "packages/gateway-rust/crates/execution/src/execution/command_wait.rs"
       ],
@@ -6183,7 +6614,7 @@
         "packages/gateway-rust/src/services/ollama_device_auth.rs",
         "packages/gateway-rust/src/services/provider_quota_fetchers.rs",
         "packages/gateway-rust/src/services/ollama_usage_setup.rs",
-        "packages/gateway-rust/src/services/subscription_usage_fetchers.rs"
+        "packages/gateway-rust/crates/providers/src/services/subscription_usage_fetchers.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_ollama_device_auth.rs",
@@ -6398,14 +6829,25 @@
     {
       "reference": "packages/gateway/src/services/orchestration/inert-workspaces.ts",
       "reference_sha256": "906daa70780fa5a0c645a04e7ebcd2d0fb6cf913f73b0491e6cd3abdb7109f42",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "2026-12-16 disposition: TS file is a test-only WorkspaceProvider double imported only by 11 *.test.ts files (plan-runs, executor/orchestrator tests, plan-tools) and never by production code; it models no runtime behavior. Rust plan integration uses a concrete owned-Git workspace (src/runtime/plan_integration/workspace.rs) without a provider trait; scheduling/lease/recovery is covered by src/services/plan_runs.rs tests and workspace semantics by real temporary-checkout tests in src/runtime/plan_integration/workspace/tests.rs. No production port is required; no native credit claimed.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "The TypeScript fixture has a Rust test-only counterpart in tests/plans/inert_workspaces.rs, registered in tests/binary_plans_routes.rs. Source review confirms the constant placeholder path and branch, clean scope, and no integration. Run the focused fixture test on the current checkout once the gateway compiles. Production uses the concrete owned-Git workspace."
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/tests/plans/inert_workspaces.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/plans/inert_workspaces.rs"
+      ],
+      "targets": [
+        "binary_plans_routes"
+      ],
+      "review": "The test-only native workspace provider matches the TypeScript double. Independent callers receive fresh placeholder locations and scope results, and integration never merges changes.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Offline TypeScript workspace-double reference and frozen Rust fixture logs: .jait/artifacts/gateway-rust/inert-workspaces-frozen-evidence-TOfrki",
+        "Exact isolated Rust case passed in Jait terminal execution 06880862-56de-4030-abfb-799e95d1ed14.",
+        "Network-isolated TypeScript comparison, terminal execution 21754eb5-38ef-4d82-b85b-0a725558c417: .jait/artifacts/gateway-rust/cycle-154-inert-reference-enO3JE/reviewed-evidence.sha256",
+        "Frozen native workspace fixture regressions, terminal execution 768ba638-a700-41d7-98a1-be3d18e0c039: .jait/artifacts/gateway-rust/cycle-154-inert-native-GOoXeU/reviewed-evidence.sha256"
+      ],
+      "remaining": "Test-only mapping for scheduling fixtures. Production owned-Git workspace behavior is verified through its own scope and integration tests."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/json-schema-lite.ts",
@@ -6747,6 +7189,7 @@
       "native": [
         "packages/gateway-rust/src/services/primary_link.rs",
         "packages/gateway-rust/src/runtime/primary_link.rs",
+        "packages/gateway-rust/crates/node-command/src/lib.rs",
         "packages/gateway-rust/src/runtime/primary_link/command.rs",
         "packages/gateway-rust/src/runtime/primary_link/terminals.rs",
         "packages/gateway-rust/src/runtime/node_ws.rs",
@@ -6917,7 +7360,7 @@
         "packages/gateway-rust/src/services/ollama_device_auth.rs",
         "packages/gateway-rust/src/services/provider_quota_fetchers.rs",
         "packages/gateway-rust/src/services/ollama_usage_setup.rs",
-        "packages/gateway-rust/src/services/subscription_usage_fetchers.rs"
+        "packages/gateway-rust/crates/providers/src/services/subscription_usage_fetchers.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_provider_quota.rs",
@@ -6937,7 +7380,7 @@
       "reference_sha256": "38c265ce1902118176cb7a2089a1fe2607c65d34df37ff7695aae62ec515c2c1",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/services/provider_reset_windows.rs"
+        "packages/gateway-rust/crates/providers/src/services/provider_reset_windows.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_windows.rs",
@@ -7262,8 +7705,8 @@
       "reference_sha256": "29922c4dfa466cb6e73fe799290df9f94f281da0ca2041a0be5de184de54a18c",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/services/subscription_usage_fetchers.rs",
-        "packages/gateway-rust/src/services/html-named-entities.json"
+        "packages/gateway-rust/crates/providers/src/services/subscription_usage_fetchers.rs",
+        "packages/gateway-rust/crates/providers/src/services/html-named-entities.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_subscription_usage.rs",
@@ -7280,7 +7723,7 @@
     },
     {
       "reference": "packages/gateway/src/services/system-one.ts",
-      "reference_sha256": "06f097ac1ae98cd9efceba4dd584e87e7d8ca58160240f18ccb62b3a1a8cedf6",
+      "reference_sha256": "3f4e26aca04f1f141a278937ed08f2880bc695ead9cbd573197013c2238eb59e",
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/services/system_one.rs",
@@ -7292,11 +7735,16 @@
         "tests/contract/reviews/native-system-one.md"
       ],
       "targets": [
-        "gateway_rust_system_one"
+        "gateway_rust_system_one",
+        "services::system_one::tests::ranking_timeout_rejects_unscored_matches_but_preserves_sort_only_input"
       ],
-      "review": "Structured decisions are tenant scoped. The internal visual path prepares bounded PNG screenshots, separates cached observations by image and supports both TypeSafe and compatible chat endpoints. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_system_one (25/25) passed on serial receipt contract-runs/run-jsUipY (exit 0) run 2026-12-18 against the current snapshot; reference_sha256 refreshed and remaining cleared. Prior remaining clause asked to run transport, image preparation, cancellation and cache cases against the new implementation; settled by this passing receipt.",
-      "reviewed_at": "2026-12-18",
-      "evidence": "contract-runs/run-jsUipY",
+      "review": "The reviewed change rejects unscored candidates after a failed relevance check while preserving order for a sort-only call. The native timeout test exercises both paths. The current reference suite covers both policies alongside tenant-scoped decisions, cancellation and response handling.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "contract-runs/run-jsUipY",
+        "cargo-runs/run-PcdF3A",
+        "TypeScript reference tests 3808394a-d850-428d-a574-406f8096e675"
+      ],
       "remaining": null
     },
     {
@@ -7405,7 +7853,7 @@
     {
       "reference": "packages/gateway/src/services/thread-router.ts",
       "reference_sha256": "d98fd82a73d98aaa6799c33ad9d7028b9571ad1859bc681f28ec29df9446106d",
-      "status": "verified",
+      "status": "partial",
       "native": [
         "packages/gateway-rust/src/services/thread_router.rs"
       ],
@@ -7418,7 +7866,7 @@
       "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Pure native routing policy. Recommendations carry no execution authority.\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_services_evidence call jait_gateway directly through 9 focused checks in module(s) thread_router; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-services.json. Worker note: classify_intent weighting + word-boundary matching, strict score>bestScore and general/0.3 fallback, match_skills explicit-first/threshold>=2/top-2 cap, routed_at dedup, reason strings, 3-item coding delegation and prompt short-circuit. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_services_evidence passed (code 0) on serial receipt contract-runs/run-Wy76I0 run 2026-12-18 against the current snapshot; reference_sha256 refreshed to the current reference file and remaining cleared. That receipt's overall exit was 101 because gateway_rust_catalog and gateway_rust_platform_evidence_b failed; those rows were not flipped.",
       "reviewed_at": "2026-12-18",
       "evidence": "contract-runs/run-Wy76I0",
-      "remaining": null
+      "remaining": "Revalidate native parity after the core skill routing and discovery changes. The recorded evidence covers the previous reference."
     },
     {
       "reference": "packages/gateway/src/services/thread-title.ts",
@@ -7461,7 +7909,7 @@
       "reference_sha256": "e5010492ae5acbcd0160cc27a994afee584cb61472ac8a23572802b104c981f7",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/src/services/usage_refresh_cache.rs",
+        "packages/gateway-rust/crates/providers/src/services/usage_refresh_cache.rs",
         "packages/gateway-rust/crates/core/src/time.rs"
       ],
       "contracts": [
@@ -7483,7 +7931,7 @@
       "reference_sha256": "218f9fbd7bde4d31ef27391f0ba0aef3baa56607597fa815d4aca744b53057cc",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/services/usage_summary.rs",
+        "packages/gateway-rust/crates/providers/src/services/usage_summary.rs",
         "packages/gateway-rust/crates/core/src/time.rs"
       ],
       "contracts": [
@@ -7585,6 +8033,27 @@
       "remaining": null
     },
     {
+      "reference": "packages/gateway/src/services/worker-skills.ts",
+      "reference_sha256": "5d020704eedf6ce153a9d68a92ea59cab1cb850b89aa0c5de370750d39411520",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/skills_mount.rs"
+      ],
+      "contracts": [
+        "packages/gateway/src/services/worker-skills.test.ts",
+        "packages/gateway-rust/src/runtime/skills_mount.rs"
+      ],
+      "targets": [
+        "runtime::skills_mount::worker_skill_tests::"
+      ],
+      "review": "The worker reads enabled bundled workflows inside the owned thread and profile scope. Pinned lists and the allowed skill root constrain selection.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "TypeScript worker scope and bundled instruction tests, terminal 840b0d21-ee79-4f2d-a544-11885cf4d2ac"
+      ],
+      "remaining": "Verify worker instruction delivery and discovery of selected non-core skills against the current TypeScript worker."
+    },
+    {
       "reference": "packages/gateway/src/sessions/contracts.ts",
       "reference_sha256": "0e0f8111f2b36413c08a189b009d88d91879037bed23e0e9baf49be327f089ca",
       "status": "verified",
@@ -7608,7 +8077,7 @@
     {
       "reference": "packages/gateway/src/skills/index.ts",
       "reference_sha256": "b26c0b6395b2049b3c7f1d96c0d5fb1c281c84ef3a85d16b96b503aab7bbf246",
-      "status": "verified",
+      "status": "partial",
       "native": [
         "packages/gateway-rust/src/integrations/skills/mod.rs"
       ],
@@ -7621,7 +8090,7 @@
       "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Native skill discovery and registry. Filesystem entrypoints are synchronous:\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_platform_evidence_b call jait_gateway directly through 5 focused checks in module(s) skills_index; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-platform.json. Worker note: User skills dir resolution (absolute override required), frontmatter name/description required, YAML alias not expanded, hidden/malformed dirs skipped, byte budget, discovery prompt shape. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_platform_evidence_b (37/37) passed on serial receipt contract-runs/run-LprTgS (overall exit 0) run 2026-12-18 against the current snapshot; reference_sha256 refreshed and remaining cleared. Fix in this batch: os.screenshot error interpolates an absent exit code as undefined like TS (was null).",
       "reviewed_at": "2026-12-18",
       "evidence": "contract-runs/run-LprTgS",
-      "remaining": null
+      "remaining": "Revalidate native parity after the core skill routing and discovery changes. The recorded evidence covers the previous reference."
     },
     {
       "reference": "packages/gateway/src/skills/install.ts",
@@ -7664,30 +8133,44 @@
     {
       "reference": "packages/gateway/src/surfaces/browser-bench/fixture-site.ts",
       "reference_sha256": "f9c791ace68701c43542c56ecbd250f11104d29baa14299a865e1a9961600cfb",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Imported by browser-flow.bench.test.ts and browser-speed.integration.test.ts as a synthetic storefront. The fixture has no production replacement requirement.",
-      "reviewed_at": null,
-      "evidence": [
-        "docs/gateway-rust-replacement-board.md"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/tests/binary_browser_checkout.rs"
       ],
-      "remaining": null
+      "contracts": [
+        "packages/gateway-rust/tests/binary_browser_checkout.rs"
+      ],
+      "targets": [
+        "binary_browser_checkout"
+      ],
+      "review": "The isolated test-only Rust checkout fixture exercises the composed preview proxy with owner and non-owner sessions. Both fixtures preserve the normal checkout redirect and missing-terms controls. The Rust fixture also rejects an all-whitespace name and bounds form submissions.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Network-isolated TypeScript checkout comparison, terminal execution 36107586-4bc0-4133-a125-cbea6d0da01f: .jait/artifacts/gateway-rust/cycle-150-checkout-reference-vjAE4z/reference.json",
+        "Frozen Rust checkout regression, terminal execution 43ccbc04-af61-4b99-b2f6-59c8acff4082: .jait/artifacts/gateway-rust/cycle-150-native-checkout-retry-Ff04CT/reviewed-evidence.sha256"
+      ],
+      "remaining": "The synthetic storefront routes beyond this checkout slice, browser script execution, and the benchmark journey and latency reports have separate coverage requirements."
     },
     {
       "reference": "packages/gateway/src/surfaces/browser-bench/flow.ts",
       "reference_sha256": "94494f209a83bc66ad6262cdc89db74f5f0069e9c08a411487d7fe998bff3c01",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Imported by browser-flow.bench.test.ts and browser-speed.integration.test.ts for synthetic journey and timing infrastructure. Browser contracts and performance require separate evidence.",
-      "reviewed_at": null,
-      "evidence": [
-        "docs/gateway-rust-replacement-board.md"
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/tests/binary_browser_benchmark_summary.rs"
       ],
-      "remaining": null
+      "contracts": [
+        "packages/gateway-rust/tests/binary_browser_benchmark_summary.rs"
+      ],
+      "targets": [
+        "binary_browser_benchmark_summary"
+      ],
+      "review": "The offline Rust timing fixture matches TypeScript total and per-tool statistics for complete checkout samples. The native fixture checks the ordered step and tool identities and rejects incomplete or incompatible samples before producing a report.",
+      "reviewed_at": "2026-12-28",
+      "evidence": [
+        "Network-isolated TypeScript timing comparison, terminal execution 618acb18-6b58-4d77-9018-eee10ed6ddb1: .jait/artifacts/gateway-rust/cycle-151-browser-summary-reference-sOarND/reference.json",
+        "Frozen Rust timing regressions, terminal execution d348a784-5790-4445-b1ae-ec093a80dffb: .jait/artifacts/gateway-rust/cycle-151-browser-summary-native-p9wEYj/reviewed-evidence.sha256"
+      ],
+      "remaining": "Test-only translation of total and per-tool summaries. The full browser journey, browser driving, per-step reports and live performance require separate evidence."
     },
     {
       "reference": "packages/gateway/src/surfaces/browser-cursor.cjs",
@@ -8887,14 +9370,27 @@
     {
       "reference": "packages/gateway/src/tools/input-redaction.ts",
       "reference_sha256": "00d17420772c8ae977948881a4e7db03d90a02cf0d52c3f0db4379679083efd1",
-      "status": "unreviewed",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Awaiting initial review.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Map native behavior and verify against the reference."
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/tools/registry.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/utcp_audit_input.rs",
+        "tests/contract/tests/gateway_rust_tool_registry.rs"
+      ],
+      "targets": [
+        "utcp_audit_input",
+        "gateway_rust_tool_registry"
+      ],
+      "review": "Cycle 166 verified the UTCP audit copy against the TypeScript helper using synthetic inputs. Rust redacts compact proxy authorization keys that TypeScript leaves visible. The exact execution input, unrelated identifier fields, and stored-config and OpenAPI classifications retain their existing behavior.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "cycle-166-audit-compatibility-jiTEIn",
+        "cycle-166-audit-reference-hczN8y",
+        "cycle-166-audit-scoped-native-n1n2wj",
+        "cycle-166-scoped-registry-w7ImQ4"
+      ],
+      "remaining": "Complete matched review of the exported key classifier and its use by all TypeScript callers before claiming full source coverage."
     },
     {
       "reference": "packages/gateway/src/tools/link-tools.ts",
@@ -9141,7 +9637,7 @@
       "native": [
         "packages/gateway-rust/src/tools/mobile_alarm.rs",
         "packages/gateway-rust/src/tools/mobile-alarm-metadata.json",
-        "packages/gateway-rust/src/services/subscription_usage_fetchers.rs"
+        "packages/gateway-rust/crates/providers/src/services/subscription_usage_fetchers.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_mobile_alarm.rs",
@@ -9445,8 +9941,8 @@
       "reference_sha256": "79f500b9ffe2d83f8ad4434cd5e1a47bc977bd8d4a827c29f27027b30d03102e",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
-        "packages/gateway-rust/crates/core/src/prompts/assets.json"
+        "packages/gateway-rust/crates/prompts/src/lib.rs",
+        "packages/gateway-rust/crates/prompts/src/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9467,8 +9963,8 @@
       "reference_sha256": "8d7340afe952f589f90b22beec22fd2681a27f0a1dc9cc8020731498122ff1e9",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
-        "packages/gateway-rust/crates/core/src/prompts/assets.json"
+        "packages/gateway-rust/crates/prompts/src/lib.rs",
+        "packages/gateway-rust/crates/prompts/src/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9489,8 +9985,8 @@
       "reference_sha256": "3ce2870691528e7ced39e22b55af773828a0816128054e57fcb96dd6a8b228d0",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
-        "packages/gateway-rust/crates/core/src/prompts/assets.json"
+        "packages/gateway-rust/crates/prompts/src/lib.rs",
+        "packages/gateway-rust/crates/prompts/src/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9511,8 +10007,8 @@
       "reference_sha256": "e02bc1f54b767a1993dc316ee4f36877259608b7591e7b527ec6a36ad65a23bc",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
-        "packages/gateway-rust/crates/core/src/prompts/assets.json"
+        "packages/gateway-rust/crates/prompts/src/lib.rs",
+        "packages/gateway-rust/crates/prompts/src/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9533,8 +10029,8 @@
       "reference_sha256": "1133f886f94d4376d35ed08495506ca5e158578f9fd66fbc58ef8efb404bf596",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
-        "packages/gateway-rust/crates/core/src/prompts/assets.json"
+        "packages/gateway-rust/crates/prompts/src/lib.rs",
+        "packages/gateway-rust/crates/prompts/src/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9555,8 +10051,8 @@
       "reference_sha256": "c83a6e9fe8e2e7c3e5854b1eb65b977f86ede2df798b4796863ec4a59ce99772",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
-        "packages/gateway-rust/crates/core/src/prompts/assets.json"
+        "packages/gateway-rust/crates/prompts/src/lib.rs",
+        "packages/gateway-rust/crates/prompts/src/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9577,8 +10073,8 @@
       "reference_sha256": "2136781288a96dd2dd9cd482cbda273e651448c3fbd97194613b29f753072d1b",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
-        "packages/gateway-rust/crates/core/src/prompts/assets.json"
+        "packages/gateway-rust/crates/prompts/src/lib.rs",
+        "packages/gateway-rust/crates/prompts/src/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9599,8 +10095,8 @@
       "reference_sha256": "02f122fdbaf3b0f013cc3d889c97f13edd4267690d1c83c50445a549eed366d6",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
-        "packages/gateway-rust/crates/core/src/prompts/assets.json"
+        "packages/gateway-rust/crates/prompts/src/lib.rs",
+        "packages/gateway-rust/crates/prompts/src/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9621,8 +10117,8 @@
       "reference_sha256": "55aec1154dbeb3acce90cebc4a35a34a78b4a432fafc13adefc60aaaeb20e446",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
-        "packages/gateway-rust/crates/core/src/prompts/assets.json"
+        "packages/gateway-rust/crates/prompts/src/lib.rs",
+        "packages/gateway-rust/crates/prompts/src/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9643,8 +10139,8 @@
       "reference_sha256": "eddbf450322119227f50a1d5fbd5ad146e47afe88d20332f97b4a55d3437dc88",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
-        "packages/gateway-rust/crates/core/src/prompts/assets.json"
+        "packages/gateway-rust/crates/prompts/src/lib.rs",
+        "packages/gateway-rust/crates/prompts/src/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9665,8 +10161,8 @@
       "reference_sha256": "a6f953b88756720da5e78217403412ddf63aa59311c1b9629241e47b3da40495",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
-        "packages/gateway-rust/crates/core/src/prompts/assets.json"
+        "packages/gateway-rust/crates/prompts/src/lib.rs",
+        "packages/gateway-rust/crates/prompts/src/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9688,8 +10184,8 @@
       "reference_sha256": "b68a0aa9a00b9e1626cb7bf882764d815841d9dbbfef740c6b8be9da85f1d22c",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
-        "packages/gateway-rust/crates/core/src/prompts/assets.json"
+        "packages/gateway-rust/crates/prompts/src/lib.rs",
+        "packages/gateway-rust/crates/prompts/src/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9710,8 +10206,8 @@
       "reference_sha256": "b46550cff34ba2ce1b6b08f4fd01bd901d85b722c5b96a164e1b4963b0de8f7b",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
-        "packages/gateway-rust/crates/core/src/prompts/assets.json"
+        "packages/gateway-rust/crates/prompts/src/lib.rs",
+        "packages/gateway-rust/crates/prompts/src/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9732,8 +10228,8 @@
       "reference_sha256": "492bb1120c725a2cfa0c1aa425abd3cbbfe1b1c94c25c8795f038b7567e5e30a",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
-        "packages/gateway-rust/crates/core/src/prompts/assets.json"
+        "packages/gateway-rust/crates/prompts/src/lib.rs",
+        "packages/gateway-rust/crates/prompts/src/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9754,8 +10250,8 @@
       "reference_sha256": "55202f4ccc13b6be997081aa06e921ba975a365c7b99d2a6042677b90b809277",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
-        "packages/gateway-rust/crates/core/src/prompts/assets.json"
+        "packages/gateway-rust/crates/prompts/src/lib.rs",
+        "packages/gateway-rust/crates/prompts/src/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9780,8 +10276,8 @@
       "reference_sha256": "26a218f2a4ea9ea4ea3ade2a687355e1cf3cfb7268b582c56c9c3c2290746d57",
       "status": "verified",
       "native": [
-        "packages/gateway-rust/crates/core/src/prompts/mod.rs",
-        "packages/gateway-rust/crates/core/src/prompts/assets.json"
+        "packages/gateway-rust/crates/prompts/src/lib.rs",
+        "packages/gateway-rust/crates/prompts/src/assets.json"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_prompts.rs",
@@ -9912,14 +10408,27 @@
     {
       "reference": "packages/gateway/src/tools/resource-worker.ts",
       "reference_sha256": "5711f1f322d9895c4ccbf3d3ede61bbf443f5b578503731369c0eb9a6e8c745c",
-      "status": "unreviewed",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Awaiting initial review.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Map native behavior and verify against the reference."
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/application.rs",
+        "packages/gateway-rust/src/runtime/node_ws.rs",
+        "packages/gateway-rust/src/runtime/query_tools.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/nodes/resource_workers.rs"
+      ],
+      "targets": [
+        "resource_workers::resource_worker_list_requires_current_paired_owner"
+      ],
+      "review": "The Rust list action retains one-time consent and reports sharing and terminal permission only for an owner with a current paired Windows worker. The offline TypeScript control plane listed a worker registered under a signed-in socket without a paired credential.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "Offline TypeScript worker discovery, terminal execution 16f3eef5-cd8d-4938-9f02-06c86e253720",
+        "Retested TypeScript comparisons, terminal execution 864ccc15-9d15-49b1-9066-7a51661394af",
+        "Isolated Rust gateway, terminal execution 54c9424d-61e8-47a2-8218-ecb4e3deb4e0"
+      ],
+      "remaining": "Remote status, start, result and background job tracking still need native implementation and review."
     },
     {
       "reference": "packages/gateway/src/tools/sandbox-background-terminal.ts",
@@ -9927,7 +10436,7 @@
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/tools/sandbox_background_terminal.rs",
-        "packages/gateway-rust/src/services/background_command_monitor.rs"
+        "packages/gateway-rust/crates/execution/src/execution/background_command_monitor.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_sandbox_terminal.rs",
@@ -10178,7 +10687,7 @@
     {
       "reference": "packages/gateway/src/tools/skill-discovery-tools.ts",
       "reference_sha256": "33af04ce6d5f9d151038f4bb780820f272761175490dc622ff5f870b118f5ab9",
-      "status": "verified",
+      "status": "partial",
       "native": [
         "packages/gateway-rust/src/tools/skill_discovery.rs",
         "packages/gateway-rust/src/tools/skill-discovery-metadata.json"
@@ -10194,7 +10703,7 @@
       "review": "Installed enabled search/read tool pair with complete metadata, Unicode scoring/lowercase, exact limit and UTF-16 description semantics, trusted registry-only file lookup, UTF-8 replacement and exact POSIX dirname spelling. Ten differential tests against real registry/tools/files, six native checks and four restored mutations caught by both suites. Registry, locale/Windows, Unicode version and production activation boundaries documented.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": null
+      "remaining": "Revalidate native parity after the core skill routing and discovery changes. The recorded evidence covers the previous reference."
     },
     {
       "reference": "packages/gateway/src/tools/skill-tools.ts",
@@ -10507,26 +11016,46 @@
     {
       "reference": "packages/gateway/src/tools/utcp-server-tools.ts",
       "reference_sha256": "0c2b353b633741ab90c1974f4e7a492c3c707ecebadbe58ca5ab550392addcaa",
-      "status": "unreviewed",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Awaiting initial review.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Map native behavior and verify against the reference."
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/utcp.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_utcp_approval.rs"
+      ],
+      "targets": [
+        "binary_utcp_approval"
+      ],
+      "review": "Cycle 169 verified an existing Rust listing safeguard through the authenticated binary. When two saved rows share an ID, neither owner sees that ID in either file order. Each owner still sees their unique row, and the saved file stays byte-for-byte intact. The isolated TypeScript reference listed the shared ID under the later row’s owner in both file orders.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "cycle-169-list-both-orders-x8EKAL",
+        "matrix-batch-s7b9yka8"
+      ],
+      "remaining": "Review the rest of the listing contract and the manual review, add and removal flows. Manual writes require authenticated consent, cancellation and a fresh stored-owner check under the commit lock."
     },
     {
       "reference": "packages/gateway/src/tools/utcp-vault.ts",
       "reference_sha256": "6556dcd93d0f889755e9f7e3879d9930e9d1d502176cb8d5e7c6dcc1703ad52b",
-      "status": "unreviewed",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "Awaiting initial review.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Map native behavior and verify against the reference."
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/utcp/discovery/vault.rs",
+        "packages/gateway-rust/src/runtime/utcp/startup/live.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_boot_services.rs"
+      ],
+      "targets": [
+        "binary_boot_services"
+      ],
+      "review": "Cycle 168 verified stored-owner vault discovery and response redaction for saved public HTTPS tools. The matched TypeScript redactor left a credential match after replacement. Rust withholds the response when a string value still matches after replacement, while ordinary redaction continues to work.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "cycle-168-vault-rewrite-reference-ILvP3e",
+        "cycle-168-vault-native-nH5BfL",
+        "matrix-batch-yib2f46l"
+      ],
+      "remaining": "Review the rest of the TypeScript variable loader, interactive and live manual flows, and additional authentication and transport shapes."
     },
     {
       "reference": "packages/gateway/src/tools/validate.ts",
@@ -10599,7 +11128,7 @@
         "packages/gateway-rust/src/runtime/chat_tools.rs",
         "packages/gateway-rust/src/runtime/chat_sessions.rs",
         "packages/gateway-rust/src/runtime/chat_settings.rs",
-        "packages/gateway-rust/src/services/background_command_monitor.rs",
+        "packages/gateway-rust/crates/execution/src/execution/background_command_monitor.rs",
         "packages/gateway-rust/src/tools/core.rs"
       ],
       "contracts": [],
@@ -10764,5 +11293,5 @@
       "remaining": "The composition root mounts WebSocket transport, owner snapshots and paired-device operations. Replay current client flows with concurrent users, cancellation and reconnects before claiming full event parity."
     }
   ],
-  "updated_at": "2026-12-18T11:36:23.407Z"
+  "updated_at": "2026-12-29T08:52:14.806Z"
 }

@@ -149,6 +149,22 @@ fn provider_todos_map_unknown_statuses_nullish_fields_and_javascript_string_valu
 }
 
 #[test]
+fn provider_todos_accept_run_whitespace_and_fall_back_to_valid_steps() {
+    let v = todos(vec![
+        json!({"name":"run\tupdate_steps","args":{"steps":[{"text":"write","status":" DONE "}]}}),
+        json!({"name":"RUN\u{feff}todo_write","args":{"todos":null,"steps":[{"text":"read","status":"\u{feff}in_progress"}]}}),
+        json!({"name":"write_todos","args":{"todos":false,"steps":[{"text":"fallback"}]}}),
+        json!({"name":"run todo","args":{"todos":[],"steps":[{"text":"ignored"}]}}),
+        json!({"name":"runtodo","args":{"steps":[{"text":"ignored"}]}}),
+    ]);
+    assert_eq!(v[0][0]["status"], "completed");
+    assert_eq!(v[1][0]["status"], "in-progress");
+    assert_eq!(v[2][0]["title"], "fallback");
+    assert_eq!(v[3], json!([]));
+    assert!(v[4].is_null());
+}
+
+#[test]
 fn undefined_json_and_empty_requests_have_the_source_zero_costs() {
     let v = estimates(vec![
         json!({"text":"","messages":[],"schemas":[],"window":0}),

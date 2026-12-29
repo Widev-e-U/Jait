@@ -131,6 +131,19 @@ async fn secret_prompts_are_answered_and_cancelled_by_their_owner_only() {
     assert_eq!(listed(bob.clone()).await, 0, "other users cannot see it");
 
     let submit = format!("/api/secrets/requests/{}/submit", first.id);
+    for (caller, status, message) in [
+        (&bob, 404, "Secret request not found"),
+        (&alice, 400, "Secret value is required"),
+    ] {
+        let rejected = post(submit.clone(), caller.clone(), serde_json::json!({})).await;
+        assert_eq!(rejected.status(), status);
+        assert_eq!(
+            rejected.json::<serde_json::Value>().await.unwrap(),
+            serde_json::json!({"error":message})
+        );
+        assert_eq!(listed(alice.clone()).await, 1);
+        assert_eq!(listed(bob.clone()).await, 0);
+    }
     let body = serde_json::json!({"value":"s3cret","remember":true});
     assert_eq!(
         post(submit.clone(), bob.clone(), body.clone())

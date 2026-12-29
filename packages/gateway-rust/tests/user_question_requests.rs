@@ -105,12 +105,23 @@ async fn pending_questions_are_answered_and_cancelled_by_their_owner_only() {
         })
     };
     let first = ask("first");
-    let listed = |token: String| {
+    let unowned = [None, Some(""), Some(" \t")].map(|owner| {
+        (
+            owner,
+            questions.ask(QuestionInput {
+                session_id: "s1".into(),
+                user_id: owner.map(str::to_owned),
+                title: Some("Internal question".into()),
+                ..Default::default()
+            }),
+        )
+    });
+    let listed = |token: String, query: &'static str| {
         let client = client.clone();
         let base = base.clone();
         async move {
             client
-                .get(format!("{base}/api/user-questions/requests"))
+                .get(format!("{base}/api/user-questions/requests{query}"))
                 .bearer_auth(token)
                 .send()
                 .await
@@ -120,11 +131,41 @@ async fn pending_questions_are_answered_and_cancelled_by_their_owner_only() {
                 .unwrap()["requests"]
                 .as_array()
                 .unwrap()
-                .len()
+                .iter()
+                .map(|question| question["id"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
         }
     };
-    assert_eq!(listed(alice.clone()).await, 1);
-    assert_eq!(listed(bob.clone()).await, 0, "other users cannot see it");
+    for query in ["", "?sessionId=s1"] {
+        assert_eq!(listed(alice.clone(), query).await, [first.id.clone()]);
+        assert!(listed(bob.clone(), query).await.is_empty());
+    }
+    assert!(listed(alice.clone(), "?sessionId=s2").await.is_empty());
+
+    for (owner, mut request) in unowned {
+        for (operation, body) in [
+            ("submit", json!({"answers":{"q1":{"selected":["a"]}}})),
+            ("cancel", json!({})),
+        ] {
+            let response = post(
+                format!("/api/user-questions/requests/{}/{operation}", request.id),
+                alice.clone(),
+                body,
+            )
+            .await;
+            assert_eq!(response.status(), 409);
+            assert_eq!(
+                response.json::<Value>().await.unwrap(),
+                json!({"error":"Question request already resolved"})
+            );
+        }
+        assert!(matches!(
+            request.result.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        assert!(questions.cancel(&request.id, owner));
+        assert!(request.result.await.unwrap().is_none());
+    }
 
     // Another user can neither answer nor cancel it.
     let submit = format!("/api/user-questions/requests/{}/submit", first.id);
@@ -145,7 +186,7 @@ async fn pending_questions_are_answered_and_cancelled_by_their_owner_only() {
         .status(),
         403
     );
-    assert_eq!(listed(alice.clone()).await, 1);
+    assert_eq!(listed(alice.clone(), "").await, [first.id.clone()]);
 
     // The owner answers: the waiting agent receives the normalized answer.
     assert_eq!(
@@ -154,17 +195,23 @@ async fn pending_questions_are_answered_and_cancelled_by_their_owner_only() {
             .status(),
         200
     );
+    assert_eq!(
+        post(
+            submit,
+            alice.clone(),
+            json!({"answers":{"q1":{"selected":["late"]}}})
+        )
+        .await
+        .status(),
+        409,
+        "already resolved"
+    );
     let answer = first.result.await.unwrap().expect("answered");
     assert_eq!(
         answer["answers"]["q1"]["selected"],
         serde_json::json!(["a"])
     );
-    assert_eq!(listed(alice.clone()).await, 0);
-    assert_eq!(
-        post(submit, alice.clone(), body).await.status(),
-        409,
-        "already resolved"
-    );
+    assert!(listed(alice.clone(), "").await.is_empty());
 
     // Cancelling resolves the waiter with no answer.
     let second = ask("second");
@@ -179,7 +226,7 @@ async fn pending_questions_are_answered_and_cancelled_by_their_owner_only() {
         200
     );
     assert!(second.result.await.unwrap().is_none());
-    assert_eq!(listed(alice.clone()).await, 0);
+    assert!(listed(alice.clone(), "").await.is_empty());
 
     let create_session = || async {
         let response = post("/api/sessions".into(), alice.clone(), json!({})).await;

@@ -1,0 +1,10 @@
+#!/bin/sh
+IFS= read -r request
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"authMethods":[{"id":"claude-login","name":"Claude login","_meta":{"terminal-auth":{"command":"claude","args":["auth","login"],"label":"Claude Code"}}}]}}'
+IFS= read -r second || exit 0
+case "$second" in
+  *'"authenticate"'*) : > "${HOME:?}/state/claude-authenticate" ;;
+  *'"logout"'*) : > "${HOME:?}/state/claude-logout" ;;
+esac
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
+IFS= read -r more

@@ -198,7 +198,25 @@ async fn skill_toggle_updates_the_discovered_registry_through_the_binary() {
     let initial = read_skill().await;
     assert_eq!(initial["enabled"], true);
 
+    for raw in [
+        r#"{"enabled":true,"enabled":false}"#,
+        r#"{"enabled":null,"enabl\u0065d":false}"#,
+    ] {
+        let rejected = client
+            .patch(&skill_url)
+            .bearer_auth(&token)
+            .header("content-type", "application/json")
+            .body(raw)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), 400);
+        assert_eq!(read_skill().await, initial);
+    }
+
     for (body, enabled) in [
+        (json!({"enabled":false,"metadata":{"enabled":true}}), false),
+        (json!({"enabled":true}), true),
         (json!({"enabled": false}), false),
         (json!({"enabled": "true"}), false),
         (json!({"enabled": true}), true),
@@ -275,23 +293,30 @@ async fn skill_tool_install_executes_npm_and_refreshes_bin_cache_through_the_bin
     let project = project.canonicalize().unwrap();
     let bin_dir = bin_dir.canonicalize().unwrap();
 
-    let npm_path = bin_dir.join("npm");
-    std::fs::write(
-        &npm_path,
-        format!(
-            "#!/bin/sh\nset -eu\n[ -z \"${{JWT_SECRET:-}}\" ] || exit 8\n[ \"$#\" = 4 ] && [ \"$1\" = install ] && [ \"$2\" = -g ] && [ \"$3\" = -- ] || exit 9\nif [ \"$4\" = fail-pkg ]; then\n  echo \"simulated npm failure\" >&2\n  exit 7\nfi\nif [ \"$4\" = '@scope/demo-tool' ]; then\n  printf '%s' \"$4\" > \"{}/installed-pkg\"\n  printf '#!/bin/sh\\nexit 0\\n' > \"{}/demo-tool\"\n  /bin/chmod 755 \"{}/demo-tool\"\n  echo \"installed $4\"\n  exit 0\nfi\nexit 10\n",
-            root.display(),
-            bin_dir.display(),
-            bin_dir.display(),
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&npm_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = include_str!("fixtures/offline-commands/skills/npm");
+    let npm_dir = if let Some(path) = std::env::var_os("JAIT_TEST_SKILL_NPM") {
+        let path = PathBuf::from(path);
+        assert_eq!(
+            path,
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/offline-commands/skills/npm")
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), script.as_bytes());
+        path.parent().unwrap().to_path_buf()
+    } else {
+        let path = root.join("npm");
+        std::fs::create_dir(&path).unwrap();
+        let npm = path.join("npm");
+        std::fs::write(&npm, script).unwrap();
+        std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    let search = std::env::join_paths([&npm_dir, &bin_dir]).unwrap();
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
         .env_clear()
         .env("HOME", &root)
-        .env("PATH", &bin_dir)
+        .env("PATH", search)
         .env("JAIT_RUST_APPLICATION", "1")
         .env("JAIT_RUST_PORT", "0")
         .env("JAIT_RUST_PROJECT_ROOT", &project)
@@ -374,6 +399,25 @@ async fn skill_tool_install_executes_npm_and_refreshes_bin_cache_through_the_bin
     }
     assert!(!root.join("installed-pkg").exists());
 
+    let install_url = format!("{}/api/skills/demo/install-tool", gateway.base);
+    let post = |raw: &'static str| {
+        client
+            .post(&install_url)
+            .header("content-type", "application/json")
+            .body(raw)
+    };
+    let repeated = r#"{"installId":"missing","installId":"npm-demo"}"#;
+    assert_eq!(post(repeated).send().await.unwrap().status(), 401);
+    for raw in [
+        repeated,
+        r#"{"installId":null,"install\u0049d":"npm-demo"}"#,
+    ] {
+        let result = post(raw).bearer_auth(&token).send().await.unwrap();
+        assert_eq!(result.status(), 400);
+        assert!(!root.join("installer-started").try_exists().unwrap());
+        assert!(!bin_dir.join("demo-tool").try_exists().unwrap());
+    }
+
     // Confirm demo-tool is initially reported missing.
     let skills: Vec<Value> = client
         .get(format!("{}/api/skills", gateway.base))
@@ -392,7 +436,7 @@ async fn skill_tool_install_executes_npm_and_refreshes_bin_cache_through_the_bin
     let installed = client
         .post(format!("{}/api/skills/demo/install-tool", gateway.base))
         .bearer_auth(&token)
-        .json(&json!({"installId": "npm-demo"}))
+        .json(&json!({"installId":"npm-demo","metadata":{"installId":"missing"}}))
         .send()
         .await
         .unwrap();
@@ -413,6 +457,12 @@ async fn skill_tool_install_executes_npm_and_refreshes_bin_cache_through_the_bin
     assert_eq!(
         std::fs::read_to_string(root.join("installed-pkg")).unwrap(),
         "@scope/demo-tool"
+    );
+
+    assert!(root.join("installer-started").is_file());
+    assert_eq!(
+        bin_dir.join("demo-tool").canonicalize().unwrap(),
+        npm_dir.join("npm")
     );
 
     // Non-zero npm exit code returns 500 with exit code and stderr.

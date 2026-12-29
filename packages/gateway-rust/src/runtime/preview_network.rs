@@ -405,7 +405,7 @@ impl History {
     }
 }
 
-fn epoch(time: SystemTime) -> f64 {
+pub(super) fn epoch(time: SystemTime) -> f64 {
     time.duration_since(SystemTime::UNIX_EPOCH)
         .map_or(f64::INFINITY, |d| d.as_secs_f64())
 }

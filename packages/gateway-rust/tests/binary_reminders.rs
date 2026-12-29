@@ -342,6 +342,72 @@ async fn reminder_projects_use_owned_live_project_data() {
         .await
         .unwrap();
     assert_eq!(created.status(), 201);
+    let original = created.json::<Value>().await.unwrap()["reminder"].clone();
+    let edit_url = format!("{reminders}/{}", original["id"].as_str().unwrap());
+    let edit = |body: Value| {
+        let request = client.patch(&edit_url).bearer_auth(token).json(&body);
+        async move {
+            let response = request.send().await.unwrap();
+            (
+                response.status().as_u16(),
+                response.json::<Value>().await.unwrap(),
+            )
+        }
+    };
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    seed_source_chat(&db, "owned-link", "owner");
+    seed_source_chat(&db, "foreign-link", "other");
+    let stored = || {
+        db.query_row(
+            "SELECT content,project_id,session_id,updated_at FROM reminders WHERE id=?1",
+            [original["id"].as_str().unwrap()],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .unwrap()
+    };
+    let before = stored();
+    for (field, foreign, kind) in [
+        ("projectId", other_id, "Project"),
+        ("sessionId", "foreign-link", "Session"),
+    ] {
+        let mut body = json!({"content":"Changed","projectId":owner_id,"userId":"other"});
+        body[field] = json!(foreign);
+        let denied = edit(body).await;
+        assert_eq!(
+            denied,
+            (
+                404,
+                json!({"error":"NOT_FOUND","details":format!("{kind} not found")})
+            )
+        );
+        assert_eq!(edit(json!({(field):"missing"})).await, denied);
+        assert_eq!(stored(), before);
+    }
+    let (status, linked) =
+        edit(json!({"projectId":format!(" {owner_id} "),"sessionId":" owned-link "})).await;
+    assert_eq!(status, 200);
+    assert_eq!(linked["reminder"]["sessionId"], "owned-link");
+    assert_eq!(stored().2.as_deref(), Some("owned-link"));
+    assert_eq!(
+        edit(json!({"content":"Updated"})).await.1["reminder"]["sessionId"],
+        "owned-link"
+    );
+    let (status, cleared) = edit(json!({"sessionId":null,"projectId":" "})).await;
+    assert_eq!(status, 200);
+    assert!(cleared["reminder"]["sessionId"].is_null());
+    assert_eq!(stored().1, None);
+    assert_eq!(stored().2, None);
+    assert_eq!(edit(json!({"projectId":owner_id})).await.0, 200);
+    assert_eq!(stored().1.as_deref(), Some(owner_id));
+    drop(db);
     let list = client
         .get(&reminders)
         .bearer_auth(token)
@@ -463,6 +529,17 @@ async fn reminder_projects_use_owned_live_project_data() {
     }
 }
 
+fn seed_source_chat(db: &rusqlite::Connection, id: &str, username: &str) {
+    let inserted = db
+        .execute(
+            "INSERT INTO sessions(id,user_id,status,created_at,last_active_at)
+         SELECT ?1,id,'active','2026-01-01','2026-01-01' FROM users WHERE username=?2",
+            [id, username],
+        )
+        .unwrap();
+    assert_eq!(inserted, 1);
+}
+
 /// Engine memories live in the shared `memories` table, as in the Node gateway. The binary
 /// lists unexpired ones beside the caller's reminders (only for the unfiltered active view)
 /// and `DELETE /api/reminders/:id` forgets one when no reminder has that id.
@@ -485,9 +562,24 @@ async fn engine_memories_are_listed_and_forgotten_through_the_binary() {
         .unwrap();
     let token = owner["access_token"].as_str().unwrap().to_owned();
 
-    // Seed engine entries the way MemoryEngine stores them; one has already expired.
+    let invite = client
+        .post(url("/api/auth/invitations"))
+        .bearer_auth(&token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let other = client.post(url("/api/auth/register"))
+        .json(&json!({"username":"other", "password":"other-pass-123", "invitation":invite["invitation"]}))
+        .send().await.unwrap().json::<Value>().await.unwrap();
+    let other_token = other["access_token"].as_str().unwrap();
     let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
     db.busy_timeout(Duration::from_secs(5)).unwrap();
+    seed_source_chat(&db, "chat-session-1", "owner");
+    seed_source_chat(&db, "chat-session-2", "other");
     for (id, scope, content, surface, source_id, expires) in [
         (
             "engine-chat",
@@ -500,18 +592,42 @@ async fn engine_memories_are_listed_and_forgotten_through_the_binary() {
         (
             "engine-web",
             "contact",
-            "Lives in Berlin",
+            "Imported",
             "web",
-            "web-1",
+            "chat-session-1",
+            None,
+        ),
+        (
+            "engine-other",
+            "contact",
+            "Private",
+            "chat",
+            "chat-session-2",
+            None,
+        ),
+        (
+            "engine-orphan",
+            "project",
+            "Unknown",
+            "chat",
+            "missing",
             None,
         ),
         (
             "engine-expired",
             "project",
-            "Temporary note",
-            "web",
-            "web-2",
-            Some("2000-01-01T00:00:00.000Z"),
+            "Temporary",
+            "chat",
+            "chat-session-1",
+            Some("2000"),
+        ),
+        (
+            "expired-other",
+            "contact",
+            "Private",
+            "chat",
+            "chat-session-2",
+            Some("2000"),
         ),
     ] {
         db.execute(
@@ -520,7 +636,29 @@ async fn engine_memories_are_listed_and_forgotten_through_the_binary() {
         )
         .unwrap();
     }
-    drop(db);
+    db.execute_batch(
+        "CREATE TRIGGER fail_cleanup BEFORE DELETE ON memories
+        WHEN OLD.id='engine-expired' BEGIN SELECT RAISE(ABORT,'private failure'); END;",
+    )
+    .unwrap();
+    let failed = client
+        .get(url("/api/reminders"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(failed.status(), 500);
+    let error = failed.json::<Value>().await.unwrap();
+    assert_eq!(error["message"], "Memory service unavailable");
+    assert!(!error.to_string().contains("private failure"));
+    db.execute_batch("DROP TRIGGER fail_cleanup").unwrap();
+    let count = |id: &str| {
+        db.query_row("SELECT count(*) FROM memories WHERE id=?1", [id], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(count("engine-expired"), 1);
 
     let created = client
         .post(url("/api/reminders"))
@@ -548,11 +686,7 @@ async fn engine_memories_are_listed_and_forgotten_through_the_binary() {
     };
     let listed = list("").await;
     let ids: Vec<&str> = listed.iter().filter_map(|r| r["id"].as_str()).collect();
-    assert_eq!(
-        ids,
-        ["engine-chat", "engine-web", reminder_id.as_str()],
-        "{listed:?}"
-    );
+    assert_eq!(ids, ["engine-chat", reminder_id.as_str()], "{listed:?}");
     assert_eq!(
         listed[0],
         json!({
@@ -564,8 +698,22 @@ async fn engine_memories_are_listed_and_forgotten_through_the_binary() {
             "createdAt": "2026-01-01T00:00:00.000Z", "updatedAt": "2026-01-02T00:00:00.000Z",
         })
     );
-    assert_eq!(listed[1]["sessionId"], Value::Null, "{listed:?}");
-    assert_eq!(listed[1]["tags"], "[\"engine-memory\",\"scope:contact\"]");
+    let export = client
+        .get(url("/api/reminders/export.md"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(export.status(), 200);
+    let markdown = export.text().await.unwrap();
+    assert!(markdown.contains("Own reminder"));
+    assert!(!markdown.contains("Prefers tabs") && !markdown.contains("Private"));
+    assert!(
+        list("?projectId=unknown")
+            .await
+            .iter()
+            .all(|r| r["kind"] != "engine")
+    );
     // Archived and filtered views never include engine memories.
     assert!(
         list("?status=archived")
@@ -580,17 +728,8 @@ async fn engine_memories_are_listed_and_forgotten_through_the_binary() {
             .all(|r| r["kind"] != "engine")
     );
 
-    // The expired entry was pruned by the list.
-    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
-    db.busy_timeout(Duration::from_secs(5)).unwrap();
-    let remaining: i64 = db
-        .query_row(
-            "SELECT count(*) FROM memories WHERE id='engine-expired'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(remaining, 0);
+    assert_eq!(count("engine-expired"), 0);
+    assert_eq!(count("expired-other"), 1);
 
     let delete = |id: String| {
         let request = client
@@ -604,30 +743,77 @@ async fn engine_memories_are_listed_and_forgotten_through_the_binary() {
             )
         }
     };
-    assert_eq!(
-        delete("engine-web".into()).await,
-        (200, json!({"ok": true}))
-    );
-    let (status, body) = delete("engine-web".into()).await;
-    assert_eq!(status, 404, "{body}");
-    assert_eq!(
-        delete(reminder_id.clone()).await,
-        (200, json!({"ok": true}))
-    );
-    let ids: Vec<String> = list("")
+    let missing = delete("absent".into()).await;
+    assert_eq!(missing.0, 404);
+    for id in [
+        "engine-web",
+        "engine-other",
+        "engine-orphan",
+        "expired-other",
+    ] {
+        assert_eq!(delete(id.into()).await, missing);
+        assert_eq!(count(id), 1);
+    }
+    let foreign = client
+        .delete(url("/api/reminders/engine-chat"))
+        .bearer_auth(other_token)
+        .send()
         .await
-        .iter()
-        .filter_map(|r| r["id"].as_str().map(str::to_owned))
-        .collect();
-    assert_eq!(ids, ["engine-chat"]);
-    let gone: i64 = db
-        .query_row(
-            "SELECT count(*) FROM memories WHERE id='engine-web'",
-            [],
-            |r| r.get(0),
-        )
         .unwrap();
-    assert_eq!(gone, 0);
+    assert_eq!(foreign.status(), 404);
+    assert_eq!(count("engine-chat"), 1);
+    // A real reminder wins an ID collision, leaving the memory for the next request.
+    db.execute("INSERT INTO memories(id,scope,content,source_type,source_id,source_surface,created_at,updated_at)
+        VALUES(?1,'project','Collision','tool','chat-session-1','chat','2026','2026')", [&reminder_id]).unwrap();
+    for trigger in [
+        "CREATE TRIGGER prevent_removal BEFORE DELETE ON reminders BEGIN SELECT RAISE(IGNORE); END;",
+        "CREATE TRIGGER prevent_removal AFTER DELETE ON reminders BEGIN SELECT RAISE(FAIL,'private failure'); END;",
+    ] {
+        db.execute_batch(trigger).unwrap();
+        let (status, body) = delete(reminder_id.clone()).await;
+        assert_eq!(status, 500);
+        assert!(!body.to_string().contains("private failure"));
+        let saved: String = db
+            .query_row(
+                "SELECT content FROM reminders WHERE id=?1",
+                [&reminder_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(saved, "Own reminder");
+        assert_eq!(count(&reminder_id), 1);
+        db.execute_batch("DROP TRIGGER prevent_removal").unwrap();
+    }
+    assert_eq!(delete(reminder_id.clone()).await, (200, json!({"ok":true})));
+    assert_eq!(count(&reminder_id), 1);
+    assert_eq!(delete(reminder_id.clone()).await, (200, json!({"ok":true})));
+    assert_eq!(count(&reminder_id), 0);
+    db.execute_batch(
+        "CREATE TRIGGER fail_forget BEFORE DELETE ON memories
+        WHEN OLD.id='engine-chat' BEGIN SELECT RAISE(ABORT,'private failure'); END;",
+    )
+    .unwrap();
+    assert_eq!(delete("engine-chat".into()).await, (500, error));
+    assert_eq!(count("engine-chat"), 1);
+    db.execute_batch(
+        "DROP TRIGGER fail_forget;
+        CREATE TRIGGER late_failure AFTER DELETE ON memories
+        WHEN OLD.id='engine-chat' BEGIN SELECT RAISE(FAIL,'private failure'); END;",
+    )
+    .unwrap();
+    let (status, body) = delete("engine-chat".into()).await;
+    assert_eq!(status, 500);
+    assert_eq!(body["message"], "Memory service unavailable");
+    assert_eq!(count("engine-chat"), 1);
+    db.execute_batch("DROP TRIGGER late_failure").unwrap();
+    assert_eq!(
+        delete("engine-chat".into()).await,
+        (200, json!({"ok":true}))
+    );
+    assert_eq!(delete("engine-chat".into()).await, missing);
+    assert_eq!(count("engine-chat"), 0);
+    assert!(list("").await.is_empty());
+    assert_eq!(count("expired-other"), 1);
 }
 
 #[tokio::test]
@@ -689,6 +875,7 @@ async fn restart_preserves_memory_schedule_and_account_settings() {
     // Engine entries are separate from user reminders. Close the fixture connection before restart.
     {
         let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        seed_source_chat(&db, "fixture", "owner");
         db.execute("INSERT INTO memories(id,scope,content,source_type,source_id,source_surface,created_at,updated_at) VALUES('restart','project','Tuesday','tool','fixture','chat','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')", []).unwrap();
     }
     gateway.restart();
@@ -711,8 +898,9 @@ async fn restart_preserves_memory_schedule_and_account_settings() {
         rows.iter()
             .any(|r| r["id"] == reminder["reminder"]["id"] && r["content"] == "Review schedule")
     );
-    assert!(
-        rows.iter()
-            .any(|r| r["id"] == "restart" && r["kind"] == "engine" && r["content"] == "Tuesday")
-    );
+    assert!(rows.iter().any(|r| r["id"] == "restart"
+        && r["kind"] == "engine"
+        && r["content"] == "Tuesday"
+        && r["sessionId"] == "fixture"
+        && r["sourceSurface"] == "chat"));
 }

@@ -274,17 +274,25 @@ async fn boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary()
     std::fs::write(ext_dir.join("index.js"), "export default {};\n").unwrap();
 
     // 2. Seed an executable stub for JAIT_GRAPHIFY_COMMAND printing pinned version.
-    let graphify_stub = dir.join("fake-graphify.sh");
-    std::fs::write(
-        &graphify_stub,
-        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then printf 'graphify 0.9.30\\n'; exit 0; fi\nexit 1\n",
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&graphify_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    let script = include_bytes!("fixtures/offline-commands/graphify");
+    let graphify_stub = if let Some(path) = std::env::var_os("JAIT_TEST_GRAPHIFY") {
+        let path = PathBuf::from(path);
+        assert_eq!(
+            path,
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/offline-commands/graphify")
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), script.as_slice());
+        path
+    } else {
+        let path = dir.join("fake-graphify.sh");
+        std::fs::write(&path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
+    };
 
     // 3. Seed an expired sandbox directory and an active (fresh) sandbox directory.
     let stale_sandbox = state_dir.join("sandboxes/stale-sandbox");
@@ -829,10 +837,13 @@ async fn ws_chat_deleted_message_delta_and_tool_call_stream_through_the_binary()
     let counter_clone = turn_counter.clone();
     let openai_app = axum::Router::new().route(
         "/v1/chat/completions",
-        axum::routing::post(move || {
+        axum::routing::post(move |axum::Json(request): axum::Json<Value>| {
             let count = counter_clone.fetch_add(1, Ordering::SeqCst);
             async move {
                 let sse = if count == 0 {
+                    assert!(request["tools"].as_array().is_some_and(|tools|
+                        tools.iter().any(|tool| tool["function"]["name"] == "file_list")
+                    ), "the fixture must only request an advertised tool");
                     concat!(
                         "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_ws_1\",\"type\":\"function\",\"function\":{\"name\":\"file_list\",\"arguments\":\"{\\\"path\\\":\\\".\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n",
                         "data: [DONE]\n\n"
@@ -907,7 +918,10 @@ async fn ws_chat_deleted_message_delta_and_tool_call_stream_through_the_binary()
     )
     .await;
 
-    // Trigger chat turn in background while collecting owner WS frames.
+    let subscribed = ws_wait_type(&mut owner_ws, "session.created").await;
+    assert_eq!(subscribed["payload"]["subscribed"], true);
+
+    // Ask exposes file.list directly without enabling write tools.
     let http_chat = http.clone();
     let base_chat = gw.base.clone();
     let tok_chat = owner_token.clone();
@@ -916,7 +930,7 @@ async fn ws_chat_deleted_message_delta_and_tool_call_stream_through_the_binary()
         let res = http_chat
             .post(format!("{base_chat}/api/chat"))
             .bearer_auth(&tok_chat)
-            .json(&json!({ "sessionId": sid_chat, "content": "list project files" }))
+            .json(&json!({ "sessionId": sid_chat, "mode":"ask", "content": "list project files" }))
             .send()
             .await
             .unwrap();
@@ -1028,6 +1042,22 @@ async fn persona_subscriptions_through_the_binary() {
         assert_eq!(
             invalid.json::<Value>().await.unwrap(),
             json!({"error":"Invalid responsibility"})
+        );
+    }
+    for body in ["{".to_owned(), " ".repeat(65_537)] {
+        let response = http
+            .post(&url)
+            .bearer_auth(&owner)
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 400);
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            json!({"error":"Invalid body"})
         );
     }
     let empty = get(&owner).await.unwrap();
@@ -1268,14 +1298,43 @@ async fn responsibility_webhook_and_private_runner_through_the_binary() {
         .unwrap();
     let (owner, foreign) = register_owner_and_foreign(&http, &gw.base).await;
     let (sender, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let replies = Arc::new(AtomicUsize::new(0));
     let app = axum::Router::new().route(
         "/v1/chat/completions",
         axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
             let tx = sender.clone();
+            let reply = replies.fetch_add(1, Ordering::Relaxed);
             async move {
                 tx.send(body).unwrap();
-                let answer = json!({"result":"Brief ready","note":"Reviewed once"});
-                axum::Json(json!({"choices":[{"finish_reason":"stop","message":{"content":answer.to_string()}}]}))
+                let (answer, refusal) = match reply {
+                    0 => (json!({"result":"Brief ready","note":"Reviewed once"}), None),
+                    1 => (
+                        json!({"result":"Refused result","note":"Refused checkpoint"}),
+                        Some("Private provider refusal"),
+                    ),
+                    2 => (json!({"result":"Visible result\0hidden suffix","note":"New checkpoint"}), None),
+                    3 => (json!({"result":"Another result","note":"Visible checkpoint\0hidden suffix"}), None),
+                    4 => (
+                        json!({
+                            "result":"Uncommitted result","note":"Uncommitted checkpoint",
+                            "questions":[
+                                {"agentId":"peer-a","question":"Which brief?"},
+                                {"agentId":"peer-b","question":"Which meeting?\0hidden suffix"}
+                            ]
+                        }),
+                        None,
+                    ),
+                    5 => (
+                        json!({
+                            "result":"Brief ready\n✓","note":"Reviewed again\n✓",
+                            "questions":[{"agentId":"peer-a","question":"Which brief?\n✓"}]
+                        }),
+                        None,
+                    ),
+                    _ => panic!("unexpected private model request"),
+                };
+                let message = json!({"content":answer.to_string(),"refusal":refusal});
+                axum::Json(json!({"choices":[{"finish_reason":"stop","message":message}]}))
             }
         }),
     );
@@ -1297,11 +1356,40 @@ async fn responsibility_webhook_and_private_runner_through_the_binary() {
         .unwrap()
         .error_for_status()
         .unwrap();
+    for peer in ["peer-a", "peer-b"] {
+        let mut profile = persona_profile();
+        profile["name"] = json!(peer);
+        profile["reportsToId"] = json!("lead");
+        http.put(format!("{}/api/persona-agents/{peer}", gw.base))
+            .bearer_auth(&owner)
+            .json(&profile)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+    }
+    let room: Value = http
+        .post(format!("{}/api/team-rooms", gw.base))
+        .bearer_auth(&owner)
+        .json(&json!({"agentId":"lead"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let room_id = room["room"]["id"].as_str().unwrap();
     let url = format!("{agent}/subscriptions");
     let created: Value = http
         .post(&url)
         .bearer_auth(&owner)
-        .json(&json!({"action":"create","rule":{"source":"webhook","purpose":"Prepare brief"}}))
+        .json(&json!({
+            "action":"create",
+            "rule":{"source":"webhook","purpose":"Prepare brief","roomId":room_id,"peers":["peer-a","peer-b"]}
+        }))
         .send()
         .await
         .unwrap()
@@ -1323,7 +1411,7 @@ async fn responsibility_webhook_and_private_runner_through_the_binary() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_millis() as u64;
-    let event = json!({"item":"ticket","revision":"r1","timestamp":now});
+    let event = json!({"item":"ticket","revision":"r1✓","timestamp":now});
     for invalid in [
         json!({}),
         json!({"item":"ticket","revision":"r1","timestamp":now,"extra":false}),
@@ -1365,6 +1453,17 @@ async fn responsibility_webhook_and_private_runner_through_the_binary() {
         assert_eq!(
             response.json::<Value>().await.unwrap(),
             json!({"error":"Unauthorized"})
+        );
+    }
+    for invalid in [
+        json!({"item":"ticket\0suffix","revision":"r1✓","timestamp":now}),
+        json!({"item":"ticket","revision":"r1✓\0suffix","timestamp":now}),
+    ] {
+        let response = send(secret, &invalid).await.unwrap();
+        assert_eq!(response.status(), 400);
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            json!({"error":"Invalid event"})
         );
     }
     let list = |token: &str| http.get(&url).bearer_auth(token).send();
@@ -1412,6 +1511,84 @@ async fn responsibility_webhook_and_private_runner_through_the_binary() {
     })
     .await
     .expect("private runner did not complete");
+
+    let db = rusqlite::Connection::open(gw.state_dir.join("gateway.sqlite")).unwrap();
+    db.busy_timeout(Duration::from_secs(3)).unwrap();
+    for revision in [
+        "refused",
+        "nul-result",
+        "nul-checkpoint",
+        "nul-question",
+        "valid",
+    ] {
+        let event = json!({"item":"ticket","revision":revision,"timestamp":now});
+        assert_eq!(send(secret, &event).await.unwrap().status(), 200);
+        let request = tokio::time::timeout(Duration::from_secs(12), requests.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let prompt: Value =
+            serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(prompt["checkpoint"], "Reviewed once");
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let page: Value = list(&owner)
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                let work = page["work"].as_array().unwrap();
+                let parent = work
+                    .iter()
+                    .find(|row| row["agentId"] == "lead")
+                    .expect("responsibility work is missing");
+                if revision == "valid" {
+                    if parent["state"] == "waiting" {
+                        assert_eq!(work.len(), 2);
+                        assert_eq!(parent["result"], "Brief ready\n✓");
+                        assert_eq!(parent["note"], "Reviewed again\n✓");
+                        assert_eq!(parent["noteRevision"], 2);
+                        break;
+                    }
+                } else {
+                    assert_eq!(work.len(), 1, "{revision}");
+                    assert_eq!(parent["noteRevision"], 1, "{revision}");
+                    assert_eq!(parent["result"], "Brief ready");
+                    assert_eq!(parent["note"], "Reviewed once");
+                    if let Some(blocker) = parent["blocker"].as_str() {
+                        assert_eq!(
+                            blocker,
+                            "Source, model or checkpoint unavailable. Check access and retry."
+                        );
+                        assert_eq!(parent["state"], "ready");
+                        break;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(80)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("private runner did not settle {revision}"));
+        let mut statement = db.prepare(
+            "SELECT agent_id,request FROM agent_work WHERE subscription_id=? AND parent_id IS NOT NULL",
+        ).unwrap();
+        let children = statement
+            .query_map([id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        if revision == "valid" {
+            assert_eq!(children, vec![("peer-a".into(), "Which brief?\n✓".into())]);
+        } else {
+            assert!(children.is_empty(), "{revision}: {children:?}");
+        }
+    }
+
     assert_eq!(list(&foreign).await.unwrap().status(), 404);
     http.post(&url)
         .bearer_auth(&owner)
@@ -1423,7 +1600,6 @@ async fn responsibility_webhook_and_private_runner_through_the_binary() {
         .unwrap();
     let next = json!({"item":"ticket","revision":"r2","timestamp":now});
     assert_eq!(send(secret, &next).await.unwrap().status(), 401);
-    let db = rusqlite::Connection::open(gw.state_dir.join("gateway.sqlite")).unwrap();
     let events: i64 = db
         .query_row(
             "SELECT count(*) FROM agent_events WHERE resource=?1",
@@ -1431,7 +1607,7 @@ async fn responsibility_webhook_and_private_runner_through_the_binary() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(events, 1);
+    assert_eq!(events, 6);
     assert!(requests.try_recv().is_err());
     server.abort();
 }
@@ -1650,4 +1826,218 @@ async fn utcp_intake_through_the_binary_stays_offline() {
             std::io::ErrorKind::WouldBlock
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unbound_team_delivery_validates_private_replies_through_the_binary() {
+    use axum::response::IntoResponse;
+
+    let dir = scratch_dir("unbound-team-reply");
+    let state = dir.join(".jait");
+    std::fs::create_dir_all(&state).unwrap();
+    let gw = Gateway::spawn_in(dir, state, &[("JAIT_AGENT_AUTONOMY", "1")]).await;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let (owner, _) = register_owner_and_foreign(&client, &gw.base).await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed_calls = calls.clone();
+    let (observed_stall, mut stalled_requests) = tokio::sync::mpsc::unbounded_channel();
+    let app = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+            let call = observed_calls.fetch_add(1, Ordering::Relaxed);
+            let observed_stall = observed_stall.clone();
+            async move {
+                assert_eq!(body["stream"], false);
+                assert_eq!(body["model"], "team-private-fixture");
+                assert!(body.get("tools").is_none());
+                let content = match call {
+                    0 => "Visible answer\0hidden suffix",
+                    1 => {
+                        let (reply_open, disconnected) = tokio::sync::oneshot::channel::<()>();
+                        let stream = futures_util::stream::once(async move {
+                            observed_stall.send(disconnected).unwrap();
+                            let _reply_open = reply_open;
+                            std::future::pending::<Result<axum::body::Bytes, std::io::Error>>()
+                                .await
+                        });
+                        return (
+                            [(axum::http::header::CONTENT_TYPE, "application/json")],
+                            axum::body::Body::from_stream(stream),
+                        )
+                            .into_response();
+                    }
+                    2 => "Brief ready\n✓",
+                    _ => panic!("unexpected team completion"),
+                };
+                axum::Json(json!({
+                    "choices": [{"finish_reason": "stop", "message": {"content": content}}]
+                }))
+                .into_response()
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let provider_url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    client
+        .patch(format!("{}/api/auth/settings", gw.base))
+        .bearer_auth(&owner)
+        .json(&json!({"api_keys": {
+            "OPENAI_API_KEY": "fixture-key", "OPENAI_MODEL": "different-default",
+            "OPENAI_BASE_URL": provider_url
+        }}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let rooms = format!("{}/api/team-rooms", gw.base);
+    for (client_key, outcome, expected_calls) in [
+        ("malformed", "failed", 1),
+        ("superseded", "failed", 2),
+        ("valid", "completed", 3),
+    ] {
+        // A hierarchy has one persistent room, so give each case its own hierarchy.
+        let lead = format!("{client_key}-lead");
+        let peer = format!("{client_key}-peer");
+        let mut profile = persona_profile();
+        profile["name"] = json!(lead);
+        client
+            .put(format!("{}/api/persona-agents/{lead}", gw.base))
+            .bearer_auth(&owner)
+            .json(&profile)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        profile["name"] = json!(peer);
+        profile["model"] = json!("team-private-fixture");
+        profile["reportsToId"] = json!(lead);
+        client
+            .put(format!("{}/api/persona-agents/{peer}", gw.base))
+            .bearer_auth(&owner)
+            .json(&profile)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let room: Value = client
+            .post(&rooms)
+            .bearer_auth(&owner)
+            .json(&json!({"agentId": lead}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let room_id = room["room"]["id"].as_str().unwrap();
+        let url = format!("{rooms}/{room_id}");
+        let posted = client
+            .post(format!("{url}/messages"))
+            .bearer_auth(&owner)
+            .json(&json!({
+                "content": "Prepare a brief", "clientKey": client_key, "recipientIds": [peer]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(posted.status(), 201);
+        if client_key == "superseded" {
+            let disconnected =
+                tokio::time::timeout(Duration::from_secs(8), stalled_requests.recv())
+                    .await
+                    .expect("team provider did not start a response")
+                    .unwrap();
+            profile["persona"] = json!("Prepare invoices instead");
+            client
+                .put(format!("{}/api/persona-agents/{peer}", gw.base))
+                .bearer_auth(&owner)
+                .json(&profile)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            assert!(
+                tokio::time::timeout(Duration::from_secs(8), disconnected)
+                    .await
+                    .expect("gateway kept the superseded provider response open")
+                    .is_err()
+            );
+        }
+        let room: Value = tokio::time::timeout(Duration::from_secs(12), async {
+            loop {
+                let room: Value = client
+                    .get(&url)
+                    .bearer_auth(&owner)
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                if matches!(
+                    room["deliveries"][0]["status"].as_str(),
+                    Some("failed" | "completed")
+                ) {
+                    break room;
+                }
+                tokio::time::sleep(Duration::from_millis(60)).await;
+            }
+        })
+        .await
+        .expect("team delivery did not settle");
+        assert_eq!(calls.load(Ordering::Relaxed), expected_calls, "{room}");
+        let deliveries = room["deliveries"].as_array().unwrap();
+        assert_eq!(deliveries.len(), 1, "{room}");
+        assert_eq!(deliveries[0]["status"], outcome, "{room}");
+        let thread = deliveries[0]["sessionId"].as_str().unwrap();
+        let db = rusqlite::Connection::open(gw.state_dir.join("gateway.sqlite")).unwrap();
+        let unbound: bool = db.query_row(
+            "SELECT working_directory IS NULL AND session_id IS NULL AND provider_session_id IS NULL FROM agent_threads WHERE id=?",
+            [thread],
+            |row| row.get(0),
+        ).unwrap();
+        assert!(unbound);
+        let assistant_messages: i64 = db
+            .query_row(
+                "SELECT count(*) FROM agent_thread_activities WHERE thread_id=? AND kind='message' AND json_extract(payload,'$.role')='assistant'",
+                [thread],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let valid = outcome == "completed";
+        assert_eq!(assistant_messages, i64::from(valid));
+        let messages = room["messages"].as_array().unwrap();
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|message| message["kind"] == "result")
+                .count(),
+            usize::from(valid)
+        );
+        assert_eq!(
+            messages
+                .iter()
+                .any(|message| message["content"] == "Brief ready\n✓"),
+            valid
+        );
+        assert!(messages.iter().all(|message| {
+            !message["content"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Visible answer")
+        }));
+    }
+    server.abort();
 }

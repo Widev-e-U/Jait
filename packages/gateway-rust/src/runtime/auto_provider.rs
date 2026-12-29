@@ -8,6 +8,7 @@
 //! routing budget (ranked best is the fallback), and 10-minute conversation
 //! choice reuse for continuations.
 mod benchmarks;
+mod router_usage;
 use crate::{
     providers::{registry::ProviderAdapter, registry_runtime::RegistryRuntime},
     routes::providers::{ProviderDirectory, ProviderRuntime, remote::request_account},
@@ -519,6 +520,7 @@ struct Candidate {
     prompt_price: Option<f64>,
     completion_price: Option<f64>,
     usage_account_id: Option<String>,
+    router: Option<Arc<router_usage::Account>>,
     usage: Option<UsageInfo>,
 }
 
@@ -563,6 +565,7 @@ fn read_candidates(
         .unwrap_or_else(|| runtime.config.ollama_url.clone());
     let openai_configured = configured_openai(request.keys, &runtime.config);
     let mut candidates = Vec::new();
+    let mut router_accounts = HashSet::<Arc<router_usage::Account>>::new();
     let mut refreshing: HashSet<String> = HashSet::new();
     for entry in entries {
         let account = &entry.adapter;
@@ -604,7 +607,19 @@ fn read_candidates(
             {
                 continue;
             }
-            let instance = decoded.as_ref().and_then(|d| instances.get(&d.instance_id));
+            // Match the resolution used by resolve_jait_llm_config. A stale
+            // catalog must never borrow a different connection's key.
+            let instance = if let Some(decoded) = &decoded {
+                let Some(instance) = instances
+                    .get(&decoded.instance_id)
+                    .filter(|instance| instance.backend == decoded.backend)
+                else {
+                    continue;
+                };
+                Some(instance)
+            } else {
+                None
+            };
             let ollama_cloud = backend == Some(JaitBackend::Ollama)
                 && (model["group"]
                     .as_str()
@@ -668,6 +683,23 @@ fn read_candidates(
             if candidates.len() >= MAX_CANDIDATES {
                 return Err("Too many available models. Select a provider manually.");
             }
+            let router = router_usage::account(
+                request.owner,
+                request.keys,
+                &runtime.config,
+                backend,
+                decoded.as_ref().map(|id| id.instance_id.as_str()),
+                instance,
+                &catalog_model_id,
+            )
+            .map(|account| {
+                if let Some(shared) = router_accounts.get(&account) {
+                    return shared.clone();
+                }
+                let shared = Arc::new(account);
+                router_accounts.insert(shared.clone());
+                shared
+            });
             candidates.push(Candidate {
                 adapter: account.clone(),
                 entry: entry.clone(),
@@ -682,6 +714,7 @@ fn read_candidates(
                 prompt_price: nonnegative(model["pricing"]["promptPerMTok"].as_f64()),
                 completion_price: nonnegative(model["pricing"]["completionPerMTok"].as_f64()),
                 usage_account_id,
+                router,
                 usage: None,
             });
         }
@@ -1217,12 +1250,15 @@ pub(crate) async fn route(
     .await;
     let mut configured = read_candidates(runtime, &request, &entries)?;
     let mut configured_len = configured.len();
+    let mut had_router = configured.iter().any(|c| c.router.is_some());
+    configured.retain(router_usage::eligible);
     let snapshots = fetch_usage_snapshots(&request, &configured).await;
     let mut pool = apply_usage(configured, &snapshots, now_ms());
     if pool.is_empty() && entries.iter().any(|entry| entry.is_pending()) {
         let deadline = Instant::now() + COLD_CATALOG_WAIT;
         while Instant::now() < deadline && !aborted(&request) {
             configured = read_candidates(runtime, &request, &entries)?;
+            configured.retain(router_usage::eligible);
             if !configured.is_empty() {
                 let snapshots = fetch_usage_snapshots(&request, &configured).await;
                 pool = apply_usage(configured, &snapshots, now_ms());
@@ -1235,18 +1271,47 @@ pub(crate) async fn route(
         tokio::time::sleep(COLD_CATALOG_GRACE).await;
         configured = read_candidates(runtime, &request, &entries)?;
         configured_len = configured.len();
+        had_router = configured.iter().any(|c| c.router.is_some());
+        configured.retain(router_usage::eligible);
         let snapshots = fetch_usage_snapshots(&request, &configured).await;
         pool = apply_usage(configured, &snapshots, now_ms());
     }
     if aborted(&request) {
         return Err(ABORTED);
     }
+    if pool.iter().any(|c| c.router.is_some()) {
+        static TRANSIENT: LazyLock<BackendUsageRefresher> =
+            LazyLock::new(|| BackendUsageRefresher::new(None));
+        let refresh = request
+            .usage
+            .clone()
+            .map(|usage| BackendUsageRefresher::new(Some(usage)));
+        if let Ok(transport) = crate::services::subscription_usage_fetchers::native_transport() {
+            router_usage::check(
+                &mut pool,
+                refresh.as_ref().unwrap_or(&TRANSIENT),
+                &transport,
+                request.signal.as_deref(),
+            )
+            .await;
+        } else {
+            pool.retain(|c| c.router.is_none());
+        }
+        if aborted(&request) {
+            return Err(ABORTED);
+        }
+    }
     if configured_len == 0 {
         return Err(NO_MODELS);
     }
     if pool.is_empty() {
-        return Err(QUOTA_EXHAUSTED);
+        return Err(if had_router {
+            "Auto found no models with available usage. Check provider usage in Settings. Auto requires a verified balance for paid OpenRouter models."
+        } else {
+            QUOTA_EXHAUSTED
+        });
     }
+    router_usage::prefer_headroom(&mut pool);
     let digest = settings_digest(request.keys);
     let (key, scope) = match &request.conversation {
         Some(conversation) => {
@@ -1333,7 +1398,7 @@ mod tests {
         }
     }
 
-    fn test_candidate(
+    pub(super) fn test_candidate(
         catalog_model_id: &str,
         prompt_price: Option<f64>,
         completion_price: Option<f64>,
@@ -1354,6 +1419,7 @@ mod tests {
             prompt_price,
             completion_price,
             usage_account_id: Some("acct".into()),
+            router: None,
             usage: None,
         }
     }

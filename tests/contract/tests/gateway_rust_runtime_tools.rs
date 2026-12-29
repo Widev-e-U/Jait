@@ -32,6 +32,54 @@ fn reference(call: Value) -> Value {
         .clone()
 }
 #[test]
+fn voice_transcript_boundaries_match_the_reference() {
+    use jait_gateway::voice::normalize_transcript;
+
+    let mut texts: Vec<String> = [
+        "",
+        "Hey J!",
+        "hi J:",
+        "Hey J/",
+        "Hey J.",
+        "Hey J",
+        "Hey J, go",
+        "Hey J.abc",
+        "Hey, hi JIT!",
+        "I use jit",
+        "der Brief kam von J. gestern",
+        "jaid JATE JäIT",
+        "J.A.I.T.ß",
+        "J.A.I.T. J-A-I-T",
+        "C-H-A-I-T!",
+        "J A I T9",
+        "J.A.T.✅",
+        "J-A-I-T\u{093f}",
+        "oK J",
+        "tſchait",
+        "jaded jade_jade",
+        "xJ-A-I-T",
+        "hey Jit_",
+    ]
+    .map(str::to_string)
+    .into();
+    for space in ['\u{feff}', '\u{85}', '\u{2028}', '\u{a0}', '\t', '\n', ' '] {
+        texts.extend([
+            format!("{space}J{space}"),
+            format!("OK{space}J.{space}test"),
+            format!("J{space}A{space}I{space}T"),
+        ]);
+    }
+    let expected = reference(json!({"op":"nativeruntime.normalizeTranscripts","texts":texts}));
+    for (i, text) in texts.iter().enumerate() {
+        assert_eq!(
+            normalize_transcript(text),
+            expected[i],
+            "transcript {text:?}"
+        );
+    }
+}
+
+#[test]
 fn canonical_names_and_runtime_metadata_match_reference_without_duplicate_names() {
     assert_eq!(
         *metadata(),

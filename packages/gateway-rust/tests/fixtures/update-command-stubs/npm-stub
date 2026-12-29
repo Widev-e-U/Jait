@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+prefix=""
+ignore_scripts=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --prefix) prefix="$2"; shift 2 ;;
+    --ignore-scripts) ignore_scripts=1; shift ;;
+    *) shift ;;
+  esac
+done
+if [ "$ignore_scripts" -ne 1 ] || [ -z "$prefix" ]; then
+  echo "missing required npm staging flags" >&2
+  exit 2
+fi
+pkg="$prefix/lib/node_modules/@jait/gateway"
+mkdir -p "$pkg/bin" "$pkg/dist" "$pkg/web-dist"
+printf '{"name":"@jait/gateway","version":"9.9.9","dependencies":{}}\n' > "$pkg/package.json"
+printf '#!/usr/bin/env node\n' > "$pkg/bin/jait.mjs"
+if [ -f "$JAIT_TEST_UPDATE_STUBS/link-runtime-entry" ]; then
+  ln -s ../bin/jait.mjs "$pkg/dist/index.js"
+else
+  printf 'export {};\n' > "$pkg/dist/index.js"
+fi
+printf '<!doctype html><html></html>\n' > "$pkg/web-dist/index.html"

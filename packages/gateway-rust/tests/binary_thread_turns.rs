@@ -33,8 +33,8 @@ impl Gateway {
 
     fn start_seeded(extra: &[(&str, String)], seed: impl FnOnce(&std::path::Path)) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/binary-thread-turns-tests")
-            .join(uuid::Uuid::new_v4().to_string());
+            .join("../../.jait/artifacts/disposable")
+            .join(format!("binary-thread-turn-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
         // The approved write in the consent test replaces this note.
@@ -55,7 +55,11 @@ impl Gateway {
     }
 
     fn spawn(directory: &std::path::Path, extra: &[(&str, String)]) -> (Child, String) {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+        // The contract build uses an isolated server slot on a managed Linux host.
+        let binary = option_env!("CARGO_BIN_EXE_gateway-native")
+            .or(option_env!("CARGO_BIN_EXE_jait-gateway"))
+            .expect("gateway binary built for the thread fixture");
+        let mut child = Command::new(binary)
             .env_clear()
             .env("HOME", directory)
             .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -133,18 +137,24 @@ impl Model {
     fn answer(&self, body: Value) -> String {
         let messages = body["messages"].as_array().unwrap();
         let last = messages.last().cloned().unwrap_or(Value::Null);
-        let exhaust_rounds = messages
+        let cross_checkpoint = messages
             .iter()
             .rev()
             .find(|message| message["role"] == "user")
-            .is_some_and(|message| message["content"] == "exhaust the tool rounds");
-        let call_id = format!("call_round_{}", messages.len());
+            .is_some_and(|message| message["content"] == "cross the checkpoint");
+        let round = messages
+            .iter()
+            .filter(|message| message["role"] == "tool")
+            .count();
+        let call_id = format!("call_round_{round}");
         let scheduled = ledger::answer(messages);
         self.requests.lock().unwrap().push(body);
         let event = if let Some(event) = scheduled {
             event
-        } else if exhaust_rounds {
+        } else if cross_checkpoint && round < 5 {
             tool_call_for(&call_id, "fixture_unavailable_tool", json!({}))
+        } else if cross_checkpoint {
+            text_event("Checkpoint passed.")
         } else if last["role"] == "tool" {
             text_event("Note written.")
         } else {
@@ -3815,6 +3825,209 @@ async fn question_fork_restricts_native_chat_to_enabled_ask_tools() {
 }
 
 #[tokio::test]
+async fn verification_pause_notifies_only_the_owner_once_through_the_binary() {
+    use jait_gateway::services::chat_loops::ChatLoopService;
+
+    let gate = Arc::new(ModelTurnGate::default());
+    let (model_base, model_task) = serve_model(Model {
+        turn_gate: Some(gate.clone()),
+        ..Model::default()
+    })
+    .await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    configure_model(&client, base, &owner, &model_base).await;
+    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    let stranger = register_stranger(&client, base, &owner).await;
+    let mut ws = WsClient::connect(base, &owner).await;
+    let mut foreign = WsClient::connect(base, &stranger).await;
+    let snapshot =
+        json!({"type":"resource.subscribe","payload":{"resource":"root:/chat-notifications"}});
+    for socket in [&mut ws, &mut foreign] {
+        socket.send(snapshot.clone()).await;
+        socket.until("notification.snapshot", WAIT).await.unwrap();
+    }
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let loops = ChatLoopService::new(&db, Default::default());
+    let start_goal = || {
+        loops
+            .goal(
+                &session,
+                Some(&json!("Verify the change")),
+                Some(&json!(["checks pass"])),
+                None,
+            )
+            .unwrap();
+    };
+    // Exercise both a goal created in the turn and one already running at entry.
+    // The mounted review tests cover production of this private retry marker.
+    for starts_running in [false, true] {
+        if starts_running {
+            start_goal();
+        }
+        let (turn, ()) = tokio::join!(
+            chat_send(&client, base, &owner, &session, "wait for the goal change"),
+            async {
+                tokio::time::timeout(WAIT, gate.received.notified())
+                    .await
+                    .unwrap();
+                if !starts_running {
+                    start_goal();
+                }
+                loops.control(&session, "pause", None).unwrap();
+                db.execute(
+                    "UPDATE sessions SET metadata=json_set(metadata,
+                        '$.loop.checkedIteration', 0,
+                        '$.loop.summary', ?2,
+                        '$.loop.completionRetry.paused', json('true'),
+                        '$.loop.completionRetry.fingerprint', 'private-fingerprint',
+                        '$.loop.checkResults', json('[{\"hidden\":true,\"output\":\"private-result\"}]'))
+                     WHERE id=?1",
+                    rusqlite::params![session, format!("**Review** {}", "x".repeat(240))],
+                ).unwrap();
+                gate.release.notify_one();
+            }
+        );
+        assert_eq!(turn.0, 200, "{:?}", turn.1);
+        assert_eq!(turn.1.last().unwrap()["type"], "done");
+        let notification = ws.until("notification", WAIT).await.unwrap();
+        let payload = &notification["payload"];
+        let id = payload["id"].as_str().unwrap();
+        let replace_id = format!("chat-complete:{session}");
+        assert!(id.starts_with(&format!("chat-loop:{session}:")));
+        assert_eq!(payload["replaceId"], replace_id);
+        assert_eq!(payload["sessionId"], session);
+        assert_eq!(payload["kind"], "attention");
+        assert_eq!(payload["title"], "Loop verification paused");
+        assert_eq!(payload["body"], format!("Review {}", "x".repeat(193)));
+        assert!(
+            payload["link"]
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("/chat?sessionId={session}&projectId="))
+        );
+        assert!(!notification.to_string().contains("private-"));
+        assert!(
+            foreign
+                .until("notification", Duration::from_millis(250))
+                .await
+                .is_none()
+        );
+        foreign.send(snapshot.clone()).await;
+        assert_eq!(
+            foreign.until("notification.snapshot", WAIT).await.unwrap()["payload"]["notifications"],
+            json!([])
+        );
+
+        let mut reconnected = WsClient::connect(base, &owner).await;
+        reconnected.send(snapshot.clone()).await;
+        let mut identity = json!({"id":id,"sessionId":session,"replaceId":replace_id,"read":false});
+        assert_eq!(
+            reconnected
+                .until("notification.snapshot", WAIT)
+                .await
+                .unwrap()["payload"]["notifications"],
+            json!([identity])
+        );
+        reconnected
+            .send(json!({"type":"notification.read","sessionId":session,"payload":{"id":id}}))
+            .await;
+        identity["read"] = json!(true);
+        assert_eq!(
+            ws.until("notification.cleared", WAIT).await.unwrap()["payload"],
+            identity
+        );
+
+        let settled = loops.get(&session, None).unwrap().unwrap();
+        assert_eq!(settled.iteration, 1.0);
+        let (status, events) = chat_send(&client, base, &owner, &session, "follow up please").await;
+        assert_eq!(status, 200, "{events:?}");
+        assert_eq!(
+            ws.until("notification", WAIT).await.unwrap()["payload"]["title"],
+            "Response ready"
+        );
+        assert_eq!(
+            loops.get(&session, None).unwrap().unwrap().revision,
+            settled.revision
+        );
+        assert!(
+            ws.until("notification", Duration::from_millis(250))
+                .await
+                .is_none()
+        );
+    }
+
+    start_goal();
+    db.execute(
+        "UPDATE sessions SET metadata=json_set(metadata,'$.loop.maxTurns',1) WHERE id=?1",
+        [&session],
+    )
+    .unwrap();
+    let (status, events) = chat_send(&client, base, &owner, &session, "follow up please").await;
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(
+        ws.until("notification", WAIT).await.unwrap()["payload"]["title"],
+        "Loop turn budget spent"
+    );
+    assert!(
+        ws.until("notification", Duration::from_millis(250))
+            .await
+            .is_none()
+    );
+    model_task.abort();
+}
+
+#[tokio::test]
+async fn team_assignment_during_a_reply_suppresses_the_ordinary_alert() {
+    let gate = Arc::new(ModelTurnGate::default());
+    let model = Model {
+        turn_gate: Some(gate.clone()),
+        ..Model::default()
+    };
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    configure_model(&client, base, &owner, &model_base).await;
+    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    let mut ws = WsClient::connect(base, &owner).await;
+    let snapshot =
+        json!({"type":"resource.subscribe","payload":{"resource":"root:/chat-notifications"}});
+    ws.send(snapshot.clone()).await;
+    ws.until("notification.snapshot", WAIT).await.unwrap();
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let ((status, events), ()) = tokio::join!(
+        chat_send(&client, base, &owner, &session, "wait for the goal change"),
+        async {
+            tokio::time::timeout(WAIT, gate.received.notified())
+                .await
+                .unwrap();
+            let work = json!({"roomId":"r","agentId":"a","messageId":"m","deliveryId":"d"});
+            assert_eq!(db.execute("UPDATE sessions SET metadata=json_set(coalesce(metadata,'{}'),'$.teamWork',json(?1)) WHERE id=?2",
+                rusqlite::params![work.to_string(), session]).unwrap(),1);
+            gate.release.notify_one();
+        }
+    );
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "done");
+    assert!(
+        ws.until("notification", Duration::from_millis(500))
+            .await
+            .is_none()
+    );
+    ws.send(snapshot).await;
+    assert_eq!(
+        ws.until("notification.snapshot", WAIT).await.unwrap()["payload"]["notifications"],
+        json!([])
+    );
+    assert!(model.summary_requests.lock().unwrap().is_empty());
+    model_task.abort();
+}
+
+#[tokio::test]
 async fn goal_changes_during_chat_turn_suppress_completion_notifications() {
     use jait_gateway::services::chat_loops::ChatLoopService;
 
@@ -3876,8 +4089,9 @@ async fn goal_changes_during_chat_turn_suppress_completion_notifications() {
     assert_eq!(status, 200, "{events:?}");
     assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
     let notification = ws.until("notification", WAIT).await.unwrap();
-    assert_eq!(notification["payload"]["body"], "Answered the follow-up");
-    assert_eq!(model.summary_requests.lock().unwrap().len(), 1);
+    assert_eq!(notification["payload"]["title"], "Response ready");
+    assert_eq!(notification["payload"]["body"], "Follow-up answered.");
+    assert!(model.summary_requests.lock().unwrap().is_empty());
     model_task.abort();
 }
 
@@ -3955,7 +4169,7 @@ async fn chat_tool_timeout_offers_continue_in_live_stream_and_replay() {
 }
 
 #[tokio::test]
-async fn chat_round_limit_offers_continue_without_a_completion_notification() {
+async fn failed_chat_notifies_only_the_owner_without_provider_details() {
     let model = Model::default();
     let (model_base, model_task) = serve_model(model.clone()).await;
     let gateway = Gateway::start();
@@ -3964,16 +4178,168 @@ async fn chat_round_limit_offers_continue_without_a_completion_notification() {
     let owner = register(&client, base).await;
     configure_model(&client, base, &owner, &model_base).await;
     let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    let stranger = register_stranger(&client, base, &owner).await;
+    let mut ws = WsClient::connect(base, &owner).await;
+    let mut foreign = WsClient::connect(base, &stranger).await;
+    let snapshot =
+        json!({"type":"resource.subscribe","payload":{"resource":"root:/chat-notifications"}});
+    for socket in [&mut ws, &mut foreign] {
+        socket.send(snapshot.clone()).await;
+        socket.until("notification.snapshot", WAIT).await.unwrap();
+    }
+    let prompt = "trigger provider failure";
+    let (status, events) = chat_send(&client, base, &owner, &session, prompt).await;
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "error", "{events:?}");
+    let notification = ws.until("notification", WAIT).await.unwrap();
+    let payload = &notification["payload"];
+    let id = payload["id"].as_str().unwrap();
+    let replace_id = format!("chat-complete:{session}");
+    assert!(id.starts_with(&format!("chat-error:{session}:")));
+    assert!(
+        payload["link"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("/chat?sessionId={session}&projectId="))
+    );
+    assert_eq!(
+        payload,
+        &json!({
+            "id":id,"replaceId":replace_id,"sessionId":session,"link":payload["link"],
+            "kind":"completion","level":"error","includeToast":true,
+            "title":"Chat failed","body":"Open the chat to review the error."
+        })
+    );
+    assert!(
+        !notification
+            .to_string()
+            .contains("private upstream diagnostic")
+    );
+    assert!(!notification.to_string().contains(prompt));
+    assert!(model.summary_requests.lock().unwrap().is_empty());
+    assert!(
+        foreign
+            .until("notification", Duration::from_millis(250))
+            .await
+            .is_none()
+    );
+    foreign.send(snapshot.clone()).await;
+    assert_eq!(
+        foreign.until("notification.snapshot", WAIT).await.unwrap()["payload"]["notifications"],
+        json!([])
+    );
+    let mut reconnect = WsClient::connect(base, &owner).await;
+    reconnect.send(snapshot.clone()).await;
+    let mut identity = json!({"id":id,"sessionId":session,"replaceId":replace_id,"read":false});
+    assert_eq!(
+        reconnect
+            .until("notification.snapshot", WAIT)
+            .await
+            .unwrap()["payload"]["notifications"],
+        json!([identity])
+    );
+    reconnect
+        .send(json!({"type":"notification.read","sessionId":session,"payload":{"id":id}}))
+        .await;
+    identity["read"] = json!(true);
+    assert_eq!(
+        ws.until("notification.cleared", WAIT).await.unwrap()["payload"],
+        identity
+    );
+
+    // Explicit cancellation is silent even when a tool is waiting for consent.
+    let pending = client
+        .post(format!("{base}/api/chat"))
+        .bearer_auth(&owner)
+        .json(&json!({"sessionId":session,"content":"start the note"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(pending.status(), 200);
+    ws.until("consent.required", WAIT).await.unwrap();
+    let (status, body) = post_json(
+        &client,
+        base,
+        &owner,
+        &format!("/api/sessions/{session}/cancel"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["cancelled"], true);
+    let events = stream_events(&pending.text().await.unwrap());
+    assert_eq!(events.last().unwrap()["cancelled"], true, "{events:?}");
+    assert!(
+        ws.until("notification", Duration::from_millis(300))
+            .await
+            .is_none()
+    );
+    ws.send(snapshot).await;
+    assert_eq!(
+        ws.until("notification.snapshot", WAIT).await.unwrap()["payload"]["notifications"],
+        json!([identity])
+    );
+
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let loops = jait_gateway::services::chat_loops::ChatLoopService::new(&db, Default::default());
+    loops
+        .goal(
+            &session,
+            Some(&json!("Check the change")),
+            Some(&json!(["checks pass"])),
+            None,
+        )
+        .unwrap();
+    let (status, events) = chat_send(&client, base, &owner, &session, prompt).await;
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "error", "{events:?}");
+    let attention = ws.until("notification", WAIT).await.unwrap();
+    assert_eq!(attention["payload"]["title"], "Loop stopped");
+    assert!(
+        ws.until("notification", Duration::from_millis(300))
+            .await
+            .is_none()
+    );
+    assert!(model.summary_requests.lock().unwrap().is_empty());
+    model_task.abort();
+}
+
+#[tokio::test]
+async fn continuous_chat_notifies_only_after_the_final_answer() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start_with(&[("JAIT_MAX_ROUNDS", "2".into())]);
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    configure_model(&client, base, &owner, &model_base).await;
+    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
     let mut ws = WsClient::connect(base, &owner).await;
 
-    let (status, events) =
-        chat_send(&client, base, &owner, &session, "exhaust the tool rounds").await;
+    let (status, events) = chat_send(&client, base, &owner, &session, "cross the checkpoint").await;
     assert_eq!(status, 200, "{events:?}");
     let terminal = events.last().unwrap();
     assert_eq!(terminal["type"], "done", "{events:?}");
-    assert_eq!(terminal["hit_max_rounds"], true);
+    assert_ne!(terminal["hit_max_rounds"], true);
+    assert_eq!(terminal["rounds"], 6);
     assert_eq!(terminal["session_id"], session);
-    assert_eq!(model.requests.lock().unwrap().len(), 4);
+    {
+        let requests = model.requests.lock().unwrap();
+        assert_eq!(requests.len(), 6);
+        assert!(
+            requests[2]["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|message| message["role"] == "system"
+                    && message["content"]
+                        .as_str()
+                        .is_some_and(|text| text.starts_with("[AUTONOMOUS CHECKPOINT]")))
+        );
+    }
+    let alert = ws.until("notification", WAIT).await.unwrap();
+    assert_eq!(alert["payload"]["body"], "Checkpoint passed.");
+    assert_eq!(alert["sessionId"], session);
 
     let replay = client
         .get(format!("{base}/api/sessions/{session}/events"))
@@ -4042,6 +4408,22 @@ async fn completed_chat_turn_notifies_and_notification_read_clears_it_through_th
         json!({"notifications": [], "deliveries": []})
     );
 
+    let parked = json!([{
+        "id": "parked-guidance",
+        "steerQueuedMessageId": "guidance",
+        "content": "keep this guidance pending",
+        "queuedAt": 1,
+        "pendingSteer": true
+    }]);
+    let (status, body) = send_json(
+        client
+            .patch(format!("{base}/api/sessions/{session}/state"))
+            .bearer_auth(&owner)
+            .json(&json!({"queued_messages": parked})),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+
     let (status, events) = chat_send(&client, &base, &owner, &session, "follow up please").await;
     assert_eq!(status, 200, "{events:?}");
     assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
@@ -4059,20 +4441,9 @@ async fn completed_chat_turn_notifies_and_notification_read_clears_it_through_th
     assert_eq!(payload["sessionId"], session);
     assert_eq!(payload["level"], "success");
     assert_eq!(payload["includeToast"], false);
-    assert_eq!(payload["title"], "Release review");
-    assert_eq!(payload["body"], "Answered the follow-up");
-    let summary = model.summary_requests.lock().unwrap()[0].clone();
-    assert_eq!(summary["model"], "test-model");
-    assert_eq!(summary["max_tokens"], 512);
-    assert_eq!(summary["temperature"], 0.2);
-    assert_eq!(summary["messages"][0]["role"], "system");
-    assert_eq!(
-        summary["messages"][1],
-        json!({
-            "role":"user",
-            "content":"User request:\nfollow up please\n\nAssistant response:\nFollow-up answered."
-        })
-    );
+    assert_eq!(payload["title"], "Response ready");
+    assert_eq!(payload["body"], "Follow-up answered.");
+    assert!(model.summary_requests.lock().unwrap().is_empty());
     assert!(
         payload["link"]
             .as_str()
@@ -4155,13 +4526,50 @@ async fn completed_chat_turn_notifies_and_notification_read_clears_it_through_th
         json!({"notifications": [read], "deliveries": []})
     );
 
-    let (status, events) = chat_send(&client, &base, &owner, &session, "summary unavailable").await;
+    let (status, events) =
+        chat_send(&client, &base, &owner, &session, "another ordinary reply").await;
     assert_eq!(status, 200, "{events:?}");
     assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
-    let fallback = ws.until("notification", WAIT).await.unwrap();
-    assert_eq!(fallback["payload"]["title"], "Release review");
-    assert_eq!(fallback["payload"]["body"], "");
-    assert_eq!(model.summary_requests.lock().unwrap().len(), 2);
+    let next = ws.until("notification", WAIT).await.unwrap();
+    assert_eq!(next["payload"]["title"], "Response ready");
+    assert_eq!(next["payload"]["body"], "Unexpected request.");
+    assert_ne!(next["payload"]["id"], id);
+    assert!(model.summary_requests.lock().unwrap().is_empty());
+    let state = session_state(&client, &base, &owner, &session).await;
+    assert_eq!(state["queued_messages"], parked);
+    assert_eq!(model.requests.lock().unwrap().len(), 2);
+
+    // Holding the ordinary entry keeps the mixed queue available through settlement.
+    let mixed = json!([
+        parked[0],
+        {"id":"ordinary-work","content":"an ordinary queued request","queuedAt":2,"held":true}
+    ]);
+    let (status, body) = send_json(
+        client
+            .patch(format!("{base}/api/sessions/{session}/state"))
+            .bearer_auth(&owner)
+            .json(&json!({"queued_messages": mixed})),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, events) = chat_send(
+        &client,
+        &base,
+        &owner,
+        &session,
+        "reply while ordinary work is held",
+    )
+    .await;
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    assert!(
+        ws.until("notification", Duration::from_millis(250))
+            .await
+            .is_none()
+    );
+    let state = session_state(&client, &base, &owner, &session).await;
+    assert_eq!(state["queued_messages"], mixed);
+    assert_eq!(model.requests.lock().unwrap().len(), 3);
     model_task.abort();
 }
 
@@ -5028,7 +5436,14 @@ while IFS= read -r line; do
         printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"mcp-calendar","name":"mcp__jait__calendar_events","title":"Run calendar lookup","rawInput":{"calendarId":"fixture"}}}}'
         printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"mcp-calendar","status":"completed"}}}'
       fi
-      if [ "$2" = approval ]; then
+      if [ "$2" = thread-approval ]; then
+        : > acp-prompt-ready
+        while [ ! -f acp-request-permission ]; do
+          [ -f acp-prompt-ready ] || exit 1
+          sleep 0.02
+        done
+      fi
+      if [ "$2" = approval ] || [ "$2" = thread-approval ]; then
         case "$line" in
           *'after approval'*)
             printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Follow-up complete."}}}}'
@@ -5431,7 +5846,7 @@ async fn acp_thread_saves_approval_before_consent_and_fences_stopped_requests() 
     for (approve, hold_prompt) in [(true, true), (true, false), (false, false)] {
         let gateway = Gateway::start_with(&[(
             "JAIT_ACP_PROVIDERS",
-            fake_acp_providers("approval").to_string(),
+            fake_acp_providers("thread-approval").to_string(),
         )]);
         let client = client();
         let base = &gateway.base;
@@ -5443,8 +5858,7 @@ async fn acp_thread_saves_approval_before_consent_and_fences_stopped_requests() 
             base,
             &owner,
             "/api/threads",
-            json!({"title":"ACP approvals","providerId":"fake-acp","sessionId":session,
-                "runtimeMode":"supervised"}),
+            json!({"title":"ACP approvals","providerId":"fake-acp","sessionId":session}),
         )
         .await;
         assert_eq!(status, 201, "{thread}");
@@ -5460,6 +5874,26 @@ async fn acp_thread_saves_approval_before_consent_and_fences_stopped_requests() 
         )
         .await;
         assert_eq!(status, 200, "{body}");
+
+        // A thread starts autonomously. Switch its active session via the
+        // owner's real mode-change route before the provider asks for consent.
+        let ready = gateway.directory.join("acp-prompt-ready");
+        tokio::time::timeout(WAIT, async {
+            while !ready.exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("fake ACP provider did not receive the prompt");
+        let response = client
+            .patch(format!("{base}/api/sessions/{session}/state"))
+            .bearer_auth(&owner)
+            .json(&json!({"chat.providerRuntimeMode":"supervised"}))
+            .send()
+            .await
+            .unwrap();
+        assert!(response.status().is_success(), "{response:?}");
+        std::fs::write(gateway.directory.join("acp-request-permission"), b"").unwrap();
 
         let mut approval = None;
         let deadline = tokio::time::Instant::now() + WAIT;

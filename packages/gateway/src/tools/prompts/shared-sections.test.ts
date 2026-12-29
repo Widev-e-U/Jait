@@ -54,6 +54,8 @@ describe("shared prompt sections", () => {
   it("prefers Jait tools in both external provider prompts", () => {
     for (const prompt of [JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS, JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE]) {
       expect(prompt).toContain("Prefer Jait tools over provider-native equivalents.");
+      expect(prompt).toContain("Only use an overlapping external skill or CLI when explicitly requested");
+      expect(prompt).toContain("without switching tools to bypass it");
     }
   });
 

@@ -807,6 +807,18 @@ fn excerpt_end(text: &str) -> usize {
     text.len()
 }
 
+fn meeting_completion_text(response: &Value) -> Option<&str> {
+    let choice = &response["choices"][0];
+    if matches!(
+        choice["finish_reason"].as_str(),
+        Some("length" | "content_filter")
+    ) {
+        return None;
+    }
+    let content = js_trim(choice["message"]["content"].as_str()?);
+    (!content.is_empty()).then_some(content)
+}
+
 pub(super) async fn summarize(
     client: &Client,
     configuration: &MeetingConfiguration,
@@ -826,11 +838,7 @@ pub(super) async fn summarize(
             "messages":[{"role":"system","content":SUMMARY_PROMPT},{"role":"user","content":input.to_string()}],
         }));
         let response = bounded_json(successful(request, 4 * 60).await?).await?;
-        let choice = &response["choices"][0];
-        let content = js_trim(choice["message"]["content"].as_str()?);
-        if content.is_empty() || choice["finish_reason"] == "length" {
-            return None;
-        }
+        let content = meeting_completion_text(&response)?;
         notes = content
             .split('\n')
             .map(|line| match line.strip_prefix("# ") {
@@ -868,17 +876,24 @@ pub async fn ask(
         "messages": messages,
     }));
     let response = bounded_json(successful(request, 4 * 60).await?).await?;
-    let choice = &response["choices"][0];
-    let content = js_trim(choice["message"]["content"].as_str()?);
-    if content.is_empty() || choice["finish_reason"] == "length" {
-        return None;
-    }
-    Some(content.to_owned())
+    meeting_completion_text(&response).map(str::to_owned)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn meeting_completion_discards_filtered_and_truncated_text() {
+        for reason in ["length", "content_filter"] {
+            let response = serde_json::json!({
+                "choices": [{"finish_reason": reason, "message": {"content": "partial text"}}],
+            });
+            assert_eq!(meeting_completion_text(&response), None, "{reason}");
+        }
+        let response = serde_json::json!({"choices": [{"message": {"content": " final text "}}]});
+        assert_eq!(meeting_completion_text(&response), Some("final text"));
+    }
 
     fn segments_data(segments: Vec<Value>) -> Value {
         serde_json::json!({"segments": segments})

@@ -1,5 +1,8 @@
 use super::*;
-use crate::security::consent_executor::RuntimeMode;
+use crate::security::{
+    consent_executor::RuntimeMode,
+    consent_manager::{ConsentManager, ConsentManagerOptions},
+};
 use rusqlite::Connection;
 use std::num::NonZeroU16;
 
@@ -177,13 +180,39 @@ async fn only_the_owner_in_the_same_project_can_cancel_a_live_run() {
     tools.db.shutdown().await.unwrap();
 }
 
+// Even with approve-all enabled, a workflow cannot inherit approval to navigate.
+fn workflow_consent(session_id: String) -> (ConsentManager, impl std::future::Future<Output = ()>) {
+    let (send, mut pending) = tokio::sync::mpsc::unbounded_channel();
+    let consent = ConsentManager::new(ConsentManagerOptions {
+        default_timeout_ms: 5_000.0,
+        on_request: Some(Arc::new(move |request| {
+            send.send(request.snapshot()).unwrap();
+            Ok(())
+        })),
+        ..Default::default()
+    });
+    consent.enable_approve_all_for_session(&session_id).unwrap();
+    (consent.clone(), async move {
+        let request = tokio::time::timeout(Duration::from_secs(3), pending.recv())
+            .await
+            .expect("navigation must ask for approval")
+            .unwrap();
+        assert_eq!(request.session_id, session_id);
+        assert_eq!(request.tool_name, "browser.open");
+        assert_eq!(request.preview["url"], "https://example.test/");
+        assert_eq!(request.individual_approval, Some(true));
+        assert_ne!(request.can_approve_forever, Some(true));
+        assert!(consent.batch_candidates(&session_id).is_empty());
+        assert!(consent.approve(&request.id, None, None).unwrap());
+    })
+}
+
 #[tokio::test]
 async fn scheduled_job_approval_stops_at_the_workflow_boundary() {
     use crate::{
         runtime::{browser_tools::BrowserTools, chat_tools::default_project_permissions},
         security::{
             consent_executor::{ConsentExecutorOptions, ExecuteOptions},
-            consent_manager::ConsentManager,
             trust_worker::TrustWorker,
         },
         services::browser_profiles::BrowserProfiles,
@@ -198,10 +227,7 @@ async fn scheduled_job_approval_stops_at_the_workflow_boundary() {
     let input = json!({"id":saved.id,"expectedRevision":saved.revision});
     let db = DatabaseWorker::new(db, NonZeroU16::MIN).unwrap();
     let browsers = BrowserTools::new(BrowserProfiles::new(&ctx.project_root), db.clone());
-    let consent = ConsentManager::default();
-    consent
-        .enable_approve_all_for_session(&ctx.session_id)
-        .unwrap();
+    let (consent, approve_navigation) = workflow_consent(ctx.session_id.clone());
     let effects = Arc::new(Mutex::new(Vec::new()));
     let observed = effects.clone();
     let executor = ConsentAwareExecutor::new(
@@ -271,13 +297,19 @@ async fn scheduled_job_approval_stops_at_the_workflow_boundary() {
         assert_eq!(events[1]["type"], "tool_result");
         assert_eq!(events[1]["call_id"], events[0]["call_id"]);
         assert_eq!(events[1]["ok"], false);
-        assert_eq!(events[1]["data"]["scheduleReviewRequired"], true);
+        // Approving the job again cannot authorize an interactive URL step.
+        assert_eq!(
+            events[1]["message"],
+            "This action requires interactive approval and cannot run as a scheduled job."
+        );
+        assert!(events[1].get("data").is_none());
     }
     ctx.origin = ExecutionOrigin::Agent;
-    let interactive = executor
-        .execute(tool, &input, &ctx, Default::default())
-        .await
-        .unwrap();
+    let (interactive, ()) = tokio::join!(
+        executor.execute(tool, &input, &ctx, Default::default()),
+        approve_navigation,
+    );
+    let interactive = interactive.unwrap();
     assert!(interactive.ok, "{}", interactive.message);
     assert_eq!(
         *effects.lock().unwrap(),
@@ -332,10 +364,7 @@ fn browser_steps_preserve_background_and_restricted_origins() {
 async fn nested_error_preserves_progress_and_hides_typed_input() {
     use crate::{
         runtime::chat_tools::default_project_permissions,
-        security::{
-            consent_executor::ConsentExecutorOptions, consent_manager::ConsentManager,
-            trust_worker::TrustWorker,
-        },
+        security::{consent_executor::ConsentExecutorOptions, trust_worker::TrustWorker},
     };
     const TYPED: &str = "fixture-resolved-value";
     const ERROR: &str = "fixture-private-driver-error";
@@ -353,10 +382,7 @@ async fn nested_error_preserves_progress_and_hides_typed_input() {
     let saved = scope.save(&db, None, None, &definition).unwrap().unwrap();
     let db = DatabaseWorker::new(db, NonZeroU16::MIN).unwrap();
     let workflows = Workflows::new(db.clone());
-    let consent = ConsentManager::default();
-    consent
-        .enable_approve_all_for_session(&ctx.session_id)
-        .unwrap();
+    let (consent, approve_navigation) = workflow_consent(ctx.session_id.clone());
     let effects = Arc::new(Mutex::new(Vec::new()));
     let observed = effects.clone();
     let executor = ConsentAwareExecutor::new(
@@ -396,7 +422,7 @@ async fn nested_error_preserves_progress_and_hides_typed_input() {
         chunks.lock().unwrap().push_str(&chunk)
     }));
     let input = json!({"id":saved.id,"expectedRevision":saved.revision,"values":{"value":TYPED}});
-    let result = workflows.run(&executor, &input, &ctx).await;
+    let (result, ()) = tokio::join!(workflows.run(&executor, &input, &ctx), approve_navigation);
     assert!(!result.ok);
     assert_eq!(*effects.lock().unwrap(), ["browser.open", "browser.type"]);
     let run = result.data.as_ref().unwrap();
@@ -418,7 +444,7 @@ async fn nested_error_preserves_progress_and_hides_typed_input() {
     }
     {
         let events = events.lock().unwrap();
-        assert_eq!(events.len(), 3);
+        assert_eq!(events.len(), 4);
         assert_eq!(events[0]["type"], "tool_start");
         assert_eq!(events[0]["tool"], "browser.open");
         assert_eq!(events[1]["type"], "tool_result");
@@ -426,6 +452,12 @@ async fn nested_error_preserves_progress_and_hides_typed_input() {
         assert_eq!(events[2]["type"], "tool_start");
         assert_eq!(events[2]["tool"], "browser.type");
         assert_eq!(events[2]["args"]["text"], "[provided text]");
+        assert_eq!(events[3]["type"], "tool_result");
+        assert_eq!(events[3]["tool"], "browser.type");
+        assert_eq!(events[3]["call_id"], events[2]["call_id"]);
+        assert_eq!(events[3]["ok"], false);
+        assert_eq!(events[3]["message"], "Browser action unavailable");
+        assert!(events[3].get("data").is_none());
         let visible = json!([
             result.message,
             run,

@@ -23,8 +23,8 @@ describe('browser activity', () => {
 
   it('keeps captures, targets, element values, and typed text out of secret-safe cards', () => {
     for (const flag of [{ captureSuppressed: true }, { secretSafe: true }, { browserSession: { secretSafe: true } }]) {
-      const activity = getBrowserActivity('browser.type', { selector: '#password', text: 'secret' }, { ...flag, textPreview: 'secret', snapshot: 'secret', interactiveElements: [{ name: 'secret' }] })
-      expect(activity).toMatchObject({ suppressed: true, target: '', textPreview: '', snapshot: '', elements: [] })
+      const activity = getBrowserActivity('browser.type', { selector: '#password', text: 'secret' }, { ...flag, title: 'secret', url: 'https://private.test/', textPreview: 'secret', snapshot: 'secret', interactiveElements: [{ name: 'secret' }] })
+      expect(activity).toMatchObject({ suppressed: true, title: '', url: null, target: '', textPreview: '', snapshot: '', elements: [] })
       expect(JSON.stringify(activity)).not.toContain('"secret"')
     }
     expect(JSON.stringify(getBrowserActivity('browser.type', { selector: '#email', text: 'private-value' }, {}))).not.toContain('private-value')

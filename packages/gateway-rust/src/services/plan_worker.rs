@@ -2,7 +2,7 @@
 mod agent;
 use super::{
     plan_runs::{
-        NativeWorker, PlanRunStore, TextAttempt, TextOutcome, VerificationCheck,
+        NativeWorker, PlanRunStore, ProfilePause, TextAttempt, TextOutcome, VerificationCheck,
         normalize_gate_path,
     },
     users::UserService,
@@ -35,11 +35,12 @@ const QUOTA_RETRY: Duration = Duration::from_secs(60);
 
 const WORKER_FAILED: &str =
     "executor failed: the configured Jait model did not complete the task; outcome unknown";
+const PROVIDER_UNAVAILABLE: &str = "provider capacity unavailable";
 const WORKER_STOPPED: &str = "attempt halted; outcome unknown";
 const WORKER_TIMED_OUT: &str = "attempt timed out; outcome unknown";
 
 struct ActiveAttempt {
-    provider_key: String,
+    provider_keys: Vec<String>,
     owner: String,
     run: String,
     task_id: String,
@@ -100,21 +101,31 @@ impl PlanWorker {
     }
 
     pub fn cancel_run(&self, owner: &str, run: &str) {
-        self.cancel_active(|active| active.owner == owner && active.run == run);
+        self.cancel_active(|_, active| active.owner == owner && active.run == run);
     }
 
     /// Aborts the owner's active attempts and returns whether any were stopped.
     pub fn cancel_owner(&self, owner: &str) -> bool {
-        self.cancel_active(|active| active.owner == owner)
+        self.cancel_active(|_, active| active.owner == owner)
     }
 
-    fn cancel_active(&self, matches: impl Fn(&ActiveAttempt) -> bool) -> bool {
+    pub(crate) fn profile_saved(&self, owner: &str, pause: &ProfilePause) {
+        if !pause.attempts.is_empty() {
+            self.cancel_active(|id, active| active.owner == owner && pause.attempts.contains(id));
+        }
+        for (run, plan) in &pause.runs {
+            (self.events)(owner, run, plan.as_deref());
+        }
+        self.wake();
+    }
+
+    fn cancel_active(&self, matches: impl Fn(&str, &ActiveAttempt) -> bool) -> bool {
         let active = self
             .active
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let mut stopped = false;
-        for attempt in active.values().filter(|attempt| matches(attempt)) {
+        for (_, attempt) in active.iter().filter(|(id, attempt)| matches(id, attempt)) {
             if !attempt.stopped.is_cancelled() {
                 attempt.stopped.cancel();
                 stopped = true;
@@ -125,7 +136,7 @@ impl PlanWorker {
 
     pub fn close(&self) {
         self.stop.cancel();
-        self.cancel_active(|_| true);
+        self.cancel_active(|_, _| true);
     }
 
     pub fn start(self) -> PlanWorkerTask {
@@ -163,18 +174,24 @@ impl PlanWorker {
     }
 
     async fn claim(&self) -> Result<(Option<TextAttempt>, bool), DatabaseError> {
-        let (active_providers, in_flight): (Vec<_>, Vec<_>) = self
-            .active
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .values()
-            .map(|attempt| {
-                (
-                    (attempt.owner.clone(), attempt.provider_key.clone()),
-                    (attempt.run.clone(), attempt.task_id.clone()),
-                )
-            })
-            .unzip();
+        let (active_providers, in_flight) = {
+            let active = self
+                .active
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let mut providers = Vec::new();
+            let mut tasks = Vec::with_capacity(active.len());
+            for attempt in active.values() {
+                providers.extend(
+                    attempt
+                        .provider_keys
+                        .iter()
+                        .map(|key| (attempt.owner.clone(), key.clone())),
+                );
+                tasks.push((attempt.run.clone(), attempt.task_id.clone()));
+            }
+            (providers, tasks)
+        };
         let worker = self.clone();
         self.database
             .run(move |db| {
@@ -200,7 +217,7 @@ impl PlanWorker {
         active.insert(
             attempt.id.clone(),
             ActiveAttempt {
-                provider_key: attempt.provider_key.clone(),
+                provider_keys: attempt.provider_keys.clone(),
                 owner: attempt.owner.clone(),
                 run: attempt.run.clone(),
                 task_id: attempt.task.id.clone(),
@@ -454,6 +471,10 @@ impl PlanWorker {
                     match self.turn(attempt.clone(), role, cancelled).await {
                         Ok((text, key)) => Ok(agent::verdict(&text, &key)),
                         Err(WORKER_STOPPED) => return TextOutcome::Interrupted(WORKER_STOPPED),
+                        Err(PROVIDER_UNAVAILABLE) if gate.required => {
+                            return TextOutcome::Interrupted(PROVIDER_UNAVAILABLE);
+                        }
+                        Err(PROVIDER_UNAVAILABLE) => Err(PROVIDER_UNAVAILABLE.into()),
                         Err(_) => Err("reviewer could not finish".into()),
                     }
                 }
@@ -720,7 +741,7 @@ struct ModelReport {
     summary: String,
     #[serde(default)]
     changed_files: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "report_artifacts")]
     artifacts: Vec<ReportArtifact>,
     #[serde(default)]
     follow_ups: Vec<String>,
@@ -730,6 +751,28 @@ struct ModelReport {
         skip_serializing_if = "Option::is_none"
     )]
     error: Option<String>,
+}
+
+// A derived struct also accepts a positional sequence. Require actual JSON
+// objects and keep duplicate-field detection in the typed deserializer.
+fn report_artifacts<'de, D>(deserializer: D) -> Result<Vec<ReportArtifact>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::Error;
+    let items = Vec::<&serde_json::value::RawValue>::deserialize(deserializer)?;
+    if items.len() > 50 {
+        return Err(D::Error::custom("too many report artifacts"));
+    }
+    items
+        .into_iter()
+        .map(|item| {
+            if !item.get().starts_with('{') {
+                return Err(D::Error::custom("expected an artifact object"));
+            }
+            serde_json::from_str(item.get()).map_err(D::Error::custom)
+        })
+        .collect()
 }
 
 fn deserialize_report_error<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
@@ -757,7 +800,7 @@ static REPORT_CREDENTIALS: LazyLock<[(regex::Regex, &str); 3]> = LazyLock::new(|
             "[redacted token]",
         ),
         (
-            regex::Regex::new(r"(?i:(?-u:\b)Bearer\s+[A-Za-z0-9._~+/=-]{12,})")
+            regex::Regex::new(r"(?i:(?-u:\b)Bearer[\s\u{feff}]+[A-Za-z0-9._~+/=-]{12,})")
                 .expect("static bearer token pattern"),
             "Bearer [redacted]",
         ),
@@ -765,7 +808,7 @@ static REPORT_CREDENTIALS: LazyLock<[(regex::Regex, &str); 3]> = LazyLock::new(|
 });
 
 static REPORT_SECRET_ASSIGNMENT: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"(?i:(?-u:\b)(password|passwd|secret|token|api[_-]?key)(\s*[:=]\s*)\S+)")
+    regex::Regex::new(r"(?i:(?-u:\b)(password|passwd|secret|token|api[_-]?key)([\s\u{feff}]*[:=][\s\u{feff}]*)\S+)")
         .expect("static secret assignment pattern")
 });
 
@@ -836,13 +879,15 @@ fn report(attempt: &TextAttempt, text: &str, key: &str) -> TextOutcome {
     if text.len() > 64 * 1024 {
         return rejected();
     }
-    let text = text.trim();
-    let parsed = serde_json::from_str::<ModelReport>(text).or_else(|_| {
-        let start = text.find('{').unwrap_or_default();
-        let end = text.rfind('}').map_or(text.len(), |end| end + 1);
-        serde_json::from_str(text.get(start..end).unwrap_or_default())
-    });
-    let Ok(mut report) = parsed else {
+    // The reference extracts one object even from a fenced reply. Do not
+    // deserialize a bare array as the struct's fields in declaration order.
+    let (Some(start), Some(end)) = (text.find('{'), text.rfind('}')) else {
+        return rejected();
+    };
+    let Some(candidate) = text.get(start..=end) else {
+        return rejected();
+    };
+    let Ok(mut report) = serde_json::from_str::<ModelReport>(candidate) else {
         return rejected();
     };
     if report.task_id != attempt.task.id
@@ -851,7 +896,7 @@ fn report(attempt: &TextAttempt, text: &str, key: &str) -> TextOutcome {
     {
         return rejected();
     }
-    if report.changed_files.len() > 500 || report.artifacts.len() > 50 {
+    if report.changed_files.len() > 500 {
         return rejected();
     }
     let writable = attempt
@@ -915,6 +960,9 @@ fn report(attempt: &TextAttempt, text: &str, key: &str) -> TextOutcome {
 }
 
 #[cfg(test)]
+mod report_reference_tests;
+
+#[cfg(test)]
 mod report_tests {
     use super::*;
 
@@ -922,7 +970,7 @@ mod report_tests {
         TextAttempt {
             completed_dependencies: Vec::new(),
             previous_attempt: None,
-            provider_key: "fixture".into(),
+            provider_keys: vec!["jait:openai".into()],
             run: "run".into(),
             plan_id: None,
             owner: "owner".into(),
@@ -1039,6 +1087,266 @@ mod report_tests {
                 TextOutcome::Failed { report: None, .. }
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod profile_pause_tests {
+    use super::*;
+    use crate::{
+        routes::{auth::AuthState, code_graph, threads::ThreadRoutes},
+        security::{consent_manager::ConsentManagerOptions, http_auth},
+        services::{
+            code_graph::service::CodeGraphService,
+            plan_runs::{AttemptHistory, plan_worker_selection_tests::saved_worker_run},
+        },
+    };
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+
+    const KEY: &str = "profile-pause-test-key";
+
+    fn worker(auth: &AuthState, events: PlanRunEvents) -> PlanWorker {
+        let project = std::path::Path::new("/fixture-repository");
+        let graph = code_graph::CodeGraphRoutes {
+            auth: auth.clone(),
+            backend: Arc::new(code_graph::NativeCodeGraphBackend {
+                service: Arc::new(CodeGraphService::with_worker(
+                    auth.worker(),
+                    String::new(),
+                    String::new(),
+                    Arc::new(|_| panic!("worker pause does not build a code graph")),
+                    Arc::new(|_| Box::pin(async { None })),
+                )),
+                projects: code_graph::owned_projects_from_auth(auth.clone()),
+            }),
+            cwd: project.to_string_lossy().into_owned(),
+        };
+        PlanWorker::new(
+            auth.worker(),
+            events,
+            ConsentManager::new(ConsentManagerOptions::default()),
+            crate::runtime::plan_integration::PlanIntegration::new(project.into(), project),
+            crate::runtime::query_tools::QueryTools::new(graph),
+            Default::default(),
+        )
+    }
+
+    async fn save_http(routes: &ThreadRoutes, owner: &str, profile: &Value) -> u16 {
+        let token = http_auth::sign_auth_token(
+            &http_auth::AuthUser {
+                id: owner.into(),
+                username: owner.into(),
+            },
+            KEY,
+        )
+        .unwrap();
+        routes
+            .clone()
+            .router()
+            .oneshot(
+                Request::put("/api/persona-agents/reviewer")
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(profile.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    }
+
+    #[tokio::test]
+    async fn plan_profile_pause_is_atomic_and_fences_results_after_restore() {
+        let (db, run, profile) = saved_worker_run();
+        let auth = AuthState::new(db, KEY.into()).unwrap();
+        let (events, mut changes) = tokio::sync::mpsc::unbounded_channel();
+        let worker = worker(
+            &auth,
+            Arc::new(move |owner, run, plan| {
+                events
+                    .send((owner.to_owned(), run.to_owned(), plan.map(str::to_owned)))
+                    .unwrap();
+            }),
+        );
+        let routes = ThreadRoutes::new(auth.clone()).with_plan_worker(Some(worker.clone()));
+        let (attempt, _) = worker.claim().await.unwrap();
+        let attempt = attempt.unwrap();
+        assert_eq!(attempt.task.id, "produce");
+        let stopped = worker.register_attempt(&attempt);
+        let event = ("owner".to_owned(), run.clone(), attempt.plan_id.clone());
+        assert_eq!(changes.try_recv().unwrap(), event);
+
+        let attempt_ref = attempt.id.clone();
+        let run_ref = run.clone();
+        auth.with_database(move |db| {
+            // Frozen native tasks are authoritative even if the retained source differs.
+            db.execute(
+                "UPDATE orchestration_runs SET definition = json_set(
+                    json_set(definition, '$.rustTasks', json_extract(definition, '$.tasks')),
+                    '$.tasks[0].worker.agentId', 'source-only') WHERE id = ?1",
+                [&run_ref],
+            )?;
+            assert_eq!(db.execute(
+                "UPDATE orchestration_attempts SET worktree_ref = '/recorded-worktree' WHERE id = ?1",
+                [&attempt_ref],
+            )?, 1);
+            // A foreign run carries the same saved profile identity in its frozen data.
+            db.execute(
+                "INSERT INTO orchestration_runs
+                   (id, user_id, title, status, max_workers, definition, created_at, updated_at)
+                 SELECT 'foreign-run', 'other', title, status, max_workers, definition, created_at, updated_at
+                 FROM orchestration_runs WHERE id = ?1",
+                [&run_ref],
+            )?;
+            db.execute(
+                "INSERT INTO orchestration_task_runs
+                   (run_id, task_id, state, current_attempt_id, updated_at)
+                 VALUES ('foreign-run', 'produce', 'running', 'foreign-attempt', 'now')",
+                [],
+            )?;
+            db.execute(
+                "INSERT INTO orchestration_attempts (id, run_id, task_id, attempt_no, state, started_at)
+                 VALUES ('foreign-attempt', 'foreign-run', 'produce', 1, 'running', 'now')",
+                [],
+            )?;
+            db.execute_batch(
+                "CREATE TRIGGER reject_interruption BEFORE UPDATE OF state ON orchestration_task_runs
+                 WHEN NEW.state = 'interrupted'
+                 BEGIN SELECT RAISE(ABORT, 'fixture interruption failure'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        let mut paused = profile.clone();
+        paused["paused"] = json!(true);
+        let input = json!({"action":"update", "id":"reviewer", "profile":{"paused":true}});
+        assert_eq!(save_http(&routes, "other", &paused).await, 404);
+        let foreign = routes
+            .persona_profile_tool("other", false, input.clone())
+            .await
+            .unwrap();
+        assert_eq!(foreign["ok"], false);
+        assert_eq!(foreign["message"], "Agent profile not found.");
+        assert_eq!(save_http(&routes, "owner", &paused).await, 500);
+        assert!(!stopped.is_cancelled());
+        assert!(changes.try_recv().is_err());
+
+        let run_ref = run.clone();
+        auth.with_database(move |db| {
+            let profile =
+                crate::services::persona_profiles::select(db, "reviewer", "owner")?.unwrap();
+            let store = PlanRunStore(db);
+            assert_eq!(profile["paused"], false);
+            assert_eq!(
+                store.get("owner", &run_ref)?.unwrap()["tasks"][0]["state"],
+                "running"
+            );
+            assert!(matches!(store.attempts("owner", &run_ref, "produce")?,
+                AttemptHistory::Found(attempts) if attempts[0]["state"] == "running"));
+            db.execute_batch("DROP TRIGGER reject_interruption")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(save_http(&routes, "owner", &profile).await, 200);
+        assert!(!stopped.is_cancelled());
+        assert!(changes.try_recv().is_err());
+        let reply = routes
+            .persona_profile_tool("owner", false, input)
+            .await
+            .unwrap();
+        assert_eq!(reply["data"]["agent"]["paused"], true, "{reply}");
+        assert!(stopped.is_cancelled());
+        assert_eq!(changes.try_recv().unwrap(), event);
+        assert!(changes.try_recv().is_err());
+        assert_eq!(save_http(&routes, "owner", &profile).await, 200);
+        assert!(worker.has_active_attempt("owner", &run));
+        assert!(
+            worker.claim().await.unwrap().0.is_none(),
+            "slot stays reserved while draining"
+        );
+
+        let attempt_ref = attempt.id.clone();
+        auth.with_database(move |db| {
+            let store = PlanRunStore(db);
+            assert!(!store.finish_text_attempt(
+                &attempt,
+                TextOutcome::Passed {
+                    report: json!({"summary":"Late output"}),
+                    verification: vec![],
+                }
+            )?);
+            let view = store.get("owner", &run)?.unwrap();
+            assert_eq!(view["paused"], false);
+            assert_eq!(view["status"], "interrupted");
+            assert_eq!(view["tasks"][0]["state"], "interrupted");
+            assert!(view["tasks"][0]["result"].is_null());
+            assert_eq!(view["tasks"][1]["state"], "pending");
+            assert_eq!(view["tasks"][2]["state"], "ready");
+            let AttemptHistory::Found(history) = store.attempts("owner", &run, "produce")? else {
+                panic!("owner can inspect the original attempt");
+            };
+            assert_eq!(history.len(), 1);
+            assert_eq!(history[0]["id"], attempt.id);
+            assert_eq!(history[0]["state"], "interrupted");
+            assert_eq!(history[0]["worktreeRef"], "/recorded-worktree");
+            assert!(history[0]["result"].is_null());
+            assert!(matches!(
+                store.attempts("other", &run, "produce")?,
+                AttemptHistory::RunMissing
+            ));
+            assert!(matches!(store.attempts("other", "foreign-run", "produce")?,
+                AttemptHistory::Found(attempts) if attempts[0]["state"] == "running"));
+            Ok(())
+        })
+        .await
+        .unwrap();
+        worker.active.lock().unwrap().remove(&attempt_ref);
+        let independent = worker.claim().await.unwrap().0.unwrap();
+        assert_eq!(independent.task.id, "independent");
+        auth.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn plan_profile_restore_wakes_idle_admission() {
+        let (db, _run, profile) = saved_worker_run();
+        // Drain the independent task first, leaving only work for the paused profile.
+        db.execute(
+            "UPDATE orchestration_task_runs SET state = 'passed' WHERE task_id = 'independent'",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE persona_agents SET data = json_set(data, '$.paused', json('true')) WHERE id = 'reviewer'",
+            [],
+        )
+        .unwrap();
+        let auth = AuthState::new(db, KEY.into()).unwrap();
+        let worker = worker(&auth, Arc::new(|_, _, _| {}));
+        let routes = ThreadRoutes::new(auth.clone()).with_plan_worker(Some(worker.clone()));
+        let (attempt, quota_wait) = worker.claim().await.unwrap();
+        assert!(attempt.is_none() && !quota_wait);
+
+        let restore = routes.persona_profile_tool(
+            "owner",
+            false,
+            json!({"action":"update", "id":"reviewer", "profile":{"paused":profile["paused"]}}),
+        );
+        let (noticed, restored) = tokio::join!(
+            tokio::time::timeout(Duration::from_secs(5), worker.ready.notified()),
+            restore,
+        );
+        assert_eq!(restored.unwrap()["ok"], true);
+        noticed.expect("the idle scheduler notification must be delivered");
+        let resumed = worker.claim().await.unwrap().0.unwrap();
+        assert_eq!(resumed.task.id, "produce");
+        assert_eq!(resumed.number, 1);
+        auth.shutdown().await.unwrap();
     }
 }
 

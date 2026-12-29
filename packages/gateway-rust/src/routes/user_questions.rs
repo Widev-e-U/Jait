@@ -86,23 +86,21 @@ async fn handle(State(state): State<UserQuestionRoutes>, request: Request) -> Re
         };
         return response(
             200,
-            json!({"requests":state.questions.list_pending(session,Some(&user.id))}),
+            json!({"requests":state.questions.list_owned_pending(session,&user.id)}),
         );
     }
     let remainder = path.trim_start_matches("/api/user-questions/requests/");
     let (id, operation) = remainder.rsplit_once('/').expect("matched route");
     let id = percent_encoding::percent_decode_str(id).decode_utf8_lossy();
-    let outcome = if operation == "submit" {
+    let result = if operation == "submit" {
         let Some(answers) = normalize_answers(&body["answers"]) else {
             return response(400, json!({"error":"answers object is required"}));
         };
-        state
-            .questions
-            .submit_outcome(&id, json!({"answers":answers}), Some(&user.id))
+        Some(json!({"answers":answers}))
     } else {
-        state.questions.cancel_outcome(&id, Some(&user.id))
+        None
     };
-    match outcome {
+    match state.questions.resolve_owned(&id, result, &user.id) {
         SubmitOutcome::Submitted => response(200, json!({"ok":true})),
         SubmitOutcome::Forbidden => response(
             403,

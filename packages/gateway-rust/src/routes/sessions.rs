@@ -286,6 +286,57 @@ pub(super) fn new_audit(
     })?;
     Ok(())
 }
+#[derive(serde::Deserialize)]
+struct UniqueSessionRoutingFields {
+    #[serde(rename = "projectId")]
+    _project_id: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "projectPath")]
+    _project_path: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "nodeId")]
+    _node_id: Option<serde::de::IgnoredAny>,
+}
+
+fn unique_session_routing_fields(text: &str) -> bool {
+    serde_json::from_str::<UniqueSessionRoutingFields>(text).is_ok()
+}
+
+fn unique_move_destination(text: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Destination {
+        #[serde(rename = "projectId")]
+        _project_id: Option<serde::de::IgnoredAny>,
+    }
+    serde_json::from_str::<Destination>(text).is_ok()
+}
+
+fn unique_session_updates(text: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Update {
+        #[serde(rename = "name")]
+        _name: Option<serde::de::IgnoredAny>,
+        #[serde(rename = "fallbackName")]
+        _fallback_name: Option<serde::de::IgnoredAny>,
+        #[serde(rename = "nodeId")]
+        _node_id: Option<serde::de::IgnoredAny>,
+        #[serde(rename = "provider")]
+        _provider: Option<serde::de::IgnoredAny>,
+        #[serde(rename = "model")]
+        _model: Option<serde::de::IgnoredAny>,
+        #[serde(rename = "reasoningEffort")]
+        _reasoning_effort: Option<serde::de::IgnoredAny>,
+    }
+    serde_json::from_str::<Update>(text).is_ok()
+}
+
+fn unique_sharing_choice(text: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Sharing {
+        #[serde(rename = "sharedWithProject")]
+        _shared: Option<serde::de::IgnoredAny>,
+    }
+    serde_json::from_str::<Sharing>(text).is_ok()
+}
+
 async fn handle(State(state): State<Arc<SessionRoutes>>, request: Request) -> Response {
     if !state.auth.origin_allowed(request.headers()) {
         return response(403, json!({"error":"ORIGIN_FORBIDDEN"}));
@@ -303,6 +354,10 @@ async fn handle(State(state): State<Arc<SessionRoutes>>, request: Request) -> Re
         Some(raw) if !raw.is_empty() => Query::parse(raw),
         _ => Query::default(),
     };
+    let move_id = path
+        .strip_prefix("/api/sessions/")
+        .and_then(|path| path.strip_suffix("/move"))
+        .filter(|_| method == Method::POST);
     let body = if method == Method::GET
         && request.headers().get(header::CONTENT_LENGTH).is_none()
         && request.headers().get(header::TRANSFER_ENCODING).is_none()
@@ -310,7 +365,33 @@ async fn handle(State(state): State<Arc<SessionRoutes>>, request: Request) -> Re
         Value::Null
     } else {
         let headers = request.headers().clone();
-        match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
+        let check: Option<fn(&str) -> bool> = if method == Method::POST && path == "/api/sessions" {
+            Some(unique_session_routing_fields)
+        } else if move_id.is_some() {
+            Some(unique_move_destination)
+        } else if method == Method::PATCH
+            && path
+                .strip_prefix("/api/sessions/")
+                .is_some_and(|rest| rest.ends_with("/share"))
+        {
+            Some(unique_sharing_choice)
+        } else if method == Method::PATCH
+            && path
+                .strip_prefix("/api/sessions/")
+                .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+        {
+            Some(unique_session_updates)
+        } else {
+            None
+        };
+        match auth::parse_body_for_method_with_json_object_check(
+            &method,
+            request.into_body(),
+            &headers,
+            check,
+        )
+        .await
+        {
             Ok(v) => v,
             Err(r) => {
                 // Preserve 401-before-400 precedence for deleted accounts on malformed bodies.
@@ -346,11 +427,7 @@ async fn handle(State(state): State<Arc<SessionRoutes>>, request: Request) -> Re
             .into_owned();
         return title(state, user, id, body).await;
     }
-    if method == Method::POST
-        && let Some(encoded) = path
-            .strip_prefix("/api/sessions/")
-            .and_then(|path| path.strip_suffix("/move"))
-    {
+    if let Some(encoded) = move_id {
         let owner = user.id.clone();
         match state
             .auth

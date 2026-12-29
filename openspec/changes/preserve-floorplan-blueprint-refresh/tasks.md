@@ -1,0 +1,4 @@
+- [x] Verify the offline TypeScript gateway and bundled Floorplan comparison.
+- [x] Add scoped blueprint detection, validation and refresh under the existing project lock.
+- [x] Verify edited and invalid plans, the ordinary scan path, and same-project serialization in isolated Rust cases.
+- [x] Regenerate and check the matrix, pass native preflight, and record the separate contract audit blocker.

@@ -4,7 +4,7 @@ import * as api from '../../gateway/src/tools/prompts/index.ts';
 import * as shared from '../../gateway/src/tools/prompts/shared-sections.ts';
 import {SYSTEM_ONE_PROMPT} from '../../gateway/src/services/system-one.ts';
 import {readFileSync,writeFileSync} from 'node:fs';
-const destination = new URL('../crates/core/src/prompts/assets.json', import.meta.url);
+const destination = new URL('../crates/prompts/src/assets.json', import.meta.url);
 const definitions=api.promptRegistry.resolvers;
 const endpoint=(model,backend)=>({model,backend,baseUrl:'https://fixture.invalid/v1'});
 const extra={

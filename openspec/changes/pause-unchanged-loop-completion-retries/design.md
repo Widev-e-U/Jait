@@ -1,0 +1,13 @@
+## Context
+
+The [reference loop review](../../../packages/gateway/src/services/chat-loops.ts) compares source before and after the review and stores a retry fingerprint for unsuccessful attempts. The [Rust review tool](../../../packages/gateway-rust/src/tools/loop_tools.rs) already prepares the owner-scoped checkpoint before asynchronous review and commits it with current goal, revision, owner and verification settings revalidated. The [Rust checkpoint](../../../packages/gateway-rust/src/services/chat_loops.rs) already preserves imported retry metadata and clears it on explicit resume, but only records the review outcome when a Rust completion attempt fails.
+
+## Design
+
+1. Compare source only for an authenticated completion review with a verified gateway-local workspace. Resolve its current authorization from the saved goal or chat project using existing project access checks. Bound the snapshot like the reference [Git source comparison](../../../packages/gateway/src/services/loop-checks.ts), including the committed revision, index entries and tracked or nonignored working-tree changes within the authorized root. Use read-only Git listing commands and pinned, no-follow file metadata. Unsupported repositories, including Git worktrees with an external administrative directory, and incomplete snapshots are incomparable. Do not retain source paths, metadata or contents in the retry record.
+2. Keep the captured identity inside the prepared review. Recheck source before commit if the review did not accept completion. Keep the existing owner and revision check, and revalidate the captured chat and project binding in the commit phase. Combine the stable local source identity with normalized submitted evidence, tracked execution metadata and the comparable check outcomes when a fixed check gate ran. Save just the fingerprint in the existing retry metadata.
+3. On the second matching unsuccessful completion attempt, save a paused loop and the reason in the same revision-checked write. A changed input starts a new retry sequence. Successful completion and explicit resume clear the retry. Preserve the existing review and gate checks, wait handling, hard limits and explicit controls.
+
+## Verification
+
+Trace the mounted goal-check tool through authorization, preparation, review and commit. Exercise an unchanged rejection, changed source, changed evidence, accepted review, explicit resume, and unavailable or out-of-project source. Check foreign-owner and stale-revision attempts, and confirm the stored retry metadata and returned reason contain no source contents or hidden verification details.

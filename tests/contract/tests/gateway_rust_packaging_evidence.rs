@@ -271,7 +271,7 @@ fn bundle_build_program_resolution_matches_the_reference() {
     assert_eq!(BUILD_PROGRAM_ENV, "JAIT_BUILD_BUN");
     assert_eq!(DEFAULT_BUILD_PROGRAM, "bun");
     assert_eq!(resolve_build_program(None), OsString::from("bun"));
-    // `process.env[X] ?? 'bun'` treats the empty string as a value.
+    // The reference uses || so the empty string falls back to bun.
     assert_eq!(
         resolve_build_program(Some(OsStr::new(""))),
         OsString::from("bun")
@@ -303,4 +303,83 @@ fn bundle_exit_code_maps_signals_to_one_like_the_reference() {
     // `result.status ?? 1` — a signal-terminated child has no exit status.
     assert_eq!(exit_code(signalled), SIGNAL_EXIT_CODE);
     assert_eq!(SIGNAL_EXIT_CODE, 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn bundle_real_adapter_matches_node_with_empty_and_explicit_overrides() {
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+        process::Command,
+    };
+
+    struct Package(std::path::PathBuf);
+    impl Drop for Package {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/gateway");
+    let package =
+        Package(std::env::temp_dir().join(format!("bundle fixture {}", uuid::Uuid::new_v4())));
+    let root = &package.0;
+    let script = "scripts/bundle-messenger-runtime.mjs";
+    for relative in [ENTRY_RELATIVE, script] {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::copy(source.join(relative), path).unwrap();
+    }
+    symlink(source.join("node_modules"), root.join("node_modules")).unwrap();
+    let reference = |exe: &OsStr| {
+        let child = Command::new("node")
+            .arg(script)
+            .current_dir(root)
+            .env(BUILD_PROGRAM_ENV, exe)
+            .env("BUN_CONFIG_NO_INSTALL", "1")
+            .output()
+            .unwrap();
+        assert!(
+            child.status.code().is_some(),
+            "{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        child.status.code().unwrap()
+    };
+    for exe in [OsStr::new(""), OsStr::new("bun")] {
+        assert_eq!(reference(exe), 0);
+        let plan = MessengerRuntimeBundlePlan::with_program(root, resolve_build_program(Some(exe)))
+            .unwrap();
+        let expected = fs::read(plan.outfile()).unwrap();
+        fs::remove_file(plan.outfile()).unwrap();
+        let result = plan
+            .command()
+            .env("BUN_CONFIG_NO_INSTALL", "1")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let actual = fs::read(plan.outfile()).unwrap();
+        assert!(
+            actual == expected,
+            "native bundle differs from the reference"
+        );
+        let javascript = std::str::from_utf8(&actual).unwrap();
+        assert!(
+            javascript.contains("require(\"@matrix-org/matrix-sdk-crypto-nodejs\")")
+                || javascript.contains("from \"@matrix-org/matrix-sdk-crypto-nodejs\"")
+        );
+        assert!(javascript.contains("MatrixClient"));
+        fs::remove_file(plan.outfile()).unwrap();
+    }
+    let failing = root.join("failed builder");
+    fs::write(&failing, b"#!/bin/sh\nexit 23\n").unwrap();
+    fs::set_permissions(&failing, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(reference(failing.as_os_str()), 23);
+    let plan = MessengerRuntimeBundlePlan::with_program(root, failing.into_os_string()).unwrap();
+    assert_eq!(plan.run().unwrap(), 23);
+    assert!(!plan.outfile().exists());
 }

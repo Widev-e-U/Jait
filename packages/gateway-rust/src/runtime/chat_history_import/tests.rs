@@ -199,13 +199,20 @@ fn owner_and_checkpoint_boundaries_cannot_cross_chats_or_be_serialized() {
     db.execute("INSERT INTO chat_history_checkpoints(session_id,user_id,first_retained_id,source_prompt_id,summary)
         VALUES('s','u','c','c',?)",[payload]).unwrap();
     run(&mut db, true).unwrap();
+    let mut history = TurnHistory::new(Vec::new());
+    load(&db, "u", "s", &mut history).unwrap();
+    assert!(matches!(
+        &history.messages[0],
+        TurnEvent::HistoryCheckpoint { first_retained_id: Some(id), .. } if id == "c"
+    ));
     let messages = replay(&db);
     assert_eq!(messages[0], json!({"role":"system","content":summary}));
     assert_eq!(messages[1]["content"], "read the notes");
     assert!(!json!(messages).to_string().contains("earlier"));
     assert!(
         serde_json::to_string(&TurnEvent::HistoryCheckpoint {
-            content: summary.into()
+            content: summary.into(),
+            first_retained_id: Some("c".into()),
         })
         .is_err()
     );
@@ -482,4 +489,118 @@ fn transfer_requires_an_unfinished_current_owner_request() {
             assert_eq!(selection["supervised"], true);
         }
     }
+}
+
+#[tokio::test]
+async fn imported_tool_reference_recovers_only_the_exact_retained_attempt() {
+    use crate::tools::conversation::{ConversationScope, execute_mounted};
+
+    let mut db = fixture();
+    let failed = json!({
+        "callId":"first-attempt",
+        "tool":"file.read",
+        "ok":false,
+        "message":"The selected file did not exist",
+        "output":"old output ".repeat(600),
+    });
+    let successful = json!({
+        "callId":"second-attempt",
+        "tool":"file.read",
+        "ok":true,
+        "output":"The file was available after the correction",
+    });
+    db.execute(
+        "UPDATE messages SET tool_calls=? WHERE id='d'",
+        [json!([failed, {"callId":"other-call","tool":"file.read","ok":true,"output":"unrelated"}]).to_string()],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO messages(id,session_id,role,content,created_at,tool_calls)
+         VALUES('newest', 's', 'assistant', 'A newer reply', '2025-01-02T00:00:00Z', ?)",
+        [json!([successful]).to_string()],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO sessions(id,user_id,created_at,last_active_at,status)
+         VALUES('other-chat','u','2025-01-01T00:00:00Z','2025-01-01T00:00:00Z','active')",
+        [],
+    )
+    .unwrap();
+    run(&mut db, true).unwrap();
+    let history = replay(&db);
+    let imported = history
+        .iter()
+        .find(|event| event["tool_call_id"] == "first-attempt")
+        .unwrap();
+    let recovered: Value = serde_json::from_str(imported["content"].as_str().unwrap()).unwrap();
+    let args = &recovered["data"]["trace"]["args"];
+    assert_eq!(args["chatId"], "s");
+    assert_eq!(args["messageId"], "d");
+    assert_eq!(args["callId"], "first-attempt");
+
+    let auth = AuthState::new(db, "fixture-secret".into()).unwrap();
+    let worker = auth.worker();
+    let lookup = |input: Value, owner: &str, restricted: Option<&str>| {
+        execute_mounted(
+            &worker,
+            "chat.traces".into(),
+            input,
+            owner.into(),
+            match restricted {
+                Some(chat) => ConversationScope::CurrentChat(chat.to_owned()),
+                None => ConversationScope::OwnerHistory { current_chat: None },
+            },
+        )
+    };
+    let recent = lookup(json!({"chatId":"s","messageLimit":1}), "u", None)
+        .await
+        .unwrap()
+        .data
+        .unwrap();
+    assert_eq!(recent["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(recent["messages"][0]["id"], "newest");
+    let exact = lookup(args.clone(), "u", Some("s")).await.unwrap();
+    assert_eq!(exact.ok, true);
+    let exact = exact.data.unwrap();
+    assert_eq!(exact["toolCall"], failed);
+    assert_eq!(exact["messageId"], "d");
+    assert!(exact.get("messages").is_none());
+    assert!(exact.get("threads").is_none());
+    let latest = lookup(
+        json!({"chatId":"s","messageId":"newest","callId":"second-attempt"}),
+        "u",
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(latest.ok, true);
+    assert_eq!(latest.data.unwrap()["toolCall"], successful);
+
+    for (input, owner) in [
+        (args.clone(), "other"),
+        (
+            json!({"chatId":"s","messageId":"d","callId":"second-attempt"}),
+            "u",
+        ),
+        (
+            json!({"chatId":"other-chat","messageId":"d","callId":"first-attempt"}),
+            "u",
+        ),
+        (json!({"chatId":"s","messageId":"d"}), "u"),
+    ] {
+        let unavailable = lookup(input, owner, None).await.unwrap();
+        assert_eq!(unavailable.ok, false);
+        assert!(unavailable.data.unwrap().get("toolCall").is_none());
+    }
+    assert!(lookup(args.clone(), "u", Some("other-chat")).await.is_err());
+    assert!(
+        lookup(
+            json!({"chatId":"s","messageId":null,"callId":null}),
+            "u",
+            None
+        )
+        .await
+        .is_err()
+    );
+    auth.shutdown().await.unwrap();
 }

@@ -1,0 +1,17 @@
+# Reviewed consent selection verification
+
+The OpenSpec passed strict validation before runtime edits in execution `296336ca-3ebb-4edd-b737-63c2305d720b` on terminal `term-01a2bd76-2bc4-7245-9cf0-206ba1469ec4`.
+
+The mounted path acquires the current session ownership lease before looking up or claiming the requested IDs. The manager checks the immutable revision, session, user binding, expiry and cancellation under its pending-queue lock. Eligible entries are the same bounded local cached read. Ambiguous duplicate action identities remain pending. The lease is released before finalization, which uses the existing decision and pending events with one-time scope. Unknown, stale and foreign items share an unavailable outcome. The response includes only the submitted request IDs and their outcomes.
+
+Only the interactive, owner-scoped local chat mount with native Messenger can certify this path. Delegated, scheduled, external, individually reviewed and bridge-only calls cannot obtain this certification. Dispatch of the certified name and arguments calls the native cache directly. The native handler checks the owner's access, session generation and cancellation before returning the fixed connection metadata. The response exposes no access tokens or room content. The path has no browser forwarding or external request.
+
+The first consent-filtered gateway run passed 144 tests, including the mounted selection scenario, and failed five in execution `910b61b3-eb2f-42d5-9b36-51b4079f1acc` on terminal `term-01a2bd77-2e1b-7ffc-9c0b-a7cb67ec3972`. The new dispatch test omitted the existing Messenger page link from its expected response. The expectation now checks the full public response.
+
+The other four failures cover legacy override persistence. The checked-in standalone manager has swallowed these errors since `d44ee8e8f`. The checked-in legacy route proceeds with pending approval after the manager returns success. The failing tests cover that route and three standalone manager transitions. The reviewed selection uses a separate claim operation and never enters the override path. The legacy contract was reconciled in the separate [session consent persistence change](../fail-closed-session-consent-persistence/verification.md).
+
+The focused rerun in execution `b89599c5-1c78-452b-a02d-b5d774ae2ba5` on terminal `term-01a2bd86-5aee-725a-9d96-bed980040ab0` timed out during compilation after waiting 178 seconds for the shared Rust build queue. It produced no test results. The next run will allow for both the queue wait and the build.
+
+The next run reached the tests in execution `06d0f8f0-34b7-4119-a663-92bdae715062` on terminal `term-01a2bd8e-acd1-7fbe-aaad-7395459fe45e`. The mounted selection passed again. Revocation denied the cached read. The fixture incorrectly expected no response data, but the registry attaches the Messenger navigation link to both outcomes. The corrected assertion requires the exact denial message and a response containing only that link.
+
+Execution `a5f8e772-eeff-4168-8319-0a819133394f` on terminal `term-01a2bd97-7c0c-7056-bcbe-fe6f3aa08ac6` passed the consent-filtered gateway library run. The mounted selection case covers partial selection, mixed effects, oversized groups, stale revisions, foreign ownership and retries. The cached native dispatch case checks successful connection metadata and denies a revoked request with only the existing page link. It keeps the bridge fail-fast in the fixture, so any fallback fails the test.

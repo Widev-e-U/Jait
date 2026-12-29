@@ -112,6 +112,12 @@ fn snippet(text: Option<&str>, fallback: &str) -> Utf16Text {
 fn text<'a>(row: &'a Value, key: &str) -> &'a str {
     row[key].as_str().expect("non-null text column")
 }
+enum ProjectMatches<'a> {
+    Any,
+    In(&'a str),
+    Outside(&'a str),
+}
+
 pub struct SessionSearchService<'a> {
     db: &'a Connection,
 }
@@ -123,16 +129,62 @@ impl<'a> SessionSearchService<'a> {
         &self,
         options: &SessionSearchOptions,
     ) -> rusqlite::Result<Vec<SessionSearchResult>> {
+        self.search_prefer_project(options, None)
+    }
+
+    pub(crate) fn search_prefer_project(
+        &self,
+        options: &SessionSearchOptions,
+        project_id: Option<&str>,
+    ) -> rusqlite::Result<Vec<SessionSearchResult>> {
         let Some(query) = build_fts_query(&options.query) else {
             return Ok(vec![]);
         };
         let limit = limit(options.limit, 10, 50);
+        let Some(project_id) = project_id else {
+            return self.search_group(options, &query, limit, ProjectMatches::Any, 0);
+        };
+        let mut results =
+            self.search_group(options, &query, limit, ProjectMatches::In(project_id), 0)?;
+        let remaining = limit - results.len() as u32;
+        if remaining > 0 {
+            results.extend(self.search_group(
+                options,
+                &query,
+                remaining,
+                ProjectMatches::Outside(project_id),
+                results.len(),
+            )?);
+        }
+        Ok(results)
+    }
+
+    fn search_group(
+        &self,
+        options: &SessionSearchOptions,
+        query: &str,
+        limit: u32,
+        project_matches: ProjectMatches<'_>,
+        rank_offset: usize,
+    ) -> rusqlite::Result<Vec<SessionSearchResult>> {
+        let (project_id, in_project) = match project_matches {
+            ProjectMatches::Any => (None, false),
+            ProjectMatches::In(project) => (Some(project), true),
+            ProjectMatches::Outside(project) => (Some(project), false),
+        };
         let mut results = vec![];
         if options.include_messages != Some(false) {
             let messages = rows(
                 self.db,
-                "SELECT m.id,m.session_id AS sessionId,s.name AS sessionName,m.role,m.content,snippet(messages_fts,0,'[',']','...',24) AS snippet,m.created_at AS createdAt FROM messages_fts JOIN messages m ON m.id=messages_fts.message_id JOIN sessions s ON s.id=m.session_id WHERE messages_fts MATCH ?1 AND (?2 IS NULL OR s.user_id=?2) AND (?3 IS NULL OR m.session_id=?3) ORDER BY bm25(messages_fts),m.created_at DESC LIMIT ?4",
-                params![query, options.user_id, options.session_id, limit],
+                "SELECT m.id,m.session_id AS sessionId,s.name AS sessionName,m.role,m.content,
+                        snippet(messages_fts,0,'[',']','...',24) AS snippet,m.created_at AS createdAt
+                   FROM messages_fts JOIN messages m ON m.id=messages_fts.message_id
+                   JOIN sessions s ON s.id=m.session_id
+                  WHERE messages_fts MATCH ?1 AND (?2 IS NULL OR s.user_id=?2)
+                    AND (?3 IS NULL OR m.session_id=?3)
+                    AND (?5 IS NULL OR (s.project_id IS ?5)=?6)
+                  ORDER BY bm25(messages_fts),m.created_at DESC,m.id LIMIT ?4",
+                params![query, options.user_id, options.session_id, limit, project_id, in_project],
             )?;
             for (index, row) in messages.into_iter().enumerate() {
                 results.push(SessionSearchResult {
@@ -147,20 +199,35 @@ impl<'a> SessionSearchService<'a> {
                     content: content(text(&row, "content")),
                     snippet: snippet(row["snippet"].as_str(), text(&row, "content")),
                     created_at: text(&row, "createdAt").into(),
-                    score: 1.0 / (61.0 + index as f64),
+                    score: 1.0 / (61.0 + (rank_offset + index) as f64),
                 });
             }
         }
         if options.include_thread_activities != Some(false) {
             let activities = rows(
                 self.db,
-                "SELECT a.id,t.session_id AS sessionId,a.thread_id AS threadId,t.title AS threadTitle,a.kind,a.summary,a.payload,snippet(agent_thread_activities_fts,0,'[',']','...',24) AS snippet,a.created_at AS createdAt FROM agent_thread_activities_fts JOIN agent_thread_activities a ON a.id=agent_thread_activities_fts.activity_id JOIN agent_threads t ON t.id=a.thread_id WHERE agent_thread_activities_fts MATCH ?1 AND a.kind IN ('message','tool.result','tool.error','error') AND (?2 IS NULL OR t.user_id=?2) AND (?3 IS NULL OR t.session_id=?3) AND (?4 IS NULL OR a.thread_id=?4) ORDER BY bm25(agent_thread_activities_fts),a.created_at DESC LIMIT ?5",
+                "SELECT a.id,t.session_id AS sessionId,a.thread_id AS threadId,t.title AS threadTitle,
+                        a.kind,a.summary,a.payload,snippet(agent_thread_activities_fts,0,'[',']','...',24) AS snippet,
+                        a.created_at AS createdAt
+                   FROM agent_thread_activities_fts
+                   JOIN agent_thread_activities a ON a.id=agent_thread_activities_fts.activity_id
+                   JOIN agent_threads t ON t.id=a.thread_id
+                  WHERE agent_thread_activities_fts MATCH ?1 AND a.kind IN ('message','tool.result','tool.error','error')
+                    AND (?2 IS NULL OR t.user_id=?2) AND (?3 IS NULL OR t.session_id=?3)
+                    AND (?4 IS NULL OR a.thread_id=?4)
+                    AND (?6 IS NULL OR EXISTS(
+                        SELECT 1 FROM sessions s
+                         WHERE s.id=t.session_id AND s.user_id=?2 AND s.project_id=?6
+                    )=?7)
+                  ORDER BY bm25(agent_thread_activities_fts),a.created_at DESC,a.id LIMIT ?5",
                 params![
                     query,
                     options.user_id,
                     options.session_id,
                     options.thread_id,
-                    limit
+                    limit,
+                    project_id,
+                    in_project,
                 ],
             )?;
             for (index, row) in activities.into_iter().enumerate() {
@@ -181,7 +248,7 @@ impl<'a> SessionSearchService<'a> {
                     content: content(&merged),
                     snippet: snippet(row["snippet"].as_str(), &merged),
                     created_at: text(&row, "createdAt").into(),
-                    score: 1.0 / (61.0 + index as f64),
+                    score: 1.0 / (61.0 + (rank_offset + index) as f64),
                 });
             }
         }

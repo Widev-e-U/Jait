@@ -942,10 +942,66 @@ pub(crate) fn read_terminal_output(
     .optional()
 }
 
+/// Read settlement metadata without loading or exposing terminal output.
+pub(super) fn read_terminal_settlement(
+    db: &Connection,
+    owner: &str,
+    session: &str,
+    terminal: &str,
+    execution: &str,
+    after: i64,
+) -> rusqlite::Result<Option<(String, Option<f64>)>> {
+    if !db.table_exists(None, "rust_chat_terminal_outputs")? {
+        return Ok(None);
+    }
+    db.prepare_cached(
+        "SELECT o.status, o.exit_code
+         FROM rust_chat_terminal_outputs o JOIN sessions s ON s.id=o.session_id
+         WHERE o.owner_id=?1 AND s.user_id=?1 AND s.id=?2 AND s.status='active'
+            AND o.terminal_id=?3 AND o.execution_id=?4 AND o.log_id>?5",
+    )?
+    .query_row(params![owner, session, terminal, execution, after], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })
+    .optional()
+}
+
 pub(crate) struct TerminalReceiptReference {
     pub terminal_id: String,
     pub execution_id: String,
     pub content: String,
+}
+
+/// A saved loop wait may outlive both the watcher and the recent notice window.
+/// Resolve its exact identity from settlement metadata, never from notice text.
+pub(crate) fn saved_wait_result(
+    db: &Connection,
+    owner: &str,
+    session: &str,
+    terminal: &str,
+    execution: &str,
+) -> rusqlite::Result<Option<TerminalReceiptReference>> {
+    let Some((status, code)) =
+        read_terminal_settlement(db, owner, session, terminal, execution, 0)?
+    else {
+        return Ok(None);
+    };
+    let outcome = match (status.as_str(), code) {
+        ("completed" | "failed", Some(code)) if code.is_finite() => {
+            format!("{status} (exit {code})")
+        }
+        ("timed_out", _) => "timed out".to_owned(),
+        _ => return Ok(None),
+    };
+    Ok(Some(TerminalReceiptReference {
+        terminal_id: terminal.to_owned(),
+        execution_id: execution.to_owned(),
+        content: format!(
+            "Background terminal result · {outcome} · terminal {}, execution {}.",
+            json!(terminal),
+            json!(execution)
+        ),
+    }))
 }
 
 /// Caller has checked ownership on the same connection.
@@ -3777,6 +3833,76 @@ mod tests {
             .unwrap();
         }
         auth.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn saved_wait_result_requires_an_active_owner_and_conclusive_settlement() {
+        let db = Connection::open_in_memory().unwrap();
+        db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO sessions(id,user_id,created_at,last_active_at,status)
+            VALUES('chat','u','now','now','active'),('other','u','now','now','active');",
+        )
+        .unwrap();
+        let read = || saved_wait_result(&db, "u", "chat", "term", "exec").unwrap();
+        assert!(read().is_none());
+        db.execute_batch(TERMINAL_OUTPUT_SCHEMA).unwrap();
+        db.execute_batch("INSERT INTO rust_chat_terminal_outputs
+            (session_id,owner_id,log_id,terminal_id,execution_id,status,output,exit_code,duration_ms)
+            VALUES('chat','u',1,'term','exec','completed',CAST('private' AS BLOB),0,100);").unwrap();
+        for (owner, session, terminal, execution) in [
+            ("other", "chat", "term", "exec"),
+            ("u", "other", "term", "exec"),
+            ("u", "chat", "different", "exec"),
+            ("u", "chat", "term", "different"),
+        ] {
+            assert!(
+                saved_wait_result(&db, owner, session, terminal, execution)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let receipt = read().unwrap();
+        assert!(receipt.content.contains("completed (exit 0)"));
+        assert!(!receipt.content.contains("private"));
+        for (status, code, expected) in [
+            ("failed", Some(7.0), Some("failed (exit 7)")),
+            ("timed_out", None, Some("timed out")),
+            ("running", None, None),
+            ("cancelled", None, None),
+            ("failed", None, None),
+            ("completed", Some(f64::INFINITY), None),
+            ("unknown", Some(0.0), None),
+        ] {
+            db.execute(
+                "UPDATE rust_chat_terminal_outputs SET status=?1,exit_code=?2",
+                params![status, code],
+            )
+            .unwrap();
+            match expected {
+                Some(text) => assert!(read().unwrap().content.contains(text)),
+                None => assert!(read().is_none()),
+            }
+        }
+        db.execute_batch(
+            "UPDATE rust_chat_terminal_outputs SET status='completed',exit_code=0;
+            UPDATE sessions SET status='archived' WHERE id='chat';",
+        )
+        .unwrap();
+        assert!(read().is_none());
+        db.execute_batch("UPDATE sessions SET status='active',user_id='new' WHERE id='chat';")
+            .unwrap();
+        assert!(read().is_none());
+        assert!(
+            saved_wait_result(&db, "new", "chat", "term", "exec")
+                .unwrap()
+                .is_none()
+        );
+        db.execute_batch(
+            "UPDATE sessions SET user_id='u'; DELETE FROM rust_chat_terminal_outputs;",
+        )
+        .unwrap();
+        assert!(read().is_none());
     }
 
     #[tokio::test]

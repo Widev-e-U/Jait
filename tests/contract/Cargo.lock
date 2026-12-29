@@ -2053,6 +2053,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tokio",
+ "tokio-tungstenite",
  "uuid",
 ]
 
@@ -2087,6 +2088,8 @@ dependencies = [
  "jait-gateway-db",
  "jait-gateway-evaluation",
  "jait-gateway-execution",
+ "jait-gateway-node-command",
+ "jait-gateway-prompts",
  "jait-gateway-providers",
  "jait-gateway-security",
  "jiff 0.2.38",
@@ -2100,7 +2103,6 @@ dependencies = [
  "regress",
  "reqwest",
  "rmcp",
- "rpassword",
  "rsa",
  "ruma",
  "rusqlite",
@@ -2110,6 +2112,7 @@ dependencies = [
  "serde",
  "serde-saphyr",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "sse-stream 0.3.0",
  "subtle",
@@ -2193,14 +2196,40 @@ dependencies = [
 name = "jait-gateway-execution"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "hex",
  "jait-gateway-core",
  "libc",
  "regex",
+ "ryu-js",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tokio",
+]
+
+[[package]]
+name = "jait-gateway-node-command"
+version = "0.1.0"
+dependencies = [
+ "jait-gateway-core",
+ "libc",
+ "reqwest",
+ "rpassword",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "jait-gateway-prompts"
+version = "0.1.0"
+dependencies = [
+ "jait-gateway-core",
+ "regex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

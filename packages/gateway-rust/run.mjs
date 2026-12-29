@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import { availableParallelism, homedir, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -9,11 +10,31 @@ import { cgroupLimitGiB, nativeBuildDefaults, SMALL_CGROUP_GIB } from './tooling
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const manifest = fileURLToPath(new URL('./Cargo.toml', import.meta.url));
-const target = join(root, '.jait/artifacts/gateway-rust-target');
+const [mode = 'run', ...args] = process.argv.slice(2);
+// Only the single-package library invocation is independent. Extra Cargo flags
+// can select more packages or override the target, so keep those on the main queue.
+const libraryScope = new Map([
+  ['jait-gateway-providers', 'provider-tests'],
+  ['jait-gateway-execution', 'execution-tests'],
+  // Share the core dependencies of these small packages and bound concurrent compiles.
+  ['jait-gateway-node-command', 'library-tests'],
+  ['jait-gateway-prompts', 'library-tests'],
+]);
+const focused = mode === 'test' && ['-p', '--package'].includes(args[0])
+  && args[2] === '--lib'
+  && (args.length === 3 || (args.length === 4 && !args[3].startsWith('-')))
+  && !process.env.CARGO_BUILD_BUILD_DIR
+  && libraryScope.get(args[1]);
+const target = join(root, '.jait/artifacts', focused
+  ? `gateway-rust-${focused}-${createHash('sha256').update(root).digest('hex').slice(0, 16)}`
+  : 'gateway-rust-target');
+// The dedicated lock cannot protect another runner's output directory.
+if (focused && lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) {
+  throw new Error('Focused Rust test target must not be a symlink');
+}
 mkdirSync(target, { recursive: true });
 const localCargo = join(homedir(), '.cargo/bin', process.platform === 'win32' ? 'cargo.exe' : 'cargo');
 const cargo = process.env.CARGO || (existsSync(localCargo) ? localCargo : 'cargo');
-const [mode = 'run', ...args] = process.argv.slice(2);
 if (mode === 'deploy') {
   const { spawn } = await import('node:child_process');
   const deployScript = fileURLToPath(new URL('../../scripts/deploy-rust.sh', import.meta.url));
@@ -70,7 +91,16 @@ const cargoArgs = mode === 'fmt'
   : [mode, '--locked', '--manifest-path', manifest, ...args];
 const tracked = mode !== 'fmt' && mode !== 'run';
 const run = tracked ? startRun(root, 'cargo-runs', { mode, args }) : null;
-const invocation = mode === 'snapshot'
+// Trial for native, filtered unit tests only. Nested callers own their lock.
+const isolated = process.platform === 'linux' && process.env.JAIT_RUST_ISOLATE_FILTERS === '1'
+  && !process.env.JAIT_RUST_BUILD_QUEUE_HELD && !process.env.CARGO_BUILD_TARGET
+  && !Object.keys(process.env).some(key => /^CARGO_TARGET_.*_RUNNER$/.test(key))
+  && mode === 'test' && ['-p', '--package'].includes(args[0]) && args[1] === 'jait-gateway'
+  && args[2] === '--lib' && args[3] === '--' && args.length > 4
+  && args.slice(4).every(filter => /^[\w:]+$/.test(filter));
+const invocation = isolated
+  ? [process.execPath, [fileURLToPath(new URL('./tooling/isolated-lib.mjs', import.meta.url)), cargo, manifest, ...args.slice(4)]]
+  : mode === 'snapshot'
   ? [process.execPath, [fileURLToPath(new URL('./tooling/snapshot-binary.mjs', import.meta.url)), cargo, manifest, run.directory]]
   : [cargo, cargoArgs];
 const previewTestEnv = {};
@@ -84,7 +114,7 @@ const started = performance.now();
 const child = spawnRustCommand(root, ...invocation, {
   cwd: root, stdio: run ? ['inherit', 'pipe', 'pipe'] : 'inherit',
   env: { ...process.env, ...previewTestEnv, ...resources, CARGO_TARGET_DIR: target, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
-}, ['check', 'clippy'].includes(mode) ? 'compile-only' : tracked);
+}, isolated ? false : focused || (['check', 'clippy'].includes(mode) ? 'compile-only' : tracked));
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
 if (run) {
   process.exitCode = await finishRun(run, child, started);

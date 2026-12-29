@@ -2,8 +2,8 @@
 //! their purpose, links them to the source turn and carries its permission limits.
 use super::{ThreadHandoff, halted, team_handoff_authority, with_service};
 use crate::services::team_chat::{
-    PersonaAgentProfile, PostInput, TeamDelivery, TeamRoom, TeamRoomMessage, TeamSender,
-    team_goal_milestones, team_root,
+    PersonaAgentProfile, PostInput, TeamRoom, TeamRoomMessage, TeamSender, team_goal_milestones,
+    team_root,
 };
 use rusqlite::{Connection, OptionalExtension, Result, params};
 use serde_json::{Value, json};
@@ -54,34 +54,48 @@ fn completed_manager_thread(
     .optional()
 }
 
-fn intersect_tools(left: Option<Vec<String>>, right: Option<Vec<String>>) -> Option<Vec<String>> {
-    match (left, right) {
-        (Some(left), Some(right)) => Some(
-            left.into_iter()
-                .filter(|tool| right.contains(tool))
-                .collect(),
-        ),
-        (Some(tools), None) | (None, Some(tools)) => Some(tools),
-        (None, None) => None,
+fn active_revision(goal: &Value) -> Option<u64> {
+    if goal["status"] != "active" {
+        return None;
     }
+    match goal.get("revision") {
+        Some(revision) => revision.as_u64(),
+        None => Some(1),
+    }
+}
+
+/// A queued review cannot continue an obsolete goal, including after a restart.
+pub(super) fn goal_is_current(room: &TeamRoom, message: &TeamRoomMessage) -> bool {
+    let Some(event) = message
+        .coordination_event
+        .as_ref()
+        .filter(|event| event["kind"] == "goal-follow-up")
+    else {
+        return true;
+    };
+    room.goal
+        .as_ref()
+        .and_then(active_revision)
+        .is_some_and(|revision| {
+            event["revision"].as_u64() == Some(revision)
+                && message.sender.kind == "agent"
+                && message.sender.id == room.root_agent_id
+                && message.recipient_ids.as_slice() == std::slice::from_ref(&room.root_agent_id)
+        })
 }
 
 /// Ask the coordinator to continue open milestones that nobody is working on.
 /// Mirrors the TypeScript thread-settlement `queueGoalFollowUp` producer.
 fn queue_goal_follow_up(db: &Connection, owner: &str, room_id: &str) -> Result<()> {
-    let Some((room, members, deliveries)): Option<(
-        TeamRoom,
-        Vec<PersonaAgentProfile>,
-        Vec<TeamDelivery>,
-    )> = with_service(db, |service| {
+    if halted(db, owner)? {
+        return Ok(());
+    }
+    let Some((room, revision, members, deliveries)) = with_service(db, |service| {
         let room = service.get(owner, room_id).ok()?;
-        let goal = room.goal.as_ref()?;
-        if goal.get("status").and_then(Value::as_str) != Some("active") {
-            return None;
-        }
+        let revision = active_revision(room.goal.as_ref()?)?;
         let members = service.room_members(owner, room_id).ok()?;
         let deliveries = service.deliveries(owner, room_id).ok()?;
-        Some((room, members, deliveries))
+        Some((room, revision, members, deliveries))
     })?
     else {
         return Ok(());
@@ -161,49 +175,55 @@ fn queue_goal_follow_up(db: &Connection, owner: &str, room_id: &str) -> Result<(
     {
         return Ok(());
     }
-    let provider: Option<String> = db
+    // A coordinator review is a relay from this delivery. Its full-access
+    // mode and recorded grant must both exist. An older delivery on a reused
+    // thread cannot supply a missing grant for the current source.
+    let profile = db
         .query_row(
-            "SELECT provider_id FROM agent_threads WHERE id=?1 AND user_id=?2",
-            params![thread, owner],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if provider.is_none() {
-        return Ok(());
-    }
-    let earlier = team_handoff_authority::for_thread(db, owner, thread)?;
-    if earlier
-        .as_ref()
-        .is_some_and(ThreadHandoff::requires_supervision)
-    {
-        return Ok(());
-    }
-    let profile: Option<Value> = db
-        .query_row(
-            "SELECT data FROM persona_agents WHERE user_id=?1 AND id=?2",
-            params![owner, coordinator.id],
+            "SELECT p.data FROM agent_threads t
+         JOIN persona_agents p ON p.user_id=t.user_id AND p.id=t.persona_agent_id
+         JOIN team_room_messages m ON m.room_id=?6 AND m.id=?7
+         WHERE t.id=?1 AND t.user_id=?2 AND t.persona_agent_id=?3
+           AND t.kind='delivery' AND t.runtime_mode='full-access'
+           AND t.provider_id=?4 AND t.model IS ?5
+           AND json_type(m.data,'$.handoffAuthority')='object'",
+            params![
+                thread,
+                owner,
+                coordinator.id,
+                coordinator.provider_id,
+                coordinator.model,
+                room_id,
+                work.message_id
+            ],
             |row| row.get::<_, String>(0),
         )
         .optional()?
-        .and_then(|raw| serde_json::from_str(&raw).ok());
-    let authority_tools = intersect_tools(
-        earlier
-            .as_ref()
-            .and_then(|grant| grant.allowed_tools.clone()),
-        profile
-            .as_ref()
-            .and_then(team_handoff_authority::profile_tools),
-    );
-    let profile_tools_nonempty = profile
-        .as_ref()
-        .and_then(|data| data.get("allowedTools"))
-        .and_then(Value::as_array)
-        .is_some_and(|list| !list.is_empty());
-    if (authority_tools.is_some() || profile_tools_nonempty) && provider.as_deref() != Some("jait")
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+    let Some(profile) = profile else {
+        return Ok(());
+    };
+    if let Some(tools) = profile.get("allowedTools")
+        && !tools
+            .as_array()
+            .is_some_and(|list| list.iter().all(Value::is_string))
     {
         return Ok(());
     }
-    let revision = goal.get("revision").and_then(Value::as_u64).unwrap_or(1);
+    let Some(earlier) = team_handoff_authority::for_thread(db, owner, thread)? else {
+        return Ok(());
+    };
+    let grant = ThreadHandoff::relay(
+        true,
+        team_handoff_authority::profile_tools(&profile),
+        thread,
+        Some(earlier),
+    );
+    if grant.requires_supervision()
+        || (grant.allowed_tools.is_some() && coordinator.provider_id != "jait")
+    {
+        return Ok(());
+    }
     let progress_rows: Vec<Value> = milestones
         .iter()
         .map(|milestone| {
@@ -222,6 +242,13 @@ fn queue_goal_follow_up(db: &Connection, owner: &str, room_id: &str) -> Result<(
         ))
     };
     let client_key = format!("goal:{revision}:follow-up:{progress}");
+    // persist_message also returns already saved messages on a retry. Do not
+    // change their grants, even if the coordinator's profile has changed.
+    let existing: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM team_room_messages WHERE room_id=?1 AND client_key=?2)",
+        params![room_id, client_key],
+        |row| row.get(0),
+    )?;
     let content = format!(
         "Assigned milestones are still open and have no work running. {}.",
         unstaffed
@@ -284,6 +311,9 @@ fn queue_goal_follow_up(db: &Connection, owner: &str, room_id: &str) -> Result<(
     else {
         return Ok(());
     };
+    if !existing {
+        grant.store(db, owner, room_id, &follow_up.id)?;
+    }
     if follow_up.id == work.message_id {
         let input = PostInput {
             sender,
@@ -306,16 +336,115 @@ fn queue_goal_follow_up(db: &Connection, owner: &str, room_id: &str) -> Result<(
 /// Loads the exact source turn, never the latest queued message for that thread.
 /// Called within the settlement transaction, after recording any visible result.
 pub(crate) fn review(db: &Connection, owner: &str, id: &str) -> Result<()> {
-    review_delivery(db, owner, id)?;
-    let room: Option<String> = db
+    let Some((room, status, error)) = db
         .query_row(
-            "SELECT room_id FROM team_room_deliveries WHERE id=?1",
-            params![id],
-            |row| row.get(0),
+            "SELECT d.room_id,d.status,d.error FROM team_room_deliveries d
+             JOIN team_rooms r ON r.id=d.room_id AND r.user_id=?2 WHERE d.id=?1",
+            params![id, owner],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
         )
-        .optional()?;
-    if let Some(room) = room {
-        queue_goal_follow_up(db, owner, &room)?;
+        .optional()?
+    else {
+        return Ok(());
+    };
+    let terminal = match status.as_str() {
+        "completed" | "failed" => {
+            review_delivery(db, owner, id)?;
+            if error.as_deref().is_some_and(backend_failure) {
+                return Ok(());
+            }
+            queue_goal_follow_up(db, owner, &room)?;
+            if status == "completed" {
+                "completed"
+            } else {
+                "error"
+            }
+        }
+        // Direct and tool stops cancel the delivery outside this path. An
+        // unexplained cancellation is evidence only, never a new assignment.
+        "cancelled" if error.is_none() => "interrupted",
+        _ => return Ok(()),
+    };
+    queue_assignment_review(db, owner, id, &status, terminal)
+}
+
+/// Only a freshly settled worker assignment can signal the coordinator.
+/// Normal room delivery, including an already issued review, has priority.
+fn queue_assignment_review(
+    db: &Connection,
+    owner: &str,
+    id: &str,
+    status: &str,
+    terminal: &str,
+) -> Result<()> {
+    let Some(work) = super::bound_assignment(db, id, false, Some(terminal), status)? else {
+        return Ok(());
+    };
+    let room = &work.room;
+    let lead = &room.root_agent_id;
+    let Some(goal) = room.goal.as_ref() else {
+        return Ok(());
+    };
+    let Some(revision) = active_revision(goal) else {
+        return Ok(());
+    };
+    if work.owner != owner
+        || work.node != "gateway"
+        || room.member_ids.is_some()
+        || work.agent.id == *lead
+        || work.message.kind != "assignment"
+        || work.message.coordination_event.is_some()
+        || work.message.sender.kind != "agent"
+        || work.message.sender.id != *lead
+        || team_handoff_authority::profile_tools(&work.profile).is_some()
+        || !team_goal_milestones(goal, lead).iter().any(|m| {
+            m["ownerId"] == work.agent.id
+                && matches!(m["status"].as_str(), Some("pending" | "active"))
+        })
+    {
+        return Ok(());
+    }
+    // A grant on an older turn cannot authorize this one. Check both the
+    // exact assignment and the intersection of all grants on its thread.
+    let Some(grant) = team_handoff_authority::for_thread(db, owner, &work.thread)? else {
+        return Ok(());
+    };
+    if grant.requires_supervision() || grant.allowed_tools.is_some() || grant.self_check {
+        return Ok(());
+    }
+    let anchor = goal["verificationAfterId"].as_str().unwrap_or_default();
+    let eligible = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM team_room_messages m
+         JOIN agent_threads t ON t.id=?1 AND t.user_id=?2
+         JOIN sessions s ON s.id=t.session_id AND s.user_id=t.user_id AND s.status='active'
+         JOIN persona_agents lead ON lead.id=?3 AND lead.user_id=t.user_id
+         WHERE m.room_id=?4 AND m.id=?5 AND json_type(m.data,'$.handoffAuthority')='object'
+           AND coalesce(json_extract(lead.data,'$.paused'),0)=0
+           AND s.project_id=?6 AND s.project_path=t.working_directory
+           AND json_extract(s.metadata,'$.teamWork.roomId')=m.room_id
+           AND json_extract(s.metadata,'$.teamWork.agentId')=t.persona_agent_id
+           AND (?7='' OR m.rowid > (SELECT rowid FROM team_room_messages
+                                    WHERE room_id=m.room_id AND id=?7))
+           AND NOT EXISTS (SELECT 1 FROM thread_recovery WHERE thread_id=t.id)
+           AND NOT EXISTS (SELECT 1 FROM team_room_deliveries d
+               WHERE d.room_id=m.room_id AND d.agent_id IN (?3,t.persona_agent_id)
+                 AND d.status IN ('queued','running'))
+           AND NOT EXISTS (SELECT 1 FROM team_room_messages reply
+               WHERE reply.room_id=m.room_id AND reply.rowid>m.rowid
+                 AND json_valid(reply.data) AND json_extract(reply.data,'$.coordinationEvent.deliveryId')=?8))",
+        params![work.thread,owner,lead,room.id,work.message.id,room.project_id,anchor,id],
+        |r| r.get::<_,bool>(0),
+    )?;
+    if eligible {
+        crate::services::persona_self_check::queue_project_review(
+            db, owner, lead, &room.id, revision, "handoff",
+        )?;
     }
     Ok(())
 }
@@ -521,7 +650,9 @@ pub(super) fn prompt(
 
 #[cfg(test)]
 mod tests {
+    use super::super::{QueueStep, claim_next};
     use super::*;
+    use crate::services::projects::{CreateProject, ProjectService};
 
     fn follow_up_fixture() -> Connection {
         let db = Connection::open_in_memory().unwrap();
@@ -543,13 +674,20 @@ mod tests {
             "INSERT INTO users (id, username, password_hash, created_at, updated_at) VALUES ('owner','owner','unused','now','now');
              INSERT INTO persona_agents VALUES ('lead','owner','{\"name\":\"Lead\",\"providerId\":\"jait\",\"allowedTools\":[]}','now');
              INSERT INTO persona_agents VALUES ('worker','owner','{\"name\":\"Worker\",\"providerId\":\"jait\",\"allowedTools\":[]}','now');
-             INSERT INTO agent_threads(id,user_id,persona_agent_id,title,provider_id,working_directory,status,created_at,updated_at)
-                 VALUES ('lead-thread','owner','lead','Lead','jait','/repo','idle','now','now');
+             INSERT INTO agent_threads(id,user_id,persona_agent_id,title,provider_id,working_directory,status,runtime_mode,created_at,updated_at)
+                 VALUES ('lead-thread','owner','lead','Lead','jait','/repo','completed','full-access','now','now');
              INSERT INTO team_room_messages VALUES ('lead-message','room','lead-key',
                  '{\"id\":\"lead-message\",\"roomId\":\"room\",\"sender\":{\"kind\":\"agent\",\"id\":\"worker\",\"name\":\"Worker\"},\"kind\":\"review\",\"content\":\"Done.\",\"recipientIds\":[\"lead\"],\"depth\":0,\"createdAt\":\"now\"}');
              INSERT INTO team_room_deliveries VALUES ('lead-delivery','room','lead-message','lead','lead-thread','completed',NULL);",
         )
         .unwrap();
+        let project = ProjectService::new(&db)
+            .create(CreateProject {
+                user_id: Some("owner".into()),
+                root_path: Some("/repo".into()),
+                ..Default::default()
+            })
+            .unwrap();
         db.execute(
             "INSERT INTO team_rooms VALUES('room','owner','lead',?1)",
             [json!({
@@ -557,13 +695,177 @@ mod tests {
                 "name": "Work",
                 "rootAgentId": "lead",
                 "memberIds": ["lead", "worker"],
+                "projectId": project.id,
                 "projectPath": "/repo",
                 "goal": goal
             })
             .to_string()],
         )
         .unwrap();
+        ThreadHandoff::relay(true, None, "original-consent", None)
+            .store(&db, "owner", "room", "lead-message")
+            .unwrap();
         db
+    }
+
+    fn worker_fixture() -> Connection {
+        use crate::services::sessions::{CreateSession, SessionService};
+        let db = follow_up_fixture();
+        let project: String = db
+            .query_row(
+                "SELECT json_extract(data,'$.projectId') FROM team_rooms",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let session = SessionService::new(&db).create(CreateSession {
+            user_id: Some("owner".into()),
+            project_id: Some(project),
+            project_path: Some("/repo".into()),
+            metadata: json!({"teamWork":{"agentId":"worker","roomId":"room","deliveryId":"task","messageId":"request"}}).as_object().cloned(),
+            ..Default::default()
+        }).unwrap();
+        db.execute_batch(r#"
+            UPDATE team_rooms SET data=json_remove(data,'$.memberIds');
+            UPDATE persona_agents SET data=json_set(data,'$.reportsToId','lead') WHERE id='worker';
+            UPDATE persona_agents SET data=json_set(data,'$.schedule',json('{"kind":"adaptive","rules":"Review this project."}')) WHERE id='lead';
+            INSERT INTO team_room_messages VALUES ('request','room','task-key',
+                '{"id":"request","roomId":"room","kind":"assignment","sender":{"kind":"agent","id":"lead","name":"Lead","sourceSessionId":"lead-thread"},"recipientIds":["worker"],"depth":0,"content":"Build it.","createdAt":"now"}');
+            INSERT INTO team_room_deliveries VALUES ('task','room','request','worker','job','running',NULL);"#).unwrap();
+        db.execute(
+            "INSERT INTO agent_threads(id,user_id,session_id,persona_agent_id,title,provider_id,working_directory,status,runtime_mode,kind,created_at,updated_at)
+             VALUES ('job','owner',?1,'worker','Job','jait','/repo','interrupted','supervised','delivery','now','now')",
+            [session.id],
+        ).unwrap();
+        ThreadHandoff::relay(true, None, "original-consent", None)
+            .store(&db, "owner", "room", "request")
+            .unwrap();
+        db
+    }
+
+    fn settle_worker(db: &Connection, status: &str, error: Option<&str>) {
+        super::super::settle(
+            db,
+            "task",
+            "owner",
+            "job",
+            status,
+            error,
+            Some("Task update"),
+        )
+        .unwrap();
+    }
+
+    fn review_count(db: &Connection) -> i64 {
+        db.query_row("SELECT count(*) FROM agent_project_reviews", [], |r| {
+            r.get(0)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn ambiguous_worker_interruption_yields_one_coordinator_decision_and_no_delivery() {
+        let db = worker_fixture();
+        settle_worker(&db, "interrupted", None);
+        let token: String = db
+            .query_row(
+                "SELECT token FROM agent_project_reviews WHERE user_id='owner' AND agent_id='lead'
+                AND room_id='room' AND goal_revision=2 AND reason='handoff'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        settle_worker(&db, "completed", None);
+        assert_eq!(review_count(&db), 1);
+        assert_eq!(
+            db.query_row("SELECT token FROM agent_project_reviews", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            token
+        );
+        assert!(matches!(claim_next(&db, 1).unwrap(), QueueStep::Empty));
+        assert_eq!(
+            db.query_row(
+                "SELECT status FROM team_room_deliveries WHERE id='task'",
+                [],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            "cancelled"
+        );
+    }
+
+    #[test]
+    fn normal_manager_delivery_has_priority_over_a_project_review() {
+        let db = worker_fixture();
+        db.execute(
+            "UPDATE agent_threads SET status='completed' WHERE id='job'",
+            [],
+        )
+        .unwrap();
+        settle_worker(&db, "completed", None);
+        assert_eq!(review_count(&db), 0);
+        let QueueStep::Ready(claim) = claim_next(&db, 1).unwrap() else {
+            panic!("missing manager review")
+        };
+        assert_eq!(claim.work.agent.id, "lead");
+        assert_eq!(
+            claim.work.message.coordination_event.unwrap()["kind"],
+            "completion"
+        );
+    }
+
+    #[test]
+    fn stops_outages_and_invalid_or_restricted_assignments_do_not_prompt_project_reviews() {
+        for setup in [
+            "UPDATE team_room_deliveries SET status='cancelled',error='Thread stopped.' WHERE id='task'",
+            "UPDATE team_rooms SET data=json_set(data,'$.goal.verificationAfterId','request')",
+            "UPDATE team_rooms SET data=json_set(data,'$.goal.status','completed')",
+            "UPDATE team_rooms SET data=json_set(data,'$.goal.milestones[0].ownerId','lead')",
+            "UPDATE team_room_messages SET data=json_remove(data,'$.handoffAuthority') WHERE id='request'",
+            "UPDATE team_room_messages SET data=json_set(data,'$.handoffAuthority.allowedTools',json_array('file.read')) WHERE id='request'",
+            "UPDATE team_room_messages SET data=json_set(data,'$.handoffAuthority.runtimeMode','supervised') WHERE id='request'",
+            "UPDATE team_room_messages SET data=json_set(data,'$.kind','review') WHERE id='request'",
+            "UPDATE sessions SET metadata='{}'",
+            "UPDATE persona_agents SET data=json_set(data,'$.paused',json('true')) WHERE id='lead'",
+            "UPDATE team_room_deliveries SET status='queued' WHERE id='lead-delivery'",
+            "INSERT INTO agent_control(user_id,halted,updated_at) VALUES('owner',1,'now')",
+        ] {
+            let db = worker_fixture();
+            db.execute_batch(setup).unwrap();
+            settle_worker(&db, "interrupted", None);
+            assert_eq!(review_count(&db), 0, "{setup}");
+        }
+        let db = worker_fixture();
+        db.execute("UPDATE agent_threads SET status='error' WHERE id='job'", [])
+            .unwrap();
+        settle_worker(&db, "error", Some("HTTP 429 quota exceeded"));
+        assert_eq!(review_count(&db), 0);
+        assert!(matches!(claim_next(&db, 1).unwrap(), QueueStep::Empty));
+    }
+
+    #[test]
+    fn team_claim_waits_for_the_same_agents_active_self_check() {
+        let db = follow_up_fixture();
+        queue_goal_follow_up(&db, "owner", "room").unwrap();
+        db.execute_batch(
+            "INSERT INTO agent_threads(id,user_id,persona_agent_id,title,provider_id,status,created_at,updated_at)
+                VALUES ('check','owner','lead','Review','jait','running','now','now');
+             INSERT INTO session_state VALUES ('check','thread.personaSelfCheck','true','now');",
+        ).unwrap();
+        assert!(matches!(claim_next(&db, 1).unwrap(), QueueStep::Empty));
+        db.execute(
+            "UPDATE agent_threads SET status='blocked' WHERE id='check'",
+            [],
+        )
+        .unwrap();
+        assert!(matches!(claim_next(&db, 1).unwrap(), QueueStep::Empty));
+        db.execute(
+            "UPDATE agent_threads SET status='completed' WHERE id='check'",
+            [],
+        )
+        .unwrap();
+        assert!(matches!(claim_next(&db, 1).unwrap(), QueueStep::Ready(_)));
     }
 
     #[test]
@@ -595,5 +897,98 @@ mod tests {
             )
             .unwrap();
         assert_eq!(count, 1, "the same goal progress must not enqueue twice");
+    }
+
+    #[test]
+    fn claimed_follow_up_preserves_consent_and_intersects_tools_once() {
+        let db = follow_up_fixture();
+        db.execute_batch(
+            "UPDATE team_room_messages SET data=json_set(data,'$.handoffAuthority.allowedTools',json_array('file.read','file.write'));
+             UPDATE persona_agents SET data=json_set(data,'$.allowedTools',json_array('file.read','todo')) WHERE id='lead';"
+        ).unwrap();
+        queue_goal_follow_up(&db, "owner", "room").unwrap();
+        let QueueStep::Ready(claim) = claim_next(&db, 1).unwrap() else {
+            panic!("expected a coordinator review");
+        };
+        let grant = claim.handoff.unwrap();
+        assert!(!grant.requires_supervision());
+        assert_eq!(grant.consent_session_id, "original-consent");
+        assert_eq!(grant.allowed_tools, Some(vec!["file.read".to_owned()]));
+        // A newly permissive profile cannot rewrite the recorded handoff.
+        db.execute_batch(
+            "UPDATE team_room_deliveries SET status='completed' WHERE status='running';
+             UPDATE persona_agents SET data=json_set(data,'$.allowedTools',json('[]')) WHERE id='lead';"
+        ).unwrap();
+        queue_goal_follow_up(&db, "owner", "room").unwrap();
+        let saved: String = db
+            .query_row(
+                "SELECT json_extract(data,'$.handoffAuthority') FROM team_room_messages
+             WHERE json_extract(data,'$.coordinationEvent.kind')='goal-follow-up'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<ThreadHandoff>(&saved).unwrap(),
+            grant
+        );
+        assert!(matches!(claim_next(&db, 1).unwrap(), QueueStep::Empty));
+    }
+
+    #[test]
+    fn unrestricted_project_follow_up_keeps_the_assigned_provider() {
+        let db = follow_up_fixture();
+        db.execute_batch(
+            "UPDATE agent_threads SET provider_id='muse';
+             UPDATE persona_agents SET data=json_set(data,'$.providerId','muse') WHERE id='lead';",
+        )
+        .unwrap();
+        queue_goal_follow_up(&db, "owner", "room").unwrap();
+        let QueueStep::Ready(claim) = claim_next(&db, 1).unwrap() else {
+            panic!("expected an authorized project review");
+        };
+        assert_eq!(claim.work.agent.provider_id, "muse");
+        let grant = claim.handoff.unwrap();
+        assert!(!grant.requires_supervision());
+        assert_eq!(grant.consent_session_id, "original-consent");
+        assert_eq!(grant.allowed_tools, None);
+    }
+
+    #[test]
+    fn follow_up_cannot_broaden_authority_or_ignore_a_stop() {
+        for setup in [
+            "UPDATE team_room_messages SET data=json_remove(data,'$.handoffAuthority')",
+            "UPDATE team_room_messages SET data=json_set(data,'$.handoffAuthority.runtimeMode','supervised')",
+            "UPDATE agent_threads SET runtime_mode='supervised'",
+            "UPDATE agent_threads SET persona_agent_id='worker'",
+            "INSERT INTO agent_control(user_id,halted,updated_at) VALUES('owner',1,'now')",
+            "UPDATE agent_threads SET provider_id='mistral-vibe';
+             UPDATE persona_agents SET data=json_set(data,'$.providerId','mistral-vibe','$.allowedTools',json_array('file.read')) WHERE id='lead';",
+            "UPDATE agent_threads SET provider_id='muse';
+             UPDATE persona_agents SET data=json_set(data,'$.providerId','muse') WHERE id='lead';
+             UPDATE team_room_messages SET data=json_set(data,'$.handoffAuthority.allowedTools',json('[]'));",
+        ] {
+            let db = follow_up_fixture();
+            db.execute_batch(setup).unwrap();
+            queue_goal_follow_up(&db, "owner", "room").unwrap();
+            assert_eq!(db.query_row("SELECT count(*) FROM team_room_deliveries", [], |row| row.get::<_, i64>(0)).unwrap(), 1, "{setup}");
+        }
+    }
+
+    #[test]
+    fn queued_follow_up_requires_the_same_active_goal_at_claim() {
+        for change in [
+            "UPDATE team_rooms SET data=json_set(data,'$.goal.revision',3)",
+            "UPDATE team_rooms SET data=json_set(data,'$.goal.status','completed')",
+            "UPDATE team_rooms SET data=json_remove(data,'$.goal')",
+        ] {
+            let db = follow_up_fixture();
+            queue_goal_follow_up(&db, "owner", "room").unwrap();
+            db.execute_batch(change).unwrap();
+            assert!(
+                matches!(claim_next(&db, 1).unwrap(), QueueStep::Rejected),
+                "{change}"
+            );
+        }
     }
 }

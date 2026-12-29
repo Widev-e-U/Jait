@@ -13,8 +13,8 @@ mod terminal_node;
 use super::chat_compaction::INPUT_WINDOW_SHARE;
 use super::chat_instructions::{self, Instructions};
 use super::chat_turn::{
-    MAX_CHECKPOINT_INTERVAL, MAX_TOOL_CALLS_PER_ROUND, TurnConfig, TurnProvider, TurnRounds,
-    TurnTools,
+    MAX_CHECKPOINT_INTERVAL, MAX_TOOL_CALLS_PER_ROUND, RequestCheckpoint, RequestPromptPositions,
+    RequestSources, TurnConfig, TurnProvider, TurnRounds, TurnTools,
 };
 use crate::{
     execution::process_runner::ProcessCancellation,
@@ -44,8 +44,8 @@ use crate::{
     tools::{
         chat_modes::ask_mode_tools,
         loop_tools::{self, LoopContext, MonitoredLoopTools},
-        request_context::fit_request_context,
-        token_estimator::compute_context_usage,
+        request_context::{ToolExcerptReferences, fit_request_context_with_prior},
+        token_estimator::{compute_context_usage, estimate_message_tokens},
         tool_names::is_tool_disabled,
     },
 };
@@ -86,6 +86,7 @@ pub struct SettingsChatFactory {
     model_fetchers: Option<ModelFetchers>,
     terminals: Option<super::chat_terminal::ChatTerminals>,
     messenger: Option<Arc<crate::services::messenger_bridge::MessengerBridge>>,
+    native_messenger: Option<Arc<crate::routes::messenger::NativeMessengerService>>,
     calendar: Option<Arc<crate::tools::calendar::CalendarTools>>,
     team_tools: Option<super::team_chat_mount::TeamTools>,
     browser_tools: Option<super::browser_tools::BrowserTools>,
@@ -244,6 +245,7 @@ impl SettingsChatFactory {
             model_fetchers: None,
             terminals: None,
             messenger: None,
+            native_messenger: None,
             calendar: None,
             team_tools: None,
             browser_tools: None,
@@ -328,8 +330,10 @@ impl SettingsChatFactory {
     pub(crate) fn with_messenger(
         mut self,
         messenger: Arc<crate::services::messenger_bridge::MessengerBridge>,
+        native: Arc<crate::routes::messenger::NativeMessengerService>,
     ) -> Self {
         self.messenger = Some(messenger);
+        self.native_messenger = Some(native);
         self
     }
 
@@ -476,11 +480,15 @@ impl SettingsChatFactory {
                 attachment_db: Some(self.auth.worker()),
                 meeting_notes_db: Some(self.auth.worker()),
                 messenger: self.messenger.clone(),
+                reviewed_messenger: None,
                 calendar: self.calendar.clone(),
                 team_tools: self.team_tools.clone(),
                 thread_read_db: Some(self.auth.worker()),
                 thread_control: self.thread_control.clone(),
-                memory_db: Some(self.auth.worker()),
+                memory_db: Some((
+                    self.auth.worker(),
+                    super::chat_memory::Binding::local(session),
+                )),
                 conversation_db: Some(self.auth.worker()),
                 query_tools: self.query_tools.clone(),
                 browser_tools: self.browser_tools.clone(),
@@ -633,10 +641,29 @@ impl Model {
     }
 }
 
+fn checkpoint_review(messages: &[Value], checkpoint: RequestCheckpoint<'_>) -> Option<Value> {
+    // The provider adds its base instructions ahead of the coordinator's system messages.
+    let message = messages
+        .iter()
+        .filter(|message| message["role"] == "system")
+        .nth(checkpoint.system_index + 1)?;
+    let content = message["content"].as_str()?;
+    Some(json!({
+        "chatId": checkpoint.chat_id,
+        "firstRetainedMessageId": checkpoint.source.first_retained_id,
+        "selectionReason": "compacted-conversation-history",
+        "shortened": content.encode_utf16().count() < checkpoint.source.original_units,
+        "estimatedTokens": estimate_message_tokens(message),
+    }))
+}
+
 // JSON byte lengths include each message envelope, never the message itself.
-fn request_composition(body: &Value) -> Value {
+fn request_composition(body: &Value, excerpts: Option<ToolExcerptReferences<'_>>) -> Value {
     use super::chat_turn::json_encoded_len;
     use std::collections::BTreeMap;
+    const MAX_REVIEWED_RESULTS: usize = 10;
+    let mut tool_sources = Vec::new();
+    let mut tool_sources_omitted = 0;
     let mut names = BTreeMap::new();
     let mut results = BTreeMap::<&str, usize>::new();
     let mut sizes = BTreeMap::<&str, usize>::new();
@@ -672,6 +699,21 @@ fn request_composition(body: &Value) -> Value {
                     .copied()
                     .unwrap_or("unknown");
                 *results.entry(name).or_default() += bytes;
+                if let (Some((trace, original_units)), Some(content)) = (
+                    excerpts.and_then(|refs| refs.trace(message)),
+                    message["content"].as_str(),
+                ) {
+                    if tool_sources.len() < MAX_REVIEWED_RESULTS {
+                        tool_sources.push(json!({
+                            "trace":trace,
+                            "selectionReason":"paired-tool-result",
+                            "shortened":content.encode_utf16().count() < original_units,
+                            "estimatedTokens":estimate_message_tokens(message),
+                        }));
+                    } else {
+                        tool_sources_omitted += 1;
+                    }
+                }
                 "results"
             }
             _ => "other",
@@ -680,14 +722,21 @@ fn request_composition(body: &Value) -> Value {
     }
     let mut tools: Vec<_> = results.into_iter().collect();
     tools.sort_by_key(|(_, bytes)| std::cmp::Reverse(*bytes));
-    tools.truncate(10);
+    tools.truncate(MAX_REVIEWED_RESULTS);
     sizes.insert(
         "schemas",
         body.get("tools")
             .and_then(|v| json_encoded_len(v).ok())
             .unwrap_or_default(),
     );
-    json!({"bytes":sizes,"largestResults":tools})
+    let mut composition = json!({"bytes":sizes,"largestResults":tools});
+    if !tool_sources.is_empty() {
+        composition["toolSources"] = json!(tool_sources);
+    }
+    if tool_sources_omitted > 0 {
+        composition["toolSourcesOmitted"] = json!(tool_sources_omitted);
+    }
+    composition
 }
 
 #[cfg(test)]
@@ -695,6 +744,7 @@ fn request_composition(body: &Value) -> Value {
 fn supervision_counts_messages_without_recording_text() {
     let metrics = request_composition(
         &json!({"messages":[{"role":"system","content":"secret"},{"role":"system","content":"secret"},{"role":"assistant","tool_calls":[{"id":"1","function":{"name":"read"}}]},{"role":"tool","tool_call_id":"1","content":"secret"}]}),
+        None,
     );
     assert_eq!(metrics["largestResults"][0][0], "read");
     assert_eq!(
@@ -762,9 +812,31 @@ impl TurnProvider for Model {
 
     fn stream_for_turn<'a>(
         &'a self,
-        mut body: Value,
+        body: Value,
         current_prompt: usize,
         input_budget: f64,
+        cancellation: &'a ProcessCancellation,
+        sink: EventSink,
+    ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
+        self.stream_with_prompt_positions(
+            body,
+            RequestPromptPositions {
+                current: current_prompt,
+                prior: None,
+            },
+            input_budget,
+            RequestSources::default(),
+            cancellation,
+            sink,
+        )
+    }
+
+    fn stream_with_prompt_positions<'a>(
+        &'a self,
+        mut body: Value,
+        prompts: RequestPromptPositions,
+        input_budget: f64,
+        sources: RequestSources<'a>,
         cancellation: &'a ProcessCancellation,
         sink: EventSink,
     ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
@@ -780,7 +852,22 @@ impl TurnProvider for Model {
                 .get_mut("messages")
                 .and_then(Value::as_array_mut)
                 .ok_or_else(|| StreamFailure::Other("Invalid model request".into()))?;
-            let current_prompt = current_prompt.min(messages.len()) + 1;
+            // Provider sizing keeps the positioned prior user message intact on
+            // success, even when removing earlier history changes its index.
+            let prior_instruction = sources.prior_instruction.and_then(|source| {
+                let index = prompts.prior.filter(|index| *index < prompts.current)?;
+                let message = messages.get(index)?;
+                (message["role"] == "user" && message["synthetic"] != true).then(|| {
+                    json!({
+                        "chatId": source.chat_id,
+                        "messageId": source.message_id,
+                        "selectionReason": "retained-prior-instruction",
+                        "estimatedTokens": estimate_message_tokens(message),
+                    })
+                })
+            });
+            let current_prompt = prompts.current.min(messages.len()) + 1;
+            let prior_prompt = prompts.prior.map(|index| index + 1);
             messages.insert(0, json!({"role":"system","content":self.system}));
             let (window, scale) = self.context_capacity();
             let window_budget = if window > 0.0 {
@@ -792,11 +879,21 @@ impl TurnProvider for Model {
             let mut usage = compute_context_usage(messages, &tools, window);
             let total = usage["total"].as_u64().unwrap_or_default() as f64;
             if total > token_limit || token_limit.is_nan() {
-                if !fit_request_context(messages, &mut tools, current_prompt, token_limit) {
+                if !fit_request_context_with_prior(
+                    messages,
+                    &mut tools,
+                    current_prompt,
+                    prior_prompt,
+                    token_limit,
+                    sources.excerpts,
+                ) {
                     return Err(StreamFailure::RequestTooLarge);
                 }
                 usage = compute_context_usage(messages, &tools, window);
             }
+            let checkpoint = sources
+                .checkpoint
+                .and_then(|source| checkpoint_review(messages, source));
             let estimated = usage["total"].as_u64().unwrap_or_default();
             if !tools.is_empty() {
                 object.insert("tools".into(), Value::Array(tools));
@@ -811,9 +908,16 @@ impl TurnProvider for Model {
                 &self.cache_budget,
             );
             {
-                usage["composition"] = request_composition(&body);
+                usage["composition"] = request_composition(&body, sources.excerpts);
+                if let Some(checkpoint) = checkpoint {
+                    usage["composition"]["checkpointSource"] = checkpoint;
+                }
+                if let Some(instruction) = prior_instruction {
+                    usage["composition"]["priorUserSource"] = instruction;
+                }
                 usage["backend"] = self.cache_route["backend"].clone();
                 usage["model"] = self.cache_route["model"].clone();
+                usage["tokenUsageEstimated"] = json!(true);
                 usage["type"] = json!("context_usage");
                 sink(usage).await.map_err(StreamFailure::Other)?;
             }
@@ -1171,6 +1275,31 @@ impl ChatFactory for SettingsChatFactory {
                 && handoff.is_none()
                 && todo_delivery.is_none()
                 && team_delivery.is_none();
+            let mut reviewed_messenger = None;
+            if interactive
+                && !selection.plan_mode
+                && !selection.swarm_mode
+                && selection.persona.id().is_none()
+                && session.user_id.as_deref() == Some(user.id.as_str())
+                && session.has_local_node()
+                && let Some(native) = &self.native_messenger
+            {
+                let id = session.id.clone();
+                let direct_chat = self
+                    .auth
+                    .with_read_database(move |db| {
+                        Ok(db.query_row(
+                            "SELECT NOT EXISTS(SELECT 1 FROM agent_threads WHERE session_id=?1 OR id=?1)",
+                            [&id],
+                            |row| row.get::<_, bool>(0),
+                        )?)
+                    })
+                    .await
+                    .unwrap_or(false);
+                if direct_chat {
+                    reviewed_messenger = Some(native.clone());
+                }
+            }
             let (mut tools, turn_tools) = if let Some(node) = terminal_node {
                 let hub = self
                     .node_hub
@@ -1231,11 +1360,15 @@ impl ChatFactory for SettingsChatFactory {
                         attachment_db: Some(self.auth.worker()),
                         meeting_notes_db: Some(self.auth.worker()),
                         messenger: self.messenger.clone(),
+                        reviewed_messenger,
                         calendar: self.calendar.clone(),
                         team_tools: self.team_tools.clone(),
                         thread_read_db: Some(self.auth.worker()),
                         thread_control: self.thread_control.clone(),
-                        memory_db: Some(self.auth.worker()),
+                        memory_db: Some((
+                            self.auth.worker(),
+                            super::chat_memory::Binding::local(&session),
+                        )),
                         conversation_db: Some(self.auth.worker()),
                         query_tools: self.query_tools.clone(),
                         browser_tools: self.browser_tools.as_ref().map(|tools| {
@@ -1450,6 +1583,591 @@ fn mounted_loop_tools(
 mod tests {
     use super::mounted_loop_tools;
     use std::collections::HashSet;
+
+    #[tokio::test]
+    async fn native_tool_source_review_matches_each_projected_provider_request() {
+        use super::{Model, OpenAiHttp, ProcessCancellation, RequestPromptPositions, TurnProvider};
+        use crate::tools::{
+            request_context::{ToolExcerptReferences, ToolExcerptSource},
+            token_estimator::estimate_message_tokens,
+        };
+        use axum::{Json, Router, routing::post};
+        use serde_json::{Value, json};
+        use std::{
+            collections::HashMap,
+            sync::{Arc, Mutex},
+        };
+
+        let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let observed = requests.clone();
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            post(move |Json(body): Json<Value>| {
+                let observed = observed.clone();
+                async move {
+                    observed.lock().unwrap().push(body);
+                    let chunk =
+                        json!({"choices":[{"delta":{"content":"Ready"},"finish_reason":"stop"}]});
+                    (
+                        [("content-type", "text/event-stream")],
+                        format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+                    )
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let model = Model {
+            http: OpenAiHttp::configured(&url, "fixture", "session").unwrap(),
+            cache_route: Value::Null,
+            cache_budget: Value::Null,
+            context_window: 20_000.0,
+            context_identity: uuid::Uuid::new_v4().to_string(),
+            reasoning_effort: None,
+            system: "Review context".into(),
+            reminder: None,
+        };
+        let tool_call = |id: &str| {
+            json!({"role":"assistant","tool_calls":[{
+                "id":id,"type":"function","function":{"name":"fixture_read","arguments":"{}"}
+            }]})
+        };
+        let old =
+            json!({"role":"tool","tool_call_id":"old","content":"old private output ".repeat(280)});
+        let current = json!({"role":"tool","tool_call_id":"current","content":"🔎 private output ".repeat(280)});
+        let sources = HashMap::from([
+            (
+                "old".to_owned(),
+                ToolExcerptSource::from_message(Arc::from("earlier-message"), &old).unwrap(),
+            ),
+            (
+                "current".to_owned(),
+                ToolExcerptSource::from_message(Arc::from("active-message"), &current).unwrap(),
+            ),
+        ]);
+        let original = json!({"model":"fixture","stream":true,"messages":[
+            {"role":"user","content":"Earlier"},
+            tool_call("old"),
+            old,
+            {"role":"user","content":"Current"},
+            tool_call("current"),
+            current,
+        ]});
+        let cancellation = ProcessCancellation::default();
+        for (index, budget) in [10_000.0, 340.0].into_iter().enumerate() {
+            let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+            let captured = events.clone();
+            model
+                .stream_with_prompt_positions(
+                    original.clone(),
+                    RequestPromptPositions {
+                        current: 3,
+                        prior: None,
+                    },
+                    budget,
+                    super::RequestSources {
+                        excerpts: Some(ToolExcerptReferences {
+                            chat: "session",
+                            sources: &sources,
+                        }),
+                        ..Default::default()
+                    },
+                    &cancellation,
+                    Arc::new(move |event| {
+                        let captured = captured.clone();
+                        Box::pin(async move {
+                            captured.lock().unwrap().push(event);
+                            Ok(())
+                        })
+                    }),
+                )
+                .await
+                .unwrap();
+
+            let sent = &requests.lock().unwrap()[index];
+            let events = events.lock().unwrap();
+            let review = events
+                .iter()
+                .find(|event| event["type"] == "context_usage")
+                .unwrap();
+            let included: Vec<_> = sent["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|message| message["role"] == "tool")
+                .collect();
+            let rows = review["composition"]["toolSources"].as_array().unwrap();
+            assert_eq!(included.len(), if index == 0 { 2 } else { 1 });
+            assert_eq!(rows.len(), included.len());
+            assert!(review["composition"].get("toolSourcesOmitted").is_none());
+            for (row, message) in rows.iter().zip(included) {
+                let call = message["tool_call_id"].as_str().unwrap();
+                let expected_message = if call == "old" {
+                    "earlier-message"
+                } else {
+                    "active-message"
+                };
+                assert_eq!(
+                    row,
+                    &json!({
+                        "trace":{"chatId":"session","messageId":expected_message,"callId":call},
+                        "selectionReason":"paired-tool-result",
+                        "shortened":index == 1,
+                        "estimatedTokens":estimate_message_tokens(message),
+                    })
+                );
+            }
+            if index == 1 {
+                assert_eq!(rows[0]["trace"]["callId"], "current");
+            }
+            assert!(!review.to_string().contains("private output"));
+            assert!(sent.get("composition").is_none());
+        }
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn native_checkpoint_review_matches_live_replay_and_resize() {
+        use super::{AuthState, Model, OpenAiHttp, ProcessCancellation, TurnConfig, TurnRounds};
+        use crate::{
+            db,
+            runtime::{
+                chat_sessions::{SessionTurn, SessionTurnManager},
+                chat_store::SqliteTurnStore,
+                chat_turn::{TurnEvent, TurnPersistence},
+            },
+            security::consent_executor::{ExecutionOrigin, RuntimeMode, ToolExecutionContext},
+            tools::token_estimator::estimate_message_tokens,
+        };
+        use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
+        use futures_util::future::BoxFuture;
+        use serde_json::{Value, json};
+        use std::{
+            path::Path,
+            sync::{Arc, Mutex},
+            time::Duration,
+        };
+
+        struct NoTools;
+        impl super::TurnTools for NoTools {
+            fn execute<'a>(
+                &'a self,
+                _: &'a str,
+                _: &'a Value,
+                _: &'a ToolExecutionContext,
+            ) -> BoxFuture<'a, Result<super::ToolResult, String>> {
+                panic!("this request has no tools");
+            }
+        }
+
+        let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let captured = requests.clone();
+        let server = Router::new().route(
+            "/v1/chat/completions",
+            post(move |Json(body): Json<Value>| {
+                let captured = captured.clone();
+                async move {
+                    let is_summary = body["stream"] == false;
+                    let mut requests = captured.lock().unwrap();
+                    requests.push(body);
+                    if is_summary {
+                        return Json(json!({"choices":[{"message":{
+                            "content":"Saved prior decisions and details. ".repeat(45)
+                        },"finish_reason":"stop"}]}))
+                        .into_response();
+                    }
+                    if requests.len() == 3 {
+                        return (
+                            StatusCode::BAD_REQUEST,
+                            Json(json!({"error":{
+                                "message":"This model's maximum context length is 420 tokens"
+                            }})),
+                        )
+                            .into_response();
+                    }
+                    let chunk =
+                        json!({"choices":[{"delta":{"content":"Ready"},"finish_reason":"stop"}]});
+                    (
+                        [("content-type", "text/event-stream")],
+                        format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+                    )
+                        .into_response()
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+        let db = db::open_database(Path::new(":memory:")).unwrap();
+        db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO users (id,username,password_hash,created_at,updated_at)
+             VALUES ('owner','owner','fixture','1','1');
+             INSERT INTO sessions(id,user_id,created_at,last_active_at,status)
+             VALUES('session','owner','1','1','active');",
+        )
+        .unwrap();
+        let auth = AuthState::new(db, "fixture".into()).unwrap();
+        let store = SqliteTurnStore::new(auth.clone(), "owner".into(), "session".into()).unwrap();
+        let correction = "Correction: keep the original filenames in the export.";
+        for (prompt, reply) in [
+            ("Earlier export request", "older detail ".repeat(600)),
+            (correction, "I will preserve them.".into()),
+        ] {
+            store
+                .append(TurnEvent::User {
+                    content: prompt.into(),
+                })
+                .await
+                .unwrap();
+            store
+                .append(TurnEvent::Assistant {
+                    content: reply,
+                    thinking: String::new(),
+                    tool_calls: vec![],
+                })
+                .await
+                .unwrap();
+        }
+        let history = store.load_history(None).await.unwrap();
+        let boundary = &history.prompts.last().unwrap().1;
+        let model = Model {
+            http: OpenAiHttp::configured(&url, "fixture", "session").unwrap(),
+            cache_route: json!({"backend":"openrouter","model":"claude-fixture"}),
+            cache_budget: Value::Null,
+            context_window: 1600.0,
+            context_identity: uuid::Uuid::new_v4().to_string(),
+            reasoning_effort: None,
+            system: "Export assistant".into(),
+            reminder: None,
+        };
+        let context = ToolExecutionContext {
+            user_id: "owner".into(),
+            session_id: "session".into(),
+            action_id: "fixture-turn".into(),
+            project_root: ".".into(),
+            origin: ExecutionOrigin::Agent,
+            runtime_mode: RuntimeMode::Guarded,
+            cancellation: ProcessCancellation::default(),
+            on_output: None,
+            on_nested_event: None,
+        };
+        let manager = SessionTurnManager::new(std::num::NonZeroU16::MIN);
+        let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let continuation = "Continue the export.";
+        let mut prior_ids = Vec::new();
+        // The second request contains two user messages with identical text.
+        // Its diagnostic must still point to the earlier, saved message.
+        for _ in 0..2 {
+            let history = store.load_history(None).await.unwrap();
+            prior_ids.push(history.prompts.last().unwrap().1.clone());
+            let turn = store.clone().with_turn();
+            let captured = events.clone();
+            manager
+                .run(SessionTurn {
+                    config: TurnConfig {
+                        model: "fixture".into(),
+                        tools: vec![],
+                        initial_tool_names: None,
+                        rounds: TurnRounds::Bounded(2),
+                        max_tool_calls: 2,
+                        max_history_bytes: 128 * 1024,
+                        max_tool_result_bytes: 4096,
+                        timeout: Some(Duration::from_secs(10)),
+                        spawn_host: None,
+                    },
+                    provider: &model,
+                    tools: &NoTools,
+                    store: &turn,
+                    context: &context,
+                    user_content: continuation.into(),
+                    synthetic: None,
+                    sink: Arc::new(move |event| {
+                        let captured = captured.clone();
+                        Box::pin(async move {
+                            captured.lock().unwrap().push(event);
+                            Ok(())
+                        })
+                    }),
+                })
+                .await
+                .unwrap();
+            turn.append_stream_terminal(json!({"type":"done"}))
+                .await
+                .unwrap();
+        }
+
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 4);
+        assert_eq!(requests[0]["stream"], false);
+        let events = events.lock().unwrap();
+        let estimates: Vec<_> = events
+            .iter()
+            .filter(|event| event["type"] == "context_usage")
+            .collect();
+        assert_eq!(estimates.len(), 3);
+        assert_ne!(prior_ids[0], prior_ids[1]);
+        for (index, (request, estimate)) in requests[1..].iter().zip(estimates).enumerate() {
+            let messages = request["messages"].as_array().unwrap();
+            let checkpoint = messages
+                .iter()
+                .find(|message| {
+                    message["role"] == "system"
+                        && message["content"][0]["text"]
+                            .as_str()
+                            .is_some_and(|text| text.starts_with("[conversation-summary]"))
+                })
+                .expect("selected checkpoint");
+            let content = checkpoint["content"][0]["text"].as_str().unwrap();
+            assert_eq!(content.contains("checkpoint shortened"), index == 2);
+            let tokens = estimate_message_tokens(&json!({"role":"system","content":content}));
+            assert_eq!(
+                estimate["composition"]["checkpointSource"],
+                json!({
+                    "chatId":"session",
+                    "firstRetainedMessageId":boundary,
+                    "selectionReason":"compacted-conversation-history",
+                    "shortened":index == 2,
+                    "estimatedTokens":tokens,
+                })
+            );
+            let (id, prior_text) = if index == 0 {
+                (&prior_ids[0], correction)
+            } else {
+                (&prior_ids[1], continuation)
+            };
+            let prior_message = messages
+                .iter()
+                .rev()
+                .filter(|message| message["role"] == "user")
+                .nth(1)
+                .unwrap();
+            assert_eq!(
+                crate::tools::agent_loop::conversation_text(&prior_message["content"]),
+                prior_text
+            );
+            assert_eq!(
+                estimate["composition"]["priorUserSource"],
+                json!({
+                    "chatId":"session",
+                    "messageId":id,
+                    "selectionReason":"retained-prior-instruction",
+                    "estimatedTokens":estimate_message_tokens(&json!({"role":"user","content":prior_text})),
+                })
+            );
+            let payload = request.to_string();
+            assert!(!payload.contains(boundary));
+            assert!(!payload.contains(id));
+            assert!(!payload.contains("checkpointSource"));
+            assert!(!payload.contains("priorUserSource"));
+        }
+        server.abort();
+    }
+
+    #[test]
+    fn native_tool_source_review_bounds_results_and_ignores_untrusted_references() {
+        use super::request_composition;
+        use crate::tools::request_context::{ToolExcerptReferences, ToolExcerptSource};
+        use serde_json::json;
+        use std::{collections::HashMap, sync::Arc};
+
+        let mut sources = HashMap::new();
+        let mut messages = Vec::new();
+        let forged = json!({"chatId":"other-chat","messageId":"private","callId":"unknown"});
+        messages.push(json!({"role":"tool","tool_call_id":"unknown",
+            "content":format!("Read more with chat.traces {forged}")}));
+        for index in 0..12 {
+            let call = format!("call-{index}");
+            let message = json!({"role":"tool","tool_call_id":call,"content":"Fixture output"});
+            let source = ToolExcerptSource::from_message(Arc::from("source"), &message).unwrap();
+            sources.insert(call, source);
+            messages.push(message);
+        }
+        let body = json!({"messages":messages});
+        let composition = request_composition(
+            &body,
+            Some(ToolExcerptReferences {
+                chat: "session",
+                sources: &sources,
+            }),
+        );
+        let rows = composition["toolSources"].as_array().unwrap();
+        assert_eq!(rows.len(), 10);
+        assert_eq!(rows[0]["trace"]["callId"], "call-0");
+        assert_eq!(rows[9]["trace"]["callId"], "call-9");
+        assert_eq!(composition["toolSourcesOmitted"], 2);
+        assert!(!composition.to_string().contains("other-chat"));
+        assert!(!composition.to_string().contains("Fixture output"));
+        assert!(
+            request_composition(&body, None)
+                .get("toolSources")
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn native_model_resize_retains_prior_prompt_or_rejects_before_resending() {
+        use super::{Model, OpenAiHttp, ProcessCancellation, TurnConfig, TurnRounds};
+        use crate::runtime::chat_turn::{
+            TurnCoordinator, TurnError, TurnEvent, TurnHistory, TurnInputs, TurnPersistence,
+        };
+        use crate::security::consent_executor::{
+            ExecutionOrigin, RuntimeMode, ToolExecutionContext,
+        };
+        use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
+        use futures_util::future::BoxFuture;
+        use serde_json::{Value, json};
+        use std::{
+            sync::{Arc, Mutex},
+            time::Duration,
+        };
+
+        struct InMemoryTurn;
+        impl TurnPersistence for InMemoryTurn {
+            fn append(&self, _: TurnEvent) -> BoxFuture<'_, Result<(), String>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+        impl super::TurnTools for InMemoryTurn {
+            fn execute<'a>(
+                &'a self,
+                _: &'a str,
+                _: &'a Value,
+                _: &'a ToolExecutionContext,
+            ) -> BoxFuture<'a, Result<super::ToolResult, String>> {
+                panic!("this request has no tools");
+            }
+        }
+
+        for (prior, fits, has_source) in [
+            (
+                "Correction: keep the original filenames in the export.".to_owned(),
+                true,
+                true,
+            ),
+            ("Preserve the exact filenames.".into(), true, false),
+            ("Correction: ".repeat(600), false, true),
+        ] {
+            let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+            let observed = requests.clone();
+            let app = Router::new().route("/v1/chat/completions", post(
+                move |Json(body): Json<Value>| {
+                    let observed = observed.clone();
+                    async move {
+                        let mut seen = observed.lock().unwrap();
+                        seen.push(body);
+                        if seen.len() == 1 {
+                            return (StatusCode::BAD_REQUEST, Json(json!({"error":{
+                                "message":"This model's maximum context length is 512 tokens"
+                            }}))).into_response();
+                        }
+                        let chunk = json!({"choices":[{"delta":{"content":"Export prepared"},"finish_reason":"stop"}]});
+                        (
+                            [("content-type", "text/event-stream")],
+                            format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+                        ).into_response()
+                    }
+                },
+            ));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/v1", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let model = Model {
+                http: OpenAiHttp::configured(&url, "fixture", "session").unwrap(),
+                cache_route: Value::Null,
+                cache_budget: Value::Null,
+                context_window: 20_000.0,
+                context_identity: uuid::Uuid::new_v4().to_string(),
+                reasoning_effort: None,
+                system: "Export assistant".into(),
+                reminder: None,
+            };
+            let current = "Export the full inventory.";
+            let mut history = TurnHistory::new(vec![
+                json!({"role":"user","content":"Old export request"}),
+                json!({"role":"assistant","content":"old details ".repeat(700)}),
+                json!({"role":"user","content":prior}),
+                json!({"role":"assistant","content":"Acknowledged"}),
+            ]);
+            let prior_id = if has_source { "recent-durable-id" } else { "" };
+            history.prompts = vec![(0, "earlier".into()), (2, prior_id.into())];
+            let adapter = InMemoryTurn;
+            let turn = TurnCoordinator {
+                config: TurnConfig {
+                    model: "fixture".into(),
+                    tools: vec![],
+                    initial_tool_names: None,
+                    rounds: TurnRounds::Bounded(2),
+                    max_tool_calls: 2,
+                    max_history_bytes: 128 * 1024,
+                    max_tool_result_bytes: 4096,
+                    timeout: Some(Duration::from_secs(10)),
+                    spawn_host: None,
+                },
+                provider: &model,
+                tools: &adapter,
+                persistence: &adapter,
+            };
+            let context = ToolExecutionContext {
+                user_id: "owner".into(),
+                session_id: "session".into(),
+                action_id: "fixture-turn".into(),
+                project_root: ".".into(),
+                origin: ExecutionOrigin::Agent,
+                runtime_mode: RuntimeMode::Guarded,
+                cancellation: ProcessCancellation::default(),
+                on_output: None,
+                on_nested_event: None,
+            };
+            let usage = Arc::new(Mutex::new(Vec::new()));
+            let captured_usage = usage.clone();
+            let result = turn
+                .run_with_skill_card(
+                    history,
+                    TurnEvent::User {
+                        content: current.into(),
+                    },
+                    &context,
+                    Arc::new(move |event| {
+                        if event["type"] == "context_usage" {
+                            captured_usage.lock().unwrap().push(event);
+                        }
+                        Box::pin(async { Ok(()) })
+                    }),
+                    TurnInputs::default(),
+                )
+                .await;
+            let seen = requests.lock().unwrap();
+            assert_eq!(seen.len(), if fits { 2 } else { 1 });
+            let diagnostics = usage.lock().unwrap();
+            assert_eq!(diagnostics.len(), seen.len());
+            for diagnostic in diagnostics.iter() {
+                let sources = &diagnostic["composition"];
+                if has_source {
+                    assert_eq!(sources["priorUserSource"]["messageId"], prior_id);
+                } else {
+                    assert!(sources.get("priorUserSource").is_none());
+                }
+            }
+            if fits {
+                assert_eq!(result.unwrap().content, "Export prepared");
+                let retry = seen[1]["messages"].as_array().unwrap();
+                assert_eq!(
+                    retry,
+                    &[
+                        json!({"role":"system","content":"Export assistant"}),
+                        json!({"role":"user","content":prior}),
+                        json!({"role":"user","content":current}),
+                    ]
+                );
+                assert_eq!(seen[0]["model"], seen[1]["model"]);
+            } else {
+                assert!(matches!(result, Err(TurnError::ProviderContextLimit)));
+            }
+            server.abort();
+        }
+    }
 
     #[test]
     fn composed_registry_mounts_loop_tools_with_allow_and_disable_filters() {

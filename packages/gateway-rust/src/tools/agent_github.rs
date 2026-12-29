@@ -32,10 +32,6 @@ fn error_text(error: HostError) -> String {
         HostError::Thrown(v) => js_text(&v),
     }
 }
-// ECMAScript WhiteSpace + LineTerminator; Rust's trim also accepts U+0085.
-fn trim(s: &str) -> &str {
-    s.trim_matches(|c| matches!(c,'\u{9}'..='\u{d}'|' '|'\u{a0}'|'\u{1680}'|'\u{2000}'..='\u{200a}'|'\u{2028}'|'\u{2029}'|'\u{202f}'|'\u{205f}'|'\u{3000}'|'\u{feff}'))
-}
 impl GithubTools {
     async fn resolve(
         &self,
@@ -45,7 +41,7 @@ impl GithubTools {
     ) -> Result<Option<String>, HostError> {
         if let Some(id) = input["agentId"]
             .as_str()
-            .map(trim)
+            .map(crate::text::js_trim)
             .filter(|s| !s.is_empty())
         {
             return Ok(Some(id.into()));
@@ -122,6 +118,34 @@ impl GithubTools {
                     message,
                     json!({"page":"/agents","webhookUrl":format!("{}/api/github/apps/webhook",js_text(&base)),"agentId":agent}),
                 ))
+            }
+            Some("verify") => {
+                let Some(id) = agent else {
+                    return Ok(fail(
+                        "Specify agentId (or run inside that agent's thread) to verify its connection.",
+                    ));
+                };
+                Ok(
+                    match (self.port)(GithubOperation::Verify(user.into(), id.clone())).await {
+                        Ok(result) => {
+                            let connection = &result["connection"];
+                            let installation = connection
+                                .get("installationId")
+                                .filter(|v| truthy(v))
+                                .map(|v| format!(", installation {}", js_text(v)))
+                                .unwrap_or_default();
+                            let status = text(connection.get("status"));
+                            success(
+                                format!("Agent {id} GitHub App verified ({status}{installation})."),
+                                result,
+                            )
+                        }
+                        Err(error) => fail(format!(
+                            "Agent GitHub App verification failed: {}",
+                            error_text(error)
+                        )),
+                    },
+                )
             }
             _ => {
                 let Some(id) = agent else {

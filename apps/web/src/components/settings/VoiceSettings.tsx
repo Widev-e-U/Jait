@@ -27,7 +27,7 @@ const DICTATION_FIELDS = {
 
 const VOICE_FIELDS = [
   'OPENAI_REALTIME_MODEL', 'OPENAI_REALTIME_VOICE', 'OPENAI_REALTIME_TRANSCRIBE_MODEL',
-  'OPENAI_REALTIME_TURN_DETECTION', 'OPENAI_REALTIME_SEMANTIC_EAGERNESS', 'STT_PROMPT',
+  'STT_PROMPT',
   ...Object.values(DICTATION_FIELDS).flatMap(fields => fields.map(([key]) => key)),
 ]
 const VOICES = ['alloy', 'ash', 'ballad', 'cedar', 'coral', 'echo', 'marin', 'sage', 'shimmer', 'verse']
@@ -145,12 +145,6 @@ export function VoiceSettings({
             ['gpt-realtime-mini', 'GPT-Realtime mini'],
           ])}
           {select('OPENAI_REALTIME_VOICE', 'Speaking voice', 'Marin (default)', VOICES.map(voice => [voice, voice === DEFAULT_REALTIME_VOICE ? 'Marin' : voice]))}
-          {select('OPENAI_REALTIME_TURN_DETECTION', 'End of turn', 'Natural pauses (default)', [
-            ['semantic_vad', 'Natural pauses'], ['server_vad', 'Silence detection'],
-          ])}
-          {value('OPENAI_REALTIME_TURN_DETECTION') !== 'server_vad' && select('OPENAI_REALTIME_SEMANTIC_EAGERNESS', 'Response timing', 'Automatic (default)', [
-            ['low', 'Patient'], ['medium', 'Balanced'], ['high', 'Quick'], ['auto', 'Automatic'],
-          ])}
           {field('OPENAI_REALTIME_TRANSCRIBE_MODEL', 'Realtime transcript model', 'gpt-4o-transcribe')}
         </div>
         <Button type="button" size="sm" variant="outline" onClick={onOpenApiSettings}>OpenAI API key settings</Button>

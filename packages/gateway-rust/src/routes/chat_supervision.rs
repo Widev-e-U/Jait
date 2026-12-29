@@ -1,5 +1,7 @@
 use super::*;
-use rusqlite::{Connection, OptionalExtension};
+use crate::services::chat_traces::ChatTracesService;
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::HashMap;
 
 fn worker_context(db: &Connection, owner: &str, thread: &str) -> rusqlite::Result<Option<String>> {
     let Some(title) = db
@@ -66,20 +68,120 @@ pub(super) async fn worker_question(
     }
 }
 
+// Native context usage records describe historical requests. Check the originals
+// using the same read snapshot as the ownership check and the saved review.
+fn check_review_sources(
+    db: &Connection,
+    session: &str,
+    owner: &str,
+    requests: &mut [Value],
+) -> rusqlite::Result<()> {
+    let traces = ChatTracesService::new(db);
+    let mut user_messages = HashMap::new();
+    let mut attempts = HashMap::new();
+
+    for request in requests {
+        let Some(composition) = request["composition"].as_object_mut() else {
+            continue;
+        };
+        for (source_key, message_key) in [
+            ("checkpointSource", "firstRetainedMessageId"),
+            ("priorUserSource", "messageId"),
+        ] {
+            let Some(Value::Object(mut source)) = composition.remove(source_key) else {
+                continue;
+            };
+            let available = match source.get(message_key).and_then(Value::as_str) {
+                Some(message)
+                    if !message.is_empty()
+                        && source.get("chatId").and_then(Value::as_str) == Some(session) =>
+                {
+                    if let Some(&available) = user_messages.get(message) {
+                        available
+                    } else {
+                        let available: bool = db.prepare_cached(
+                            "SELECT EXISTS(SELECT 1 FROM messages m JOIN sessions s ON s.id=m.session_id
+                             WHERE s.id=?1 AND s.user_id=?2 AND m.id=?3 AND m.role='user'
+                             AND s.status IS NOT 'deleted')",
+                        )?.query_row(params![session, owner, message], |row| row.get(0))?;
+                        user_messages.insert(message.to_owned(), available);
+                        available
+                    }
+                }
+                _ => false,
+            };
+            if !available {
+                source.remove("chatId");
+                source.remove(message_key);
+            }
+            source.insert("availability".into(), source_availability(available));
+            composition.insert(source_key.into(), Value::Object(source));
+        }
+        if let Some(Value::Array(mut sources)) = composition.remove("toolSources") {
+            sources.retain(Value::is_object);
+            for source in sources.iter_mut().filter_map(Value::as_object_mut) {
+                let trace = source.remove("trace").unwrap_or_default();
+                let available = match (
+                    trace["chatId"].as_str(),
+                    trace["messageId"].as_str(),
+                    trace["callId"].as_str(),
+                ) {
+                    (Some(chat), Some(message), Some(call)) if chat == session => {
+                        let key = (message.to_owned(), call.to_owned());
+                        if let Some(&available) = attempts.get(&key) {
+                            available
+                        } else {
+                            let available = traces
+                                .retained_tool_attempt(session, owner, message, call)?
+                                .is_some();
+                            attempts.insert(key, available);
+                            available
+                        }
+                    }
+                    _ => false,
+                };
+                if available {
+                    source.insert("trace".into(), trace);
+                }
+                source.insert("availability".into(), source_availability(available));
+            }
+            composition.insert("toolSources".into(), Value::Array(sources));
+        }
+    }
+    Ok(())
+}
+
+fn source_availability(available: bool) -> Value {
+    json!(if available {
+        "available"
+    } else {
+        "unavailable"
+    })
+}
+
 // Read from the same bounded stream as reconnect. Do not return arbitrary stream frames.
 fn history(db: &Connection, session: &str, owner: &str) -> rusqlite::Result<Option<Value>> {
-    if SessionService::new(db).get(session, Some(owner))?.is_none() {
+    let tx = db.unchecked_transaction()?;
+    if SessionService::new(&tx)
+        .get(session, Some(owner))?
+        .is_none()
+    {
         return Ok(None);
     }
-    let mut statement=db.prepare("SELECT json_extract(payload,'$.composition'),json_extract(payload,'$.total'),json_extract(payload,'$.compactedBytes'),json_extract(payload,'$.model'),json_extract(payload,'$.backend'),created_at FROM session_events WHERE session_id=?1 AND type='rust.chat.stream' AND json_valid(payload) AND json_extract(payload,'$.type')='context_usage' AND json_type(payload,'$.composition')='object' ORDER BY log_id DESC LIMIT 100")?;
-    let mut requests=statement.query_map([session],|row| {
-        let composition=serde_json::from_str::<Value>(&row.get::<_,String>(0)?).unwrap_or_default();
-        Ok(json!({"composition":composition,"tokens":row.get::<_,Option<i64>>(1)?,"compactedBytes":row.get::<_,Option<i64>>(2)?,"model":row.get::<_,Option<String>>(3)?,"backend":row.get::<_,Option<String>>(4)?,"at":row.get::<_,i64>(5)?}))
-    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut requests = {
+        let mut statement=tx.prepare("SELECT json_extract(payload,'$.composition'),json_extract(payload,'$.total'),json_extract(payload,'$.compactedBytes'),json_extract(payload,'$.model'),json_extract(payload,'$.backend'),created_at FROM session_events WHERE session_id=?1 AND type='rust.chat.stream' AND json_valid(payload) AND json_extract(payload,'$.type')='context_usage' AND json_type(payload,'$.composition')='object' ORDER BY log_id DESC LIMIT 100")?;
+        statement.query_map([session],|row| {
+            let composition=serde_json::from_str::<Value>(&row.get::<_,String>(0)?).unwrap_or_default();
+            Ok(json!({"composition":composition,"tokens":row.get::<_,Option<i64>>(1)?,"compactedBytes":row.get::<_,Option<i64>>(2)?,"model":row.get::<_,Option<String>>(3)?,"backend":row.get::<_,Option<String>>(4)?,"at":row.get::<_,i64>(5)?}))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?
+    };
     requests.reverse();
-    let state = crate::runtime::chat_store::latest_turn_state(db, owner, session)?;
+    check_review_sources(&tx, session, owner, &mut requests)?;
+    let state = crate::runtime::chat_store::latest_turn_state(&tx, owner, session)?;
+    let recovery = recovery(&tx, session, false)?;
+    tx.commit()?;
     Ok(Some(
-        json!({"requests":requests,"state":state,"recovery":recovery(db,session,false)?}),
+        json!({"requests":requests,"state":state,"recovery":recovery}),
     ))
 }
 
@@ -123,14 +225,47 @@ fn supervision_review_retains_only_owned_diagnostics() {
     let db = crate::db::open_database(std::path::Path::new(":memory:")).unwrap();
     crate::db::migrate_database(&db).unwrap();
     db.execute_batch("INSERT INTO users (id, username, password_hash, created_at, updated_at) VALUES ('owner','test','fixture','old','old'); INSERT INTO sessions(id,user_id,created_at,last_active_at,status) VALUES('s','owner','old','old','active');").unwrap();
+    db.execute(
+        "INSERT INTO messages(id,session_id,role,content,tool_calls,created_at)
+         VALUES('earlier-user','s','user','secret',NULL,'old'),
+               ('assistant','s','assistant','secret',?1,'old')",
+        [json!([{"callId":"call","result":"secret"}]).to_string()],
+    )
+    .unwrap();
     for i in 1..=104 {
-        let event = json!({"type":"context_usage","composition":{"bytes":{"user":32},"largestResults":[]},"total":i,"compactedBytes":0,"content":"secret"});
+        let mut event = json!({"type":"context_usage","composition":{"bytes":{"user":32},"largestResults":[]},"total":i,"compactedBytes":0,"content":"secret"});
+        if i == 104 {
+            event["composition"]["checkpointSource"] = json!({
+                "chatId":"s", "firstRetainedMessageId":"earlier-user",
+                "selectionReason":"compacted-conversation-history", "estimatedTokens":32,
+                "shortened":false,
+            });
+            event["composition"]["toolSources"] = json!([{
+                "trace":{"chatId":"s","messageId":"assistant","callId":"call"},
+                "selectionReason":"paired-tool-result",
+                "shortened":true,
+                "estimatedTokens":32,
+            }]);
+        }
         db.execute("INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES('s',?1,'rust.chat.stream',?2,?1)",rusqlite::params![i,event.to_string()]).unwrap();
     }
     assert!(history(&db, "s", "another").unwrap().is_none());
     let data = history(&db, "s", "owner").unwrap().unwrap();
     assert_eq!(data["requests"][0]["tokens"], 5);
     assert_eq!(data["requests"][99]["tokens"], 104);
+    assert_eq!(
+        data["requests"][99]["composition"]["toolSources"][0]["trace"]["callId"],
+        "call"
+    );
+    assert!(
+        data["requests"][0]["composition"]
+            .get("toolSources")
+            .is_none()
+    );
+    assert_eq!(
+        data["requests"][99]["composition"]["checkpointSource"]["firstRetainedMessageId"],
+        "earlier-user"
+    );
     assert!(!data.to_string().contains("secret"));
 }
 

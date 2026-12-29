@@ -90,12 +90,14 @@ impl LiveVoiceHost {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect::<std::collections::HashMap<_, _>>();
-        let mut llm_config = JaitLlmConfig::default();
-        llm_config.openai_api_key = models_config.openai_api_key.clone();
-        llm_config.openai_base_url = models_config.openai_base_url.clone();
-        llm_config.ollama_url = models_config.ollama_url.clone();
-        llm_config.omniroute_base_url = models_config.omniroute_base_url.clone();
-        llm_config.omniroute_api_key = models_config.omniroute_api_key.clone();
+        let llm_config = JaitLlmConfig {
+            openai_api_key: models_config.openai_api_key.clone(),
+            openai_base_url: models_config.openai_base_url.clone(),
+            ollama_url: models_config.ollama_url.clone(),
+            omniroute_base_url: models_config.omniroute_base_url.clone(),
+            omniroute_api_key: models_config.omniroute_api_key.clone(),
+            ..Default::default()
+        };
         let config = llm_config.clone();
         let llm = resolve_jait_llm_config(ResolveJaitLlmOptions {
             config: &config,

@@ -110,6 +110,21 @@ fn exact_ids_names_and_disabled_skills() {
     );
 }
 #[test]
+fn core_topic_precedes_keywords_and_explicit_names_preserve_user_choice() {
+    let skills = vec![
+        skill("aaa", "Email", "Posteingang prüfen"),
+        skill("himalaya", "Himalaya", "Posteingang prüfen"),
+        skill("email", "email", "Read your mail"),
+    ];
+    compare(
+        ["Posteingang prüfen", "/EMAIL", "/himalaya"]
+            .into_iter()
+            .map(|query| search(skills.clone(), query, Some(1.0)))
+            .collect(),
+    );
+}
+
+#[test]
 fn token_scoring_counts_repetitions_and_uses_substrings() {
     let skills = vec![
         skill("a", "Alpha", "network networking"),

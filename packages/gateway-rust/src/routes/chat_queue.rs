@@ -57,6 +57,10 @@ pub(crate) fn id_of(entry: &Value) -> Option<&str> {
         .filter(|id| !id.is_empty())
 }
 
+pub(crate) fn is_parked_steer(entry: &Value) -> bool {
+    entry.get("pendingSteer") == Some(&Value::Bool(true))
+}
+
 /// Rejoining a send also requires the same originals, in the same order.
 pub(crate) fn same_send(
     entry: &Value,
@@ -174,6 +178,50 @@ pub(crate) fn new_entry(
     Value::Object(entry)
 }
 
+/// Keep the active owner check and the queue operation in one SQLite snapshot.
+/// A cached turn controller or a surviving user account alone is insufficient.
+pub(super) fn owned_transaction<'a>(
+    db: &'a rusqlite::Connection,
+    owner: &str,
+    session: &str,
+) -> rusqlite::Result<Option<rusqlite::Transaction<'a>>> {
+    if owner.is_empty() {
+        return Ok(None);
+    }
+    let tx = db.unchecked_transaction()?;
+    let active: bool = tx
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND user_id=?2 AND status='active')",
+        )?
+        .query_row([session, owner], |row| row.get(0))?;
+    Ok(active.then_some(tx))
+}
+
+/// A queued send may have awaited persona selection since loading the project.
+pub(super) fn same_project(
+    tx: &rusqlite::Transaction<'_>,
+    session: &str,
+    project_id: Option<&str>,
+    project_path: Option<&str>,
+) -> rusqlite::Result<bool> {
+    tx.query_row(
+        "SELECT project_id IS ?2 AND project_path IS ?3 FROM sessions WHERE id=?1",
+        rusqlite::params![session, project_id, project_path],
+        |row| row.get(0),
+    )
+}
+
+/// Return success only after queue and consumed IDs are both durable.
+pub(super) fn commit(
+    tx: rusqlite::Transaction<'_>,
+    session: &str,
+    queue: &[Value],
+    consumed: &[String],
+) -> rusqlite::Result<()> {
+    write(&tx, session, queue, consumed)?;
+    tx.commit()
+}
+
 /// The consumed ids of a session, read on the database worker.
 pub(crate) fn consumed(db: &rusqlite::Connection, session: &str) -> rusqlite::Result<Vec<String>> {
     let state =
@@ -203,9 +251,7 @@ pub(crate) fn store(
     queue: &[Value],
     consumed: &[String],
 ) -> rusqlite::Result<()> {
-    let tx = db.unchecked_transaction()?;
-    write(&tx, session, queue, consumed)?;
-    tx.commit()
+    commit(db.unchecked_transaction()?, session, queue, consumed)
 }
 
 pub(crate) fn write(
@@ -232,6 +278,43 @@ pub(crate) fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_authority_matches_active_owner_and_exact_project() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO sessions(id,user_id,created_at,last_active_at,status,project_path)
+            VALUES('chat','owner','now','now','active','/project'),
+            ('blank','','now','now','active',NULL);",
+        )
+        .unwrap();
+        for (owner, session) in [("", "blank"), ("other", "chat"), ("owner", "missing")] {
+            assert!(owned_transaction(&db, owner, session).unwrap().is_none());
+        }
+        let tx = owned_transaction(&db, "owner", "chat").unwrap().unwrap();
+        assert!(same_project(&tx, "chat", None, Some("/project")).unwrap());
+        assert!(!same_project(&tx, "chat", None, Some("/moved")).unwrap());
+        assert!(!same_project(&tx, "chat", Some("old"), Some("/project")).unwrap());
+        assert!(!same_project(&tx, "chat", None, None).unwrap());
+        commit(
+            tx,
+            "chat",
+            &[json!({"id":"first","content":"one"})],
+            &["done".into()],
+        )
+        .unwrap();
+        db.execute("UPDATE sessions SET status='archived' WHERE id='chat'", [])
+            .unwrap();
+        assert!(owned_transaction(&db, "owner", "chat").unwrap().is_none());
+        assert_eq!(
+            read(&db, "chat").unwrap(),
+            (
+                vec![json!({"id":"first","content":"one"})],
+                vec!["done".to_owned()]
+            )
+        );
+    }
 
     #[test]
     fn parse_keeps_node_entries_and_drops_blank_or_repeated_ones() {

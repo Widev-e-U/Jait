@@ -1,5 +1,6 @@
 //! Focused source tests only; no real mail servers/accounts.
 mod graph_actions;
+mod imap_review;
 use super::*;
 use serde_json::{Value, json};
 use std::{
@@ -175,12 +176,14 @@ struct TestProtocol {
     pending_fetch: bool,
     flags: Arc<Mutex<Vec<(String, bool)>>>,
     validity: String,
+    reply: Option<Arc<imap_review::MailboxFixture>>,
 }
 struct TestSession {
     drops: Arc<std::sync::atomic::AtomicUsize>,
     pending_fetch: bool,
     flags: Arc<Mutex<Vec<(String, bool)>>>,
     validity: String,
+    reply: Option<Arc<imap_review::MailboxFixture>>,
 }
 impl Drop for TestSession {
     fn drop(&mut self) {
@@ -201,6 +204,9 @@ impl imap::ImapSession for TestSession {
         _read_only: bool,
     ) -> futures_util::future::BoxFuture<'a, Result<imap::MailboxState, String>> {
         Box::pin(async move {
+            if self.reply.is_some() {
+                assert!(_read_only);
+            }
             Ok(imap::MailboxState {
                 path: folder.into(),
                 uid_validity: self.validity.clone(),
@@ -230,6 +236,18 @@ impl imap::ImapSession for TestSession {
     ) -> futures_util::future::BoxFuture<'_, Result<Vec<imap::HostMessage>, String>> {
         let pending = self.pending_fetch;
         Box::pin(async move {
+            if let Some(reply) = &self.reply {
+                assert!(matches!(_range, imap::FetchRange::Uids(uids) if uids == [1]));
+                assert_eq!(_max_items, 1);
+                reply
+                    .fetches
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut message = reply.original.lock().unwrap().clone();
+                if !_source && let Some(message) = &mut message {
+                    message.source = None;
+                }
+                return Ok(message.into_iter().collect());
+            }
             if pending {
                 std::future::pending::<()>().await;
             }
@@ -269,6 +287,7 @@ impl imap::MailProtocolHost for TestProtocol {
             pending_fetch: self.pending_fetch,
             flags: self.flags.clone(),
             validity: self.validity.clone(),
+            reply: self.reply.clone(),
         };
         Box::pin(async { Ok(Box::new(session) as Box<dyn imap::ImapSession>) })
     }
@@ -278,14 +297,28 @@ impl imap::MailProtocolHost for TestProtocol {
         _limits: imap::ProtocolLimits,
         _message: Option<imap::SmtpMessage>,
     ) -> futures_util::future::BoxFuture<'_, Result<Option<String>, String>> {
-        Box::pin(async { Err("SMTP was not expected in this fixture".into()) })
+        Box::pin(async move {
+            let Some(reply) = &self.reply else {
+                return Err("SMTP was not expected in this fixture".into());
+            };
+            assert_eq!(_server.servername, "mail.example.com");
+            Ok(_message.map(|message| {
+                reply.sent.lock().unwrap().push(message);
+                "fixture-sent".into()
+            }))
+        })
     }
     fn parse_mime(
         &self,
         _source: Vec<u8>,
         _max: usize,
     ) -> futures_util::future::BoxFuture<'_, Result<imap::ParsedMime, String>> {
-        Box::pin(async { Err("MIME parse was not expected in this fixture".into()) })
+        Box::pin(async move {
+            if self.reply.is_none() {
+                return Err("MIME parse was not expected in this fixture".into());
+            }
+            transport::parse_fixture_mime(&_source, _max)
+        })
     }
 }
 fn protocol(pending: bool, validity: &str) -> Arc<TestProtocol> {
@@ -294,6 +327,7 @@ fn protocol(pending: bool, validity: &str) -> Arc<TestProtocol> {
         pending_fetch: pending,
         flags: Arc::new(Mutex::new(vec![])),
         validity: validity.into(),
+        reply: None,
     })
 }
 fn imap_client(host: Arc<TestProtocol>) -> imap::ImapMailboxClient {

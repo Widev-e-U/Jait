@@ -45,9 +45,18 @@ pub(crate) fn disabled(name: &str, disabled: &std::collections::HashSet<String>)
         .any(|alias| super::tool_names::is_tool_disabled(alias, disabled))
 }
 
-fn terminal(name: &str) -> bool {
+pub(crate) fn terminal(name: &str) -> bool {
     matches!(name, "execute" | "terminal.run" | "jait.terminal")
 }
+
+/// Even an invalid or null SSH selector must never silently become a plain
+/// terminal on the machine that happens to own the current project.
+pub fn has_ssh_target(input: &Value) -> bool {
+    input.get("ssh").is_some()
+}
+pub(crate) const CONFLICTING_TARGETS: &str =
+    "ssh cannot be combined with nodeId; choose one execution target";
+
 /// Aliases that mean "run on the gateway machine that hosts this process".
 const LOCAL_NODE_ALIASES: &[&str] = &["gateway", "local", "this"];
 /// Resolve an explicit per-call device target from `nodeId`.
@@ -65,11 +74,14 @@ pub fn resolve_call_node_target(tool: &str, input: &Value) -> Value {
     let requested = input
         .get("nodeId")
         .and_then(Value::as_str)
-        .map(str::trim)
+        .map(crate::text::js_trim)
         .filter(|id| !id.is_empty());
     let Some(node_id) = requested else {
         return json!({"nodeId": Value::Null, "forcesLocal": false, "input": input});
     };
+    if has_ssh_target(input) {
+        return json!({"nodeId":Value::Null,"forcesLocal":false,"input":input,"error":CONFLICTING_TARGETS});
+    }
     let mut rest = input.clone();
     if let Some(object) = rest.as_object_mut() {
         object.remove("nodeId");
@@ -201,6 +213,15 @@ impl RemoteToolExecutor {
         context: &RemoteContext,
         options: Option<&Value>,
     ) -> Result<Value, HostError> {
+        // The authorized gateway handler owns SSH, even for a paired project.
+        // Leave the original context intact for the caller's next operation.
+        if terminal(tool) && has_ssh_target(input) {
+            let mut local = context.clone();
+            if let Some(fields) = local.data.as_object_mut() {
+                fields.remove("executionNodeId");
+            }
+            return (self.local)(tool, input, &local, options).await;
+        }
         let Some(node) = self
             .node
             .as_deref()

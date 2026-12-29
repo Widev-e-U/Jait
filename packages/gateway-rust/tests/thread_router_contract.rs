@@ -17,10 +17,31 @@ fn typescript_and_rust_thread_routing_contract() {
         RoutingSkill { id: "security".into(), name: "Security Audit".into(), description: "Audit code for security errors, bugs, auth, and vulnerabilities.".into() },
         RoutingSkill { id: "deep-research".into(), name: "Deep Research".into(), description: "Compare options and synthesize findings.".into() },
         RoutingSkill { id: "apple-notes".into(), name: "Apple Notes".into(), description: "Create, view, edit, delete, search, move, or export Apple Notes via memo CLI on macOS.".into() },
+        RoutingSkill { id: "mail-plugin".into(), name: "Email".into(), description: "inbox archive".into() },
+        RoutingSkill { id: "himalaya".into(), name: "Himalaya".into(), description: "mail inbox archive".into() },
+        RoutingSkill { id: "email".into(), name: "email".into(), description: "Read email".into() },
+        RoutingSkill { id: "calendar".into(), name: "calendar".into(), description: "Manage appointments".into() },
+        RoutingSkill { id: "settings".into(), name: "settings".into(), description: "Configure Jait".into() },
+        RoutingSkill { id: "omniroute-setup".into(), name: "OmniRoute Setup".into(), description: "Configure Jait model settings".into() },
     ];
     let long = format!("implement and {}", "😀".repeat(145));
     let cases = vec![
         ("hello", vec![], false, None),
+        ("Posteingang", vec![], false, None),
+        ("Check my inbox for the security audit", vec![], false, None),
+        ("Nutze Himalaya für meine E-Mails", vec![], false, None),
+        ("Use apple-mail to check my email", vec![], false, None),
+        ("/email email inbox archive", vec![], false, None),
+        ("Read /email/config.toml", vec![], false, None),
+        ("Open Jait settings", vec![], false, None),
+        ("Set up OmniRoute in Jait settings", vec![], false, None),
+        ("/omniroute-setup open Jait settings", vec![], false, None),
+        (
+            "Read my inbox and show my calendar",
+            vec!["himalaya"],
+            false,
+            None,
+        ),
         ("Debugging Code Review", vec![], false, None),
         (
             "/deep-research diagnose crashes debugging code review errors security audit auth bugs",
@@ -79,16 +100,24 @@ fn typescript_and_rust_thread_routing_contract() {
         })
         .collect();
     let script = r#"
-import { routeThread, matchSkills, matchExplicitSkillInvocations, MIN_TURN_SKILL_SCORE } from './packages/gateway/src/services/thread-router.ts';
+import { routeThread, matchSkills, matchExplicitSkillInvocations, MIN_TURN_SKILL_SCORE,
+  turnSkillShortlist, selectRankedTurnSkills } from './packages/gateway/src/services/thread-router.ts';
 const { cases, skills, minTurnScore } = JSON.parse(process.argv[1]);
 if (minTurnScore !== MIN_TURN_SKILL_SCORE) throw new Error(`MIN_TURN_SKILL_SCORE drift: ts=${MIN_TURN_SKILL_SCORE} rust=${minTurnScore}`);
 const result = cases.map(c => {
   const plan = routeThread({ message: c.message, availableSkills: skills, pinnedSkillIds: c.pinned, kind: c.delegation ? 'delegation' : 'delivery' });
   plan.routedAt = '2026-01-02T03:04:05.000Z';
-  const turnMatches = new Set(matchSkills(c.message, skills, MIN_TURN_SKILL_SCORE));
-  const turn = skills.filter(skill => turnMatches.has(skill.id)).map(skill => skill.id);
-  return { explicit: matchExplicitSkillInvocations(c.message, skills), matched: matchSkills(c.message, skills), turn,
-    shortlist: skills.filter(skill => !matchExplicitSkillInvocations(c.message, skills).includes(skill.id) && matchSkills(c.message, [skill], 1).includes(skill.id)).map(skill => skill.id), plan };
+  const inRegistryOrder = ids => skills.filter(skill => ids.includes(skill.id)).map(skill => skill.id);
+  const shortlist = turnSkillShortlist(c.message, skills);
+  const ranked = selectRankedTurnSkills(shortlist, [...shortlist.candidates].reverse());
+  return {
+    explicit: matchExplicitSkillInvocations(c.message, skills),
+    matched: matchSkills(c.message, skills),
+    turn: inRegistryOrder(matchSkills(c.message, skills, MIN_TURN_SKILL_SCORE)),
+    shortlist: shortlist.candidates.map(skill => skill.id),
+    ranked: inRegistryOrder(ranked),
+    plan,
+  };
 });
 console.log(JSON.stringify(result));
 "#;
@@ -118,11 +147,14 @@ console.log(JSON.stringify(result));
     for (index, (message, pinned, delegation, _length)) in cases.iter().enumerate() {
         let pinned: Vec<String> = pinned.iter().map(|s| (*s).to_owned()).collect();
         let plan = route_thread(message, &skills, &pinned, *delegation, ROUTED_AT.into());
+        let shortlist = turn_skill_shortlist(message, &skills);
+        let ranked: Vec<_> = shortlist.iter().rev().cloned().collect();
         let actual = json!({
             "explicit": match_explicit_skill_invocations(message, &skills),
             "matched": match_skills(message, &skills),
             "turn": select_turn_skills(message, &skills, None),
-            "shortlist": turn_skill_shortlist(message, &skills),
+            "shortlist": shortlist,
+            "ranked": select_turn_skills(message, &skills, Some(&ranked)),
             "plan": plan,
         });
         assert_eq!(

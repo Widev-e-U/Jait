@@ -61,6 +61,7 @@ const FRONTEND_WATCH_PATHS = Object.freeze([
   'packages/shared/src',
   'packages/api-client/src',
   'packages/ui-shared/src',
+  'packages/ui-shared/assets',
 ]);
 const PURE_NODE_LIB_PACKAGES = Object.freeze([
   'packages/shared',

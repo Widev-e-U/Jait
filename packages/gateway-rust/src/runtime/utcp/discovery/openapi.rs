@@ -204,6 +204,32 @@ pub(super) fn convert(
 }
 
 #[test]
+fn utcp_query_inputs_never_advertise_sensitive_keys() {
+    for name in [
+        "proxyAuthorization",
+        "proxyauthorization",
+        "scope_proxyauthorization",
+        "api_key",
+        "accessToken",
+        "cookie",
+        "clientSecret",
+        "auth",
+        "id_token",
+        "jobId",
+        "token_id",
+        "region",
+    ] {
+        let parameter = json!({"name":name, "in":"query","schema":{"type":"string"}});
+        let inputs = operation_inputs(&[parameter], false, None);
+        assert_eq!(
+            inputs.is_some(),
+            matches!(name, "jobId" | "token_id" | "region"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn utcp_intake_openapi_get() {
     use super::{Discovery, Review};
     let fixture: Value =

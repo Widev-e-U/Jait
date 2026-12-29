@@ -930,10 +930,18 @@ impl crate::routes::sessions::SessionRuntime for SessionRuntimeAdapter {
                 return true;
             }
             let mut registered = None;
-            if let Some(adapter) = self.providers.get_for_user(provider, user) {
+            let Ok(visible) = self.providers.lookup_for_user(provider, user) else {
+                // A private account hidden from this user is never a generic device capability.
+                return false;
+            };
+            if let Some(adapter) = visible {
                 let mut info = adapter.info();
                 info["executionNodeId"] = serde_json::json!(adapter.execution_node_id());
-                info["available"] = serde_json::json!(adapter.check_availability().await.is_ok());
+                let available = match adapter.paired_account_for_move(user, node) {
+                    Some(matches) => matches,
+                    None => adapter.check_availability().await.is_ok(),
+                };
+                info["available"] = serde_json::json!(available);
                 registered = Some(info);
             }
             let devices = if node.is_some_and(|node| !node.is_empty() && node != "gateway") {
@@ -1384,13 +1392,17 @@ impl Application {
         let terminals = terminals.with_control(local_terminals.clone());
         let terminal_monitor =
             crate::services::background_command_monitor::BackgroundCommandMonitor::new();
-        let floorplan = Arc::new(
-            crate::services::floorplan::FloorplanService::from_env(
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../gateway/skills/floorplan"),
-            )
-            .with_ws_hub(ws_hub.clone()),
-        );
+        let floorplan = crate::services::floorplan::FloorplanService::from_env(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../gateway/skills/floorplan"),
+        )
+        .with_ws_hub(ws_hub.clone());
+        #[cfg(target_os = "linux")]
+        let floorplan = if desktop_hook.is_some() {
+            floorplan.with_desktop_compile_cache(&state_dir)
+        } else {
+            floorplan
+        };
+        let floorplan = Arc::new(floorplan);
         let chat_terminals = cfg!(unix).then(|| {
             super::chat_terminal::ChatTerminals::new(
                 auth.clone(),
@@ -1408,12 +1420,47 @@ impl Application {
         let paired_mcp = std::env::var("JAIT_PUBLIC_URL")
             .ok()
             .and_then(|url| crate::providers::paired_mcp::Grants::from_public_url(url.trim()));
+        let plan_run_events: crate::services::plan_worker::PlanRunEvents = {
+            let hub = ws_hub.clone();
+            Arc::new(move |owner, run_id, plan_id| {
+                if let Ok(slot) = hub.lock()
+                    && let Some(hub) = slot.as_ref()
+                {
+                    hub.broadcast_user_event(
+                        owner,
+                        serde_json::json!({
+                            "type": "plan.run.changed",
+                            "sessionId": "",
+                            "timestamp": crate::security::protocols::now_iso8601(),
+                            "payload": {"runId": run_id, "planId": plan_id},
+                        }),
+                    );
+                }
+            })
+        };
+        let integration =
+            super::plan_integration::PlanIntegration::new(config.project_root.clone(), &state_dir);
+        let graph_routes =
+            composed_code_graph_routes(auth.clone(), &config.project_root, &state_dir)?;
+        let query_tools = super::query_tools::QueryTools::new(graph_routes.clone())
+            .with_resource_workers(nodes.clone());
+        let plan_worker = settings_chat.then(|| {
+            crate::services::plan_worker::PlanWorker::new(
+                auth.worker(),
+                plan_run_events.clone(),
+                consent.clone(),
+                integration.clone(),
+                query_tools.clone(),
+                provider_registry.clone(),
+            )
+        });
         let thread_routes = ThreadRoutes::with_provider_check(auth.clone(), {
             let registry = provider_registry.clone();
             Arc::new(move |user: &str, provider: &str| registry.is_visible_to(provider, user))
         })
         .with_consent(consent.clone())
         .with_paired_mcp(paired_mcp.clone())
+        .with_plan_worker(plan_worker.clone())
         .with_persona_node_provider_check({
             let nodes = nodes.clone();
             Arc::new(move |owner, provider| {
@@ -1579,39 +1626,6 @@ impl Application {
             }),
         )
         .map_err(std::io::Error::other)?;
-        let plan_run_events: crate::services::plan_worker::PlanRunEvents = {
-            let hub = ws_hub.clone();
-            Arc::new(move |owner, run_id, plan_id| {
-                if let Ok(slot) = hub.lock()
-                    && let Some(hub) = slot.as_ref()
-                {
-                    hub.broadcast_user_event(
-                        owner,
-                        serde_json::json!({
-                            "type": "plan.run.changed",
-                            "sessionId": "",
-                            "timestamp": crate::security::protocols::now_iso8601(),
-                            "payload": {"runId": run_id, "planId": plan_id},
-                        }),
-                    );
-                }
-            })
-        };
-        let integration =
-            super::plan_integration::PlanIntegration::new(config.project_root.clone(), &state_dir);
-        let graph_routes =
-            composed_code_graph_routes(auth.clone(), &config.project_root, &state_dir)?;
-        let query_tools = super::query_tools::QueryTools::new(graph_routes.clone());
-        let plan_worker = settings_chat.then(|| {
-            crate::services::plan_worker::PlanWorker::new(
-                auth.worker(),
-                plan_run_events.clone(),
-                consent.clone(),
-                integration.clone(),
-                query_tools.clone(),
-                provider_registry.clone(),
-            )
-        });
         let plan_routes = crate::routes::plan_runs::PlanRunRoutes {
             auth: auth.clone(),
             worker: plan_worker.clone(),
@@ -1670,7 +1684,7 @@ impl Application {
                 .with_registered_acp(provider_registry.clone())
                 .with_model_fetchers(model_fetchers.clone())
                 .with_questions(questions.clone())
-                .with_messenger(messenger_bridge.clone())
+                .with_messenger(messenger_bridge.clone(), messenger.clone())
                 .with_calendar(calendar_tools.clone())
                 .with_browser_tools(browser_tools.clone())
                 .with_query_tools(query_tools.clone())
@@ -3105,6 +3119,17 @@ impl Application {
                 })
             });
         let persona_self_check_stop = persona_self_check_sweep.stopped.clone();
+        let reviews = self.persona_self_check.clone();
+        let mut project_reviews = PeriodicSweepOwner::start(
+            crate::services::persona_self_check::PROJECT_REVIEW_TICK_MS,
+            move || {
+                let runner = reviews.clone();
+                Box::pin(async move {
+                    runner.drain_reviews().await;
+                })
+            },
+        );
+        let project_reviews_stop = project_reviews.stopped.clone();
         let private_stop = crate::execution::process_runner::ProcessCancellation::default();
         let mut private_work = crate::services::agent_work::enabled().then(|| {
             let db = self.auth.worker();
@@ -3245,6 +3270,7 @@ impl Application {
             background_sweeps_stop.cancel();
             sandbox_maintenance_stop.cancel();
             persona_self_check_stop.cancel();
+            project_reviews_stop.cancel();
             private_shutdown.cancel();
             shutdown_persona_self_check.close();
             shutdown_messenger.stop_all_reauth();
@@ -3297,6 +3323,7 @@ impl Application {
         background_sweeps.stopped.cancel();
         sandbox_maintenance.stopped.cancel();
         persona_self_check_sweep.stopped.cancel();
+        project_reviews.stopped.cancel();
         private_stop.cancel();
         if let Some(worker) = &mut private_work {
             worker.stopped.cancel();
@@ -3315,6 +3342,7 @@ impl Application {
         let _ = (&mut background_sweeps.task).await;
         let _ = (&mut sandbox_maintenance.task).await;
         let _ = (&mut persona_self_check_sweep.task).await;
+        let _ = (&mut project_reviews.task).await;
         let _ = startup_self_check_task.await;
         if let Some(task) = startup_review {
             let _ = task.await;

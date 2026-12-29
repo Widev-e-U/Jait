@@ -222,6 +222,12 @@ async fn node_target_strips_node_id_pins_aliases_locally_and_rejects_gateway_onl
             json!({"nodeId": "GATEWAY", "command": "whoami"}),
             json!({"nodeId": " Local ", "command": "whoami"}),
             json!({"nodeId": "this", "command": "whoami"}),
+            json!({"nodeId": "\u{feff}other\u{00a0}", "ssh":null}),
+            json!({"nodeId": "gateway", "ssh":"named"}),
+            json!({"nodeId": "device", "ssh":{"host":"fixture.invalid"}}),
+            json!({"nodeId": "device", "ssh":false}),
+            json!({"nodeId": "", "ssh":{}}),
+            json!({"nodeId":"\u{85}","path":"synthetic"}),
         ] {
             cases.push(json!({"kind":"target","tool":tool,"input":input}));
         }
@@ -410,6 +416,29 @@ async fn local_lookup_and_proxy_failures_keep_exception_boundaries() {
                 let mut row = json!({"tool":tool,"node":"remote","connected":true,"input":{},"context":{"sessionId":"s"}});
                 row[slot] = failure.clone();
                 cases.push(row);
+            }
+        }
+    }
+    compare(cases).await;
+}
+
+#[tokio::test]
+async fn explicit_ssh_clears_the_inherited_device_before_gateway_policy() {
+    let mut cases = Vec::new();
+    for tool in ["execute", "terminal.run", "jait.terminal"] {
+        for node in [Value::Null, json!("device")] {
+            for ssh in [
+                Value::Null,
+                json!("named"),
+                json!({"host":"fixture.invalid"}),
+                json!(false),
+            ] {
+                cases.push(json!({"tool":tool,"node":node,"connected":false,
+                    "input":{"command":"fixture only","ssh":ssh},
+                    "context":{"userId":"owner","sessionId":"s","executionNodeId":"inherited","projectRoot":"/scope"},
+                    "options":{"dryRun":true,"consentTimeoutMs":42},
+                    "callback":true,"chunk":"fixture","response":{"ok":false,"message":"local policy denied"}
+                }));
             }
         }
     }

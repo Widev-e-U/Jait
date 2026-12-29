@@ -95,6 +95,7 @@ mod config_ts {
 
         // `inferContextWindow("gpt-4o")`.
         assert_eq!(c.context_window, 128_000);
+        assert_eq!(c.context_window_override, None);
         assert_eq!(c.agent_max_rounds, 0);
         assert_eq!(c.ollama_context_window, 32_768);
 
@@ -108,8 +109,9 @@ mod config_ts {
         assert_eq!(c.stt_prompt, app_config::DEFAULT_STT_PROMPT);
         assert_eq!(
             app_config::DEFAULT_STT_PROMPT,
-            "Jait (the assistant's name, pronounced like 'jate'), Hey Jait"
+            "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')"
         );
+        assert_eq!(c.realtime_stt_prompt, None);
 
         // dockur Windows sandbox image defaults.
         assert_eq!(c.windows_ssh_username, "Docker");
@@ -146,8 +148,10 @@ mod config_ts {
         assert_eq!(c.llm_provider, LlmProvider::Other(String::new()));
         assert_eq!(c.llm_provider.as_str(), "");
 
-        // Presence alone (not truthiness) of the key auto-detects openai.
+        // The TS loader uses the truthiness of the untrimmed key.
         let c = config_with(&[("OPENAI_API_KEY", "")]);
+        assert_eq!(c.llm_provider, LlmProvider::Ollama);
+        let c = config_with(&[("OPENAI_API_KEY", " ")]);
         assert_eq!(c.llm_provider, LlmProvider::OpenAi);
     }
 
@@ -189,6 +193,7 @@ mod config_ts {
         // A positive safe integer overrides model inference.
         let c = config_with(&[("OPENAI_MODEL", "gpt-4"), ("CONTEXT_WINDOW", "64000")]);
         assert_eq!(c.context_window, 64_000);
+        assert_eq!(c.context_window_override, Some(64_000));
 
         // Zero selects the model default.
         let c = config_with(&[("OPENAI_MODEL", "gpt-4"), ("CONTEXT_WINDOW", "0")]);
@@ -197,20 +202,18 @@ mod config_ts {
         let c = config_with(&[("OPENAI_MODEL", "gpt-4"), ("CONTEXT_WINDOW", "abc")]);
         assert_eq!(c.context_window, 8_192);
         for value in ["12abc", "1.25", "-12", "9007199254740992", "Infinity"] {
-            assert_eq!(
-                config_with(&[("CONTEXT_WINDOW", value)]).context_window,
-                128_000
-            );
+            let c = config_with(&[("CONTEXT_WINDOW", value)]);
+            assert_eq!(c.context_window, 128_000);
+            assert_eq!(c.context_window_override, None);
         }
         for (value, expected) in [
             ("1e3", 1000),
             ("0x400", 1024),
             ("9007199254740991", 9_007_199_254_740_991),
         ] {
-            assert_eq!(
-                config_with(&[("CONTEXT_WINDOW", value)]).context_window,
-                expected
-            );
+            let c = config_with(&[("CONTEXT_WINDOW", value)]);
+            assert_eq!(c.context_window, expected);
+            assert_eq!(c.context_window_override, Some(expected));
         }
 
         // Branch order matters: gpt-4-turbo and gpt-4o are tested before gpt-4.
@@ -303,6 +306,11 @@ mod config_ts {
             c.stt_prompt, "",
             "whitespace trims to empty, default unused"
         );
+
+        assert_eq!(c.realtime_stt_prompt, None);
+        let c = config_with(&[("JAIT_STT_PROMPT", "  Custom vocabulary  ")]);
+        assert_eq!(c.stt_prompt, "Custom vocabulary");
+        assert_eq!(c.realtime_stt_prompt.as_deref(), Some("Custom vocabulary"));
 
         // `?.trim() ||` (trim, blank falls back).
         let c = config_with(&[("OPENAI_REALTIME_MODEL", "   ")]);

@@ -1,0 +1,22 @@
+#!/bin/sh
+case "$1" in
+  --version) echo "graphify 0.9.30" ;;
+  extract)
+    out=""
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = "--out" ]; then shift; out="$1"; fi
+      shift
+    done
+    mkdir -p "$out/graphify-out" || exit 1
+    cat > "$out/graphify-out/graph.json" <<'GRAPH' || exit 1
+{"nodes":[null, ["ignored"], {"id":"n1","label":"main","source_file":"main.rs"},
+          {"id":"n1","label":"duplicate"}, {"id":"n2","label":"helper","source_file":"main.rs"}],
+ "links":[false, {"source":["n1"],"target":"n2"},
+          {"source":{"id":"n1"},"target":"n2","relation":"calls",
+           "confidence":"extracted","source_file":"main.rs","source_line":42},
+          {"source":"n2","target":"missing"}],
+ "edges":[{"source":"n2","target":"n1","relation":"ignored"}]}
+GRAPH
+    ;;
+  *) exit 2 ;;
+esac

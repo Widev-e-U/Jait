@@ -56,6 +56,23 @@ fn resolve(base: &Path, target: &Path) -> PathBuf {
 fn escapes(root: &Path, path: &Path) -> bool {
     path.strip_prefix(root).is_err()
 }
+fn is_canonical(path: &Path) -> io::Result<bool> {
+    let real = fs::canonicalize(path)?;
+    if real == path {
+        return Ok(true);
+    }
+    // Windows canonicalization normally adds the verbatim prefix. Accept
+    // only that spelling difference, never a case-folded or lossy match.
+    #[cfg(windows)]
+    if let Some(verbatim) = real.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        if let Some(share) = verbatim.strip_prefix("UNC\\") {
+            return Ok(Path::new(&format!(r"\\{share}")) == path);
+        }
+        return Ok(Path::new(verbatim) == path);
+    }
+    Ok(false)
+}
+
 fn path_for_denied_comparison(path: &Path) -> String {
     let text = path.to_string_lossy().to_lowercase();
     #[cfg(windows)]
@@ -131,6 +148,45 @@ impl PathGuard {
     }
     pub fn is_allowed(&self, target: &str) -> bool {
         self.validate(target).is_ok()
+    }
+    /// Require the supplied root to be canonical and reject all aliases,
+    /// including links that stay inside the project. This is a preflight:
+    /// callers still use their open directory handles for the operation.
+    pub fn validate_canonical_path(
+        &self,
+        target: &str,
+        allow_missing: bool,
+    ) -> Result<PathBuf, PathError> {
+        let path = self.validate(target)?;
+        let relative = path
+            .strip_prefix(&self.root)
+            .map_err(|_| self.error(target, "Path escapes the trusted project folder.".into()))?;
+        if !is_canonical(&self.root)? {
+            return Err(self.error(target, "The trusted project folder has moved.".into()));
+        }
+        let mut current = self.root.clone();
+        for part in relative.components() {
+            let next = current.join(part);
+            let info = match fs::symlink_metadata(&next) {
+                Ok(info) => info,
+                Err(error) if allow_missing && error.kind() == io::ErrorKind::NotFound => break,
+                Err(error) => return Err(error.into()),
+            };
+            if info.file_type().is_symlink() {
+                return Err(self.error(
+                    target,
+                    "Symbolic links are not allowed in terminal chat paths.".into(),
+                ));
+            }
+            current = next;
+        }
+        if !is_canonical(&current)? {
+            return Err(self.error(
+                target,
+                "Path changed while checking the trusted project folder.".into(),
+            ));
+        }
+        Ok(path)
     }
     pub fn validate_with_symlink_check(&self, target: &str) -> Result<PathBuf, PathError> {
         let norm = self.validate(target)?;

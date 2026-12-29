@@ -1,0 +1,5 @@
+- [x] Record the stale TypeScript export and expected counts from the bundled Health helper offline.
+- [ ] Refresh selected Health data from the scoped saved list before serializing the shared page.
+- [ ] Verify current and cleared counts, private reasons, unsafe path handling, and omitted Health with the isolated Rust binary.
+- [ ] Update the improvement log and verify the regenerated matrix and retained interface mappings.
+- [ ] Run native preflight and the separate strict contract coverage gate.

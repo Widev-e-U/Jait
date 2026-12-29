@@ -523,6 +523,11 @@ async fn ranking_early_returns_and_callbacks_keep_failure_semantics() {
     trace(frame(vec![one], vec![rank_reply(&[0.1])])).await;
     let base = rank(json!(["one", "two"]));
     trace(frame(vec![base.clone()], vec![json!({"status":503})])).await;
+    let mut gated = base.clone();
+    gated["minimum"] = json!(0.7);
+    trace(frame(vec![gated.clone()], vec![json!({"status":503})])).await;
+    gated["scoreThrowAt"] = json!(2);
+    trace(frame(vec![gated], vec![rank_reply(&[0.8, 0.9])])).await;
     let mut action = base.clone();
     action["describeThrowAt"] = json!(2);
     trace(frame(vec![action], vec![])).await;

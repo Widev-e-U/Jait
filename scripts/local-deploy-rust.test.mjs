@@ -174,6 +174,24 @@ test('verifyRustBuild stops on failure and rejects source drift', async () => {
   );
 });
 
+test('frontendSourcesChanged detects edits to shared portraits and blink frames', async (t) => {
+  const root = await fixture(t);
+  const base = join(root, 'base');
+  const next = join(root, 'next');
+  const assets = 'packages/ui-shared/assets/agent-avatars';
+  for (const dir of [base, next]) {
+    await fs.mkdir(join(dir, 'apps/web/src'), { recursive: true });
+    await fs.mkdir(join(dir, assets, 'blink'), { recursive: true });
+  }
+  for (const file of ['atlas.png', 'blink/atlas.webp']) {
+    await fs.writeFile(join(base, assets, file), 'old');
+    await fs.writeFile(join(next, assets, file), 'new');
+    assert.equal(await frontendSourcesChanged(base, next), true, file);
+    await fs.writeFile(join(base, assets, file), 'new');
+    assert.equal(await frontendSourcesChanged(base, next), false, file);
+  }
+});
+
 test('frontendSourcesChanged detects apps/web edits accurately', async (t) => {
   const root = await fixture(t);
   const base = join(root, 'base');

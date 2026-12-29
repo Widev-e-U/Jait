@@ -20,7 +20,7 @@
 //! Note: `ThreadService.addActivity` in TypeScript is called from the PATCH
 //! handler on PR-state changes; that path is reproduced here.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -143,6 +143,7 @@ pub struct ThreadRoutes {
     turn_starter: Arc<Mutex<Option<ThreadTurnStarter>>>,
     git_runner: Arc<Mutex<Option<ThreadGitRunner>>>,
     paired_mcp: Option<crate::providers::paired_mcp::Grants>,
+    plan_worker: Option<crate::services::plan_worker::PlanWorker>,
 }
 
 mod responsibilities;
@@ -178,6 +179,7 @@ impl ThreadRoutes {
             turn_starter: Arc::new(Mutex::new(None)),
             git_runner: Arc::new(Mutex::new(None)),
             paired_mcp: None,
+            plan_worker: None,
         }
     }
 
@@ -196,7 +198,16 @@ impl ThreadRoutes {
             turn_starter: Arc::new(Mutex::new(None)),
             git_runner: Arc::new(Mutex::new(None)),
             paired_mcp: None,
+            plan_worker: None,
         }
+    }
+
+    pub(crate) fn with_plan_worker(
+        mut self,
+        worker: Option<crate::services::plan_worker::PlanWorker>,
+    ) -> Self {
+        self.plan_worker = worker;
+        self
     }
 
     pub(crate) fn with_persona_node_provider_check(
@@ -1491,6 +1502,21 @@ async fn list_persona_agents(State(state): State<ThreadRoutes>, request: Request
     json_response(200, json!({ "agents": agents }))
 }
 
+fn save_persona_profile(
+    conn: &Connection,
+    owner: &str,
+    id: &str,
+    profile: Value,
+    worker: Option<&crate::services::plan_worker::PlanWorker>,
+) -> rusqlite::Result<crate::services::persona_profiles::SaveOutcome> {
+    use crate::services::persona_profiles::{SaveOutcome, save};
+    let saved = save(conn, owner, id, profile, now_iso())?;
+    if let (SaveOutcome::Saved { pause, .. }, Some(worker)) = (&saved, worker) {
+        worker.profile_saved(owner, pause);
+    }
+    Ok(saved)
+}
+
 async fn save_persona_agent(
     Path(id): Path<String>,
     State(state): State<ThreadRoutes>,
@@ -1508,7 +1534,7 @@ async fn save_persona_agent(
     if let Some(fields) = body.as_object_mut() {
         fields.insert("id".into(), json!(id));
     }
-    let Ok(mut profile) = crate::tools::persona_agents::parse_profile(&body) else {
+    let Ok(profile) = crate::tools::persona_agents::parse_profile(&body) else {
         return error_response(400, "Invalid agent profile");
     };
     let provider = profile["providerId"]
@@ -1528,83 +1554,24 @@ async fn save_persona_agent(
         }
     }
 
-    let fields = profile.as_object_mut().expect("validated profile object");
-    fields.remove("activeTasks");
-    fields.remove("liveState");
+    use crate::services::persona_profiles::SaveOutcome;
     let user_id = user.id.clone();
+    let plan_worker = state.plan_worker.clone();
     let saved = run(&state, move |conn| {
-        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-        let stored_owner: Option<String> = tx
-            .query_row(
-                "SELECT user_id FROM persona_agents WHERE id = ?1",
-                [&id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if stored_owner.is_some_and(|owner| owner != user_id) {
-            return Ok(PersonaSave::NotFound);
-        }
-        profile = crate::services::persona_task_schedules::reconcile_task_schedules(
-            &tx, &user_id, &profile,
-        )?;
-        for runtime_field in ["activeTasks", "liveState"] {
-            if let Some(fields) = profile.as_object_mut() {
-                fields.remove(runtime_field);
-            }
-        }
-        if !valid_reporting_line(&tx, &user_id, &id, profile["reportsToId"].as_str())? {
-            return Ok(PersonaSave::InvalidReportingLine);
-        }
-        let now = now_iso();
-        profile["updatedAt"] = json!(now);
-        tx.execute(
-            "INSERT INTO persona_agents (id, user_id, data, updated_at) VALUES (?1, ?2, ?3, ?4) \
-             ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at \
-             WHERE persona_agents.user_id = excluded.user_id",
-            params![id, user_id, profile.to_string(), now],
-        )?;
-        tx.commit()?;
-        Ok(PersonaSave::Saved(profile))
+        save_persona_profile(conn, &user_id, &id, profile, plan_worker.as_ref())
     })
     .await;
-
     match saved {
-        Ok(PersonaSave::Saved(agent)) => {
+        Ok(SaveOutcome::Saved { profile, .. }) => {
             if let Some(lifecycle) = &state.lifecycle {
                 lifecycle(&user.id, "agent.profile.changed", json!({}));
             }
-            json_response(200, agent)
+            json_response(200, profile)
         }
-        Ok(PersonaSave::NotFound) => error_response(404, "Agent profile not found"),
-        Ok(PersonaSave::InvalidReportingLine) => error_response(400, "Invalid reporting line"),
+        Ok(SaveOutcome::NotFound) => error_response(404, "Agent profile not found"),
+        Ok(SaveOutcome::InvalidReportingLine) => error_response(400, "Invalid reporting line"),
         Err(response) => *response,
     }
-}
-
-enum PersonaSave {
-    Saved(Value),
-    NotFound,
-    InvalidReportingLine,
-}
-
-fn valid_reporting_line(
-    conn: &Connection,
-    owner: &str,
-    agent_id: &str,
-    manager_id: Option<&str>,
-) -> rusqlite::Result<bool> {
-    let mut seen = HashSet::from([agent_id.to_owned()]);
-    let mut next = manager_id.map(str::to_owned);
-    while let Some(manager) = next {
-        if !seen.insert(manager.clone()) {
-            return Ok(false);
-        }
-        let Some(profile) = select_persona_agent(conn, &manager, owner)? else {
-            return Ok(false);
-        };
-        next = profile["reportsToId"].as_str().map(str::to_owned);
-    }
-    Ok(true)
 }
 
 async fn delete_persona_agent(
@@ -2234,6 +2201,25 @@ fn paired_handle_is_unique(
     )?)
 }
 
+fn persist_thread_stop(
+    tx: &Transaction<'_>,
+    owner: &str,
+    thread: &str,
+    notice: &str,
+) -> rusqlite::Result<Value> {
+    let now = now_iso();
+    crate::runtime::team_chat_mount::record_thread_stop(tx, owner, thread, notice, &now)?;
+    crate::services::thread_recovery::mark_interrupted(tx, thread, owner, &now)?;
+    // Interruption fences off a late team answer before we release its claim.
+    tx.execute(
+        "UPDATE team_room_deliveries SET status='cancelled', error='Thread stopped.'
+         WHERE session_id=?1 AND status='running' AND room_id IN
+           (SELECT id FROM team_rooms WHERE user_id=?2)",
+        params![thread, owner],
+    )?;
+    thread_status_event(tx, thread, "interrupted", None)
+}
+
 pub(crate) enum StopThreadError {
     NotFound,
     Unavailable,
@@ -2380,20 +2366,12 @@ impl ThreadRoutes {
             if !stop_binding_is_current(&tx, &owner_lookup, &lookup, &thread, recovery.as_ref())? {
                 return Ok(Err(StopThreadError::Rebound));
             }
-            crate::services::thread_recovery::mark_interrupted(
+            let payload = persist_thread_stop(
                 &tx,
-                &lookup,
                 &owner_lookup,
-                &now_iso(),
+                &lookup,
+                "Work on this assignment was stopped.",
             )?;
-            // The interrupted status fences off a late team answer before we release its claim.
-            tx.execute(
-                "UPDATE team_room_deliveries SET status='cancelled', error='Thread stopped.'
-                 WHERE session_id=?1 AND status='running' AND room_id IN
-                   (SELECT id FROM team_rooms WHERE user_id=?2)",
-                params![lookup, owner_lookup],
-            )?;
-            let payload = thread_status_event(&tx, &lookup, "interrupted", None)?;
             tx.commit()?;
             Ok(Ok(payload))
         })
@@ -2812,6 +2790,7 @@ impl ThreadRoutes {
         struct DbPersonaPort<'a> {
             conn: &'a Connection,
             provider_check: Option<&'a ProviderCheck>,
+            plan_worker: Option<&'a crate::services::plan_worker::PlanWorker>,
         }
         impl PersonaPort for DbPersonaPort<'_> {
             fn list(&mut self, user: &str) -> Result<Value, HostError> {
@@ -2834,16 +2813,12 @@ impl ThreadRoutes {
             }
             fn save(&mut self, user: &str, profile: Value) -> Result<Value, HostError> {
                 let id = profile["id"].as_str().unwrap_or_default().to_owned();
-                match crate::services::persona_profiles::save(
-                    self.conn,
-                    user,
-                    &id,
-                    profile,
-                    now_iso(),
-                )
-                .map_err(|error| HostError::Error(error.to_string()))?
+                match save_persona_profile(self.conn, user, &id, profile, self.plan_worker)
+                    .map_err(|error| HostError::Error(error.to_string()))?
                 {
-                    crate::services::persona_profiles::SaveOutcome::Saved(v) => Ok(v),
+                    crate::services::persona_profiles::SaveOutcome::Saved { profile, .. } => {
+                        Ok(profile)
+                    }
                     crate::services::persona_profiles::SaveOutcome::NotFound => {
                         Err(HostError::Error("Agent profile not found.".into()))
                     }
@@ -2863,6 +2838,7 @@ impl ThreadRoutes {
             }
         }
         let provider_check = self.provider_check.clone();
+        let plan_worker = self.plan_worker.clone();
         let owner = owner.to_owned();
         let input = input.clone();
         self.auth
@@ -2870,6 +2846,7 @@ impl ThreadRoutes {
                 let mut port = DbPersonaPort {
                     conn: db,
                     provider_check: provider_check.as_ref(),
+                    plan_worker: plan_worker.as_ref(),
                 };
                 crate::tools::persona_agents::execute(&mut port, inspect, &input, Some(&owner))
                     .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> {
@@ -2974,21 +2951,12 @@ async fn stop_thread(
         if !stop_binding_is_current(&tx, &owner_lookup, &lookup, &thread, recovery.as_ref())? {
             return Ok(None);
         }
-        crate::services::thread_recovery::mark_interrupted(
+        let payload = persist_thread_stop(
             &tx,
-            &lookup,
             &owner_lookup,
-            &now_iso(),
+            &lookup,
+            "The owner stopped work on this assignment.",
         )?;
-        // A stopped team thread cannot publish a late answer. Its normal finish
-        // write is fenced by this same status change, so release the claim here.
-        tx.execute(
-            "UPDATE team_room_deliveries SET status='cancelled', error='Thread stopped.'
-             WHERE session_id=?1 AND status='running' AND room_id IN
-               (SELECT id FROM team_rooms WHERE user_id=?2)",
-            rusqlite::params![lookup, owner_lookup],
-        )?;
-        let payload = thread_status_event(&tx, &lookup, "interrupted", None)?;
         tx.commit()?;
         Ok(Some(payload))
     })

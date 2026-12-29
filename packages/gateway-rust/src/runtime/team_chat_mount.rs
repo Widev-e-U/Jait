@@ -12,7 +12,7 @@ use crate::services::json_state::SessionStateService;
 use crate::services::sessions::{CreateSession, SessionRecord, SessionService};
 use crate::services::team_chat::{
     AgentDirectory, NewThread, PersonaAgentProfile, SessionLookup, SessionRef, TeamChatService,
-    TeamChatStore, TeamDelivery, TeamRoom, TeamRoomMessage, ThreadRef, ThreadWriter,
+    TeamChatStore, TeamDelivery, TeamRoom, TeamRoomMessage, TeamSender, ThreadRef, ThreadWriter,
 };
 use axum::{
     Router,
@@ -52,6 +52,89 @@ pub(super) fn recover_deliveries(db: &mut Connection) -> rusqlite::Result<()> {
         [],
     )?;
     tx.commit()
+}
+
+/// Persist passive room history before the stop transaction cancels the deliveries.
+pub(crate) fn record_thread_stop(
+    tx: &Transaction<'_>,
+    owner: &str,
+    thread: &str,
+    content: &str,
+    now: &str,
+) -> rusqlite::Result<()> {
+    let mut statement = tx.prepare(
+        "SELECT d.room_id, d.message_id, d.agent_id, m.data
+         FROM team_room_deliveries d
+         JOIN team_rooms r ON r.id=d.room_id AND r.user_id=?1
+         JOIN agent_threads t ON t.id=d.session_id AND t.user_id=r.user_id AND t.persona_agent_id=d.agent_id
+         JOIN team_room_messages m ON m.id=d.message_id AND m.room_id=r.id
+         WHERE t.id=?2 AND t.kind='delivery' AND d.status IN ('running','queued')
+         ORDER BY d.room_id, (d.status='running') DESC, d.rowid DESC",
+    )?;
+    let mut rows = statement.query(params![owner, thread])?;
+    let mut recorded_room = String::new();
+    while let Some(row) = rows.next()? {
+        let room: String = row.get(0)?;
+        if room == recorded_room {
+            continue;
+        }
+        let parent: String = row.get(1)?;
+        let agent: String = row.get(2)?;
+        let Ok(raw) = row.get_ref(3)?.as_str() else {
+            continue;
+        };
+        let Ok(source) = serde_json::from_str::<TeamRoomMessage>(raw) else {
+            continue;
+        };
+        if source.id != parent
+            || source.room_id != room
+            || !source.recipient_ids.contains(&agent)
+            || (source.sender.kind == "user" && source.sender.id != owner)
+        {
+            continue;
+        }
+        record_thread_intervention(tx, &room, &parent, content, now)?;
+        recorded_room = room;
+    }
+    Ok(())
+}
+
+/// A gateway-only room entry with no recipient fan-out.
+pub(crate) fn record_thread_intervention(
+    tx: &Transaction<'_>,
+    room: &str,
+    parent: &str,
+    content: &str,
+    now: &str,
+) -> rusqlite::Result<()> {
+    let id = crate::db::identifiers::uuidv7().to_string();
+    let notice = TeamRoomMessage {
+        id: id.clone(),
+        room_id: room.into(),
+        sender: TeamSender {
+            kind: "system".into(),
+            id: "gateway".into(),
+            name: "Jait".into(),
+            avatar: None,
+            source_session_id: None,
+            source_thread_id: None,
+        },
+        kind: "discussion".into(),
+        content: content.into(),
+        created_at: now.into(),
+        parent_message_id: Some(parent.into()),
+        depth: 0,
+        recipient_ids: Vec::new(),
+        attachments: None,
+        coordination_event: None,
+        routing_decision: None,
+        target_session_id: None,
+        work_session_id: None,
+        work_thread_id: None,
+    };
+    let errors = WriteErrors::default();
+    SqlStore(tx, &errors).insert_message(room, &format!("thread-intervention:{id}"), &notice);
+    errors.0.take().map_or(Ok(()), Err)
 }
 
 impl TeamChatRoutes {
@@ -135,14 +218,27 @@ impl TeamChatStore for SqlStore<'_> {
         ));
     }
     fn update_room(&mut self, room: &TeamRoom) {
-        self.1.one(self.0.execute(
-            "UPDATE team_rooms SET root_agent_id=?2, data=?3 WHERE id=?1",
-            params![
-                room.id,
-                room.root_agent_id,
-                serde_json::to_string(room).unwrap_or_default()
-            ],
-        ));
+        self.1.one((|| {
+            let (user, raw): (String, String) = self.0.query_row(
+                "SELECT user_id,data FROM team_rooms WHERE id=?1",
+                [&room.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            let changed = self.0.execute(
+                "UPDATE team_rooms SET root_agent_id=?2, data=?3 WHERE id=?1",
+                params![
+                    room.id,
+                    room.root_agent_id,
+                    serde_json::to_string(room).unwrap_or_default()
+                ],
+            )?;
+            if let Some(previous) = decode::<TeamRoom>(raw) {
+                crate::services::persona_self_check::milestones_changed(
+                    self.0, &user, &previous, room,
+                )?;
+            }
+            Ok(changed)
+        })());
     }
     fn delete_room(&mut self, room_id: &str) {
         for sql in [
@@ -702,6 +798,27 @@ async fn open_profile_chat(
         Ok(None) => response(404, json!({"error": "Agent profile not found"})),
         Err(_) => response(500, json!({"error": "Database operation failed"})),
     }
+}
+
+/// Fallible counterpart of work_for_session for an already owner-checked chat.
+/// The general team directory maps read failures to absence. Notification
+/// eligibility must distinguish a failed lookup from an unassigned chat.
+pub(super) fn has_team_delivery(
+    db: &Connection,
+    owner: &str,
+    session: &str,
+) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM agent_threads t JOIN team_rooms r ON r.user_id=t.user_id
+            WHERE t.id=?1 AND t.user_id=?2 AND r.id=(
+                SELECT room_id FROM team_room_deliveries WHERE session_id=t.id
+                ORDER BY (status='running') DESC, rowid DESC LIMIT 1
+            )
+        )",
+        params![session, owner],
+        |row| row.get(0),
+    )
 }
 
 /// Keep the dispatcher's membership and context checks on the same connection

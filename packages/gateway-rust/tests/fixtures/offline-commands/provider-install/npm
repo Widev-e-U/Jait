@@ -1,0 +1,4 @@
+#!/bin/sh
+[ "$#" = 3 ] && [ "$1" = install ] && [ "$2" = --global ] && [ "$3" = '@openai/codex@latest' ] || exit 9
+[ -z "$JWT_SECRET" ] || exit 8
+printf '%s' "$3" > "$HOME/installed-package"

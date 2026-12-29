@@ -155,16 +155,19 @@ impl WsUserAuthority {
         .ok()?
     }
 
-    /// The owner's notification snapshot for `root:/chat-notifications`.
-    /// A chat state is listed only while the owner can still open that chat.
-    /// `None` when the lookup fails or exceeds the deadline.
-    pub(crate) async fn notification_snapshot(&self, user: &str) -> Option<NotificationSnapshot> {
+    /// Queue the snapshot before this writer can process a later notification read.
+    /// A failed lookup must not replace the client's state with an empty list.
+    pub(crate) async fn publish_notification_snapshot(
+        &self,
+        user: String,
+        publish: impl FnOnce(NotificationSnapshot, tokio::time::Instant) + Send + 'static,
+    ) {
         if user.is_empty() || self.timeout.is_zero() {
-            return None;
+            return;
         }
-        let user = user.to_owned();
-        tokio::time::timeout(
-            self.timeout,
+        let deadline = tokio::time::Instant::now() + self.timeout;
+        let _ = tokio::time::timeout_at(
+            deadline,
             self.database.run(move |db| {
                 let states = crate::services::chat_notifications::ChatNotificationsService::new(
                     Some(crate::services::json_state::SessionStateService::new(db)),
@@ -180,15 +183,19 @@ impl WsUserAuthority {
                     }
                 }
                 let deliveries = crate::services::notification_delivery::visible(db, &user)?;
-                Ok(NotificationSnapshot {
-                    notifications: visible,
-                    deliveries,
-                })
+                if tokio::time::Instant::now() < deadline {
+                    publish(
+                        NotificationSnapshot {
+                            notifications: visible,
+                            deliveries,
+                        },
+                        deadline,
+                    );
+                }
+                Ok(())
             }),
         )
-        .await
-        .ok()?
-        .ok()
+        .await;
     }
 
     /// Mark the stored completion notification `id` of chat `session` read, as
@@ -199,10 +206,12 @@ impl WsUserAuthority {
         user: &str,
         session: &str,
         id: &str,
+        on_read: impl FnOnce(String, String, serde_json::Value) + Send + 'static,
     ) -> ChatNotificationRead {
         if user.is_empty() || session.is_empty() || self.timeout.is_zero() {
             return ChatNotificationRead::Forbidden;
         }
+        let runtime = tokio::runtime::Handle::current();
         let (user, session, id) = (user.to_owned(), session.to_owned(), id.to_owned());
         let result = tokio::time::timeout(
             self.timeout,
@@ -225,28 +234,31 @@ impl WsUserAuthority {
                 }
                 state["read"] = serde_json::Value::Bool(true);
                 store.set(&user, &state)?;
-                Ok(ChatNotificationRead::Cleared(state))
+                // Once the write commits, losing the request must not lose the dismissal.
+                Ok(ChatNotificationRead::Cleared(runtime.spawn(async move {
+                    on_read(user, session, state);
+                })))
             }),
         )
         .await;
         match result {
             Ok(Ok(read)) => read,
-            // A failed lookup clears nothing and reports nothing, like a stale id.
+            // A timeout can race a committed read. Never publish a second time here.
             _ => ChatNotificationRead::Unchanged,
         }
     }
 
-    pub(crate) async fn read_user_notification(&self, user: String, id: String) -> bool {
-        let result = tokio::time::timeout(
+    pub(crate) async fn read_user_notification(
+        &self,
+        user: String,
+        id: String,
+        on_read: impl FnOnce(String, serde_json::Value) + Send + 'static,
+    ) {
+        let _ = tokio::time::timeout(
             self.timeout,
-            self.database.run(move |db| {
-                Ok(crate::services::notification_delivery::read(
-                    db, &user, &id,
-                )?)
-            }),
+            read_user_delivery(&self.database, user, id, on_read),
         )
         .await;
-        matches!(result, Ok(Ok(true)))
     }
 
     /// Check current ownership through the same sessions table used by HTTP routes.
@@ -345,15 +357,42 @@ impl WsUserAuthority {
     }
 }
 
+/// Shared by the mobile route and WebSocket reads. Keep the write cancellable
+/// until dispatch. Only a changed receipt schedules work on the caller's runtime.
+pub(crate) async fn read_user_delivery(
+    database: &DatabaseWorker,
+    user: String,
+    id: String,
+    on_read: impl FnOnce(String, serde_json::Value) + Send + 'static,
+) -> Result<(), crate::db::worker::DatabaseError> {
+    use crate::services::notification_delivery;
+    let runtime = tokio::runtime::Handle::current();
+    let delivery = database
+        .run(move |db| {
+            if !notification_delivery::read(db, &user, &id)? {
+                return Ok(None);
+            }
+            Ok(Some(runtime.spawn(async move {
+                on_read(user, notification_delivery::receipt(&id));
+            })))
+        })
+        .await?;
+    if let Some(task) = delivery {
+        // Dropping this wait detaches the post-commit delivery.
+        let _ = task.await;
+    }
+    Ok(())
+}
+
 /// Outcome of a `notification.read` request.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub(crate) enum ChatNotificationRead {
     /// The chat is not the reader's, or no longer exists.
     Forbidden,
     /// Nothing to clear: unknown, stale, foreign or already read.
     Unchanged,
-    /// The stored state, now read.
-    Cleared(serde_json::Value),
+    /// Delivery already scheduled by the committing job.
+    Cleared(tokio::task::JoinHandle<()>),
 }
 
 /// The reference's `canAccessSession`: the chat exists, is the user's, and is not deleted.

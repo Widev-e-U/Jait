@@ -84,6 +84,38 @@ pub(crate) fn track(db: &Connection, user: &str, id: &str) -> rusqlite::Result<b
     Ok(true)
 }
 
+/// A read keeps the ID for deduplication but removes the original payload.
+pub(crate) fn user_is_unread(
+    db: &Connection,
+    user: &str,
+    notice: &Map<String, Value>,
+) -> rusqlite::Result<bool> {
+    let Some(id) = notice
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+    else {
+        return Ok(false);
+    };
+    let entries = list(
+        &SessionStateService::new(db),
+        &format!("notifications:{user}"),
+    )?;
+    let mut matching = entries.iter().filter(|entry| entry["id"] == id);
+    Ok(matching.next().is_some_and(|entry| {
+        entry.get("external").is_none() && entry["notification"].as_object() == Some(notice)
+    }) && matching.next().is_none())
+}
+
+pub(crate) fn external_is_unread(db: &Connection, user: &str, id: &str) -> rusqlite::Result<bool> {
+    Ok(list(
+        &SessionStateService::new(db),
+        &format!("notifications:{user}"),
+    )?
+    .iter()
+    .any(|entry| entry["id"].as_str() == Some(id) && entry["external"].as_bool() == Some(true)))
+}
+
 pub(crate) fn read(db: &Connection, user: &str, id: &str) -> rusqlite::Result<bool> {
     let store = SessionStateService::new(db);
     let scope = format!("notifications:{user}");

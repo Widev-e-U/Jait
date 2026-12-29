@@ -96,7 +96,7 @@ mod unix_impl {
         preview_authority::{LocalPreviewScope, LocalPreviewSessionAuthority},
         preview_docker::LocalPreviewDockerHost,
         preview_managed::{ManagedPageChange, ManagedPreviewLease, ManagedPreviewMetrics},
-        preview_origin_relay::{PreviewOriginRelay, loopback_destinations},
+        preview_origin_relay::{PreviewOriginRelay, loopback_destinations, public_browser_url},
     };
     use crate::tools::browser_handoff::{
         self as handoff, BrowserPreview, HandoffContext, PendingHandoff, ReturnedControl,
@@ -145,6 +145,11 @@ mod unix_impl {
         time::{Instant, MissedTickBehavior, interval_at},
     };
 
+    #[cfg(test)]
+    mod public_tests {
+        include!("preview_mount/public_tests.rs");
+    }
+
     const MAX_SESSIONS_PER_OWNER: usize = 4;
     const MAX_CONCURRENT_PROCESSES: u16 = 8;
     const MAX_PAGE_BYTES: usize = 512 * 1024;
@@ -169,7 +174,9 @@ mod unix_impl {
         port: Option<u16>,
         url: Option<String>,
         registered_port: Option<u16>,
-        last_start: StartParams,
+        // Public sessions have no project process to restart. Opening a URL
+        // again must pass through individual navigation review.
+        last_start: Option<StartParams>,
         sharing_revoked: ProcessCancellation,
         control_revision: u64,
         managed_viewer: Option<ManagedViewer>,
@@ -203,9 +210,12 @@ mod unix_impl {
                     "Enter an HTTP or HTTPS URL without credentials.".into(),
                 )
             })?;
+        if origin.peer().is_none() && public_browser_url(target).is_none() {
+            return Err(PreviewFailure::InvalidDestination);
+        }
         if url.origin() != origin.url().origin() {
             return Err(PreviewFailure::NavigateMessage(
-                "This preview only supports its approved local origin.".into(),
+                "This browser is limited to the approved origin. Request a separate navigation to change sites.".into(),
             ));
         }
         Ok(url)
@@ -989,7 +999,11 @@ mod unix_impl {
                 self.host.set_shared(session_id, shared);
             }
             if let Some(meta) = self.meta.get_mut(session_id) {
-                meta.control_revision = meta.control_revision.wrapping_add(1);
+                // Retrying Share(true) is not a private takeover. Repeated
+                // refusals still invalidate any pending return of control.
+                if changed || !shared {
+                    meta.control_revision = meta.control_revision.wrapping_add(1);
+                }
                 if changed {
                     meta.sharing_revoked.cancel();
                     meta.sharing_revoked = ProcessCancellation::default();
@@ -998,7 +1012,13 @@ mod unix_impl {
                             .metrics()
                             .set_network_grant(shared.then(|| meta.sharing_revoked.clone()));
                     }
-                    meta.last_start.shared_with_agent = shared;
+                    if let Some(start) = &mut meta.last_start {
+                        start.shared_with_agent = shared;
+                    } else if !shared
+                        && let Some(ManagedViewer::Starting(cancel)) = &meta.managed_viewer
+                    {
+                        cancel.cancel();
+                    }
                     meta.updated_at = at.to_owned();
                 }
             }
@@ -1013,6 +1033,11 @@ mod unix_impl {
             };
             let meta = self.meta.get(session_id);
             let mut value = serialize_session(state, meta);
+            // Public sessions have no project process, recovery URL or
+            // debugger grant. Keep the same marker across control changes.
+            if meta.is_some_and(|meta| meta.last_start.is_none()) {
+                value["publicBrowser"] = json!(true);
+            }
             if let Some(viewer) = meta.and_then(|m| m.managed_viewer.as_ref()) {
                 match viewer {
                     ManagedViewer::Starting(_) if state.status == PreviewStatus::Ready => {
@@ -1024,6 +1049,9 @@ mod unix_impl {
                         started_at,
                         metrics,
                     } if lease.is_open() => {
+                        if meta.is_some_and(|meta| meta.last_start.is_none()) {
+                            value["browserId"] = json!(format!("preview-{handle}"));
+                        }
                         let remote = viewer_metadata(*handle, started_at);
                         value["url"] = remote["novncUrl"].clone();
                         value["remoteBrowser"] = remote;
@@ -1116,7 +1144,8 @@ mod unix_impl {
             socket: &Path,
         ) -> Result<Self, crate::tools::core_io::HostError> {
             let docker = Arc::new(LocalPreviewDockerHost::new(executable, state_dir, socket)?);
-            let launcher = PreviewBrowserLauncher::new(docker.clone(), socket)?;
+            let launcher = PreviewBrowserLauncher::new(docker.clone(), socket)?
+                .with_public_engine(std::env::var_os("JAIT_RUST_PUBLIC_BROWSER").as_deref())?;
             Ok(Self {
                 state_dir: state_dir.to_path_buf(),
                 docker,
@@ -1375,8 +1404,13 @@ mod unix_impl {
         let Ok(parsed) = reqwest::Url::parse(endpoint) else {
             return false;
         };
-        // The url crate reports IPv6 hosts unbracketed ("::1"), never "[::1]".
-        matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "::1"))
+        // Compare parsed host values, independent of IPv6 bracket formatting.
+        match parsed.host() {
+            Some(url::Host::Ipv4(ip)) => ip == std::net::Ipv4Addr::LOCALHOST,
+            Some(url::Host::Ipv6(ip)) => ip == std::net::Ipv6Addr::LOCALHOST,
+            Some(url::Host::Domain("localhost")) => true,
+            _ => false,
+        }
     }
 
     async fn resolve_configured_cdp() -> Option<(String, String)> {
@@ -1490,6 +1524,165 @@ mod unix_impl {
                 Some(record) if record.backend.is_some() => Err(PreviewFailure::Unavailable),
                 record => Ok(record),
             }
+        }
+
+        /// This path is reachable only after the tool executor reviews a URL.
+        /// Project starts, preview reopen, shared reads and background jobs
+        /// never confer permission to create a public browser.
+        pub(in crate::runtime) async fn public_page(
+            self: &Arc<Self>,
+            ctx: &crate::security::consent_executor::ToolExecutionContext,
+            input: &Value,
+            url: url::Url,
+        ) -> Result<Value, &'static str> {
+            use crate::security::consent_executor::ExecutionOrigin;
+            const DENIED: &str = "Public browsing needs an active, non-secret chat and control of the current browser. Keep local previews in their own chat.";
+            const FAILED: &str = "The isolated browser could not load this site at its approved origin. Check the browser image and destination, including redirects.";
+            let owner = &ctx.user_id;
+            let id = &ctx.session_id;
+            let cancel = &ctx.cancellation;
+            if !matches!(
+                ctx.origin,
+                ExecutionOrigin::Agent
+                    | ExecutionOrigin::User
+                    | ExecutionOrigin::Mcp
+                    | ExecutionOrigin::InteractiveBrowser
+            ) || cancel.is_cancelled()
+                || self.closed.is_cancelled()
+                || !self.capture_allowed(owner, id).await
+            {
+                return Err(DENIED);
+            }
+            if self.managed.is_none() {
+                return Err(
+                    "Public browsing requires the managed Docker browser. Configure JAIT_RUST_PREVIEW_DOCKER_EXECUTABLE and JAIT_RUST_PREVIEW_DOCKER_SOCKET on the gateway.",
+                );
+            }
+            let root = self
+                .scope
+                .resolve(owner.clone(), id.clone(), Some(ctx.project_root.clone()))
+                .await
+                .map_err(|_| DENIED)?;
+            let handle = self.owner(owner).await.map_err(|_| DENIED)?;
+            let mut guard = handle.lock().await;
+            if cancel.is_cancelled()
+                || self.closed.is_cancelled()
+                || self.get_browser(owner, id).is_some()
+                || guard
+                    .pending_reopens
+                    .get(id)
+                    .and_then(Weak::upgrade)
+                    .is_some()
+                || guard
+                    .pending_restarts
+                    .get(id)
+                    .and_then(Weak::upgrade)
+                    .is_some()
+            {
+                return Err(DENIED);
+            }
+            let mut pinned = input.clone();
+            let requested = input.get("browserId");
+            if let Some(state) = guard.host.state(id) {
+                let meta = guard.meta.get(id).ok_or(DENIED)?;
+                if meta.last_start.is_some()
+                    || !state.shared_with_agent
+                    || Path::new(&meta.project_root) != root
+                {
+                    return Err(DENIED);
+                }
+                match &meta.managed_viewer {
+                    Some(ManagedViewer::Ready { handle, lease, .. }) if lease.is_open() => {
+                        let browser_id = json!(format!("preview-{handle}"));
+                        if requested.is_some_and(|id| id != &browser_id) {
+                            return Err(DENIED);
+                        }
+                        let origin = guard
+                            .host
+                            .ready_origin(id, state.generation)
+                            .ok_or(DENIED)?;
+                        if origin.peer().is_some() || !origin.is_current() {
+                            return Err(DENIED);
+                        }
+                        if url.origin() == origin.url().origin() {
+                            pinned["browserId"] = browser_id;
+                            drop(guard);
+                            return self
+                                .agent_page(
+                                    owner,
+                                    id,
+                                    &pinned,
+                                    PageAction::Navigate(url.as_str(), cancel),
+                                )
+                                .await
+                                .ok_or(FAILED);
+                        }
+                    }
+                    Some(ManagedViewer::Failed) if requested.is_none() => {}
+                    _ => return Err(DENIED),
+                }
+                // A newly reviewed origin gets fresh storage and a new control
+                // grant. Never transfer cookies, the live view or tool handles.
+                drop(guard.remove_viewer(id));
+                guard.host.stop(id).await.map_err(|_| FAILED)?;
+            } else if requested.is_some() {
+                return Err(DENIED);
+            }
+            let generation = guard.host.start_public(id, url).map_err(|_| FAILED)?;
+            let now = now_iso();
+            guard.meta.insert(
+                id.clone(),
+                SessionMeta {
+                    created_at: now.clone(),
+                    updated_at: now,
+                    project_root: root.to_string_lossy().into_owned(),
+                    target: None,
+                    command: None,
+                    port: None,
+                    url: None,
+                    registered_port: None,
+                    last_start: None,
+                    sharing_revoked: ProcessCancellation::default(),
+                    control_revision: 0,
+                    managed_viewer: Some(ManagedViewer::Starting(ProcessCancellation::default())),
+                },
+            );
+            self.broadcast(owner, id, guard.session_json(id, None));
+            drop(guard);
+            let Ok(PreviewReply::Value(session)) = self
+                .finish_start(
+                    handle,
+                    owner.clone(),
+                    id.clone(),
+                    generation,
+                    cancel.clone(),
+                )
+                .await
+            else {
+                return Err(FAILED);
+            };
+            if session["status"] != "ready"
+                || !session["browserId"].is_string()
+                || cancel.is_cancelled()
+            {
+                return Err(FAILED);
+            }
+            // Startup already navigated and waited for the document. Inspect
+            // that exact lease instead of causing a duplicate page load.
+            pinned["browserId"] = session["browserId"].clone();
+            let page = self
+                .agent_page(owner, id, &pinned, PageAction::Read)
+                .await
+                .ok_or(FAILED)?;
+            if cancel.is_cancelled() || self.closed.is_cancelled() {
+                return Err(DENIED);
+            }
+            super::super::preview_chat::sync_panel(
+                &self.auth, Arc::downgrade(&self.ws_hub), owner.clone(), id.clone(),
+                json!({"open": true, "target": null, "projectRoot": root, "displayState": "connected", "displayTarget": null}),
+                true,
+            ).await;
+            Ok(page)
         }
 
         /// One uninterrupted grant for all the observations and effects of a
@@ -1607,7 +1800,7 @@ mod unix_impl {
                     let Some(params) = guard
                         .meta
                         .get(&session_id)
-                        .map(|meta| meta.last_start.clone())
+                        .and_then(|meta| meta.last_start.clone())
                     else {
                         return Ok(PreviewReply::Value(Value::Null));
                     };
@@ -1669,6 +1862,18 @@ mod unix_impl {
                 if cancel.is_cancelled() || self.closed.is_cancelled() {
                     return Err(PreviewFailure::Failed);
                 }
+                // A project launch must never replace a private public browser.
+                if guard
+                    .meta
+                    .get(&session_id)
+                    .is_some_and(|meta| meta.last_start.is_none())
+                    && guard
+                        .host
+                        .state(&session_id)
+                        .is_some_and(|state| !state.shared_with_agent)
+                {
+                    return Err(PreviewFailure::Unavailable);
+                }
                 if kind == StartKind::Explicit {
                     guard.cancel_restart(&session_id);
                 }
@@ -1711,7 +1916,7 @@ mod unix_impl {
                         port: params.port,
                         url: None,
                         registered_port: None,
-                        last_start: params,
+                        last_start: Some(params),
                         sharing_revoked: ProcessCancellation::default(),
                         control_revision: 0,
                         managed_viewer: self
@@ -1726,6 +1931,18 @@ mod unix_impl {
                 generation
             };
 
+            self.finish_start(owner_handle, owner_id, session_id, generation, cancel)
+                .await
+        }
+
+        async fn finish_start(
+            self: &Arc<Self>,
+            owner_handle: Arc<AsyncMutex<OwnerPreviews>>,
+            owner_id: String,
+            session_id: String,
+            generation: PreviewGeneration,
+            cancel: ProcessCancellation,
+        ) -> PreviewResult {
             // The route cancels on drop. Leave a task to reap that generation
             // even if the HTTP caller has already stopped polling its future.
             let runtime = self.clone();
@@ -1767,10 +1984,17 @@ mod unix_impl {
                                     return Err(PreviewFailure::Failed);
                                 };
                                 let replaced = replaced.clone();
+                                // An approved public launch is shared from the first request.
+                                // Preserve that interval so browser.network includes initial loads.
+                                let public_grant = guard
+                                    .meta
+                                    .get(&session_id)
+                                    .filter(|meta| meta.last_start.is_none())
+                                    .map(|meta| meta.sharing_revoked.clone());
                                 drop(guard);
                                 let _admitted = runtime.browser_admission.read().await;
                                 let launch = runtime
-                                    .start_viewer(config, origin, &cancel, &replaced)
+                                    .start_viewer(config, origin, &cancel, &replaced, public_grant)
                                     .await;
                                 if let Some(lease) = &launch {
                                     initial_events = lease.metrics().browser_events().await;
@@ -1780,12 +2004,11 @@ mod unix_impl {
                                     .host
                                     .state(&session_id)
                                     .is_some_and(|state| state.generation == generation)
-                                    || replaced.is_cancelled()
                                     || runtime.closed.is_cancelled()
                                 {
                                     return Err(PreviewFailure::Failed);
                                 }
-                                if cancel.is_cancelled() {
+                                if cancel.is_cancelled() || replaced.is_cancelled() {
                                     guard.unregister_port(&session_id);
                                     drop(guard.remove_viewer(&session_id));
                                     let _ = guard.host.stop(&session_id).await;
@@ -1805,6 +2028,7 @@ mod unix_impl {
                                             .state(&session_id)
                                             .is_some_and(|s| s.shared_with_agent)
                                             && let Some(meta) = guard.meta.get(&session_id)
+                                            && meta.last_start.is_some()
                                         {
                                             lease.metrics().set_network_grant(Some(
                                                 meta.sharing_revoked.clone(),
@@ -1881,6 +2105,7 @@ mod unix_impl {
             origin: Option<ReadyPreviewOrigin>,
             caller: &ProcessCancellation,
             replaced: &ProcessCancellation,
+            public_grant: Option<ProcessCancellation>,
         ) -> Option<ManagedPreviewLease> {
             let origin = origin?;
             tokio::select! {
@@ -1889,7 +2114,7 @@ mod unix_impl {
                 () = caller.wait_cancelled() => None,
                 () = replaced.wait_cancelled() => None,
                 result = ManagedPreviewLease::start(
-                    &config.state_dir, &config.launcher, &config.docker, self.auth.worker(), origin,
+                    &config.state_dir, &config.launcher, &config.docker, self.auth.worker(), origin, public_grant,
                 ) => result.ok(),
             }
         }
@@ -2084,6 +2309,10 @@ mod unix_impl {
             let guard = owner.lock().await;
             // A standalone browser record can contain a destination entered by the owner.
             let mut session = guard.session_json(session_id, None);
+            let public = guard
+                .meta
+                .get(session_id)
+                .is_some_and(|meta| meta.last_start.is_none());
             let grant = guard
                 .host
                 .state(session_id)
@@ -2129,6 +2358,14 @@ mod unix_impl {
                         })
                     && !revoked.is_cancelled()
                 {
+                    if public && captured.is_object() {
+                        // Owner-viewer metrics can outlive a page or a sharing
+                        // interval. Only return details from an authorized read.
+                        captured["metrics"] = Value::Null;
+                        if inspect.is_some() && !captured["page"].is_object() {
+                            return PreviewReply::Suppressed;
+                        }
+                    }
                     if inspect.is_some() && captured.is_object() {
                         captured["browserId"] = session["browserId"].clone();
                     }
@@ -2161,6 +2398,11 @@ mod unix_impl {
                     return None;
                 }
                 let meta = guard.meta.get(session_id)?;
+                if matches!(action, PageAction::Evaluate(..))
+                    && (meta.last_start.is_some() || meta.control_revision != 0)
+                {
+                    return None;
+                }
                 let ManagedViewer::Ready { lease, handle, .. } = meta.managed_viewer.as_ref()?
                 else {
                     return None;
@@ -2254,7 +2496,8 @@ mod unix_impl {
                     );
                 }
                 let interaction = match action {
-                    PageAction::Click(operation, cancel, original) => {
+                    PageAction::Click(operation, cancel, original)
+                    | PageAction::Evaluate(operation, cancel, original) => {
                         if original.is_cancelled() {
                             return None;
                         }
@@ -2345,6 +2588,13 @@ mod unix_impl {
                         .await;
                 }
             };
+            if let PageAction::Evaluate(_, cancel, original) = action {
+                if cancel.is_cancelled() || original.is_cancelled() || meta.control_revision != 0 {
+                    return None;
+                }
+                inspection["browserId"] = json!(browser_id);
+                return Some(inspection);
+            }
             if let Some(page) = navigated {
                 let sampled_at = now_iso();
                 meta.updated_at = sampled_at.clone();
@@ -2423,6 +2673,9 @@ mod unix_impl {
                 "id": session_id, "sessionId": session_id, "browserId": browser_id,
                 "controller": "agent", "secretSafe": false, "status": "ready",
             });
+            if origin.peer().is_none() {
+                payload["browserSession"]["publicBrowser"] = json!(true);
+            }
             Some(payload)
         }
 
@@ -2822,7 +3075,7 @@ mod unix_impl {
                         })
                     };
                     // Publish immediately under the owner lock. Waiting on the
-                    // Chromium worker here can deadlock the action being revoked.
+                    // browser worker here can deadlock the action being revoked.
                     let mut session = guard.session_json(&call.session_id, browser.as_ref());
                     // The cached list predates this share request. Recheck the
                     // owner's privacy setting without waiting on the browser.
@@ -2838,6 +3091,10 @@ mod unix_impl {
                             .get(&call.session_id)
                             .and_then(|meta| meta.managed_viewer.as_ref())
                         && lease.is_open()
+                        && guard
+                            .meta
+                            .get(&call.session_id)
+                            .is_some_and(|meta| meta.last_start.is_some())
                     {
                         session["browserEvents"] = Value::Array(lease.metrics().last_events());
                     }
@@ -3244,9 +3501,22 @@ mod unix_impl {
                     }
                     Ok(PreviewReply::Value(json!(screenshot)))
                 }
-                PreviewOperation::Stop => {
+                PreviewOperation::Stop | PreviewOperation::ToolStop => {
                     let owner_handle = self.owner(&call.owner_id).await?;
                     let mut guard = owner_handle.lock().await;
+                    if matches!(call.operation, PreviewOperation::ToolStop)
+                        && guard
+                            .meta
+                            .get(&call.session_id)
+                            .is_some_and(|meta| meta.last_start.is_none())
+                        && (guard
+                            .host
+                            .state(&call.session_id)
+                            .is_none_or(|state| !state.shared_with_agent)
+                            || !self.capture_allowed(&call.owner_id, &call.session_id).await)
+                    {
+                        return Ok(PreviewReply::Suppressed);
+                    }
                     let cancelled_reopen = guard.cancel_reopen(&call.session_id);
                     let cancelled_restart = guard.cancel_restart(&call.session_id);
                     let removed_browser = {
@@ -3271,7 +3541,11 @@ mod unix_impl {
                             }),
                         );
                     }
-                    let had_process = guard.host.state(&call.session_id).is_some();
+                    let shared = guard
+                        .host
+                        .state(&call.session_id)
+                        .map(|state| state.shared_with_agent);
+                    let had_process = shared.is_some();
                     if !had_process {
                         if let Some(rec) = removed_browser {
                             self.broadcast(
@@ -3314,7 +3588,7 @@ mod unix_impl {
                             "port": Value::Null,
                             "url": Value::Null,
                             "browserId": Value::Null,
-                            "sharedWithAgent": meta.last_start.shared_with_agent,
+                            "sharedWithAgent": shared,
                             "processId": Value::Null,
                             "containerId": Value::Null,
                             "logs": [],
@@ -3476,8 +3750,8 @@ mod unix_impl {
 
         #[test]
         fn loopback_cdp_endpoint_accepts_ipv6_loopback() {
-            // The url crate reports IPv6 hosts unbracketed; comparing
-            // against "[::1]" rejected every IPv6-loopback CDP endpoint.
+            assert!(!is_loopback_cdp_endpoint("http://[::2]:9222"));
+            assert!(!is_loopback_cdp_endpoint("http://[::ffff:127.0.0.1]:9222"));
             assert!(is_loopback_cdp_endpoint("http://[::1]:9222"));
             assert!(is_loopback_cdp_endpoint("http://127.0.0.1:9222"));
             assert!(is_loopback_cdp_endpoint("http://localhost:9222"));

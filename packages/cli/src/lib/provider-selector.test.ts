@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import type { TUI } from "@earendil-works/pi-tui";
-import type { ChatModelEntry, ChatProviderEntry, ChatSessionSummary } from "./chat-gateway.js";
+import { ChatGateway, type ChatModelEntry, type ChatProviderEntry, type ChatSessionSummary } from "./chat-gateway.js";
 import {
   ModeSelectorComponent,
   ProviderModelFlowComponent,
@@ -125,7 +125,7 @@ describe("ProviderModelFlowComponent", () => {
 
     // Step 2: GPT-5.4 (default, reasoning-capable) is highlighted first; confirm.
     const modelRender = selector.render(100).join("\n");
-    expect(modelRender).toContain("gpt-5.4");
+    expect(modelRender).toContain("GPT-5.4");
     expect(modelRender).toContain("mode");
     selector.handleInput("\r");
     await flushMicrotasks();
@@ -147,6 +147,51 @@ describe("ProviderModelFlowComponent", () => {
       modelName: "GPT-5.4",
       reasoningEffort: "high",
     }));
+  });
+
+  test("shows names and groups while keeping routed IDs searchable and selectable", async () => {
+    const id = "jait://ollama/office/owner%2Fbeam%3Acloud";
+    const gateway = new ChatGateway(new URL("https://example.test/"), "test-token");
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({
+      models: [
+        { id, name: "Beam Cloud", group: "Office · Ollama" },
+        { id: "jait://ollama/home/owner%2Fbeam%3Acloud", name: "Beam Cloud", group: "Home · Ollama" },
+        { id: "jait://ollama/local/owner%2Fbeam%3Acloud" },
+      ],
+    }));
+    const onSelect = vi.fn();
+    const selector = new ProviderModelFlowComponent({
+      tui: fakeTui(),
+      initialStep: "model",
+      currentProvider: "jait",
+      loadProviders: async () => PROVIDERS,
+      loadModels: (provider) => gateway.listModels(provider),
+      onSelect,
+      onCancel: vi.fn(),
+    });
+    try {
+      await flushMicrotasks();
+      const rows = selector.render(90).join("\n");
+      expect(rows).toContain("Beam Cloud");
+      expect(rows).toContain("Office · Ollama");
+      expect(rows).toContain("Home · Ollama");
+      expect(rows).toContain("owner/beam:cloud");
+      expect(rows).not.toContain("jait://");
+      for (const ch of "ollama/office") selector.handleInput(ch);
+      selector.handleInput("\r");
+      expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ model: id, modelName: "Beam Cloud" }));
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  test("safely formats restored routes, including aliases, malformed escapes and hidden controls", () => {
+    const gateway = new ChatGateway(new URL("https://example.test/"), "test-token");
+    const id = "jait://ollama/local/owner%2Fbeam%3Acloud%23max";
+    expect(gateway.modelDisplayName(id, id)).toBe("owner/beam:cloud#max");
+    expect(gateway.modelDisplayName("jait://ollama/local/%1B%5B31mbeam%0A%2D%20test%2Dtoken")).toBe("beam - [redacted]");
+    expect(gateway.modelDisplayName("jait://ollama/local/qwen%zz")).toBe("qwen%zz");
+    expect(gateway.modelDisplayName("gpt-4o")).toBe("gpt-4o");
   });
 
   test("skips reasoning step when selected model does not support reasoning effort", async () => {

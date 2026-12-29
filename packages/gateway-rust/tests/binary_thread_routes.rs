@@ -3,6 +3,8 @@
 mod chat_actions;
 #[path = "thread/node_recovery.rs"]
 mod node_recovery;
+#[path = "thread/sealed_history.rs"]
+mod sealed_history;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},

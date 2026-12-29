@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { interfaceState, mappingCounts } from './matrix-interfaces.mjs';
 
 const inventory = JSON.parse(readFileSync(new URL('../docs/api-inventory.json', import.meta.url)));
 const privateEvents = new Map([
@@ -35,4 +36,25 @@ test('every public interface has native evidence and both private candidates rem
     }
   }
   assert.deepEqual(seen, new Set(privateEvents.keys()));
+});
+
+test('each governed private test counts once without adding a public mapping', () => {
+  const rows = [...inventory.http, ...inventory.ws, ...inventory.services];
+  const counts = mappingCounts(rows);
+  assert.equal(counts.publicMappings, inventory.summary.nativeTested);
+  assert.equal(counts.privateExclusions, privateEvents.size);
+  assert.equal(counts.publicMappings + counts.privateExclusions, rows.length);
+  for (const row of inventory.ws.filter(x => x.exclusionTests)) {
+    assert.equal(interfaceState(row), 'private-tested');
+    assert.equal(interfaceState({ ...row, exclusionTests: [] }), row.rustStatus);
+    assert.throws(() => interfaceState({ ...row, binaryTests: row.exclusionTests }), /Conflicting/);
+    assert.throws(() => interfaceState({ ...row, rustStatus: 'private-tested', exclusionTests: [] }), /Unknown/);
+    assert.throws(() => interfaceState({
+      ...row, rustStatus: 'native-tested', binaryTests: row.exclusionTests, exclusionTests: [],
+    }), /Conflicting/);
+    assert.throws(() => interfaceState({ ...row, type: 'unreviewed.event' }), /Unreviewed/);
+    assert.throws(() => interfaceState({ ...row, direction: 'client-to-server-candidate' }), /Unreviewed/);
+    assert.throws(() => interfaceState({ ...row, exclusionTests: inventory.http[0].binaryTests }), /Unreviewed/);
+  }
+  assert.throws(() => interfaceState({ ...inventory.http[0], binaryTests: [] }), /Missing/);
 });

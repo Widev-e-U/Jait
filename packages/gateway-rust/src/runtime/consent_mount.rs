@@ -7,16 +7,20 @@ use crate::{
         auth::AuthState,
         consent::{
             ConsentAudit, ConsentBatchClaim, ConsentClaim, ConsentOriginWorkflows,
-            ConsentOwnership, ConsentRoutes, ConsentScopedClaim, ToolApprovalOption,
+            ConsentOwnership, ConsentRoutes, ConsentScopedClaim, ReviewedSelectionClaim,
+            ToolApprovalOption,
         },
     },
     runtime::blocking::BlockingLane,
     security::{
-        consent_manager::{ConsentManager, DecisionVia, finalize_decision_batch},
+        consent_manager::{
+            ConsentManager, DecisionVia, ReviewedSelectionStatus, finalize_decision_batch,
+        },
         control_access::{
             REPOSITORY_GENERATION_CONSENT_PREFIX, SqliteConsentOwnership,
             claim_owned_consent_batch, claim_owned_consent_with_scope,
-            owns_workflow_consent_session, repository_generation_consent_owner,
+            claim_owned_reviewed_selection, owns_workflow_consent_session,
+            repository_generation_consent_owner,
         },
     },
     services::sessions::SessionService,
@@ -216,6 +220,41 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
             Ok(approved)
         })
     };
+    let reviewed_selection: ReviewedSelectionClaim = {
+        let (worker, runtime, manager) = (
+            auth.worker(),
+            tokio::runtime::Handle::current(),
+            manager.clone(),
+        );
+        Arc::new(move |user, session, items| {
+            let (manager, user, session) = (manager.clone(), user.to_owned(), session.to_owned());
+            let Some((mut outcomes, claims)) = runtime
+                .block_on(worker.run(move |db| {
+                    claim_owned_reviewed_selection(
+                        &SqliteConsentOwnership {
+                            db,
+                            allow_workflows: false,
+                        },
+                        &manager,
+                        &user,
+                        &session,
+                        items,
+                    )
+                    .map_err(Into::into)
+                }))
+                .map_err(|error| error.to_string())?
+            else {
+                return Ok(None);
+            };
+            for (id, _) in finalize_decision_batch(claims) {
+                if let Some(outcome) = outcomes.iter_mut().find(|outcome| outcome.request_id == id)
+                {
+                    outcome.status = ReviewedSelectionStatus::FinalizationFailed;
+                }
+            }
+            Ok(Some(outcomes))
+        })
+    };
     let permissions = super::chat_tools::default_project_permissions();
     let available_tools = auth
         .tools
@@ -240,6 +279,7 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
         claim: Some(claim),
         scoped_claim: Some(scoped_claim),
         batch_claim: Some(batch_claim),
+        reviewed_selection: Some(reviewed_selection),
         on_switch_to_full_access: None,
         lane: BlockingLane::new(NonZeroU16::new(4).unwrap()),
         active_profile_name: None,
@@ -260,6 +300,303 @@ mod tests {
         },
     };
     use rusqlite::Connection;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn reviewed_consent_selection_is_bounded_owned_and_once() {
+        use crate::{
+            db::migrate_database,
+            execution::process_runner::ProcessCancellation,
+            security::{
+                consent_manager::{ApprovalScope, ConsentQueueEvent},
+                http_auth::{AuthUser, sign_auth_token},
+            },
+            services::users::UserService,
+        };
+        use axum::{
+            body::{Body, to_bytes},
+            http::{Request, StatusCode},
+        };
+        use serde_json::{Value, json};
+        use tower::ServiceExt;
+
+        const PATH: &str = "/api/consent/reviewed-batch";
+        let db = Connection::open_in_memory().unwrap();
+        migrate_database(&db).unwrap();
+        let users = UserService::new(&db);
+        let owner = users.create_user("owner", "owner-password").unwrap();
+        let other = users.create_user("other", "other-password").unwrap();
+        for (session, user) in [("selected", &owner), ("foreign", &other)] {
+            db.execute(
+                "INSERT INTO sessions (id, user_id, created_at, last_active_at, status)
+                 VALUES (?1, ?2, '2026-01-01', '2026-01-01', 'active')",
+                rusqlite::params![session, user.id],
+            )
+            .unwrap();
+        }
+        let secret = "reviewed-consent-test";
+        let token = |user: &crate::services::users::UserRecord| {
+            sign_auth_token(
+                &AuthUser {
+                    id: user.id.clone(),
+                    username: user.username.clone(),
+                },
+                secret,
+            )
+            .unwrap()
+        };
+        let owner_token = token(&owner);
+        let other_token = token(&other);
+        let auth = AuthState::new(db, secret.into()).unwrap();
+        let manager = ConsentManager::default();
+        let audits = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut routes = composed_consent_routes(&auth, manager.clone());
+        routes.audit = Arc::new({
+            let audits = audits.clone();
+            move |event| {
+                audits.lock().unwrap().push(event);
+                Ok(())
+            }
+        });
+        let http = routes.router();
+        let call = |method: &str, path: &str, token: Option<&str>, body: Value| {
+            let mut request = Request::builder().method(method).uri(path);
+            if let Some(token) = token {
+                request = request.header("authorization", format!("Bearer {token}"));
+            }
+            let request = request
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let http = http.clone();
+            async move {
+                let response = http.oneshot(request).await.unwrap();
+                let status = response.status();
+                let body = to_bytes(response.into_body(), 65_536).await.unwrap();
+                (status, serde_json::from_slice::<Value>(&body).unwrap())
+            }
+        };
+
+        let request = |session: &str, action: &str| RequestConsent {
+            action_id: action.into(),
+            tool_name: "messenger.status".into(),
+            summary: "Check cached Messenger connection".into(),
+            preview: Default::default(),
+            risk: Risk::Low,
+            policy: ConsentRequestPolicy {
+                consent_level: ConsentLevel::Once,
+                description: "Cached status".into(),
+                known_tool: true,
+                source: PolicySource::Profile,
+            },
+            session_id: session.into(),
+            timeout_ms: Some(20_000.0),
+        };
+        let cached = |action, cancellation| {
+            manager
+                .request_reviewed_cached_status(
+                    request("selected", action),
+                    owner.id.clone(),
+                    cancellation,
+                    None,
+                )
+                .unwrap()
+        };
+        let mut first = cached("first", ProcessCancellation::default());
+        let mut second = cached("second", ProcessCancellation::default());
+        let unselected = cached("unselected", ProcessCancellation::default());
+        let duplicate_one = cached("shared-action", ProcessCancellation::default());
+        let duplicate_two = cached("shared-action", ProcessCancellation::default());
+        let cancellation = ProcessCancellation::default();
+        let cancelled = cached("cancelled", cancellation.clone());
+        cancellation.cancel();
+        let mut expired_request = request("selected", "expired");
+        expired_request.timeout_ms = Some(0.0);
+        let mut expired = manager
+            .request_reviewed_cached_status(
+                expired_request,
+                owner.id.clone(),
+                ProcessCancellation::default(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            expired.wait().await.unwrap().decided_via,
+            DecisionVia::Timeout
+        );
+        let foreign = manager
+            .request_reviewed_cached_status(
+                request("foreign", "foreign"),
+                other.id.clone(),
+                ProcessCancellation::default(),
+                None,
+            )
+            .unwrap();
+        let uncached = manager
+            .request_consent(request("selected", "uncached"))
+            .unwrap();
+        let mut private_messages = request("selected", "private-messages");
+        private_messages.tool_name = "messenger.messages".into();
+        private_messages.risk = Risk::High;
+        let private_messages = manager
+            .request_individual_consent(private_messages)
+            .unwrap();
+
+        let (_, pending) = call(
+            "GET",
+            "/api/consent/pending/selected",
+            Some(&owner_token),
+            Value::Null,
+        )
+        .await;
+        let visible = pending["requests"].as_array().unwrap();
+        let prompt = |id: &str| visible.iter().find(|r| r["id"] == id).unwrap();
+        assert_eq!(prompt(&first.id)["reviewedRevision"], first.id);
+        assert_eq!(prompt(&first.id)["batchEligible"], true);
+        assert!(prompt(&uncached.id).get("reviewedRevision").is_none());
+        assert!(visible.iter().all(|r| r["id"] != foreign.id));
+
+        let entry = |id: &str| json!({"requestId":id, "revision":id});
+        let body = |items| json!({"sessionId":"selected", "items":items});
+        let single = body(vec![entry(&first.id)]);
+        assert_eq!(
+            call("GET", PATH, Some(&owner_token), Value::Null).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            call("POST", PATH, None, single.clone()).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        let not_found = call("POST", PATH, Some(&other_token), single.clone()).await;
+        assert_eq!(
+            not_found,
+            (StatusCode::NOT_FOUND, json!({"error":"NOT_FOUND"}))
+        );
+        let mut standing = single.clone();
+        standing["scope"] = json!("forever");
+        assert_eq!(
+            call("POST", PATH, Some(&owner_token), standing).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        let duplicate = body(vec![entry(&first.id), entry(&first.id)]);
+        assert_eq!(
+            call("POST", PATH, Some(&owner_token), duplicate).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        let oversized = body(
+            std::iter::once(entry(&first.id))
+                .chain((0..BATCH).map(|id| entry(&id.to_string())))
+                .collect(),
+        );
+        let (status, limit) = call("POST", PATH, Some(&owner_token), oversized).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(limit["maxItems"], BATCH);
+        assert!(first.outcome().is_none());
+
+        let mixed = body(vec![
+            entry(&first.id),
+            json!({"requestId":unselected.id, "revision":"stale"}),
+            entry(&uncached.id),
+            entry(&private_messages.id),
+            entry(&foreign.id),
+            entry(&cancelled.id),
+            entry(&expired.id),
+            entry("missing"),
+            entry(&duplicate_one.id),
+            entry(&duplicate_two.id),
+            entry(&second.id),
+        ]);
+        let (_, mut events) = manager.try_subscribe_pending_changes().unwrap();
+        let (status, mixed) = call("POST", PATH, Some(&owner_token), mixed).await;
+        assert_eq!(status, StatusCode::OK);
+        let statuses: Vec<_> = mixed["outcomes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["status"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            statuses,
+            [
+                "approved",
+                "unavailable",
+                "individualReviewRequired",
+                "individualReviewRequired",
+                "unavailable",
+                "unavailable",
+                "unavailable",
+                "unavailable",
+                "duplicateAction",
+                "duplicateAction",
+                "approved",
+            ]
+        );
+        assert_eq!(
+            mixed["outcomes"][4],
+            json!({"requestId":foreign.id,"status":"unavailable"})
+        );
+        for handle in [&mut first, &mut second] {
+            let decision = handle.wait().await.unwrap();
+            assert!(decision.approved);
+            assert_eq!(decision.approval_scope, Some(ApprovalScope::Once));
+            let ConsentQueueEvent::Resolved { decision, .. } = events.try_recv().unwrap() else {
+                panic!("expected ordinary consent resolution");
+            };
+            assert_eq!(decision.request_id, handle.id);
+        }
+        assert!(unselected.outcome().is_none());
+        assert!(uncached.outcome().is_none());
+        assert!(private_messages.outcome().is_none());
+        assert!(foreign.outcome().is_none());
+        let (_, pending) = call(
+            "GET",
+            "/api/consent/pending/selected",
+            Some(&owner_token),
+            Value::Null,
+        )
+        .await;
+        let ids = pending["requests"].as_array().unwrap();
+        assert!(ids.iter().any(|r| r["id"] == unselected.id));
+        assert!(
+            ids.iter()
+                .all(|r| r["id"] != first.id && r["id"] != second.id)
+        );
+
+        let concurrent = body(vec![entry(&unselected.id)]);
+        let (left, right) = tokio::join!(
+            call("POST", PATH, Some(&owner_token), concurrent.clone()),
+            call("POST", PATH, Some(&owner_token), concurrent),
+        );
+        let mut outcomes = [
+            left.1["outcomes"][0]["status"].as_str().unwrap(),
+            right.1["outcomes"][0]["status"].as_str().unwrap(),
+        ];
+        outcomes.sort_unstable();
+        assert_eq!(outcomes, ["approved", "unavailable"]);
+        assert_eq!(audits.lock().unwrap().len(), 3);
+        assert!(!manager.is_approve_all_enabled_for_session("selected"));
+        assert!(manager.list_tool_approvals(&owner.id).unwrap().is_empty());
+        let later = cached("later", ProcessCancellation::default());
+        assert!(later.outcome().is_none());
+        auth.worker()
+            .run(move |db| {
+                db.execute(
+                    "UPDATE sessions SET user_id=?1 WHERE id='selected'",
+                    [&other.id],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let later = body(vec![entry(&later.id)]);
+        assert_eq!(
+            call("POST", PATH, Some(&owner_token), later.clone()).await,
+            not_found
+        );
+        let (status, denied) = call("POST", PATH, Some(&other_token), later).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(denied["outcomes"][0]["status"], "unavailable");
+        assert_eq!(audits.lock().unwrap().len(), 3);
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn composed_claim_only_lets_the_session_owner_decide() {

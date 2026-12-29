@@ -12,6 +12,39 @@ describe('browser in chat', () => {
     expect(html).toContain('Browser activity')
     expect(html).not.toContain('<iframe')
   })
+  it('hides private titles, links, screenshots, and output even if present in a result', () => {
+    const html = renderToStaticMarkup(createElement(BrowserActivityView, {
+      tool: 'browser.open', args: { url: 'https://private.test/' }, status: 'success',
+      data: { captureSuppressed: true, snapshot: 'Title: Hidden title\nURL: https://private.test/' },
+      output: 'Hidden output',
+    }, createElement('img', { src: 'hidden.jpg' })))
+    expect(html).toContain('Page capture is hidden')
+    expect(html).not.toMatch(/private\.test|Hidden title|Hidden output|hidden\.jpg/)
+  })
+  it('keeps public session controls separate from project restart and Chrome DevTools', () => {
+    const publicData = { ...data, browserSession: { ...data.browserSession, publicBrowser: true } }
+    const html = renderToStaticMarkup(createElement(ChatBrowserView, { data: publicData, autoOpen: true }))
+    expect(html).toContain('Agent browser')
+    expect(html).toContain('Refresh')
+    expect(html).toContain('Take control')
+    expect(html).not.toMatch(/Browser tools|Restart browser|Reload last page/)
+    const legacy = renderToStaticMarkup(createElement(ChatBrowserView, { data, autoOpen: true }))
+    expect(legacy).toContain('Browser tools')
+    expect(legacy).toContain('Restart browser')
+  })
+  it('waits for the authenticated viewer when Rust returns a public document without a viewer URL', () => {
+    const html = renderToStaticMarkup(createElement(ChatBrowserView, {
+      sessionId: 'chat-a', autoOpen: true,
+      data: { documentUrl: 'https://example.test/page', browserId: 'preview-321',
+        browserSession: { sessionId: 'chat-a', publicBrowser: true, controller: 'agent', status: 'ready' } },
+    }))
+    expect(html).toContain('Connecting to browser')
+    expect(html).not.toMatch(/<iframe|No live browser|Browser tools|Restart browser|Reload last page/)
+  })
+  it('ignores a viewer hint for a different conversation', () => {
+    const html = renderToStaticMarkup(createElement(ChatBrowserView, { sessionId: 'chat-b', data, autoOpen: true }))
+    expect(html).not.toMatch(/<iframe|live-view\/6080/)
+  })
   it('offers sharing in the chat when the user controls the browser', () => {
     const html = renderToStaticMarkup(createElement(ChatBrowserView, { data: { ...data, browserSession: { ...data.browserSession, controller: 'user' } }, autoOpen: true }))
     expect(html).toContain('Share with agent')

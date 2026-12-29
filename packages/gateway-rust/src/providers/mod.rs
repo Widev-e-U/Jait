@@ -38,6 +38,8 @@ pub mod acp_provider;
 pub mod db_accounts;
 pub mod http_probes;
 pub mod registry_runtime;
+#[cfg(target_os = "linux")]
+pub(crate) mod vibe_usage;
 
 pub(crate) mod tool_surface;
 

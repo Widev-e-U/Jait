@@ -75,8 +75,8 @@ impl CodeGraphBackend for NativeCodeGraphBackend {
         Box::pin(async move {
             let root = params["projectRoot"].as_str().expect("owned root");
             let user = params["userId"].as_str();
-            match method.as_str() {
-                "getIndex" => self.service.get_index(root, user).await,
+            let result = match method.as_str() {
+                "getIndex" => self.service.status(root, user).await,
                 "index" => {
                     self.service
                         .index(
@@ -105,7 +105,14 @@ impl CodeGraphBackend for NativeCodeGraphBackend {
                         .await
                 }
                 _ => self.service.prepare_graph_rag(root, user).await,
+            }?;
+            if !result.is_null()
+                && matches!(method.as_str(), "query" | "shortestPath")
+                && let (Some(owner), Some(session)) = (user, params["toolSession"].as_str())
+            {
+                self.service.record_lookup(root, owner, session, &method);
             }
+            Ok(result)
         })
     }
 }

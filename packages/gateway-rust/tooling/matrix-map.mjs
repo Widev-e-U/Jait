@@ -21,7 +21,7 @@ export function translationMap({ sources, items, read, escape }) {
       [status, file, tests].filter(v => v !== '—').join(' · ')]),
   ];
   const seen = new Set();
-  for (const { item, advantage, test, execution, files } of reviews) {
+  for (const { item, advantage, test, execution, files, exclusionTest } of reviews) {
     const matches = cells.filter(([area, name]) => area + ' · ' + name === item);
     if (matches.length !== 1 || seen.has(item)) throw Error('Ambiguous or missing review: ' + item);
     seen.add(item);
@@ -37,11 +37,19 @@ export function translationMap({ sources, items, read, escape }) {
       throw Error('Incomplete comparison: ' + item);
     }
     const current = paths.every(path => createHash('sha256').update(read(path)).digest('hex') === files[path]);
+    const privateEvent = route?.[2] === 'Private event';
+    const excluded = privateEvent && exclusionTest && exclusionTest !== test
+      && route[4].split('\n').some(entry => {
+        const [file, name] = entry.split(' · ');
+        const path = 'packages/gateway-rust/' + file;
+        return name === exclusionTest && Object.hasOwn(files, path)
+          && read(path).includes('fn ' + name + '(');
+      });
     const covered = (!source || (source[2] === 'verified' && files[source[1]]))
-      && (!route || (route[2] === 'Mapped' && route[4].includes(test)));
+      && (privateEvent ? excluded : !exclusionTest && (!route || (route[2] === 'Mapped' && route[4].includes(test))));
     if (current && covered && paths.some(p => p.includes('/tests/') && read(p).includes('fn ' + test + '('))) {
       cell[2] = 'green';
-      cell[3] = advantage + ' Verified by ' + test + ' · ' + execution;
+      cell[3] = (privateEvent ? 'Private event · ' : '') + advantage + ' Verified by ' + test + ' · ' + execution;
     } else {
       cell[3] += ' Comparison needs fresh verification.';
     }

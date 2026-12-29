@@ -1,15 +1,19 @@
 //! Limit the model's working set while reading the append-only journal.
 //! Transcript reads and explicit full-history loads never use a model budget.
 use super::{Error, ReplayCheckpoint, TurnEvent, TurnHistory};
-use crate::runtime::{
-    chat_history_import::Checkpoint,
-    chat_turn::{HistoryValidator, json_encoded_len},
+use crate::{
+    runtime::{
+        chat_history_import::Checkpoint,
+        chat_turn::{HistoryValidator, json_encoded_len},
+    },
+    tools::request_context::ToolExcerptSource,
 };
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 
 struct Entry {
     event: TurnEvent,
     prompt: Option<String>,
+    tool_source: Option<ToolExcerptSource>,
     bytes: usize,
 }
 
@@ -44,20 +48,33 @@ impl ReplayWindow {
         };
         for (index, event) in messages.into_iter().enumerate() {
             let prompt = prompts.next_if(|(at, _)| *at == index).map(|(_, id)| id);
-            window.push(event, prompt)?;
+            window.push(event, prompt, None)?;
         }
         Ok(window)
     }
 
-    pub(super) fn push(&mut self, event: TurnEvent, prompt: Option<String>) -> Result<(), Error> {
-        let bytes = if self.budget.is_some() {
-            json_encoded_len(&event.to_message())? + 1
+    pub(super) fn push(
+        &mut self,
+        event: TurnEvent,
+        prompt: Option<String>,
+        tool_source: Option<Arc<str>>,
+    ) -> Result<(), Error> {
+        let (bytes, tool_source) = if self.budget.is_some() || tool_source.is_some() {
+            let message = event.to_message();
+            let bytes = if self.budget.is_some() {
+                json_encoded_len(&message)? + 1
+            } else {
+                0
+            };
+            let source = tool_source.and_then(|id| ToolExcerptSource::from_message(id, &message));
+            (bytes, source)
         } else {
-            0
+            (0, None)
         };
         self.entries.push_back(Entry {
             event,
             prompt,
+            tool_source,
             bytes,
         });
         self.bytes += bytes;
@@ -103,11 +120,17 @@ impl ReplayWindow {
         if self.omitted {
             history.messages.push(TurnEvent::HistoryCheckpoint {
                 content: "Earlier messages were omitted from model context. The full conversation remains in chat history.".into(),
+                first_retained_id: None,
             });
         }
         for entry in self.entries {
             if let Some(id) = entry.prompt {
                 history.prompts.push((history.messages.len(), id));
+            }
+            if let (Some(source), TurnEvent::Tool { tool_call_id, .. }) =
+                (entry.tool_source, &entry.event)
+            {
+                history.tool_sources.insert(tool_call_id.clone(), source);
             }
             history.messages.push(entry.event);
         }
@@ -115,7 +138,7 @@ impl ReplayWindow {
         // actually present. Keep the omission notice for a gap after it.
         if let Some(saved) = self.saved
             && !history.messages.iter().any(|event| {
-                matches!(event, TurnEvent::HistoryCheckpoint { content } if *content == saved.summary)
+                matches!(event, TurnEvent::HistoryCheckpoint { content, .. } if *content == saved.summary)
             })
         {
             let first = history.prompts.iter().find(|(_, id)| *id == saved.first)
@@ -124,6 +147,7 @@ impl ReplayWindow {
             if let Some(first_retained) = first {
                 history.checkpoint = Some(ReplayCheckpoint {
                     first_retained,
+                    first_retained_id: saved.first,
                     summary: saved.summary,
                     summarized_prompts: saved.summarized_prompts,
                 });

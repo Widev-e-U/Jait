@@ -1,5 +1,7 @@
 //! Explicit authenticated reminder HTTP API; SQL runs on the bounded auth DB
 //! worker. Optional service ports preserve existing ownership and consent policy.
+mod memory;
+mod writes;
 use super::auth::{self, AuthState, response};
 use crate::{
     services::{reminders::*, users::Patch},
@@ -15,6 +17,7 @@ use axum::{
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use writes::{Write, persist};
 pub type ReminderExtraPort = Arc<
     dyn for<'a> Fn(&'a str, Vec<Value>) -> BoxFuture<'a, std::result::Result<Value, String>>
         + Send
@@ -25,6 +28,7 @@ pub struct ReminderRoutes {
     pub auth: AuthState,
     pub memory: Option<ReminderExtraPort>,
     pub projects: Option<ReminderExtraPort>,
+    native_project_sidebar: bool,
     pub sessions: Option<ReminderExtraPort>,
     pub threads: Option<ReminderExtraPort>,
     pub time: Option<String>,
@@ -35,44 +39,17 @@ impl ReminderRoutes {
             auth,
             memory: None,
             projects: None,
+            native_project_sidebar: false,
             sessions: None,
             threads: None,
             time: None,
         }
     }
-    /// Use the production project service for ownership checks and the project
-    /// sidebar returned with the reminder list. All reads stay on the DB worker.
+    /// Native writes check projects inside their transaction. Enable the
+    /// matching sidebar without routing those checks through an async port.
     pub fn with_native_projects(mut self) -> Self {
-        let auth = self.auth.clone();
-        self.projects = Some(Arc::new(move |method, args| {
-            let auth = auth.clone();
-            let method = method.to_owned();
-            Box::pin(async move {
-                auth.with_database(move |db| {
-                    let service = crate::services::projects::ProjectService::new(db);
-                    match method.as_str() {
-                        "listWithSessions" => {
-                            let user = args.first().and_then(Value::as_str).unwrap_or("");
-                            if user.is_empty() {
-                                return Err(rusqlite::Error::InvalidQuery.into());
-                            }
-                            Ok(service.list_with_sessions(Some(user), "active", Some(200.0))?)
-                        }
-                        "getById" => {
-                            let id = args.first().and_then(Value::as_str).unwrap_or("");
-                            let user = args.get(1).and_then(Value::as_str).unwrap_or("");
-                            if id.is_empty() || user.is_empty() {
-                                return Err(rusqlite::Error::InvalidQuery.into());
-                            }
-                            Ok(json!(service.get(id, Some(user))?))
-                        }
-                        _ => Err(rusqlite::Error::InvalidQuery.into()),
-                    }
-                })
-                .await
-                .map_err(|_| "Project service unavailable".to_owned())
-            })
-        }));
+        self.projects = None;
+        self.native_project_sidebar = true;
         self
     }
     /// Read thread metadata from the same owner-scoped store as the thread API.
@@ -95,63 +72,23 @@ impl ReminderRoutes {
         }));
         self
     }
-    /// Engine memories come from the same `memories` table the Node gateway's
-    /// `MemoryEngine(SqliteMemoryBackend(db))` uses: `list` returns every unexpired
-    /// entry (expired ones are pruned first) and `forget` deletes one by id.
+    /// Manage engine entries through the authenticated owner's source chats.
     pub fn with_native_memory(mut self) -> Self {
         let auth = self.auth.clone();
         self.memory = Some(Arc::new(move |method, args| {
             let auth = auth.clone();
             let method = method.to_owned();
             Box::pin(async move {
-                auth.with_database(move |db| {
-                    let engine = crate::memory::engine::MemoryEngine::new(
-                        crate::memory::sqlite_backend::SqliteMemoryBackend::new(db),
-                        None,
-                    );
-                    match method.as_str() {
-                        "list" => {
-                            let owner = args.first().and_then(Value::as_str).unwrap_or("");
-                            let mut entries = engine.list(None)?;
-                            entries.retain(|entry| {
-                                if entry.source.surface != "chat" {
-                                    return true;
-                                }
-                                db.query_row(
-                                    "SELECT user_id FROM sessions WHERE id=?1",
-                                    [&entry.source.id],
-                                    |row| row.get::<_, String>(0),
-                                )
-                                .map(|session_owner| session_owner == owner)
-                                .unwrap_or(false)
-                            });
-                            Ok(serde_json::to_value(entries)
-                                .map_err(|_| rusqlite::Error::InvalidQuery)?)
-                        }
-                        "forget" => {
-                            let id = args.first().and_then(Value::as_str).unwrap_or("");
-                            let owner = args.get(1).and_then(Value::as_str).unwrap_or("");
-                            if !owner.is_empty() {
-                                let owned = engine.list(None)?.iter().any(|entry| {
-                                    entry.id == id
-                                        && entry.source.surface == "chat"
-                                        && db
-                                            .query_row(
-                                                "SELECT user_id FROM sessions WHERE id=?1",
-                                                [&entry.source.id],
-                                                |row| row.get::<_, String>(0),
-                                            )
-                                            .map(|session_owner| session_owner == owner)
-                                            .unwrap_or(false)
-                                });
-                                if !owned {
-                                    return Ok(json!(false));
-                                }
-                            }
-                            Ok(json!(engine.forget(id)?))
-                        }
-                        _ => Err(rusqlite::Error::InvalidQuery.into()),
+                auth.with_database(move |db| match (method.as_str(), args.as_slice()) {
+                    ("list", [Value::String(owner)]) if !owner.is_empty() => {
+                        Ok(serde_json::to_value(memory::list(db, owner)?)?)
                     }
+                    ("forget", [Value::String(id), Value::String(owner)])
+                        if !owner.is_empty() && !id.is_empty() =>
+                    {
+                        Ok(json!(memory::forget(db, owner, id)?))
+                    }
+                    _ => Err(rusqlite::Error::InvalidQuery.into()),
                 })
                 .await
                 .map_err(|_| "Memory service unavailable".to_owned())
@@ -317,6 +254,23 @@ async fn dispatch(
                 vec![json!(owner), json!("active"), json!(200)],
             )
             .await?
+        } else if s.native_project_sidebar {
+            let uid = owner.clone();
+            s.auth
+                .with_database(move |db| {
+                    if uid.is_empty() {
+                        return Err(rusqlite::Error::InvalidQuery.into());
+                    }
+                    Ok(
+                        crate::services::projects::ProjectService::new(db).list_with_sessions(
+                            Some(&uid),
+                            "active",
+                            Some(200.0),
+                        )?,
+                    )
+                })
+                .await
+                .map_err(|_| Box::new(failure("Project service unavailable")))?
         } else {
             Value::Null
         };
@@ -369,50 +323,10 @@ async fn dispatch(
         let Some(content) = trimmed(&body["content"]) else {
             return Ok(response(400, json!({"error":"content is required"})));
         };
-        let project = trimmed(&body["projectId"]);
-        if let Some(id) = &project {
-            let exists = if let Some(p) = &s.projects {
-                truthy(&extra(p, "getById", vec![json!(id), json!(owner)]).await?)
-            } else {
-                let id = id.clone();
-                let owner = owner.clone();
-                s.auth
-                    .with_database(move |db| {
-                        Ok(crate::services::projects::ProjectService::new(db)
-                            .get(&id, Some(&owner))?
-                            .is_some())
-                    })
-                    .await
-                    .map_err(|e| Box::new(auth::database_failure(&e)))?
-            };
-            if !exists {
-                return Ok(missing("Project"));
-            }
-        }
-        let session = trimmed(&body["sessionId"]);
-        if let Some(id) = &session {
-            let exists = if let Some(p) = &s.sessions {
-                truthy(&extra(p, "getById", vec![json!(id), json!(owner)]).await?)
-            } else {
-                let id = id.clone();
-                let owner = owner.clone();
-                s.auth
-                    .with_database(move |db| {
-                        Ok(crate::services::sessions::SessionService::new(db)
-                            .get(&id, Some(&owner))?
-                            .is_some())
-                    })
-                    .await
-                    .map_err(|e| Box::new(auth::database_failure(&e)))?
-            };
-            if !exists {
-                return Ok(missing("Session"));
-            }
-        }
         let params = CreateReminderParams {
-            user_id: Some(owner),
-            project_id: project,
-            session_id: session,
+            user_id: None,
+            project_id: trimmed(&body["projectId"]),
+            session_id: trimmed(&body["sessionId"]),
             content,
             source_type: Some(body["sourceType"].as_str().unwrap_or("user").into()),
             source_id: body["sourceId"].as_str().map(str::to_owned),
@@ -426,7 +340,7 @@ async fn dispatch(
             ),
             tags: Some(tags(body.get("tags")).unwrap_or_default()),
         };
-        let row = s.store(move |store| store.create(params)).await?;
+        let row = persist(s, owner, Write::Create(params)).await?;
         return Ok(response(201, json!({"reminder":row})));
     }
     let id = percent_encoding::percent_decode_str(path.trim_start_matches("/api/reminders/"))
@@ -466,15 +380,22 @@ async fn dispatch(
                 .map(|v| Patch::Set(Some(v)))
                 .unwrap_or_default(),
         };
-        let row = s
-            .store(move |store| store.update(&id, p, Some(&owner)))
-            .await?;
+        let row = persist(s, owner, Write::Update(id, p)).await?;
         return Ok(response(200, json!({"reminder":row})));
     }
     let key = id.clone();
     let uid = owner.clone();
     let forget_owner = uid.clone();
-    let mut removed = s.store(move |store| store.delete(&key, Some(&uid))).await?;
+    let mut removed = s
+        .auth
+        .with_database(move |db| {
+            let tx = db.unchecked_transaction()?;
+            let removed = ReminderService::new(&tx).delete(&key, Some(&uid))?;
+            tx.commit()?;
+            Ok(removed)
+        })
+        .await
+        .map_err(|e| Box::new(auth::database_failure(&e)))?;
     if !removed && let Some(p) = &s.memory {
         removed = truthy(&extra(p, "forget", vec![json!(id), json!(forget_owner)]).await?);
     }

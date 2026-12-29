@@ -14,6 +14,10 @@ const MAX_URL_BYTES: usize = 4096;
 
 fn read(dir: &Path) -> Result<Option<Value>, ()> {
     let root = ScopedFileRoot::open(dir).map_err(|_| ())?;
+    read_scoped(&root)
+}
+
+fn read_scoped(root: &ScopedFileRoot) -> Result<Option<Value>, ()> {
     let file = match root.open_regular(Path::new("utcp-manuals.json")) {
         Ok(f) => f,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -169,10 +173,7 @@ fn missing_mapping(row: &Value) -> Option<bool> {
                     let (field, sensitive) = crate::tools::registry::utcp_input_field(key, headers);
                     if let Some(kind) = item.as_str() {
                         // The stored-config loader rejects plaintext before mapping checks.
-                        if (sensitive || field == "proxyauthorization")
-                            && !kind.is_empty()
-                            && !VARIABLE.is_match(kind)
-                        {
+                        if sensitive && !kind.is_empty() && !VARIABLE.is_match(kind) {
                             return None;
                         }
                         if field == "auth_type"
@@ -570,6 +571,7 @@ mod tests {
             "clientSecret",
             "proxyAuthorization",
             "proxyauthorization",
+            "prefix_proxyauthorization",
             "access-token",
         ] {
             row["callTemplate"]["nested"] = json!([{(field):"secret-canary"}]);

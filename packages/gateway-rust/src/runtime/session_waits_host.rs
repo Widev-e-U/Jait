@@ -9,7 +9,7 @@ use std::sync::{Arc, mpsc};
 
 use serde_json::{Value, json};
 
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{broadcast::error::RecvError, oneshot};
 
 use crate::contracts::bounded_json::Utf16Text;
 use crate::execution::process_runner::ProcessCancellation;
@@ -48,7 +48,7 @@ enum Command {
     /// Replace every consent wait and consent attention item with these pending requests
     /// (after a lost transition).
     SyncConsent(Vec<(RaiseSessionWaitInput, RaiseInput)>),
-    Snapshot(tokio::sync::oneshot::Sender<Vec<SessionWait>>),
+    Snapshot(Box<dyn FnOnce(&SessionWaitService) + Send>),
     AttentionRaise(Box<RaiseInput>),
     AttentionClear(AttentionKind, String, AttentionClearedReason),
 }
@@ -85,6 +85,7 @@ fn consent_attention(request: &ConsentRequest, target: ConsentAttentionTarget) -
         .unwrap_or(&request.session_id);
     RaiseInput {
         data: AttentionData {
+            agent: Default::default(),
             kind: AttentionKind::Consent,
             request_id: request.id.clone(),
             session_id: request.session_id.clone(),
@@ -123,6 +124,7 @@ fn question_attention(request: &crate::services::input_requests::InputRequest) -
         .unwrap_or("Jait needs your input to continue.");
     RaiseInput {
         data: AttentionData {
+            agent: Default::default(),
             kind: AttentionKind::Question,
             request_id: request.id.clone(),
             session_id: request.session_id.clone(),
@@ -365,14 +367,7 @@ impl SessionWaits {
                                 let _ = service.raise(input);
                             }
                         }
-                        Command::Snapshot(reply) => {
-                            let waits = service
-                                .snapshot()
-                                .iter()
-                                .map(|wait| wait.borrow().clone())
-                                .collect();
-                            let _ = reply.send(waits);
-                        }
+                        Command::Snapshot(action) => action(&service),
                     }
                 }
             })?;
@@ -572,22 +567,37 @@ impl SessionWaits {
         Ok(())
     }
 
-    /// Every outstanding wait, blocking kinds first, for the reconnect snapshot.
-    /// `None` when the registry thread is gone.
+    /// Run a synchronous snapshot action in order with live wait updates.
+    pub(crate) fn request_snapshot<T: Send + 'static>(
+        &self,
+        action: impl FnOnce(Vec<SessionWait>) -> T + Send + 'static,
+    ) -> Option<oneshot::Receiver<T>> {
+        let (reply, receive) = oneshot::channel();
+        self.commands
+            .send(Command::Snapshot(Box::new(move |service| {
+                if !reply.is_closed() {
+                    let waits = service
+                        .snapshot()
+                        .iter()
+                        .map(|wait| wait.borrow().clone())
+                        .collect();
+                    let _ = reply.send(action(waits));
+                }
+            })))
+            .ok()?;
+        Some(receive)
+    }
+
     pub(crate) async fn snapshot(&self) -> Option<Vec<SessionWait>> {
-        let (reply, receive) = tokio::sync::oneshot::channel();
-        self.commands.send(Command::Snapshot(reply)).ok()?;
-        receive.await.ok()
+        self.request_snapshot(|waits| waits)?.await.ok()
     }
 
     /// Blocking snapshot for synchronous callers on non-runtime threads (the
     /// database worker running loop checks). Empty when the registry is gone.
     pub(crate) fn snapshot_blocking(&self) -> Vec<SessionWait> {
-        let (reply, receive) = tokio::sync::oneshot::channel();
-        if self.commands.send(Command::Snapshot(reply)).is_err() {
-            return Vec::new();
-        }
-        receive.blocking_recv().unwrap_or_default()
+        self.request_snapshot(|waits| waits)
+            .and_then(|receive| receive.blocking_recv().ok())
+            .unwrap_or_default()
     }
 }
 

@@ -155,8 +155,17 @@ fn list_summary_and_memory_previews_preserve_lines_hidden_counts_and_optional_su
     }
 }
 #[test]
-fn metadata_matches_production_tool_names_schemas_permissions_and_descriptions() {
-    let reference = observe(json!({"op":"nativeconversationtools.metadata"}));
+fn metadata_preserves_reference_contract_and_adds_exact_trace_selectors() {
+    let mut reference = observe(json!({"op":"nativeconversationtools.metadata"}));
+    let properties = &mut reference["traces"]["parameters"]["properties"];
+    properties["messageId"] = json!({
+        "type":"string",
+        "description":"Persisted message ID for an exact tool attempt. Provide callId with it."
+    });
+    properties["callId"] = json!({
+        "type":"string",
+        "description":"Persisted tool call ID within messageId."
+    });
     assert_eq!(conversation::metadata(), &reference);
 }
 fn scenario(seed: &str, steps: Value) -> Value {
@@ -269,6 +278,26 @@ fn traces_tool_formats_counts_threads_missing_owner_and_all_inclusion_flags() {
     }
     scenario(&seed(), json!(steps));
 }
+#[test]
+fn trace_tool_keeps_thread_summaries_and_room_guidance_scoped_to_the_context() {
+    let seed = seed()
+        + "INSERT INTO team_rooms(id,user_id,root_agent_id,data) VALUES ('room','owner','root','{}');";
+    let results = scenario(
+        &seed,
+        json!([
+            {"op":"traces","input":{"chatId":"room"},"context":{"userId":"owner"}},
+            {"op":"traces","input":{"chatId":"room","userId":"owner"},"context":{"userId":"other"}},
+            {"op":"traces","input":{"chatId":"t2"},"context":{"userId":"owner"}},
+            {"op":"traces","input":{"chatId":"t2","userId":"owner"},"context":{"userId":"other"}}
+        ]),
+    );
+    assert_eq!(results[0]["ok"], false);
+    assert_eq!(results[1]["ok"], false);
+    assert_ne!(results[0]["message"], results[1]["message"]);
+    assert_eq!(results[2]["ok"], true);
+    assert_eq!(results[3]["ok"], false);
+}
+
 #[test]
 fn tool_preview_truncation_retains_full_unicode_data_and_empty_titles() {
     let mut seed = seed();

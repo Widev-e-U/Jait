@@ -7,6 +7,8 @@
 
 For an explicitly identified chat or thread belonging to the resolved user, both MCP catalogs expose `tools.execute` with the same filtered session tools. Direct calls still use the advertised server. Each scripted call goes through the gateway executor with the session's permissions. Inferred and unbound connections retain their catalog limits.
 
+For local Rust provider chats, the [provider adapter](../../packages/gateway-rust/src/runtime/channels_mount.rs) verifies a live ordinary chat before offering email, plan, thread, meeting note and agent profile tools. Personal and project chats use the same check. Tool search, the Jait catalog and scripted calls use the same session permissions. The [mail service](../../packages/gateway-rust/src/runtime/mail_tools.rs) checks the owner and tool settings again before acting. A session ID alone does not grant mailbox access. The [tool policy tests](../../packages/gateway-rust/tests/binary_tool_policy.rs) exercise both chat types with an isolated account.
+
 ## Consent
 
 - Follow [ConsentAwareExecutor](../../packages/gateway/src/security/consent-executor.ts), [ConsentManager](../../packages/gateway/src/security/consent-manager.ts), and the [consent routes](../../packages/gateway/src/routes/consent.ts) when changing execution policy or interactive approvals.

@@ -1,0 +1,4 @@
+- [x] Record the offline bundled converter comparison.
+- [x] Check planned file identities before replacing the blueprint scan.
+- [x] Run isolated binary regressions and update the reviewed matrix evidence.
+- [ ] Verify native preflight and the separate contract coverage gate.

@@ -1,0 +1,5 @@
+- [x] Record the default bundled output and confirm alternate scan labels preserve authored precedence.
+- [ ] Prepare scoped fallback labels in the managed Rust builder using the private Linux input.
+- [ ] Verify authenticated build and source-backed refresh, preserved graph identities and input integrity, and existing behavior on unsupported inputs.
+- [ ] Update the improvement log and verify the regenerated matrix, interface mappings and private-event exclusions.
+- [ ] Run native preflight and the separate strict contract coverage gate.

@@ -48,6 +48,7 @@
     "agent",
     "terminal.run",
     "terminal.stream",
+    "resource.worker",
     "file.write",
     "file.patch",
     "os.install",

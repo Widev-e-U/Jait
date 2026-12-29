@@ -11,17 +11,18 @@ pub const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Request the desktop host to stop by command or EOF, and require a zero exit.
 /// An already exited child is a no-op, as in the reference. On timeout the
-/// default termination signal is sent and exit is still awaited. The caller
-/// retains the child on cancellation or an I/O error. Cancellation may occur
+/// default termination signal is sent and exit is awaited for the termination
+/// timeout. The caller retains the child on cancellation or an I/O error. Cancellation may occur
 /// after the command was sent or stdin was closed; do not blindly retry it.
 pub async fn graceful_stop(child: &mut Child, eof: bool) -> io::Result<()> {
-    graceful_stop_with_timeout(child, eof, GRACEFUL_STOP_TIMEOUT).await
+    graceful_stop_with_timeout(child, eof, GRACEFUL_STOP_TIMEOUT, TERMINATE_TIMEOUT).await
 }
 
 async fn graceful_stop_with_timeout(
     child: &mut Child,
     eof: bool,
     deadline: Duration,
+    termination_timeout: Duration,
 ) -> io::Result<()> {
     if child.try_wait()?.is_some() {
         return Ok(());
@@ -41,7 +42,7 @@ async fn graceful_stop_with_timeout(
     let status = match tokio::time::timeout(deadline, stop).await {
         Ok(result) => result?,
         Err(_) => {
-            send_default_termination(child)?;
+            terminate_with_timeout(Some(child), termination_timeout).await?;
             child.wait().await?
         }
     };
@@ -164,10 +165,51 @@ mod tests {
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
-        let error = graceful_stop_with_timeout(&mut child, false, Duration::from_millis(50))
-            .await
-            .unwrap_err();
+        let error = graceful_stop_with_timeout(
+            &mut child,
+            false,
+            Duration::from_millis(50),
+            TERMINATE_TIMEOUT,
+        )
+        .await
+        .unwrap_err();
         assert!(error.to_string().contains("graceful shutdown failed"));
+        assert!(has_exited(Some(&mut child)).unwrap());
+    }
+
+    #[tokio::test]
+    async fn graceful_stop_bounds_cleanup_when_child_ignores_termination() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "trap '' TERM; echo ready; exec sleep 30"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        tokio::time::timeout(Duration::from_secs(2), stdout.read_line(&mut line))
+            .await
+            .expect("child readiness timed out")
+            .unwrap();
+        assert_eq!(line, "ready\n");
+
+        let error = tokio::time::timeout(
+            Duration::from_secs(2),
+            graceful_stop_with_timeout(
+                &mut child,
+                false,
+                Duration::from_millis(50),
+                Duration::from_millis(50),
+            ),
+        )
+        .await
+        .expect("graceful cleanup exceeded both shutdown budgets")
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(!has_exited(Some(&mut child)).unwrap());
+
+        child.kill().await.unwrap();
         assert!(has_exited(Some(&mut child)).unwrap());
     }
 

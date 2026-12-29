@@ -209,6 +209,25 @@ impl SessionTurnManager {
                 _ => None,
             })
             .unwrap_or_else(|| std::mem::take(&mut prefix.todos));
+        let imported_checkpoint = stored_history
+            .messages
+            .iter()
+            .filter_map(|event| match event {
+                TurnEvent::HistoryCheckpoint {
+                    content,
+                    first_retained_id,
+                } => Some((content, first_retained_id)),
+                _ => None,
+            })
+            .enumerate()
+            .find_map(|(system_index, (content, id))| {
+                id.as_ref()
+                    .map(|id| super::chat_turn::HistoryCheckpointSource {
+                        system_index,
+                        first_retained_id: id.clone(),
+                        original_units: content.encode_utf16().count(),
+                    })
+            });
         let history_messages: Vec<_> = stored_history
             .messages
             .iter()
@@ -226,7 +245,9 @@ impl SessionTurnManager {
             history_messages,
             history_bytes,
             prompts: stored_history.prompts,
+            tool_sources: stored_history.tool_sources,
             checkpoint: stored_history.checkpoint,
+            imported_checkpoint,
             summarized_imported_prompts: stored_history.summarized_imported_prompts,
             todos,
             deadline,
@@ -255,7 +276,9 @@ impl SessionTurnManager {
             mut history_messages,
             history_bytes: _,
             prompts,
+            tool_sources,
             checkpoint,
+            imported_checkpoint,
             summarized_imported_prompts,
             todos,
             deadline,
@@ -298,7 +321,9 @@ impl SessionTurnManager {
                     prefix,
                     messages: history_messages,
                     prompts,
+                    tool_sources,
                     checkpoint,
+                    imported_checkpoint,
                     summarized_imported_prompts,
                 },
                 user,
@@ -355,7 +380,9 @@ pub(crate) struct PreparedSessionTurn {
     history_messages: Vec<serde_json::Value>,
     history_bytes: usize,
     prompts: Vec<(usize, String)>,
+    tool_sources: crate::tools::request_context::ToolExcerptSources,
     checkpoint: Option<ReplayCheckpoint>,
+    imported_checkpoint: Option<super::chat_turn::HistoryCheckpointSource>,
     summarized_imported_prompts: u64,
     todos: Vec<serde_json::Value>,
     deadline: Option<Instant>,
@@ -493,6 +520,15 @@ impl TurnPersistence for LeasedStore {
     fn append(&self, event: TurnEvent) -> BoxFuture<'_, Result<(), String>> {
         let store = self.store.clone();
         Box::pin(self.supervised(async move { store.append(event).await }))
+    }
+    fn active_trace_message(&self) -> BoxFuture<'_, Option<Arc<str>>> {
+        let store = self.store.clone();
+        Box::pin(async move {
+            self.supervised(async move { Ok(store.active_trace_message().await) })
+                .await
+                .ok()
+                .flatten()
+        })
     }
     fn save_history_checkpoint(
         &self,
@@ -634,6 +670,187 @@ mod tests {
             sink: Arc::new(|_| Box::pin(async { Ok(()) })),
         }
     }
+    #[tokio::test]
+    async fn native_tool_excerpt_resolves_the_durable_active_and_replayed_attempt() {
+        use crate::{
+            providers::openai_stream::{OpenAiFunction, OpenAiToolCall},
+            runtime::chat_turn::TurnTool,
+            tools::{
+                conversation::{ConversationScope, execute_mounted},
+                request_context::{ToolExcerptReferences, fit_request_context_with_prior},
+            },
+        };
+        use serde_json::json;
+        use std::{borrow::Cow, sync::Mutex};
+
+        struct CapturingModel {
+            calls_tool: bool,
+            requests: Mutex<Vec<Value>>,
+        }
+        impl TurnProvider for CapturingModel {
+            fn uses_saved_history_checkpoints(&self) -> bool {
+                true
+            }
+            fn input_token_budget(&self) -> usize {
+                760
+            }
+            fn stream<'a>(
+                &'a self,
+                body: Value,
+                _: &'a ProcessCancellation,
+                _: EventSink,
+            ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
+                let mut requests = self.requests.lock().unwrap();
+                requests.push(body);
+                if self.calls_tool && requests.len() == 1 {
+                    return Box::pin(async {
+                        Ok(ParsedStream {
+                            finish_reason: Some("tool_calls".into()),
+                            tool_calls: vec![OpenAiToolCall {
+                                id: "original-call".into(),
+                                kind: "function".into(),
+                                function: OpenAiFunction {
+                                    name: "fixture_read".into(),
+                                    arguments: "{}".into(),
+                                },
+                            }],
+                            ..ParsedStream::default()
+                        })
+                    });
+                }
+                Box::pin(async {
+                    Ok(ParsedStream {
+                        content_text: "done".into(),
+                        finish_reason: Some("stop".into()),
+                        ..ParsedStream::default()
+                    })
+                })
+            }
+        }
+        struct EvidenceTool(String);
+        impl TurnTools for EvidenceTool {
+            fn execute<'a>(
+                &'a self,
+                name: &'a str,
+                _: &'a Value,
+                _: &'a ToolExecutionContext,
+            ) -> BoxFuture<'a, Result<ToolResult, String>> {
+                assert_eq!(name, "fixture.read");
+                Box::pin(async { Ok(ToolResult::message(true, self.0.clone())) })
+            }
+        }
+
+        let (auth, store, context) = fixture();
+        let first = store.clone().with_turn();
+        let manager = SessionTurnManager::new(NonZeroU16::new(1).unwrap());
+        let provider = CapturingModel {
+            calls_tool: true,
+            requests: Mutex::default(),
+        };
+        let raw = EvidenceTool(format!("{}{}", "earlier detail ".repeat(440), "🔎 end"));
+        let tool = |name: &str| TurnTool {
+            compatibility_only: false,
+            name: name.into(),
+            description: String::new(),
+            parameters: Cow::Owned(json!({"type":"object"})),
+        };
+        let mut turn = request(&first, &context, &provider);
+        turn.config.max_history_bytes = 128 * 1024;
+        turn.config.max_tool_result_bytes = 8 * 1024;
+        turn.config.tools = vec![tool("fixture.read"), tool("chat.traces")];
+        turn.tools = &raw;
+        manager.run(turn).await.unwrap();
+
+        let read_excerpt = |body: &Value| {
+            let text = body["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|message| message["tool_call_id"] == "original-call")
+                .unwrap()["content"]
+                .as_str()
+                .unwrap();
+            assert!(text.len() < raw.0.len());
+            assert_eq!(text.matches("Read more with chat.traces ").count(), 1);
+            let line = text
+                .lines()
+                .find(|line| {
+                    line.starts_with("[Tool output shortened. Read more with chat.traces ")
+                })
+                .unwrap();
+            serde_json::from_str::<Value>(
+                line.strip_prefix("[Tool output shortened. Read more with chat.traces ")
+                    .unwrap()
+                    .strip_suffix(']')
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        let active_body = provider.requests.lock().unwrap()[1].clone();
+        let args = read_excerpt(&active_body);
+        assert_eq!(args["chatId"], "session");
+        assert_eq!(args["callId"], "original-call");
+        assert!(
+            args["messageId"]
+                .as_str()
+                .unwrap()
+                .starts_with("rust-chat:session:")
+        );
+
+        let worker = auth.worker();
+        let lookup = |owner: &str, scope: Option<&str>| {
+            execute_mounted(
+                &worker,
+                "chat.traces".into(),
+                args.clone(),
+                owner.into(),
+                match scope {
+                    Some(chat) => ConversationScope::CurrentChat(chat.to_owned()),
+                    None => ConversationScope::OwnerHistory { current_chat: None },
+                },
+            )
+        };
+        let recovered = lookup("owner", Some("session")).await.unwrap();
+        assert_eq!(recovered.ok, true);
+        assert_eq!(recovered.data.unwrap()["toolCall"]["message"], raw.0);
+        let foreign = lookup("other-owner", None).await.unwrap();
+        assert_eq!(foreign.ok, false);
+        assert!(foreign.data.unwrap().get("toolCall").is_none());
+        assert!(lookup("owner", Some("other-chat")).await.is_err());
+
+        first
+            .append_stream_terminal(json!({"type":"done"}))
+            .await
+            .unwrap();
+        let replay = store.load_for_turn(128 * 1024).await.unwrap();
+        let mut messages = active_body["messages"].as_array().unwrap().clone();
+        assert!(fit_request_context_with_prior(
+            &mut messages,
+            &mut Vec::new(),
+            0,
+            None,
+            235.0,
+            Some(ToolExcerptReferences {
+                chat: "session",
+                sources: &replay.tool_sources
+            }),
+        ));
+        assert_eq!(read_excerpt(&json!({"messages":messages})), args);
+
+        let second = store.with_turn();
+        let provider = CapturingModel {
+            calls_tool: false,
+            requests: Mutex::default(),
+        };
+        let mut next = request(&second, &context, &provider);
+        next.user_content = "Continue the same work".into();
+        next.config.max_history_bytes = 128 * 1024;
+        next.config.tools = vec![tool("chat.traces")];
+        manager.run(next).await.unwrap();
+        assert_eq!(read_excerpt(&provider.requests.lock().unwrap()[0]), args);
+        auth.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn prepared_turn_holds_admission_until_dropped_or_finished() {
         let (auth, store, context) = fixture();

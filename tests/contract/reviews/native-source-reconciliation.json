@@ -1078,7 +1078,7 @@
           "target": "gateway_rust_conversation_tools"
         },
         {
-          "id": "metadata_matches_production_tool_names_schemas_permissions_and_descriptions",
+          "id": "metadata_preserves_reference_contract_and_adds_exact_trace_selectors",
           "source": "tests/contract/tests/gateway_rust_conversation_tools.rs",
           "target": "gateway_rust_conversation_tools"
         },
@@ -1120,7 +1120,7 @@
           "target": "gateway_rust_conversation_tools"
         },
         {
-          "id": "metadata_matches_production_tool_names_schemas_permissions_and_descriptions",
+          "id": "metadata_preserves_reference_contract_and_adds_exact_trace_selectors",
           "source": "tests/contract/tests/gateway_rust_conversation_tools.rs",
           "target": "gateway_rust_conversation_tools"
         },

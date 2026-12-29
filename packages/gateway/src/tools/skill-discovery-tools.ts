@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { coreSkillTopics, isCoreSkill } from "../services/thread-router.js";
 import type { Skill, SkillRegistry } from "../skills/index.js";
 import type { ToolDefinition } from "./contracts.js";
 
@@ -7,10 +8,13 @@ import type { ToolDefinition } from "./contracts.js";
 export function searchInstalledSkills(skills: Skill[], query: string, limit = 3) {
   const normalized = query.trim().replace(/^\//, "").toLowerCase();
   const words = normalized.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const native = coreSkillTopics(normalized);
   return skills.filter(skill => skill.enabled).map(skill => {
-    const exact = [skill.id, skill.name].some(s => s.toLowerCase() === normalized);
+    const exact = skill.id.toLowerCase() === normalized || skill.name.toLowerCase() === normalized;
     const text = `${skill.id} ${skill.name} ${skill.description}`.toLowerCase();
-    const score = exact ? 10000 : words.filter(word => text.includes(word)).length;
+    const score = skill.id === normalized && isCoreSkill(skill.id) ? words.length + 3
+      : exact ? words.length + 2 : native.has(skill.id) ? words.length + 1
+      : words.filter(word => text.includes(word)).length;
     return { skill, score };
   }).filter(match => match.score > 0).sort((a, b) => b.score - a.score || a.skill.id.localeCompare(b.skill.id))
     .slice(0, Math.max(1, Math.min(10, Math.floor(limit) || 3)))

@@ -1,5 +1,8 @@
 //! Shared ownership checks for HTTP, WebSocket input and output.
 //! Store adapters perform blocking reads on the bounded worker.
+use crate::security::consent_manager::{
+    ConsentManager, ReviewedSelectionClaims, ReviewedSelectionItem,
+};
 use crate::services::sessions::{CreateSession, SessionService};
 pub type AccessResult<T> = Result<T, String>;
 pub trait SessionAccess {
@@ -321,6 +324,23 @@ pub(crate) fn claim_owned_consent_batch<A: ConsentOwnershipLease>(
         return Ok(None);
     };
     let claims = manager.claim_batch_for_session(session, limit, reason, prepared);
+    drop(lease);
+    claims.map(Some)
+}
+
+/// Validate and claim the explicit selection under the same lease as ordinary consent.
+pub(crate) fn claim_owned_reviewed_selection<A: ConsentOwnershipLease>(
+    authority: &A,
+    manager: &ConsentManager,
+    user: &str,
+    session: &str,
+    items: Vec<ReviewedSelectionItem>,
+) -> AccessResult<Option<ReviewedSelectionClaims>> {
+    let prepared = manager.prepare_decision_time()?;
+    let Some(lease) = authority.acquire(session, user)? else {
+        return Ok(None);
+    };
+    let claims = manager.claim_reviewed_selection(session, user, items, prepared);
     drop(lease);
     claims.map(Some)
 }

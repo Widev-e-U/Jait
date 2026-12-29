@@ -1501,7 +1501,11 @@ impl McpBearerAuth {
         if wrong_session || grant.revoked.is_cancelled() {
             return Err(denied());
         }
+        let mode = super::acp_mcp::settings_mode(&grant.scope);
         let signed = grant.settings
+            && query
+                .get("runtimeMode")
+                .is_none_or(|value| value == mode.as_str())
             && query.get("toolSet").is_some_and(|s| s == "deferred")
             && exact_settings_scope(
                 headers,
@@ -1516,6 +1520,7 @@ impl McpBearerAuth {
                 &grant.owner,
                 &grant.session,
                 &grant.scope.project_root,
+                mode,
             );
         let scope = grant.clone();
         let default_root = self.project_root.clone();
@@ -1682,6 +1687,7 @@ pub(crate) fn project_mcp_tool_definitions()
         .chain(std::iter::once(crate::tools::code_mode::definition()))
         .chain(crate::tools::loop_tools::definitions().cloned())
         .chain(super::account_tools::definitions())
+        .chain(personal_chat_definitions().iter().cloned())
         .chain(
             crate::routes::chat::actions::definitions()
                 .into_iter()
@@ -1692,11 +1698,51 @@ pub(crate) fn project_mcp_tool_definitions()
 
 use crate::routes::chat::actions::{CONTROL, CREATE};
 
+// Use the same definitions for provider name resolution, listing and admission.
+// Each handler still enforces the owner's permissions at execution.
+fn personal_chat_definitions() -> &'static [Value] {
+    static TOOLS: std::sync::LazyLock<Vec<Value>> = std::sync::LazyLock::new(|| {
+        let mut tools = crate::tools::email_tools::definitions();
+        tools.extend(crate::tools::plan::definitions());
+        tools.push(crate::tools::thread_tools::native_metadata(true).clone());
+        tools.extend_from_slice(crate::tools::meeting_notes_tools::definitions());
+        if let Some(profiles) = crate::tools::persona_agents::metadata().as_array() {
+            tools.extend_from_slice(profiles);
+        }
+        tools
+    });
+    &TOOLS
+}
+
+fn personal_chat_tool(name: &str) -> bool {
+    static NAMES: std::sync::LazyLock<std::collections::HashSet<&str>> =
+        std::sync::LazyLock::new(|| {
+            personal_chat_definitions()
+                .iter()
+                .filter_map(|tool| tool["name"].as_str())
+                .collect()
+        });
+    NAMES.contains(name)
+}
+
+// MailTools only accepts a paired grant for an Outlook project attachment.
+// Keep both direct and nested discovery within that same scope.
+fn paired_chat_tool_allowed(name: &str) -> bool {
+    if crate::tools::email_tools::is_email_tool(name) {
+        return name == super::tools_mount::OUTLOOK_PROJECT_UPLOAD;
+    }
+    !personal_chat_tool(name)
+}
+
+// The same grant covers ordinary local chats with or without a project.
 fn allows_project_chat(ctx: &crate::routes::mcp_server::McpToolContext) -> bool {
     ctx.acp_personal_chat
         && ctx.acp_project_tools
         && !ctx.session_id_inferred
-        && ctx.session_id.is_some()
+        && ctx
+            .session_id
+            .as_deref()
+            .is_some_and(|id| !id.is_empty() && !id.starts_with("channel:"))
         && ctx.paired_grant.is_none()
         && ctx
             .acp_revoked
@@ -1720,6 +1766,12 @@ impl ProjectMcpTools {
     ) -> bool {
         if name == CREATE {
             return allows_project_chat(ctx) && self.services.team_tools.chat_reviewer().is_some();
+        }
+        if ctx.paired_grant.is_some() {
+            return paired_chat_tool_allowed(name);
+        }
+        if personal_chat_tool(name) {
+            return allows_project_chat(ctx);
         }
         let terminals = self.services.chat_terminals.is_some();
         if ctx.acp_revoked.is_none() {
@@ -1751,6 +1803,16 @@ impl ProjectMcpTools {
                     .get_disabled_tools(&settings_user)?
                     .into_iter()
                     .collect::<std::collections::HashSet<_>>();
+                // The mail handler checks the corresponding file permission again
+                // for both local attachments and paired project uploads.
+                for (file_tool, mail_tool) in [
+                    ("file.read", super::tools_mount::OUTLOOK_PROJECT_UPLOAD),
+                    ("file.write", "email_attachment_save"),
+                ] {
+                    if crate::tools::tool_names::is_tool_disabled(file_tool, &disabled) {
+                        disabled.insert(mail_tool.to_owned());
+                    }
+                }
                 // Match the chat executor when listing tools, including nested discovery.
                 if ["file.read", "file.list"]
                     .iter()
@@ -1777,7 +1839,6 @@ impl ProjectMcpTools {
     ) -> Result<Self, String> {
         let descriptors = project_mcp_tool_definitions()?
             .chain(std::iter::once(super::utcp::definition().clone()))
-            .chain(crate::tools::email_tools::definitions())
             .map(|d| {
                 let name = d["name"].as_str().unwrap_or_default();
                 let risk = match name {
@@ -1797,7 +1858,16 @@ impl ProjectMcpTools {
                     | "chat.attachment.read" => "read",
                     "terminal.run" => "execute",
                     "user.ask" => "low",
-                    name if name.starts_with("messenger.") => "read",
+                    name if name.starts_with("messenger.")
+                        || matches!(
+                            name,
+                            "meeting.notes.list" | "meeting.notes.read" | "agent.profiles.inspect"
+                        )
+                        || crate::tools::email_tools::is_read(name)
+                        || crate::tools::plan::READS.contains(&name) =>
+                    {
+                        "read"
+                    }
                     _ => "write",
                 };
                 crate::routes::mcp_server::McpToolDescriptor::from_registry_entry(
@@ -1833,15 +1903,23 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
         ctx: &'a crate::routes::mcp_server::McpToolContext,
     ) -> BoxFuture<'a, Result<Vec<Cow<'a, crate::routes::mcp_server::McpToolDescriptor>>, String>>
     {
+        Box::pin(async move { Ok(self.catalog_for_context(ctx).await?.into_enabled()) })
+    }
+    fn catalog_for_context<'a>(
+        &'a self,
+        ctx: &'a crate::routes::mcp_server::McpToolContext,
+    ) -> BoxFuture<'a, Result<crate::routes::mcp_server::McpToolCatalog<'a>, String>> {
         Box::pin(async move {
             let user_id = ctx.user_id.as_deref().ok_or("Authentication required")?;
-            let disabled = self.disabled_tools(user_id).await?;
+            let mut disabled = self.disabled_tools(user_id).await?;
             let mut additional = Vec::new();
             if ctx.acp_project_tools
                 && self.services.chat_terminals.is_some()
                 && let Some(mut terminal) = self.get("terminal.run")
-                && !crate::tools::tool_names::is_tool_disabled("terminal.run", &disabled)
             {
+                if crate::tools::tool_names::is_tool_disabled("terminal.run", &disabled) {
+                    disabled.insert("jait.terminal".into());
+                }
                 terminal.name = "jait.terminal".into();
                 additional.push(terminal);
             }
@@ -1871,7 +1949,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                         }),
                 );
             }
-            Ok(self
+            let scoped = self
                 .descriptors
                 .iter()
                 .map(Cow::Borrowed)
@@ -1891,15 +1969,11 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                         return self.acp_tool_allowed(CREATE, ctx);
                     }
                     if let Some(grant) = &ctx.paired_grant {
-                        return crate::providers::paired_mcp::paired_mcp_tool_allowed(
-                            &tool.name,
-                            grant.scope.handoff.as_ref(),
-                        );
-                    }
-                    if tool.name == super::tools_mount::OUTLOOK_PROJECT_UPLOAD
-                        || crate::tools::email_tools::is_email_tool(&tool.name)
-                    {
-                        return false;
+                        return self.acp_tool_allowed(&tool.name, ctx)
+                            && crate::providers::paired_mcp::paired_mcp_tool_allowed(
+                                &tool.name,
+                                grant.scope.handoff.as_ref(),
+                            );
                     }
                     if account_name(&tool.name) {
                         return ctx.settings_access
@@ -1922,14 +1996,14 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     }
                     self.acp_tool_allowed(&tool.name, ctx)
                 })
-                .filter(|tool| !crate::tools::tool_names::is_tool_disabled(&tool.name, &disabled))
                 .map(|mut tool| {
                     if ctx.acp_revoked.is_some() && !ctx.acp_project_tools {
                         super::acp_mcp::scope_descriptor(tool.to_mut(), ctx.acp_terminal);
                     }
                     tool
                 })
-                .collect())
+                .collect();
+            Ok(crate::routes::mcp_server::McpToolCatalog { scoped, disabled })
         })
     }
     fn get(&self, name: &str) -> Option<crate::routes::mcp_server::McpToolDescriptor> {
@@ -1959,9 +2033,9 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             } else {
                 Vec::new()
             };
-            if name == super::tools_mount::OUTLOOK_PROJECT_UPLOAD && ctx.paired_grant.is_none() {
-                return Err("Paired authority required".into());
-            }
+            let personal_call = personal_chat_tool(name);
+            let discovery = matches!(name, "jait.catalog" | "tools.search" | "tools.list");
+            let personal_discovery = discovery && allows_project_chat(&ctx);
             let manual_listing = name == super::utcp::LIST;
             if manual_listing && !Self::manual_listing_allowed(&ctx) {
                 return Err(format!("Unknown tool: {name}"));
@@ -1996,7 +2070,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 .then(|| self.services.team_tools.chat_reviewer())
                 .flatten();
             let paired = ctx.paired_grant;
-            let (user_id, session_id, project_root) = if let Some(grant) = &paired {
+            let (user_id, session_id, project_root, memory) = if let Some(grant) = &paired {
                 if !crate::providers::paired_mcp::paired_mcp_tool_allowed(
                     name,
                     grant.scope.handoff.as_ref(),
@@ -2010,6 +2084,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     grant.scope.owner.clone(),
                     grant.scope.chat_session.clone(),
                     std::path::PathBuf::from(&grant.scope.project_root),
+                    super::chat_memory::Binding::Paired(grant.clone()),
                 )
             } else {
                 let (Some(user_id), Some(session_id), Some(root)) =
@@ -2020,7 +2095,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 // MCP requests can target a remote project whose path also exists on
                 // this host. Resolve the owned session again at execution admission.
                 let (owner, lookup) = (user_id.clone(), session_id.clone());
-                let local = self
+                let memory = self
                     .auth
                     .with_database(move |db| {
                         let session = crate::services::sessions::SessionService::new(db)
@@ -2032,21 +2107,22 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                                     db,
                                     &owner,
                                     session.project_id.as_deref(),
-                                )?)
+                                )?
+                                .then(|| super::chat_memory::Binding::local(&session)))
                             }
-                            None => Ok(false),
+                            None => Ok(None),
                         }
                     })
                     .await
                     .map_err(|_| "Could not verify project execution authority".to_string())?;
-                if !local {
+                let Some(memory) = memory else {
                     return Err("Project execution node is not available".into());
-                }
+                };
                 let project_root = std::path::PathBuf::from(root);
                 if !project_root.is_absolute() {
                     return Err("Session project root is invalid".into());
                 }
-                (user_id, session_id, project_root)
+                (user_id, session_id, project_root, memory)
             };
             let acp_terminal =
                 ctx.acp_revoked.is_some() && !ctx.acp_project_tools && name == "terminal.run";
@@ -2134,6 +2210,15 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             if chat_reviewer.is_some() {
                 disabled_tools.insert(CONTROL.to_owned());
             }
+            if personal_discovery {
+                // Personal services share a registry with manual and account tools.
+                // Discovery must honor their separate access rules.
+                disabled_tools.insert(super::utcp::LIST.into());
+                if !ctx.settings_access {
+                    disabled_tools.insert(super::account_tools::GET.to_owned());
+                    disabled_tools.insert(super::account_tools::UPDATE.to_owned());
+                }
+            }
             let mut personal = self.services.personal_tools.clone();
             let allowed_tools = if let Some(grant) = &paired {
                 let hub = self
@@ -2147,12 +2232,14 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     self.descriptors
                         .iter()
                         .filter(|tool| {
-                            crate::providers::paired_mcp::paired_mcp_tool_allowed(
-                                &tool.name,
-                                grant.scope.handoff.as_ref(),
-                            ) && handoff_allowed
-                                .as_ref()
-                                .is_none_or(|allowed| allowed.contains(&tool.name))
+                            paired_chat_tool_allowed(&tool.name)
+                                && crate::providers::paired_mcp::paired_mcp_tool_allowed(
+                                    &tool.name,
+                                    grant.scope.handoff.as_ref(),
+                                )
+                                && handoff_allowed
+                                    .as_ref()
+                                    .is_none_or(|allowed| allowed.contains(&tool.name))
                         })
                         .map(|tool| tool.name.clone())
                         .collect(),
@@ -2160,6 +2247,22 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             } else {
                 handoff_allowed
             };
+            if discovery {
+                // Some handlers (notably profiles) register outside the turn's tool
+                // list. Apply the same restrictions to registry-based discovery.
+                disabled_tools.extend(
+                    personal_chat_definitions()
+                        .iter()
+                        .filter_map(|tool| tool["name"].as_str())
+                        .filter(|name| {
+                            (!personal_discovery && paired.is_none())
+                                || allowed_tools
+                                    .as_ref()
+                                    .is_some_and(|set| !set.contains(*name))
+                        })
+                        .map(str::to_owned),
+                );
+            }
             let mut executor = super::chat_tools::project_tools_for_call(
                 &user_id,
                 &session_id,
@@ -2173,10 +2276,14 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     supervised_team_handoff: supervised_handoff,
                     questions: Some(self.questions.clone()),
                     question_resume: ctx.question_resume,
-                    personal_tools: (account || manual_listing || paired.is_some())
+                    personal_tools: (account
+                        || manual_listing
+                        || paired.is_some()
+                        || personal_call
+                        || personal_discovery)
                         .then_some(personal),
                     external,
-                    ..self.services.options(&self.auth)
+                    ..self.services.options(&self.auth, memory)
                 },
                 name,
             )?;
@@ -2203,9 +2310,9 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 project_root,
                 origin: if paired.is_some() {
                     ExecutionOrigin::PairedUpload
-                } else if name == CREATE {
-                    // Only the verified interactive ACP turn passed admission above.
-                    // Use the same individual review as a native agent turn.
+                } else if name == CREATE || personal_call {
+                    // The live local turn passed admission above. Reuse native
+                    // ownership checks and individual review for changes.
                     ExecutionOrigin::Agent
                 } else if account {
                     ExecutionOrigin::McpAccount
@@ -2333,6 +2440,19 @@ mod project_chat_tests {
     }
 
     #[test]
+    fn paired_chat_only_keeps_the_project_upload_among_personal_tools() {
+        assert!(paired_chat_tool_allowed("tools.search"));
+        for tool in personal_chat_definitions() {
+            let name = tool["name"].as_str().unwrap();
+            assert_eq!(
+                paired_chat_tool_allowed(name),
+                name == "email_draft_attachment_add",
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn project_chat_requires_live_personal_acp_turn() {
         let mut ctx = McpToolContext {
             session_id: Some("source".into()),
@@ -2344,6 +2464,9 @@ mod project_chat_tests {
         assert!(!allows_project_chat(&ctx));
         ctx.acp_personal_chat = true;
         assert!(allows_project_chat(&ctx));
+        ctx.session_id = Some("channel:external".into());
+        assert!(!allows_project_chat(&ctx));
+        ctx.session_id = Some("source".into());
         ctx.session_id_inferred = true;
         assert!(!allows_project_chat(&ctx));
         ctx.session_id_inferred = false;

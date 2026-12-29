@@ -1,4 +1,8 @@
 export async function dispatch(call:any) {
+  if (call.op === 'nativeruntime.normalizeTranscripts') {
+    const { VoiceService } = await import('../../../packages/gateway/src/voice/service.ts');
+    return call.texts.map((text: string) => VoiceService.normalizeTranscript(text));
+  }
   if(call.op==='nativeruntime.metadata'){
     const a=await import('../../../packages/gateway/src/tools/agent-message-tool.ts');
     const g=await import('../../../packages/gateway/src/tools/gateway-tools.ts');

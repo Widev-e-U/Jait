@@ -64,7 +64,10 @@ impl Gateway {
         db_path: &std::path::Path,
         update_registry: Option<&str>,
     ) -> (Child, String) {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_jait-gateway"));
+        let binary = option_env!("CARGO_BIN_EXE_gateway-native")
+            .or(option_env!("CARGO_BIN_EXE_jait-gateway"))
+            .expect("gateway binary built for the paired WebSocket fixture");
+        let mut command = Command::new(binary);
         command
             .env_clear()
             .env("HOME", directory)
@@ -3352,6 +3355,281 @@ async fn paired_start_and_resume_recheck_the_admitted_session() {
             assert_eq!(turn["payload"]["sessionId"], session);
             ws_send(&mut device,json!({"type":"provider.op-response","payload":{"requestId":turn["payload"]["requestId"],"result":{"completed":true}}})).await;
             assert_eq!(pending.await.unwrap().unwrap().status(), 200);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn paired_team_steering_keeps_the_assignment_and_records_only_applied_corrections() {
+    let gw = Gateway::start();
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let (owner_token, owner, foreign_token) = register_owner_and_foreign(&http, &gw.base).await;
+    let credential = issue_node_credential(&gw.base, &owner_token).await;
+    let mut device = connect_node_with_providers(&gw.base, &credential, &["codex"]).await;
+    let mut browser = ws_connect(&gw.base, Some(&owner_token)).await;
+    assert_eq!(
+        ws_recv_json(&mut browser).await["payload"]["authenticated"],
+        true
+    );
+    ws_send(
+        &mut browser,
+        json!({"type":"nodes.update-permissions","payload":{
+            "nodeId":"remote-node-1","grants":{"agent":true,"filesystem":true}
+        }}),
+    )
+    .await;
+    ws_wait_type(&mut browser, "nodes.permissions").await;
+
+    let db = rusqlite::Connection::open(&gw.db_path).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    db.execute(
+        "INSERT INTO projects (id,user_id,title,root_path,node_id,created_at,last_active_at,status)
+         VALUES ('team-project',?1,'Team project','/remote/team','remote-node-1','old','old','active')",
+        [&owner],
+    ).unwrap();
+    db.execute(
+        "INSERT INTO persona_agents VALUES
+         ('team-agent',?1,'{\"name\":\"Reviewer\",\"providerId\":\"codex\"}','old')",
+        [&owner],
+    )
+    .unwrap();
+
+    for (case, expected) in [
+        ("applied", "completed"),
+        ("changed", "completed"),
+        ("write-refused", "completed"),
+        ("stopped", "cancelled"),
+    ] {
+        let room = format!("room-{case}");
+        let thread = format!("thread-{case}");
+        let assignment = format!("assignment-{case}");
+        let delivery = format!("delivery-{case}");
+        let room_url = format!("{}/api/team-rooms/{room}", gw.base);
+        let steer_url = format!("{}/api/threads/{thread}/steer", gw.base);
+        let room_data = json!({
+            "id":room, "name":"Engineering", "rootAgentId":"team-agent",
+            "projectId":"team-project", "projectPath":"/remote/team"
+        });
+        let message = json!({
+            "id":assignment, "roomId":room, "kind":"assignment", "content":"Review the work.",
+            "sender":{"id":owner,"kind":"user","name":"Owner"},
+            "recipientIds":["team-agent"], "depth":0, "createdAt":"old",
+        });
+        let tx = db.unchecked_transaction().unwrap();
+        tx.execute(
+            "INSERT INTO team_rooms VALUES (?1,?2,'team-agent',?3)",
+            rusqlite::params![room, owner, room_data.to_string()],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO agent_threads(id,user_id,persona_agent_id,title,provider_id,execution_node_id,
+                 working_directory,status,created_at,updated_at)
+             VALUES (?1,?2,'team-agent','Review','codex','remote-node-1','/remote/team','idle','old','old')",
+            rusqlite::params![thread, owner],
+        ).unwrap();
+        tx.execute(
+            "INSERT INTO team_room_messages VALUES (?1,?2,'assignment',?3)",
+            rusqlite::params![assignment, room, message.to_string()],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO team_room_deliveries VALUES (?1,?2,?3,'team-agent',?4,'queued',NULL)",
+            rusqlite::params![delivery, room, assignment, thread],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+
+        // A passive room post wakes the ordinary team delivery worker.
+        let wake = http.post(format!("{room_url}/messages"))
+            .bearer_auth(&owner_token)
+            .json(&json!({"content":"Ready for review.","clientKey":"wake","kind":"discussion","recipientIds":[]}))
+            .send().await.unwrap();
+        assert_eq!(wake.status(), 201);
+        let start = ws_wait_type(&mut device, "provider.op-request").await;
+        assert_eq!(start["payload"]["op"], "start-session", "{case}");
+        let provider_session = &start["payload"]["sessionId"];
+        ws_send(&mut device, json!({"type":"provider.op-response","payload":{
+            "requestId":start["payload"]["requestId"],"result":{"providerThreadId":"provider-conversation"}
+        }})).await;
+        let prior = ws_wait_type(&mut device, "provider.op-request").await;
+        assert_eq!(prior["payload"]["op"], "send-turn");
+        assert_eq!(prior["payload"]["sessionId"], *provider_session);
+
+        let correction =
+            json!({"message":"Private correction", "attachments":["data:image/png;base64,AA=="]});
+        let denied = http
+            .post(&steer_url)
+            .bearer_auth(&foreign_token)
+            .json(&correction)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), 404);
+        let queued = http
+            .post(&steer_url)
+            .bearer_auth(&owner_token)
+            .json(&correction)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(queued.status(), 200);
+        assert_eq!(
+            queued.json::<Value>().await.unwrap(),
+            json!({"ok":true,"steered":true,"status":"queued"})
+        );
+
+        if case == "changed" {
+            db.execute(
+                "UPDATE team_room_messages SET data=json_set(data,'$.content','A different assignment')
+                 WHERE id=?1",
+                [&assignment],
+            ).unwrap();
+        } else if case == "write-refused" {
+            db.execute_batch(
+                "CREATE TRIGGER reject_applied_notice BEFORE INSERT ON team_room_messages
+                 WHEN json_extract(NEW.data,'$.content')='Work on this assignment was redirected.'
+                 BEGIN SELECT RAISE(ABORT, 'fixture notice failure'); END;",
+            )
+            .unwrap();
+        } else if case == "stopped" {
+            let stop = tokio::spawn(
+                http.post(format!("{}/api/threads/{thread}/stop", gw.base))
+                    .bearer_auth(&owner_token)
+                    .send(),
+            );
+            let operation = ws_wait_type(&mut device, "provider.op-request").await;
+            assert_eq!(operation["payload"]["op"], "stop-session");
+            ws_send(
+                &mut device,
+                json!({"type":"provider.op-response","payload":{
+                    "requestId":operation["payload"]["requestId"],"result":{"stopped":true}
+                }}),
+            )
+            .await;
+            assert_eq!(stop.await.unwrap().unwrap().status(), 200);
+        }
+
+        ws_send(&mut device, json!({"type":"provider.op-response","payload":{
+            "requestId":prior["payload"]["requestId"],"result":{"completed":true,"text":"Original result"}
+        }})).await;
+
+        let read_room = || async {
+            http.get(&room_url)
+                .bearer_auth(&owner_token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        };
+        let delivery_status = || {
+            db.query_row(
+                "SELECT status FROM team_room_deliveries WHERE id=?1",
+                [&delivery],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap()
+        };
+        if case == "applied" {
+            let replacement = ws_wait_type(&mut device, "provider.op-request").await;
+            assert_eq!(replacement["payload"]["op"], "send-turn");
+            assert_eq!(replacement["payload"]["sessionId"], *provider_session);
+            assert_eq!(replacement["payload"]["message"], "Private correction");
+            assert_eq!(delivery_status(), "running");
+            let room_view = read_room().await;
+            let messages = room_view["messages"].as_array().unwrap();
+            let notices: Vec<_> = messages
+                .iter()
+                .filter(|entry| entry["content"] == "Work on this assignment was redirected.")
+                .collect();
+            assert_eq!(notices.len(), 1);
+            let notice = notices[0];
+            assert_eq!(notice["kind"], "discussion");
+            assert_eq!(notice["parentMessageId"], assignment);
+            assert_eq!(notice["recipientIds"], json!([]));
+            for field in [
+                "attachments",
+                "targetSessionId",
+                "workSessionId",
+                "workThreadId",
+            ] {
+                assert!(notice.get(field).is_none(), "{field}: {notice}");
+            }
+            assert!(notice["sender"].get("sourceSessionId").is_none());
+            assert!(notice["sender"].get("sourceThreadId").is_none());
+            assert!(!room_view.to_string().contains("Private correction"));
+            assert!(!room_view.to_string().contains("Original result"));
+            ws_send(
+                &mut device,
+                json!({"type":"provider.op-response","payload":{
+                    "requestId":replacement["payload"]["requestId"],
+                    "result":{"completed":true,"text":"Redirected result"}
+                }}),
+            )
+            .await;
+        }
+
+        let settled = async {
+            while delivery_status() != expected {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::select! {
+            result = tokio::time::timeout(Duration::from_secs(5), settled) => {
+                result.unwrap_or_else(|_| panic!("{case}: delivery stayed {}", delivery_status()));
+            }
+            unexpected = ws_wait_type(&mut device, "provider.op-request") => {
+                panic!("{case}: unexpected paired dispatch {}", unexpected["payload"]["op"]);
+            }
+        }
+        let stored = read_room().await;
+        let messages = stored["messages"].as_array().unwrap();
+        let notice_count = messages
+            .iter()
+            .filter(|entry| entry["content"] == "Work on this assignment was redirected.")
+            .count();
+        assert_eq!(notice_count, usize::from(case == "applied"), "{case}");
+        assert!(!stored.to_string().contains("Private correction"), "{case}");
+        let results: Vec<_> = messages
+            .iter()
+            .filter(|entry| entry["kind"] == "result")
+            .map(|entry| entry["content"].as_str().unwrap())
+            .collect();
+        if case == "stopped" {
+            assert!(results.is_empty());
+            assert!(
+                messages
+                    .iter()
+                    .any(|entry| entry["content"] == "The owner stopped work on this assignment.")
+            );
+        } else {
+            assert_eq!(
+                results,
+                [if case == "applied" {
+                    "Redirected result"
+                } else {
+                    "Original result"
+                }]
+            );
+        }
+        let correction_count: i64 = db
+            .query_row(
+                "SELECT count(*) FROM agent_thread_activities
+             WHERE thread_id=?1 AND json_extract(payload,'$.fullContent')='Private correction'",
+                [&thread],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(correction_count, i64::from(case == "applied"), "{case}");
+        if case == "write-refused" {
+            db.execute_batch("DROP TRIGGER reject_applied_notice")
+                .unwrap();
         }
     }
 }

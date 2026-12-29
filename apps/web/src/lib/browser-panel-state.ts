@@ -1,3 +1,11 @@
+/** Older endpoints omit IDs. A reply with explicit IDs must match the request. */
+export function browserSessionForChat<T>(session: T, sessionId: string, browserId?: string): T | undefined {
+  if (!session || typeof session !== 'object' || Array.isArray(session)) return undefined
+  if ('sessionId' in session && session.sessionId !== sessionId) return undefined
+  if (browserId && 'browserId' in session && session.browserId !== browserId) return undefined
+  return session
+}
+
 /** Remember the floating browser's collapsed state per conversation and tab. */
 const collapsedByConversation = new Map<string, boolean>()
 const storagePrefix = 'jait:browser-collapsed:'
@@ -35,6 +43,10 @@ const urlPrefix = 'jait:browser-last-url:'
 export function readBrowserLastUrl(conversationId?: string | null): string | null {
   if (!conversationId) return null
   try { return window.localStorage.getItem(urlPrefix + conversationId) } catch { return null }
+}
+
+export function forgetBrowserLastUrl(conversationId: string): void {
+  try { window.localStorage.removeItem(urlPrefix + conversationId) } catch { /* Storage is optional. */ }
 }
 
 export function rememberBrowserLastUrl(conversationId: string | null | undefined, url: string | null | undefined): void {

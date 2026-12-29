@@ -88,7 +88,7 @@ pub(crate) fn new(
                         framework_hint: text("frameworkHint"),
                     }
                 }
-                "preview.stop" => PreviewOperation::Stop,
+                "preview.stop" => PreviewOperation::ToolStop,
                 "preview.restart" => PreviewOperation::Restart,
                 "preview.inspect" => PreviewOperation::ToolInspect {
                     screenshot: context.screenshot,
@@ -181,7 +181,7 @@ fn panel_update(name: &str, args: &[Value], result: &Value) -> Option<(Value, bo
     ))
 }
 
-async fn sync_panel(
+pub(super) async fn sync_panel(
     auth: &AuthState,
     hub: Weak<Mutex<Option<Arc<WsHub>>>>,
     owner: String,

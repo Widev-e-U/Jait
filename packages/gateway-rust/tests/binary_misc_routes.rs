@@ -551,23 +551,24 @@ async fn node_credentials_enforce_ownership_and_revocation_through_binary() {
 async fn update_check_reads_registry_version_through_the_binary() {
     let gateway = Gateway::start_with_path(|directory| {
         use std::os::unix::fs::PermissionsExt;
-        let npm = directory.join("npm");
         std::fs::write(
             directory.join("published-version"),
             format!("{}\n", jait_gateway::VERSION),
         )
         .unwrap();
-        std::fs::write(
-            &npm,
-            r#"#!/bin/sh
-if [ "$#" -ne 3 ] || [ "$1" != view ] || [ "$2" != @jait/gateway ] || [ "$3" != version ]; then
-    exit 1
-fi
-IFS= read -r version < "${0%/*}/published-version" || exit 1
-printf '\357\273\277%s\n' "$version"
-"#,
-        )
-        .unwrap();
+        let script = include_str!("fixtures/offline-commands/registry/npm");
+        if let Some(path) = std::env::var_os("JAIT_TEST_REGISTRY_NPM") {
+            let bin = std::path::Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/offline-commands/registry"
+            ));
+            let npm = bin.join("npm");
+            assert_eq!(PathBuf::from(path), npm);
+            assert_eq!(std::fs::read(npm).unwrap(), script.as_bytes());
+            return Some(bin.as_os_str());
+        }
+        let npm = directory.join("npm");
+        std::fs::write(&npm, script).unwrap();
         std::fs::set_permissions(npm, std::fs::Permissions::from_mode(0o700)).unwrap();
         Some(directory.as_os_str())
     });
@@ -2011,15 +2012,23 @@ async fn maintenance_run_executes_checks_persists_runs_and_creates_proposed_fix_
         .join(format!("maint-bin-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&bin_root).unwrap();
     let bin_root = bin_root.canonicalize().unwrap();
-    let bun_path = bin_root.join("bun");
-    std::fs::write(
-        &bun_path,
-        "#!/bin/sh\nset -eu\n[ -z \"${JWT_SECRET:-}\" ] || exit 8\n[ \"${CI:-}\" = true ] || exit 9\n[ \"${FORCE_COLOR:-}\" = 0 ] || exit 10\nif [ \"$1\" = run ] && [ \"$2\" = test ] && [ -f ./fail-tests ]; then\n  echo \"test suite failed\" >&2\n  exit 1\nfi\necho \"ok $*\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&bun_path, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-    let path_str = format!("{}:/usr/bin:/bin", bin_root.display());
+    let script = include_str!("fixtures/offline-commands/bun");
+    let bun_path = if let Some(path) = std::env::var_os("JAIT_TEST_MAINTENANCE_BUN") {
+        let path = PathBuf::from(path);
+        assert_eq!(
+            path,
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/offline-commands/bun")
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), script.as_bytes());
+        path
+    } else {
+        let bun_path = bin_root.join("bun");
+        std::fs::write(&bun_path, script).unwrap();
+        std::fs::set_permissions(&bun_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        bun_path
+    };
+    let path_str = format!("{}:/usr/bin:/bin", bun_path.parent().unwrap().display());
     let gateway = Gateway::start_with_env(|_| None, &[("PATH", path_str.as_str())]);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))

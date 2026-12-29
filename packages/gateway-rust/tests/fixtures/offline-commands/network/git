@@ -1,0 +1,13 @@
+#!/bin/sh
+case "$1" in
+  fetch|pull)
+    [ "$GIT_ALLOW_PROTOCOL" = https ] || exit 3
+    printf '%s\n' "$*" >> "$HOME/fake-bin/network.log"
+    ;;
+esac
+case "$1 $2 $3" in
+  'fetch --prune origin') printf '%s\n' 'fixture fetched'; exit 0 ;;
+  'pull --ff-only origin') exec "$HOME/fake-bin/real-git" merge --ff-only refs/remotes/origin/feature ;;
+esac
+case "$1" in fetch|pull|push) exit 2 ;; esac
+exec "$HOME/fake-bin/real-git" "$@"

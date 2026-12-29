@@ -277,6 +277,14 @@ fn handle(db: &Connection, user: &str, agent: &str, body: Option<Value>, now: i6
     }
     Ok((200, json!({"ok":true})))
 }
+fn subscription_no_store(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        "cache-control",
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    response
+}
+
 pub(super) async fn subscriptions(
     Path(agent): Path<String>,
     State(state): State<ThreadRoutes>,
@@ -291,16 +299,16 @@ pub(super) async fn subscriptions(
     };
     let body = if request.method() == "POST" {
         let Ok(bytes) = axum::body::to_bytes(request.into_body(), 65536).await else {
-            return error_response(400, "Invalid body");
+            return subscription_no_store(error_response(400, "Invalid body"));
         };
         let Ok(v) = serde_json::from_slice(&bytes) else {
-            return error_response(400, "Invalid body");
+            return subscription_no_store(error_response(400, "Invalid body"));
         };
         Some(v)
     } else {
         None
     };
-    let mut response = match run(&state, move |db| {
+    let response = match run(&state, move |db| {
         let tx = db.unchecked_transaction()?;
         let result = handle(&tx, &user, &agent, body, default_clock()())?;
         tx.commit()?;
@@ -311,11 +319,7 @@ pub(super) async fn subscriptions(
         Ok((code, data)) => json_response(code, data),
         Err(r) => *r,
     };
-    response.headers_mut().insert(
-        "cache-control",
-        axum::http::HeaderValue::from_static("no-store"),
-    );
-    response
+    subscription_no_store(response)
 }
 pub(super) async fn hook(
     Path(id): Path<String>,
@@ -346,7 +350,7 @@ pub(super) async fn hook(
     // The webhook schema uses opaque, length-bounded identifiers. Validate
     // them before checking credentials, independently of subscription rules.
     let now = default_clock()();
-    let event_key = |s: &str| (1..=512).contains(&s.encode_utf16().count());
+    let event_key = |s: &str| !s.contains('\0') && (1..=512).contains(&s.encode_utf16().count());
     if e.timestamp <= 0
         || now.abs_diff(e.timestamp) > 300_000
         || !event_key(&e.item)

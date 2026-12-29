@@ -7,9 +7,11 @@ publish.workspace = true
 
 [dependencies]
 jait-gateway-core = { path = "../core" }
+futures-util.workspace = true
 hex.workspace = true
 libc.workspace = true
 regex.workspace = true
+ryu-js.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

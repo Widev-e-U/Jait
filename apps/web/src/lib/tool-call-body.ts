@@ -1,4 +1,4 @@
-import { decodeLegacyJaitMcpToolName, parseJaitMcpToolReference } from '@jait/shared'
+import { decodeLegacyJaitMcpToolName, parseJaitMcpToolReference, readJaitMcpToolWrapper } from '@jait/shared'
 import { isSecurityToolName } from './security-tool-results'
 
 export interface ToolCallBodyInput {
@@ -255,6 +255,26 @@ export function getMcpToolLabel(
   })
 
   return { title, details }
+}
+
+export function getStoredJaitMcpWrapper(args?: Record<string, unknown>) {
+  // Ordinary tool arguments can also contain server and tool fields.
+  const isAntigravityMcpTitle = typeof args?.title === 'string' && args.title.startsWith('MCP Tool ')
+  if (
+    args?.title !== 'mcp'
+    && !isAntigravityMcpTitle
+    && args?.arguments == null
+    && args?.Arguments == null
+    && args?.args == null
+    && args?.input == null
+  ) return undefined
+  return readJaitMcpToolWrapper(args)
+}
+
+export function getJaitMcpToolArgs(args: Record<string, unknown>): Record<string, unknown> {
+  if (!getStoredJaitMcpWrapper(args)) return args
+  const invocation = args.arguments ?? args.Arguments ?? args.args ?? args.input
+  return firstObject(invocation) ?? parseJsonObject(invocation) ?? {}
 }
 
 export function isMcpToolName(tool: string): boolean {

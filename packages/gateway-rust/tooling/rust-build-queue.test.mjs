@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { constants } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -143,7 +143,12 @@ test('metadata-only work finishes while tests hold binary publication admission'
   await waitFor(join(root, 'checked'));
   assert.equal((await check.result).exit, 0);
 
-  const build = start(root, touch, { ...env, MARKER: join(root, 'binary-built') });
+  const inherited = { ...env, ...rustcQueueEnv(root, env), JAIT_RUST_QUEUE_WAIT_SECONDS: '1' };
+  const helperCheck = start(root, touch, { ...inherited, MARKER: join(root, 'helper-checked') }, 'compile-only');
+  assert.equal((await helperCheck.result).exit, 0, 'the artifact helper already selected the compiler guard');
+  assert.ok(existsSync(join(root, 'helper-checked')));
+
+  const build = start(root, touch, { ...inherited, MARKER: join(root, 'binary-built') });
   t.after(() => build.child.kill('SIGKILL'));
   await delay(200);
   assert.equal(existsSync(join(root, 'binary-built')), false, 'binary publication must stay queued');
@@ -173,7 +178,9 @@ test('metadata-only commands still serialize heavyweight compiler processes', { 
   let second;
   try {
     await waitFor(join(root, 'first'));
-    second = start(root, invoke, { ...env, MARKER: join(root, 'second'), RELEASE: secondRelease }, 'compile-only');
+    second = start(root, invoke, {
+      ...env, ...rustcQueueEnv(root, env), MARKER: join(root, 'second'), RELEASE: secondRelease,
+    }, 'compile-only');
     await delay(200);
     assert.equal(existsSync(join(root, 'second')), false);
     writeFileSync(firstRelease, '');
@@ -189,6 +196,28 @@ test('metadata-only commands still serialize heavyweight compiler processes', { 
   }
 });
 
+test('only an executable regular file is recognized as the project compiler guard', { skip: process.platform !== 'linux' }, t => {
+  const root = fixture(t);
+  const env = compilerQueue(root);
+  const wrapper = join(root, 'packages/gateway-rust/tooling/rustc-queue.sh');
+  function expectGuard(enabled) {
+    for (const settings of [env, { ...env, RUSTC_WRAPPER: wrapper }]) {
+      assert.deepEqual(rustcQueueEnv(root, settings), enabled ? { RUSTC_WRAPPER: wrapper } : {});
+    }
+  }
+  expectGuard(true);
+  chmodSync(wrapper, 0o644);
+  expectGuard(false);
+  chmodSync(wrapper, 0o755);
+  renameSync(wrapper, wrapper + '.saved');
+  expectGuard(false);
+  symlinkSync(wrapper + '.saved', wrapper);
+  expectGuard(false);
+  rmSync(wrapper);
+  mkdirSync(wrapper);
+  expectGuard(false);
+});
+
 test('metadata-only commands retain full admission without the known compiler guard', { skip: process.platform !== 'linux', timeout: 10000 }, async t => {
   const root = fixture(t);
   const env = compilerQueue(root);
@@ -198,6 +227,8 @@ test('metadata-only commands retain full admission without the known compiler gu
   const pending = [
     { RUSTC_WRAPPER: 'custom-wrapper' },
     { CARGO_BUILD_RUSTC_WRAPPER: 'custom-wrapper' },
+    { ...rustcQueueEnv(root, env), CARGO_BUILD_RUSTC_WRAPPER: 'custom-wrapper' },
+    { ...rustcQueueEnv(root, env), JAIT_RUSTC_QUEUE: 'off' },
     { JAIT_RUSTC_QUEUE: 'off' },
   ].map((extra, index) => {
     const marker = join(root, `fallback-${index}`);
@@ -267,6 +298,82 @@ test('native check and both Clippy CLIs use compiler-only admission and preserve
   }
   holder.child.kill('SIGTERM');
   await holder.result;
+});
+
+test('focused library tests use independent locks and targets without weakening broader selections', {
+  skip: process.platform !== 'linux', timeout: 15000,
+}, t => {
+  const root = fixture(t);
+  const env = compilerQueue(root);
+  delete env.CARGO_BUILD_BUILD_DIR;
+  const tooling = join(root, 'packages/gateway-rust/tooling');
+  for (const script of ['run-evidence.mjs', 'rust-build-queue.mjs', 'rust-build-resources.mjs']) {
+    copyFileSync(new URL(script, import.meta.url), join(tooling, script));
+  }
+  const runner = join(root, 'packages/gateway-rust/run.mjs');
+  copyFileSync(new URL('../run.mjs', import.meta.url), runner);
+  const cargo = join(root, 'cargo.cjs');
+  writeFileSync(cargo, `#!/usr/bin/env node
+    const lock = process.env.JAIT_RUST_BUILD_QUEUE_HELD;
+    const busy = require('node:child_process').spawnSync('flock', ['-n', lock, 'true']).status;
+    console.log(JSON.stringify({lock, busy, target: process.env.CARGO_TARGET_DIR, args: process.argv.slice(2)}));
+  `, { mode: 0o755 });
+  const dir = join(root, '.jait/artifacts/gateway-rust');
+  mkdirSync(dir, { recursive: true });
+  const mainLock = join(dir, 'build-queue.lock');
+  const focused = ['-p', 'jait-gateway-providers', '--lib'];
+  function invoke(args, isolated, extra = {}) {
+    const command = [process.execPath, runner, 'test', ...args];
+    if (isolated) command.unshift('flock', '-n', mainLock);
+    const result = spawnSync(command[0], command.slice(1), {
+      cwd: root, encoding: 'utf8', timeout: 4000,
+      env: { ...env, CARGO: cargo, JAIT_RUST_QUEUE_WAIT_SECONDS: '1', ...extra },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const run = JSON.parse(result.stdout);
+    assert.deepEqual(run.args.slice(4), args);
+    const scope = {
+      'jait-gateway-providers': 'provider-tests',
+      'jait-gateway-execution': 'execution-tests',
+      'jait-gateway-node-command': 'library-tests',
+      'jait-gateway-prompts': 'library-tests',
+    }[args[1]];
+    assert.equal(run.lock, isolated ? join(dir, scope + '.lock') : mainLock);
+    assert.equal(run.busy, 1);
+    if (isolated) assert.match(run.target, new RegExp(`gateway-rust-${scope}-[a-f0-9]{16}$`));
+    else assert.equal(run.target, join(root, '.jait/artifacts/gateway-rust-target'));
+    return run.target;
+  }
+  assert.equal(invoke(focused, true), invoke([...focused, 'services::'], true));
+  const execution = ['-p', 'jait-gateway-execution', '--lib'];
+  const separate = invoke(execution, true);
+  assert.notEqual(separate, invoke(focused, true));
+  assert.equal(separate, invoke([...execution, 'background_command_monitor'], true));
+  const prompts = ['--package', 'jait-gateway-prompts', '--lib'];
+  const nodeCommand = ['-p', 'jait-gateway-node-command', '--lib'];
+  const shared = invoke(prompts, true);
+  assert.notEqual(shared, separate);
+  assert.equal(shared, invoke([...nodeCommand, 'node_sign_in'], true));
+  invoke([...nodeCommand, '--workspace'], false);
+  invoke([...prompts, '-p', 'jait-gateway'], false);
+  invoke(prompts, false, { CARGO_BUILD_BUILD_DIR: join(root, 'custom-build') });
+  invoke([...execution, '--workspace'], false);
+  invoke([...execution, '-p', 'jait-gateway'], false);
+  invoke(execution, false, { CARGO_BUILD_BUILD_DIR: join(root, 'custom-build') });
+  invoke([...focused, '--workspace'], false);
+  invoke([...focused, '-p', 'jait-gateway'], false);
+  invoke(['--lib', 'services::'], false);
+  invoke(focused, false, { CARGO_BUILD_BUILD_DIR: join(root, 'custom-build') });
+
+  // A different lock is safe only when its output cannot alias the normal target.
+  renameSync(shared, shared + '.saved');
+  symlinkSync(join(root, '.jait/artifacts/gateway-rust-target'), shared);
+  const unsafe = spawnSync(process.execPath, [runner, 'test', ...prompts], {
+    cwd: root, encoding: 'utf8', timeout: 4000, env: { ...env, CARGO: cargo },
+  });
+  assert.equal(unsafe.status, 1, unsafe.stderr);
+  assert.match(unsafe.stderr, /focused Rust test target must not be a symlink/i);
+  assert.equal(unsafe.stdout, '');
 });
 
 test('Git worktrees and frozen copies share one queue and cancellation releases it', { skip: process.platform !== 'linux', timeout: 10000 }, async t => {

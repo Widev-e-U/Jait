@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+printf '%s\n' "$@" > "$JAIT_TEST_UPDATE_STUBS/activation-args.txt"

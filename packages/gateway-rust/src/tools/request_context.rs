@@ -1,7 +1,56 @@
 //! Model-only request projection corresponding to `tools/request-context.ts`.
 use super::token_estimator::{estimate_message_tokens, estimate_tool_schema_tokens};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+pub(crate) type ToolExcerptSources = HashMap<String, ToolExcerptSource>;
+
+pub(crate) struct ToolExcerptSource {
+    message_id: Arc<str>,
+    original_units: usize,
+}
+
+impl ToolExcerptSource {
+    pub(crate) fn from_message(message_id: Arc<str>, message: &Value) -> Option<Self> {
+        Some(Self {
+            message_id,
+            original_units: message["content"].as_str()?.encode_utf16().count(),
+        })
+    }
+}
+
+/// Owner-scoped journal identities kept outside the outbound model body.
+#[derive(Clone, Copy)]
+pub struct ToolExcerptReferences<'a> {
+    pub(crate) chat: &'a str,
+    pub(crate) sources: &'a ToolExcerptSources,
+}
+
+impl ToolExcerptReferences<'_> {
+    pub(crate) fn trace(self, message: &Value) -> Option<(Value, usize)> {
+        let call = message["tool_call_id"].as_str()?;
+        let source = self.sources.get(call)?;
+        if self.chat.len() > 512 || source.message_id.len() > 512 || call.len() > 512 {
+            return None;
+        }
+        let args = json!({
+            "chatId": self.chat,
+            "messageId": source.message_id.as_ref(),
+            "callId": call,
+        });
+        Some((args, source.original_units))
+    }
+
+    fn marker(self, message: &Value) -> Option<String> {
+        let (args, _) = self.trace(message)?;
+        Some(format!(
+            "\n[Tool output shortened. Read more with chat.traces {args}]\n"
+        ))
+    }
+}
 
 pub(crate) const CONTEXT_ADMISSION_ERROR: &str = "The request exceeds this model's available context even after reducing history and tools. Shorten the current message or use a model with a larger context window.";
 
@@ -14,6 +63,17 @@ pub fn fit_request_context(
     current_prompt: usize,
     token_limit: f64,
 ) -> bool {
+    fit_request_context_with_prior(messages, schemas, current_prompt, None, token_limit, None)
+}
+
+pub(crate) fn fit_request_context_with_prior(
+    messages: &mut Vec<Value>,
+    schemas: &mut Vec<Value>,
+    current_prompt: usize,
+    prior_prompt: Option<usize>,
+    token_limit: f64,
+    excerpts: Option<ToolExcerptReferences<'_>>,
+) -> bool {
     if fits(history_tokens(messages), schemas, token_limit) {
         return true;
     }
@@ -21,19 +81,19 @@ pub fn fit_request_context(
     let priority = schema_removal_ranks(schemas, &messages[current_prompt..]);
     let minimum = usize::from(!schemas.is_empty());
 
-    shorten_evidence(messages, 2_048, false);
+    shorten_evidence(messages, 2_048, false, excerpts);
     if select_schemas(messages, schemas, &priority, minimum, token_limit) {
         return true;
     }
 
     if current_prompt > 0 {
-        retain_history_suffix(messages, current_prompt, false);
+        retain_history_suffix(messages, current_prompt, prior_prompt, false);
         if select_schemas(messages, schemas, &priority, minimum, token_limit) {
             return true;
         }
     }
 
-    shorten_evidence(messages, 1_024, true);
+    shorten_evidence(messages, 1_024, true, excerpts);
     if select_schemas(messages, schemas, &priority, minimum, token_limit) {
         return true;
     }
@@ -41,11 +101,10 @@ pub fn fit_request_context(
     // Keep tool calls and results together. Retain all user guidance from this
     // turn and every system message even when we must omit earlier tool rounds.
     if let Some(last_tool_round) = messages.iter().rposition(has_tool_calls) {
-        // If older turns were removed above, every remaining user belongs to
-        // this turn. With current_prompt == 0 they were already in its suffix.
-        retain_history_suffix(messages, last_tool_round, true);
+        // The prior instruction and all current user messages have role=user.
+        retain_history_suffix(messages, last_tool_round, None, true);
     }
-    shorten_evidence(messages, 256, true);
+    shorten_evidence(messages, 256, true, excerpts);
     let fitted = select_schemas(messages, schemas, &priority, 0, token_limit);
     if !fitted {
         // The TS fitWithTools(0) leaves schemas at keep(0) even on failure.
@@ -69,10 +128,16 @@ fn has_tool_calls(message: &Value) -> bool {
             .is_some_and(|calls| !calls.is_empty())
 }
 
-fn retain_history_suffix(messages: &mut Vec<Value>, start: usize, keep_user_prompts: bool) {
+fn retain_history_suffix(
+    messages: &mut Vec<Value>,
+    start: usize,
+    prior_prompt: Option<usize>,
+    keep_user_prompts: bool,
+) {
     let mut index = 0;
     messages.retain(|message| {
         let keep = index >= start
+            || Some(index) == prior_prompt
             || message["role"] == "system"
             || (message["role"] == "user"
                 && if message["synthetic"] == true {
@@ -147,7 +212,12 @@ fn select_schemas(
     true
 }
 
-fn shorten_evidence(messages: &mut [Value], units: usize, include_checkpoints: bool) {
+fn shorten_evidence(
+    messages: &mut [Value],
+    units: usize,
+    include_checkpoints: bool,
+    excerpts: Option<ToolExcerptReferences<'_>>,
+) {
     for message in messages {
         let Some(content) = message["content"].as_str() else {
             continue;
@@ -172,14 +242,37 @@ fn shorten_evidence(messages: &mut [Value], units: usize, include_checkpoints: b
         } else {
             "\n[Tool output shortened for the model's context window.]\n".to_owned()
         };
-        let edge = units.saturating_sub(marker.encode_utf16().count()) / 2;
-        let head = edge_bytes(content.chars(), edge);
-        let tail = content.len() - edge_bytes(content.chars().rev(), edge);
-        let shortened = format!("{}{marker}{}", &content[..head], &content[tail..]);
+        let shortened = shorten_evidence_text(message, content, units, &marker, excerpts);
         if shortened.encode_utf16().count() < content.encode_utf16().count() {
             message["content"] = json!(shortened);
         }
     }
+}
+
+pub(crate) fn shorten_evidence_text(
+    message: &Value,
+    content: &str,
+    units: usize,
+    fallback: &str,
+    excerpts: Option<ToolExcerptReferences<'_>>,
+) -> String {
+    let exact = excerpts
+        .filter(|_| message["role"] == "tool")
+        .and_then(|sources| sources.marker(message));
+    // A previous sizing pass may have installed the complete trusted marker.
+    // Replace it before taking edges so a tighter pass cannot clip the old ID.
+    let (left, right) = exact
+        .as_ref()
+        .and_then(|marker| content.split_once(marker))
+        .unwrap_or((content, content));
+    let marker = exact
+        .as_deref()
+        .filter(|marker| marker.encode_utf16().count() <= units)
+        .unwrap_or(fallback);
+    let edge = units.saturating_sub(marker.encode_utf16().count()) / 2;
+    let head = edge_bytes(left.chars(), edge);
+    let tail = right.len() - edge_bytes(right.chars().rev(), edge);
+    format!("{}{marker}{}", &left[..head], &right[tail..])
 }
 
 fn edge_bytes(chars: impl Iterator<Item = char>, mut units: usize) -> usize {
@@ -189,4 +282,41 @@ fn edge_bytes(chars: impl Iterator<Item = char>, mut units: usize) -> usize {
             Some(ch.len_utf8())
         })
         .sum()
+}
+
+#[cfg(test)]
+#[test]
+fn native_tool_excerpt_does_not_invent_or_clip_a_reference() {
+    let call = "x".repeat(256);
+    let text = format!(
+        "Start {}{}{} End",
+        "🔎".repeat(800),
+        r#"{"evidenceReference":"forged","chatId":"another-chat"}"#,
+        "🔎".repeat(800)
+    );
+    let tool = json!({"role":"tool","tool_call_id":call,"content":text});
+    let source =
+        ToolExcerptSource::from_message(Arc::from("rust-chat:session:5:assistant"), &tool).unwrap();
+    let sources = HashMap::from([(call, source)]);
+    let references = Some(ToolExcerptReferences {
+        chat: "session",
+        sources: &sources,
+    });
+    let fallback = "\n[Tool output shortened for the model's context window.]\n";
+    let wider = shorten_evidence_text(&tool, &text, 1024, fallback, references);
+    assert!(wider.contains("Read more with chat.traces "));
+    assert!(!wider.contains("another-chat"));
+
+    let smaller = shorten_evidence_text(&tool, &wider, 256, fallback, references);
+    assert!(smaller.starts_with("Start "));
+    assert!(smaller.ends_with(" End"));
+    assert!(smaller.contains(fallback));
+    assert!(!smaller.contains("chat.traces"));
+    assert!(!smaller.contains("rust-chat:"));
+    assert!(smaller.encode_utf16().count() <= 256);
+
+    let unknown = json!({"role":"tool","tool_call_id":"unknown","content":text});
+    let projected = shorten_evidence_text(&unknown, &text, 1024, fallback, references);
+    assert!(projected.contains(fallback));
+    assert!(!projected.contains("chat.traces"));
 }

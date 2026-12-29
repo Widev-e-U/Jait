@@ -1,0 +1,21 @@
+#!/bin/sh
+printf '%s|%s\n' "${GH_TOKEN:-}" "$*" >> "$HOME/fake-bin/gh-calls.log"
+case "$1" in
+  --version) echo "gh version 2.99.0 (fixture)"; exit 0 ;;
+esac
+[ "${GH_TOKEN:-}" = good-token ] || { echo "HTTP 401: Bad credentials" >&2; exit 1; }
+case "$1 $2" in
+  "api --hostname") printf '%s' '{"login":"octo-owner"}' ;;
+  "pr list") printf '%s' '[{"number":7,"url":"https://github.com/acme/widget/pull/7","title":"Feature","state":"OPEN","baseRefName":"main","headRefName":"feature"}]' ;;
+  "pr view")
+    case "$*" in
+      *"--json statusCheckRollup") printf '%s' '{"statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-01-01T00:00:00Z","completedAt":"2026-01-01T00:01:00Z"}]}' ;;
+      *) printf '%s' '{"number":7,"url":"https://github.com/acme/widget/pull/7","title":"Feature","body":"Feature notes","state":"OPEN","baseRefName":"main","headRefName":"feature"}' ;;
+    esac ;;
+  "pr diff") printf '%s' 'diff --git a/example.txt b/example.txt' ;;
+  "pr comment"|"pr review"|"pr edit"|"pr close"|"pr merge")
+    case "$*" in
+      *"--body-file -") cat > "$HOME/fake-bin/$2-body" ;;
+    esac ;;
+  *) exit 2 ;;
+esac

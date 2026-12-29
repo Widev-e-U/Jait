@@ -180,39 +180,21 @@ async fn approve_next_consent(client: &reqwest::Client, base: &str, token: &str)
 #[tokio::test]
 async fn provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary() {
     let stub_dir = scratch_dir("codex-stub");
-    let codex_bin = stub_dir.join("codex-stub");
-    write_executable(
-        &codex_bin,
-        r#"#!/bin/sh
-set -eu
-if [ "$1" != "app-server" ] || [ "$2" != "--stdio" ]; then
-  echo "unexpected args: $*" >&2
-  exit 2
-fi
-if [ -n "${OPENAI_API_KEY:-}" ]; then
-  echo "OPENAI_API_KEY must be empty" >&2
-  exit 3
-fi
-printf '%s\n' "${CODEX_HOME:-}" > "${CODEX_HOME}/reset-credit-marker"
-while IFS= read -r line; do
-  case "$line" in
-    *'"method":"initialize"'*)
-      printf '{"id":1,"result":{"serverInfo":{"name":"stub"}}}\n'
-      ;;
-    *'"method":"account/rateLimitResetCredit/consume"'*)
-      printf '%s\n' "$line" > "${CODEX_HOME}/reset-credit-input"
-      case "$line" in
-        *'"creditId":"upstream-fail"'*)
-          printf '{"id":2,"error":{"code":-32000,"message":"Codex temporarily unavailable"}}\n'
-          ;;
-        *) printf '{"id":2,"result":{"outcome":"reset"}}\n' ;;
-      esac
-      exit 0
-      ;;
-  esac
-done
-"#,
-    );
+    let script = include_str!("fixtures/offline-commands/codex-stub");
+    let codex_bin = if let Some(path) = std::env::var_os("JAIT_TEST_RESET_CREDIT_STUB") {
+        let path = PathBuf::from(path);
+        assert_eq!(
+            path,
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/offline-commands/codex-stub")
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), script.as_bytes());
+        path
+    } else {
+        let path = stub_dir.join("codex-stub");
+        write_executable(&path, script);
+        path
+    };
 
     let gateway = Gateway::spawn(
         "batch1-providers",
@@ -387,6 +369,54 @@ done
         "{}/api/provider-usage/codex/{codex_id}/reset-credit",
         gateway.base
     );
+    let marker = gateway
+        .state_dir
+        .join("provider-accounts")
+        .join(&codex_id)
+        .join("reset-credit-marker");
+    for raw in [
+        r#"{"idempotencyKey":"first","idempotencyKey":"k","creditId":"c"}"#,
+        r#"{"idempotencyKey":null,"idempotency\u004bey":"k","creditId":"c"}"#,
+        r#"{"idempotencyKey":"k","creditId":"first","creditId":"c"}"#,
+        r#"{"idempotencyKey":"k","creditId":null,"credit\u0049d":"c"}"#,
+    ] {
+        let rejected = client
+            .post(&reset_url)
+            .bearer_auth(&owner)
+            .header("content-type", "application/json")
+            .body(raw)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), 400);
+        assert!(
+            !marker.try_exists().unwrap(),
+            "ambiguous reset launched the provider"
+        );
+    }
+    let nested = client
+        .post(&reset_url)
+        .bearer_auth(&owner)
+        .json(&json!({
+            "idempotencyKey": " k ", "creditId": "c",
+            "metadata": {"idempotencyKey": "first", "creditId": "first"}
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(nested.status(), 200);
+    assert_eq!(
+        nested.json::<Value>().await.unwrap(),
+        json!({"outcome":"reset"})
+    );
+    let input = marker.with_file_name("reset-credit-input");
+    let recorded: Value = serde_json::from_slice(&std::fs::read(&input).unwrap()).unwrap();
+    assert_eq!(
+        recorded["params"],
+        json!({"idempotencyKey":"k","creditId":"c"})
+    );
+    std::fs::remove_file(&input).unwrap();
+    std::fs::remove_file(&marker).unwrap();
     let reset = |idempotency_key: &str, credit_id: &str| {
         client
             .post(&reset_url)
@@ -426,11 +456,6 @@ done
         reset_ok.json::<Value>().await.unwrap(),
         json!({ "outcome": "reset" })
     );
-    let marker = gateway
-        .state_dir
-        .join("provider-accounts")
-        .join(&codex_id)
-        .join("reset-credit-marker");
     assert!(marker.is_file(), "expected isolated CODEX_HOME marker");
     let native_request: Value = serde_json::from_slice(
         &std::fs::read(marker.with_file_name("reset-credit-input")).unwrap(),
@@ -736,46 +761,32 @@ exec "{real_git}" "$@"
 async fn gateway_update_apply_stages_validates_and_hands_off_to_systemd_through_the_binary() {
     let stub_dir = scratch_dir("batch1-update-stubs");
     let npm_bin = stub_dir.join("npm-stub");
-    let systemctl_bin = stub_dir.join("systemctl-stub");
-    let receipt = stub_dir.join("systemctl-receipt.txt");
+    let systemd_run_bin = stub_dir.join("systemd-run-stub");
+    let receipt = stub_dir.join("activation-args.txt");
+    let linked = stub_dir.join("link-runtime-entry");
+    let live = stub_dir.join("live");
+    std::fs::create_dir(&live).unwrap();
+    std::fs::write(
+        live.join("package.json"),
+        r#"{"name":"@jait/gateway","version":"8.8.8"}"#,
+    )
+    .unwrap();
 
-    write_executable(
-        &npm_bin,
-        r#"#!/bin/sh
-set -eu
-prefix=""
-ignore_scripts=0
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --prefix) prefix="$2"; shift 2 ;;
-    --ignore-scripts) ignore_scripts=1; shift ;;
-    *) shift ;;
-  esac
-done
-if [ "$ignore_scripts" -ne 1 ] || [ -z "$prefix" ]; then
-  echo "missing required npm staging flags" >&2
-  exit 2
-fi
-pkg="$prefix/lib/node_modules/@jait/gateway"
-mkdir -p "$pkg/bin" "$pkg/dist" "$pkg/web-dist"
-printf '{"name":"@jait/gateway","version":"9.9.9","dependencies":{}}\n' > "$pkg/package.json"
-printf '#!/usr/bin/env node\n' > "$pkg/bin/jait.mjs"
-printf 'export {};\n' > "$pkg/dist/index.js"
-printf '<!doctype html><html></html>\n' > "$pkg/web-dist/index.html"
-"#,
-    );
-
-    write_executable(
-        &systemctl_bin,
-        &format!(
-            r#"#!/bin/sh
-set -eu
-printf '%s|%s\n' "$*" "${{JAIT_STAGED_UPDATE_VERSION:-}}" > "{}"
-"#,
-            receipt.display()
-        ),
-    );
-
+    let (npm_bin, systemd_run_bin) =
+        if let Some(fixtures) = std::env::var_os("JAIT_TEST_UPDATE_COMMAND_STUBS") {
+            let fixtures = PathBuf::from(fixtures);
+            (fixtures.join("npm-stub"), fixtures.join("systemd-run-stub"))
+        } else {
+            write_executable(
+                &npm_bin,
+                include_str!("fixtures/update-command-stubs/npm-stub"),
+            );
+            write_executable(
+                &systemd_run_bin,
+                include_str!("fixtures/update-command-stubs/systemd-run-stub"),
+            );
+            (npm_bin, systemd_run_bin)
+        };
     let gateway = Gateway::spawn(
         "batch1-update-apply",
         &[
@@ -786,8 +797,13 @@ printf '%s|%s\n' "$*" "${{JAIT_STAGED_UPDATE_VERSION:-}}" > "{}"
                 npm_bin.to_string_lossy().into_owned(),
             ),
             (
-                "JAIT_UPDATE_SYSTEMCTL_BIN",
-                systemctl_bin.to_string_lossy().into_owned(),
+                "JAIT_UPDATE_SYSTEMD_RUN_BIN",
+                systemd_run_bin.to_string_lossy().into_owned(),
+            ),
+            ("JAIT_GATEWAY_LIVE_DIR", live.to_string_lossy().into_owned()),
+            (
+                "JAIT_TEST_UPDATE_STUBS",
+                stub_dir.to_string_lossy().into_owned(),
             ),
         ],
         None,
@@ -807,6 +823,33 @@ printf '%s|%s\n' "$*" "${{JAIT_STAGED_UPDATE_VERSION:-}}" > "{}"
         .unwrap();
     assert_eq!(unauth.status(), 401);
 
+    std::fs::write(&linked, "").unwrap();
+    let rejected = client
+        .post(format!("{}/api/update/apply", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({ "version": "9.9.9" }))
+        .send()
+        .await
+        .unwrap();
+    let status = rejected.status();
+    let body: Value = rejected.json().await.unwrap();
+    assert_eq!(status, 500, "{body}");
+    assert!(
+        body["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("dist/index.js:"),
+        "{body}"
+    );
+    assert!(!receipt.exists());
+    assert_eq!(
+        std::fs::read_dir(gateway.state_dir.join("updates"))
+            .unwrap()
+            .count(),
+        0
+    );
+    std::fs::remove_file(&linked).unwrap();
+
     let applied = client
         .post(format!("{}/api/update/apply", gateway.base))
         .bearer_auth(&owner)
@@ -822,10 +865,22 @@ printf '%s|%s\n' "$*" "${{JAIT_STAGED_UPDATE_VERSION:-}}" > "{}"
     assert_eq!(body["message"], "Updated to 9.9.9. Restarting...");
 
     let recorded = std::fs::read_to_string(&receipt).unwrap();
+    let args = recorded.lines().collect::<Vec<_>>();
+    assert_eq!(args.len(), 9);
+    assert_eq!(&args[..2], &["--user", "--collect"]);
+    assert!(args[2].starts_with("--unit=jait-update-"));
+    assert_eq!(args[3], "--property=Type=exec");
     assert_eq!(
-        recorded.trim(),
-        "restart --no-block jait-gateway-test|9.9.9"
+        Path::new(args[4]).file_name(),
+        Path::new(env!("CARGO_BIN_EXE_jait-gateway")).file_name()
     );
+    assert_eq!(args[5], "__jait-activate-update");
+    let plan_path = Path::new(args[6]);
+    assert!(plan_path.starts_with(gateway.state_dir.join("updates")));
+    let plan: Value = serde_json::from_slice(&std::fs::read(plan_path).unwrap()).unwrap();
+    assert_eq!(plan["newVersion"], "9.9.9");
+    assert_eq!(plan["previousVersion"], "8.8.8");
+    assert_eq!(args[7], "jait-gateway-test");
 
     let _ = std::fs::remove_dir_all(&stub_dir);
 }

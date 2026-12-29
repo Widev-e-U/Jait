@@ -1,4 +1,4 @@
-//! Local preview process ownership; deliberately not connected to the runtime.
+//! Local preview process and isolated public browser ownership.
 //! One host belongs to one authenticated owner and must be serialized by its caller.
 //! Launch authorization remains the responsibility of `LocalPreviewRunner`'s
 //! trusted authority. This slice does not create browsers or implement HTTP APIs.
@@ -32,6 +32,11 @@ enum Effect {
         task: JoinHandle<Result<PreviewProcess, PreviewStartError>>,
     },
     Running(PreviewProcess),
+    /// No project process, port mapping or local readiness probe.
+    Public {
+        url: url::Url,
+        revoked: ProcessCancellation,
+    },
     Cleaning(JoinHandle<Result<(), String>>),
     /// A cleanup error cannot be treated as proof that the process group is gone.
     CleanupUnconfirmed,
@@ -39,13 +44,18 @@ enum Effect {
 
 const OUTPUT_QUEUE_CAPACITY: usize = 64;
 
-/// A live origin bound to the exact readiness peer, owner, chat and generation
-/// that acquired process launch consent. This does not own the preview process.
+enum OriginReadiness {
+    Project(PreviewReadiness),
+    Public(ProcessCancellation),
+}
+
+/// A live origin bound to the owner, chat and generation that acquired consent.
+/// A project origin also carries its exact readiness peer.
 pub struct ReadyPreviewOrigin {
     owner: String,
     session_id: String,
     url: url::Url,
-    readiness: PreviewReadiness,
+    readiness: OriginReadiness,
 }
 
 impl ReadyPreviewOrigin {
@@ -61,12 +71,18 @@ impl ReadyPreviewOrigin {
         &self.url
     }
 
-    pub fn peer(&self) -> SocketAddr {
-        self.readiness.peer
+    pub fn peer(&self) -> Option<SocketAddr> {
+        match &self.readiness {
+            OriginReadiness::Project(probe) => Some(probe.peer),
+            OriginReadiness::Public(_) => None,
+        }
     }
 
     pub fn is_current(&self) -> bool {
-        self.readiness.is_current()
+        match &self.readiness {
+            OriginReadiness::Project(probe) => probe.is_current(),
+            OriginReadiness::Public(revoked) => !revoked.is_cancelled(),
+        }
     }
 }
 
@@ -121,14 +137,21 @@ impl PreviewHost {
         if session.generation != generation || session.status != PreviewStatus::Ready {
             return None;
         }
-        let Effect::Running(process) = self.effects.get(session_id)? else {
-            return None;
+        let (url, readiness) = match self.effects.get(session_id)? {
+            Effect::Running(process) => (
+                url::Url::parse(&process.url).ok()?,
+                OriginReadiness::Project(process.readiness()?),
+            ),
+            Effect::Public { url, revoked } if !revoked.is_cancelled() => {
+                (url.clone(), OriginReadiness::Public(revoked.clone()))
+            }
+            _ => return None,
         };
         Some(ReadyPreviewOrigin {
             owner: self.owner_id.clone(),
             session_id: session_id.to_owned(),
-            url: url::Url::parse(&process.url).ok()?,
-            readiness: process.readiness()?,
+            url,
+            readiness,
         })
     }
 
@@ -137,7 +160,7 @@ impl PreviewHost {
         session_id: &str,
         generation: PreviewGeneration,
     ) -> Option<SocketAddr> {
-        Some(self.ready_origin(session_id, generation)?.peer())
+        self.ready_origin(session_id, generation)?.peer()
     }
 
     /// Transfer a bounded batch of process output into the owning generation's log.
@@ -178,6 +201,35 @@ impl PreviewHost {
             session.generation,
             "Preview process exited".to_owned(),
         )
+    }
+
+    /// Reserve a browser slot after URL review. No executable project parameters
+    /// are accepted. The viewer stays in Starting until its launch is verified.
+    #[cfg(unix)]
+    pub(crate) fn start_public(
+        &mut self,
+        session_id: &str,
+        url: url::Url,
+    ) -> Result<PreviewGeneration, &'static str> {
+        let PreviewAction::Start(generation) = self.owner.start(session_id, true)? else {
+            return Err("Cannot reserve browser session");
+        };
+        self.effects.insert(
+            session_id.to_owned(),
+            Effect::Public {
+                url,
+                revoked: ProcessCancellation::default(),
+            },
+        );
+        self.owner.started(
+            session_id,
+            generation,
+            PreviewResources {
+                runner: None,
+                browser: None,
+            },
+        );
+        Ok(generation)
     }
 
     /// Admission is synchronous; the caller can subsequently cancel startup.
@@ -349,6 +401,10 @@ impl PreviewHost {
         generation: PreviewGeneration,
     ) -> Result<(), String> {
         self.output.remove(session_id);
+        if let Some(Effect::Public { revoked, .. }) = self.effects.get(session_id) {
+            revoked.cancel();
+            self.effects.remove(session_id);
+        }
         if let Some(Effect::Starting { cancel, task }) = self.effects.get_mut(session_id) {
             cancel.cancel();
             let result = task.await;
@@ -408,6 +464,7 @@ impl Drop for PreviewHost {
                     cancel.cancel();
                     task.abort();
                 }
+                Effect::Public { revoked, .. } => revoked.cancel(),
                 Effect::Cleaning(task) => task.abort(),
                 _ => {}
             }
@@ -425,6 +482,35 @@ mod tests {
         num::NonZeroU16,
         sync::atomic::{AtomicUsize, Ordering},
     };
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn public_browser_has_no_project_endpoint_and_revokes_stale_handles() {
+        let runner = Arc::new(LocalPreviewRunner::new(
+            ProcessPool::new(NonZeroU16::MIN),
+            Arc::new(|_| panic!("public browsers must never launch a project command")),
+        ));
+        let mut host = PreviewHost::new("owner".into(), 1, runner).unwrap();
+        let url = url::Url::parse("https://example.com/").unwrap();
+        let generation = host.start_public("chat", url.clone()).unwrap();
+        let origin = host.ready_origin("chat", generation).unwrap();
+        assert_eq!(origin.url(), &url);
+        assert!(origin.is_current());
+        assert_eq!(origin.peer(), None);
+        assert!(host.running_endpoint("chat").is_none());
+        assert!(host.ready_origin("other", generation).is_none());
+        assert!(host.start_public("other", url.clone()).is_err());
+        assert!(host.start_public("chat", url.clone()).is_err());
+        assert!(host.set_shared("chat", false));
+        assert!(!host.state("chat").unwrap().shared_with_agent);
+        host.stop("chat").await.unwrap();
+        assert!(!origin.is_current());
+        let next = host.start_public("chat", url).unwrap();
+        assert!(host.ready_origin("chat", generation).is_none());
+        let current = host.ready_origin("chat", next).unwrap();
+        drop(host);
+        assert!(!current.is_current());
+    }
 
     #[cfg(unix)]
     #[tokio::test]
@@ -513,7 +599,7 @@ mod tests {
             origin.url().as_str(),
             format!("http://localhost:{}/", peer.port())
         );
-        assert_eq!(origin.peer(), peer);
+        assert_eq!(origin.peer(), Some(peer));
         assert!(origin.is_current());
         host.stop("session").await.unwrap();
         assert_eq!(host.ready_origin_peer("session", first), None);

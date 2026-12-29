@@ -8,7 +8,7 @@ use crate::tools::{
 };
 use jait_gateway_code_mode as guest;
 use serde_json::{Value, json};
-use std::{future::Future, pin::Pin, process::Stdio, rc::Rc, time::Duration};
+use std::{collections::HashMap, future::Future, pin::Pin, process::Stdio, rc::Rc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::Command,
@@ -103,11 +103,22 @@ fn validate(tool: &Value, args: &Value) -> Result<Value, String> {
 pub(crate) async fn run(
     input: &Value,
     catalog: Vec<Value>,
+    invoke: impl Invoke + Send,
+) -> ToolResult {
+    run_with_aliases(input, catalog, HashMap::new(), invoke).await
+}
+
+/// Only the MCP caller supplies aliases. Each one still has to resolve to a
+/// unique, eligible entry in the filtered catalog at the point of use.
+pub(crate) async fn run_with_aliases(
+    input: &Value,
+    catalog: Vec<Value>,
+    aliases: HashMap<String, String>,
     mut invoke: impl Invoke + Send,
 ) -> ToolResult {
     let Some(code) = input["code"]
         .as_str()
-        .filter(|s| !s.trim().is_empty() && s.encode_utf16().count() <= 32768)
+        .filter(|s| !crate::text::js_trim(s).is_empty() && s.encode_utf16().count() <= 32768)
     else {
         return ToolResult::message(false, "Supply 1–32768 characters of Rune.");
     };
@@ -115,7 +126,7 @@ pub(crate) async fn run(
         return ToolResult::message(false, "Code Mode is busy.");
     };
     let mut actions = vec![];
-    let result = execute(code, catalog, &mut invoke, &mut actions).await;
+    let result = execute(code, catalog, &aliases, &mut invoke, &mut actions).await;
     let summary = if actions.is_empty() {
         String::new()
     } else {
@@ -134,6 +145,7 @@ pub(crate) async fn run(
 async fn execute(
     code: &str,
     mut catalog: Vec<Value>,
+    aliases: &HashMap<String, String>,
     invoke: &mut (dyn Invoke + Send),
     actions: &mut Vec<String>,
 ) -> Result<Option<Value>, String> {
@@ -202,10 +214,13 @@ async fn execute(
             }
             guest::Message::Call { name, args } => {
                 validate_name(&name)?;
-                let mut matching = catalog.iter().filter(|d| d["name"] == name);
+                let requested = name;
+                let name = aliases.get(&requested).unwrap_or(&requested);
+                let mut matching = catalog.iter().filter(|d| d["name"] == name.as_str());
                 let Some(tool) = matching.next().filter(|_| matching.next().is_none()) else {
-                    return Err(format!("Unavailable tool: {name}"));
+                    return Err(format!("Unavailable tool: {requested}"));
                 };
+                let name = name.clone();
                 let input = validate(tool, &args)?;
                 actions.push(name.clone());
                 let mut result = invoke.invoke(name, input).await?;

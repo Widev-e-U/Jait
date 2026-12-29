@@ -66,6 +66,28 @@ pub enum SubmitOutcome {
     Forbidden,
     Answered,
 }
+#[derive(Clone, Copy)]
+enum InputAccess<'a> {
+    Any,
+    IfRecorded(Option<&'a str>),
+    RequiredOwner(&'a str),
+}
+
+impl InputAccess<'_> {
+    fn check(self, owner: Option<&str>) -> Result<(), SubmitOutcome> {
+        let owner = owner.filter(|owner| !owner.is_empty());
+        match self {
+            Self::Any => Ok(()),
+            Self::IfRecorded(user) if owner.is_none() || owner == user => Ok(()),
+            Self::RequiredOwner(_) if owner.is_none_or(|owner| js_trim(owner).is_empty()) => {
+                Err(SubmitOutcome::Answered)
+            }
+            Self::RequiredOwner(user) if owner == Some(user) => Ok(()),
+            _ => Err(SubmitOutcome::Forbidden),
+        }
+    }
+}
+
 struct Registry {
     pending: Mutex<Vec<Pending>>,
     on_request: Observer,
@@ -91,6 +113,18 @@ impl Registry {
         InputHandle { id, result }
     }
     fn list(&self, session: Option<&str>, user: Option<&str>) -> Vec<InputRequest> {
+        let access = match user.filter(|user| !user.is_empty()) {
+            Some(user) => InputAccess::IfRecorded(Some(user)),
+            None => InputAccess::Any,
+        };
+        self.list_with_access(session, access)
+    }
+
+    fn list_with_access(
+        &self,
+        session: Option<&str>,
+        access: InputAccess<'_>,
+    ) -> Vec<InputRequest> {
         self.pending
             .lock()
             .unwrap()
@@ -101,14 +135,7 @@ impl Registry {
                     .filter(|s| !s.is_empty())
                     .is_none_or(|s| s == r.session_id)
             })
-            .filter(|r| {
-                user.filter(|s| !s.is_empty()).is_none_or(|u| {
-                    r.user_id
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .is_none_or(|owner| owner == u)
-                })
-            })
+            .filter(|r| access.check(r.user_id.as_deref()).is_ok())
             .cloned()
             .collect()
     }
@@ -117,23 +144,15 @@ impl Registry {
         id: &str,
         value: InputResult,
         status: &str,
-        user: Option<&str>,
-        timeout: bool,
+        access: InputAccess<'_>,
     ) -> SubmitOutcome {
         let entry = {
             let mut pending = self.pending.lock().unwrap();
             let Some(index) = pending.iter().position(|e| e.request.id == id) else {
                 return SubmitOutcome::Answered;
             };
-            if !timeout
-                && pending[index]
-                    .request
-                    .user_id
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .is_some_and(|owner| Some(owner) != user)
-            {
-                return SubmitOutcome::Forbidden;
+            if let Err(outcome) = access.check(pending[index].request.user_id.as_deref()) {
+                return outcome;
             }
             pending.remove(index)
         };
@@ -468,12 +487,42 @@ impl UserQuestionService {
     pub fn list_pending(&self, session: Option<&str>, user: Option<&str>) -> Vec<InputRequest> {
         self.registry.list(session, user)
     }
+    pub(crate) fn list_owned_pending(
+        &self,
+        session: Option<&str>,
+        user: &str,
+    ) -> Vec<InputRequest> {
+        self.registry
+            .list_with_access(session, InputAccess::RequiredOwner(user))
+    }
+    pub(crate) fn owned_pending_identities(&self, user: &str) -> Vec<(String, String)> {
+        let access = InputAccess::RequiredOwner(user);
+        self.registry
+            .pending
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|entry| &entry.request)
+            .filter(|request| access.check(request.user_id.as_deref()).is_ok())
+            .map(|request| (request.id.clone(), request.session_id.clone()))
+            .collect()
+    }
+    pub(crate) fn resolve_owned(&self, id: &str, result: InputResult, user: &str) -> SubmitOutcome {
+        let status = if result.is_some() {
+            "submitted"
+        } else {
+            "cancelled"
+        };
+        self.registry
+            .resolve(id, result, status, InputAccess::RequiredOwner(user))
+    }
     pub fn submit_outcome(&self, id: &str, result: Value, user: Option<&str>) -> SubmitOutcome {
         self.registry
-            .resolve(id, Some(result), "submitted", user, false)
+            .resolve(id, Some(result), "submitted", InputAccess::IfRecorded(user))
     }
     pub fn cancel_outcome(&self, id: &str, user: Option<&str>) -> SubmitOutcome {
-        self.registry.resolve(id, None, "cancelled", user, false)
+        self.registry
+            .resolve(id, None, "cancelled", InputAccess::IfRecorded(user))
     }
     pub fn submit(&self, id: &str, result: Value, user: Option<&str>) -> bool {
         self.submit_outcome(id, result, user) == SubmitOutcome::Submitted
@@ -577,7 +626,7 @@ impl SecretInputService {
         (self.registry.on_request)(request.clone());
         let task = tokio::spawn(async move {
             tokio::time::sleep_until(deadline).await;
-            registry.resolve(&id, None, "timeout", None, true);
+            registry.resolve(&id, None, "timeout", InputAccess::Any);
         });
         {
             let mut pending = self.registry.pending.lock().unwrap();
@@ -593,12 +642,17 @@ impl SecretInputService {
         self.registry.list(session, user)
     }
     pub fn submit(&self, id: &str, secret: String, user: Option<&str>) -> bool {
-        self.registry
-            .resolve(id, Some(Value::String(secret)), "submitted", user, false)
-            == SubmitOutcome::Submitted
+        self.registry.resolve(
+            id,
+            Some(Value::String(secret)),
+            "submitted",
+            InputAccess::IfRecorded(user),
+        ) == SubmitOutcome::Submitted
     }
     pub fn cancel(&self, id: &str, user: Option<&str>) -> bool {
-        self.registry.resolve(id, None, "cancelled", user, false) == SubmitOutcome::Submitted
+        self.registry
+            .resolve(id, None, "cancelled", InputAccess::IfRecorded(user))
+            == SubmitOutcome::Submitted
     }
 }
 

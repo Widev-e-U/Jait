@@ -281,21 +281,8 @@ impl Task<'_> {
             .executor
             .execute(tool, input, &ctx, Default::default())
             .await
-            .map_err(|_| "Browser action unavailable")?;
-        let result = task_tool_result(tool, result);
-        if let Some(emit) = &ctx.on_nested_event {
-            let mut event = json!({
-                "type":"tool_result",
-                "tool":tool,
-                "call_id":ctx.action_id,
-                "ok":result.ok,
-                "message":result.message,
-            });
-            if let Some(data) = &result.data {
-                event["data"] = data.clone();
-            }
-            emit(event);
-        }
+            .map(|value| task_tool_result(tool, value));
+        let result = super::report_step_result(&ctx, tool, result)?;
         self.check().await?;
         Ok(result)
     }
@@ -573,22 +560,45 @@ async fn report_capture(
             json!({"type":"tool_start", "tool":"browser.screenshot", "args":{}, "call_id":ctx.action_id}),
         );
     }
-    let outcome = effect.await.map_err(|_| UNAVAILABLE)?;
-    let message = if outcome.ok {
+    let outcome = effect.await.map_err(|_| UNAVAILABLE);
+    let ok = outcome.as_ref().is_ok_and(|value| value.ok);
+    let message = if ok {
         "Visual browser task capture"
     } else {
         "Screenshot unavailable or declined"
     };
     if let Some(emit) = &ctx.on_nested_event {
         emit(
-            json!({"type":"tool_result", "tool":"browser.screenshot", "ok":outcome.ok, "message":message, "call_id":ctx.action_id}),
+            json!({"type":"tool_result", "tool":"browser.screenshot", "ok":ok, "message":message, "call_id":ctx.action_id}),
         );
     }
-    if outcome.ok {
+    if outcome?.ok {
         Ok(())
     } else {
         Err("Screenshot unavailable or declined")
     }
+}
+
+// A task cannot replace the grant it is running under. Check the URL
+// before requesting navigation and bind the step to the sampled browser.
+fn pin_task_navigation(snapshot: &Value, args: &mut serde_json::Map<String, Value>) -> Checked<()> {
+    let current = url::Url::parse(snapshot["documentUrl"].as_str().ok_or(UNAVAILABLE)?)
+        .map_err(|_| UNAVAILABLE)?;
+    let target = url::Url::parse(js_trim(
+        args.get("url").and_then(Value::as_str).ok_or(INVALID)?,
+    ))
+    .map_err(|_| INVALID)?;
+    if current.origin() != target.origin() {
+        return Err(
+            "This task needs a different site. Open it separately with browser.open before starting a new task.",
+        );
+    }
+    let id = snapshot["browserId"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or(UNAVAILABLE)?;
+    args.insert("browserId".into(), json!(id));
+    Ok(())
 }
 
 fn supplied_steps(actions: &Value) -> Checked<Vec<(usize, Value)>> {
@@ -670,6 +680,9 @@ impl Task<'_> {
             args.remove("label");
             let action = args.remove("action").ok_or(INVALID)?;
             let tool = format!("browser.{}", action.as_str().ok_or(INVALID)?);
+            if tool == "browser.navigate" {
+                pin_task_navigation(&snapshot, args)?;
+            }
             let outcome = self.call(&tool, &entry["step"]).await?;
             if !outcome.ok {
                 return Ok(result(
@@ -700,7 +713,7 @@ pub(in crate::runtime) fn definition() -> Value {
         "selector":string,"name":string,"text":string,"documentUrl":string,"documentTimeOrigin":{"type":"number"}
     }});
     json!({"name":"browser.task","tier":"standard","category":"browser","source":"builtin",
-        "description":"Use the configured System One model to choose bounded actions in this chat's shared preview. Pass a task, optional exact action list or field values, or a one-use resumeToken and authorized text. Visual mode requires separate screenshot approval. Each action keeps normal permissions. Verify the final page.",
+        "description":"Use the configured System One model to choose bounded actions in this chat's shared browser. Open the desired site first. Tasks stay on the same origin. Pass a task, optional exact action list or field values, or a one-use resumeToken and authorized text. Visual mode requires separate screenshot approval. Each action keeps normal permissions. Verify the final page.",
         "parameters":{"type":"object","additionalProperties":false,"properties":{
             "task":{"type":"string","minLength":1,"maxLength":2000},"visual":{"type":"boolean"},"maxActions":{"type":"integer","minimum":1,"maximum":100},
             "fieldValues":{"type":"array","maxItems":30,"items":field},"resumeToken":string,"text":{"type":"string","maxLength":2000},
@@ -712,6 +725,24 @@ pub(in crate::runtime) fn definition() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn public_browser_task_preserves_the_original_session() {
+        let page = json!({"documentUrl":"https://example.test/a","browserId":"preview-7"});
+        let mut step = json!({"url":"https://example.test:443/b"});
+        pin_task_navigation(&page, step.as_object_mut().unwrap()).unwrap();
+        assert_eq!(step["browserId"], "preview-7");
+        for url in [
+            "https://another.test/",
+            "http://example.test/",
+            "https://example.test:80/",
+        ] {
+            let mut step = json!({"url":url});
+            let error = pin_task_navigation(&page, step.as_object_mut().unwrap()).unwrap_err();
+            assert!(error.contains("browser.open"));
+            assert!(step.get("browserId").is_none());
+        }
+    }
+
     #[test]
     fn tail_clipped_keeps_last_utf16_units_like_ts_slice() {
         assert_eq!(tail_clipped("abcdef", 3), "def");
@@ -853,14 +884,12 @@ mod tests {
             }).await;
             assert_eq!(result.is_ok(), ok);
             let captured = events.lock().unwrap();
-            assert_eq!(captured.len(), if throws { 1 } else { 2 });
-            if !throws {
-                assert_eq!(captured[1]["type"], "tool_result");
-                assert_eq!(captured[1]["tool"], "browser.screenshot");
-                assert_eq!(captured[1]["call_id"], ctx.action_id);
-                assert_eq!(captured[1]["ok"], ok);
-                assert!(captured[1].get("data").is_none());
-            }
+            assert_eq!(captured.len(), 2);
+            assert_eq!(captured[1]["type"], "tool_result");
+            assert_eq!(captured[1]["tool"], "browser.screenshot");
+            assert_eq!(captured[1]["call_id"], ctx.action_id);
+            assert_eq!(captured[1]["ok"], ok);
+            assert!(captured[1].get("data").is_none());
             assert!(
                 !serde_json::to_string(&*captured)
                     .unwrap()

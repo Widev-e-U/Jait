@@ -1,3 +1,7 @@
+pub use jait_gateway_providers::services::{
+    provider_reset_windows, subscription_usage_fetchers, usage_refresh_cache, usage_summary,
+};
+
 pub(crate) mod agent_work;
 pub mod json_state;
 pub mod node_credentials;
@@ -52,8 +56,6 @@ pub mod steering;
 
 pub(crate) mod notification_delivery;
 pub mod notifications;
-pub mod usage_refresh_cache;
-pub mod usage_summary;
 
 pub mod execution_guard;
 
@@ -61,7 +63,7 @@ pub mod user_secrets;
 
 pub mod assistant_profiles;
 pub mod background_command_continuation;
-pub mod background_command_monitor;
+pub use jait_gateway_execution::execution::background_command_monitor;
 pub mod browser_profiles;
 pub mod computer_control;
 pub mod email;
@@ -70,8 +72,6 @@ pub mod persona_profiles;
 pub mod persona_self_check;
 
 pub mod floorplan;
-
-pub mod provider_reset_windows;
 
 pub mod calendar;
 mod provider_http;
@@ -95,8 +95,6 @@ pub mod network_resources;
 pub mod jait_models;
 
 pub mod messenger_history;
-
-pub mod subscription_usage_fetchers;
 
 pub mod sub_agent_history;
 

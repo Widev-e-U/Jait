@@ -66,43 +66,43 @@ fn click_options(options: Option<OsClickOptions>) -> WindowsClickOptions {
     } else {
         1
     };
-    let mut mapped = WindowsClickOptions::default();
-    mapped.button = button(options.button);
-    mapped.clicks = clicks;
-    mapped
+    WindowsClickOptions {
+        button: button(options.button),
+        clicks,
+    }
 }
 
 fn type_options(options: Option<OsTypeOptions>) -> WindowsTypeOptions {
     let options = options.unwrap_or_default();
-    let mut mapped = WindowsTypeOptions::default();
-    mapped.delay_ms = milliseconds(options.delay_ms);
-    mapped
+    WindowsTypeOptions {
+        delay_ms: milliseconds(options.delay_ms),
+    }
 }
 
 fn key_options(options: Option<OsKeyOptions>) -> WindowsKeyOptions {
     let options = options.unwrap_or_default();
-    let mut mapped = WindowsKeyOptions::default();
-    mapped.hold_ms = milliseconds(options.hold_ms);
-    mapped
+    WindowsKeyOptions {
+        hold_ms: milliseconds(options.hold_ms),
+    }
 }
 
 fn scroll_options(options: Option<OsScrollOptions>) -> WindowsScrollOptions {
     let options = options.unwrap_or_default();
-    let mut mapped = WindowsScrollOptions::default();
-    mapped.x = options.x;
-    mapped.y = options.y;
-    mapped.direction = options.direction.map(direction).unwrap_or_default();
-    mapped.amount = options.amount;
-    mapped
+    WindowsScrollOptions {
+        x: options.x,
+        y: options.y,
+        direction: options.direction.map(direction).unwrap_or_default(),
+        amount: options.amount,
+    }
 }
 
 fn exec_options(options: Option<OsExecOptions>) -> WindowsExecOptions {
     let options = options.unwrap_or_default();
-    let mut mapped = WindowsExecOptions::default();
-    mapped.cwd = options.cwd;
-    mapped.env = options.env.unwrap_or_default().into_iter().collect();
-    mapped.timeout_ms = milliseconds(options.timeout_ms);
-    mapped
+    WindowsExecOptions {
+        cwd: options.cwd,
+        env: options.env.unwrap_or_default().into_iter().collect(),
+        timeout_ms: milliseconds(options.timeout_ms),
+    }
 }
 
 impl WindowsOsControlAdapter {

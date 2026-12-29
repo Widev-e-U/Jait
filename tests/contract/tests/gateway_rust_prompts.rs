@@ -276,7 +276,7 @@ fn shared_sections_modes_and_styles_are_exact() {
     let call = json!({"op":"nativeprompts.shared","modes":["agent","ask","plan","swarm","unknown"],"styles":["normal","simple","caveman","caveman-ultra","unknown",null]});
     let expected = reference(call.clone(), &directory());
     let data: Value = serde_json::from_str(include_str!(
-        "../../../packages/gateway-rust/crates/core/src/prompts/assets.json"
+        "../../../packages/gateway-rust/crates/prompts/src/assets.json"
     ))
     .unwrap();
     let strings = data["shared"]

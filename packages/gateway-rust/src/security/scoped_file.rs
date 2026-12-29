@@ -49,6 +49,16 @@ mod linux {
                 .open(root)?;
             Ok(Self { root })
         }
+        /// Adopt a directory handle supplied by the owning service.
+        pub(crate) fn from_directory(root: File) -> io::Result<Self> {
+            if !root.metadata()?.is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "expected a directory",
+                ));
+            }
+            Ok(Self { root })
+        }
         /// Open a previously authorized absolute root without following a link in any ancestor.
         pub(crate) fn open_canonical(root: &Path) -> io::Result<Self> {
             let path = root.strip_prefix("/").map_err(io::Error::other)?;
@@ -131,17 +141,20 @@ mod linux {
             Ok(file)
         }
         pub fn metadata(&self, path: &Path) -> io::Result<std::fs::Metadata> {
-            if path.as_os_str().is_empty() || path == Path::new(".") {
-                return self.root.metadata();
-            }
-            // O_PATH gets a descriptor without reading or activating a special file. With
-            // O_NOFOLLOW the last component can be a symlink descriptor, so reject it here.
-            let metadata = self.open_file(path, libc::O_PATH, 0)?.metadata()?;
+            let metadata = self.entry_metadata(path)?;
             if metadata.is_symlink() {
                 return Err(io::Error::from_raw_os_error(libc::ELOOP));
             }
             Ok(metadata)
         }
+        /// Stat an entry without following a final symlink or opening a special file.
+        pub(crate) fn entry_metadata(&self, path: &Path) -> io::Result<std::fs::Metadata> {
+            if path.as_os_str().is_empty() || path == Path::new(".") {
+                return self.root.metadata();
+            }
+            self.open_file(path, libc::O_PATH, 0)?.metadata()
+        }
+
         pub fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
             let mut data = Vec::new();
             self.open_regular(path)?

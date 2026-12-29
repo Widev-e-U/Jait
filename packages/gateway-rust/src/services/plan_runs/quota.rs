@@ -1,6 +1,7 @@
 //! Budget ready tasks by the selected provider. A lookup is scoped to one
 //! claim transaction, so an account update can take effect on the next wake.
-use super::NativeWorker;
+use super::{NativeWorker, TextTask, VerificationCheck};
+use crate::services::jait_models::{JaitBackend, decode_jait_model_id};
 use crate::services::users::UserService;
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, params};
@@ -12,7 +13,7 @@ const CHECK: &str = "check";
 #[derive(Default)]
 pub(crate) struct DispatchBudget {
     active: Vec<(String, String)>,
-    defaults: HashMap<String, String>,
+    defaults: HashMap<String, (JaitBackend, JaitBackend)>,
     availability: HashMap<(String, String), bool>,
     pub(crate) waiting: bool,
 }
@@ -25,29 +26,66 @@ impl DispatchBudget {
         }
     }
 
-    fn key(
+    // Match resolve_jait_llm_config without retaining credentials or model names.
+    fn native_key(
         &mut self,
         db: &Connection,
         owner: &str,
-        worker: &NativeWorker,
+        model: Option<&str>,
+        backend: Option<JaitBackend>,
     ) -> rusqlite::Result<String> {
-        match worker.selection() {
-            NativeWorker::None => Ok(CHECK.into()),
-            NativeWorker::Acp { provider_id, .. } => Ok(format!("acp:{provider_id}")),
-            NativeWorker::Jait {
-                model: Some(_),
-                backend: Some(backend),
-            } => Ok(format!("jait:{}", backend.as_str())),
-            _ => {
-                if let Some(key) = self.defaults.get(owner) {
-                    return Ok(key.clone());
+        let routed = |id: &str| decode_jait_model_id(crate::text::js_trim(id)).map(|r| r.backend);
+        let selected = match model.and_then(routed).or(backend) {
+            Some(b) => b,
+            None => {
+                if !self.defaults.contains_key(owner) {
+                    let settings = UserService::new(db).get_settings(owner)?;
+                    let default =
+                        JaitBackend::parse(&settings.jait_backend).unwrap_or(JaitBackend::OpenAi);
+                    let selected = settings
+                        .selected_model
+                        .as_deref()
+                        .and_then(routed)
+                        .unwrap_or(default);
+                    self.defaults.insert(owner.to_owned(), (default, selected));
                 }
-                let settings = UserService::new(db).get_settings(owner)?;
-                let key = format!("{}:{}", settings.chat_provider, settings.jait_backend);
-                self.defaults.insert(owner.to_owned(), key.clone());
-                Ok(key)
+                let (default, selected) = self.defaults[owner];
+                if model.is_some() { default } else { selected }
+            }
+        };
+        Ok(native_key(selected))
+    }
+
+    pub(super) fn admit_task(
+        &mut self,
+        db: &Connection,
+        owner: &str,
+        task: &TextTask,
+    ) -> rusqlite::Result<Option<Vec<String>>> {
+        let Some(worker) = self.admit(db, owner, &task.worker)? else {
+            return Ok(None);
+        };
+        let mut keys = Vec::new();
+        if worker != CHECK {
+            keys.push(worker);
+        }
+        // Reviews run serially. Reserve a provider only once, even when it
+        // also runs the worker. Optional reviews never put the task on hold.
+        for gate in &task.verification {
+            let VerificationCheck::Review { review } = &gate.check else {
+                continue;
+            };
+            let key = self.native_key(db, owner, review.model.as_deref(), review.backend)?;
+            if keys.contains(&key) {
+                continue;
+            }
+            if self.permits(db, owner, &key, gate.required) {
+                keys.push(key);
+            } else if gate.required {
+                return Ok(None);
             }
         }
+        Ok(Some(keys))
     }
 
     pub(super) fn admit(
@@ -56,29 +94,56 @@ impl DispatchBudget {
         owner: &str,
         worker: &NativeWorker,
     ) -> rusqlite::Result<Option<String>> {
-        let key = self.key(db, owner, worker)?;
+        let key = match worker.selection() {
+            NativeWorker::None => CHECK.into(),
+            NativeWorker::Acp { provider_id, .. } => format!("acp:{provider_id}"),
+            NativeWorker::Jait { model, backend } => {
+                self.native_key(db, owner, model.as_deref(), *backend)?
+            }
+            NativeWorker::Agent { .. } => return Ok(None),
+        };
+        Ok(self.permits(db, owner, &key, true).then_some(key))
+    }
+
+    fn permits(&mut self, db: &Connection, owner: &str, key: &str, required: bool) -> bool {
         if key == CHECK {
-            return Ok(Some(key));
+            return true;
         }
         if self
             .active
             .iter()
-            .filter(|(who, k)| who == owner && *k == key)
+            .filter(|(who, k)| who == owner && k == key)
             .count()
             >= PER_PROVIDER
         {
-            return Ok(None);
+            return false;
         }
-        let Some(kind) = provider_type(&key) else {
-            return Ok(Some(key));
+        let Some(kind) = provider_type(key) else {
+            return true;
         };
         let available = *self
             .availability
             .entry((owner.to_owned(), kind.to_owned()))
             .or_insert_with(|| available(db, owner, kind, Utc::now()).unwrap_or(true));
-        self.waiting |= !available;
-        Ok(available.then_some(key))
+        self.waiting |= required && !available;
+        available
     }
+}
+
+fn native_key(backend: JaitBackend) -> String {
+    format!("jait:{}", backend.as_str())
+}
+
+pub(in crate::services) fn native_available(
+    db: &Connection,
+    owner: &str,
+    keys: &[String],
+    backend: JaitBackend,
+) -> rusqlite::Result<bool> {
+    if !keys.contains(&native_key(backend)) {
+        return Ok(false);
+    }
+    available(db, owner, backend.as_str(), Utc::now())
 }
 
 fn provider_type(key: &str) -> Option<&str> {
@@ -133,7 +198,52 @@ fn available(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::jait_models::JaitBackend;
+
+    #[test]
+    fn plan_review_reserves_each_provider_once_and_keeps_optional_work_nonblocking() {
+        use crate::services::jait_models::encode_jait_model_id;
+        use serde_json::json;
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE provider_accounts(id TEXT,user_id TEXT,provider_type TEXT);
+            CREATE TABLE provider_usage(account_id TEXT,status TEXT,utilization REAL,resets_at TEXT);
+            INSERT INTO provider_accounts VALUES ('a','u','ollama');").unwrap();
+        let same = json!({"label":"same","review":{"criteria":"verify","model":"test","backend":"openai"}});
+        let routed = encode_jait_model_id(JaitBackend::Ollama, "node", "judge");
+        let mut task: TextTask = serde_json::from_value(json!({
+            "id":"task","title":"Review","worker":{"kind":"jait","model":"test","backend":"openai"},
+            "verification":[same,same,{"label":"other","review":{"criteria":"verify","model":routed}}]
+        })).unwrap();
+        let claim = |budget: &mut DispatchBudget, task: &TextTask| {
+            budget.admit_task(&db, "u", task).unwrap()
+        };
+        let keys = claim(&mut DispatchBudget::default(), &task).unwrap();
+        assert_eq!(keys, ["jait:openai", "jait:ollama"]);
+        let full = || DispatchBudget::new(vec![("u".into(), "jait:ollama".into()); PER_PROVIDER]);
+        assert!(claim(&mut full(), &task).is_none());
+        assert_eq!(
+            full().admit_task(&db, "other", &task).unwrap().unwrap(),
+            keys
+        );
+        task.verification[2].required = false;
+        assert_eq!(claim(&mut full(), &task).unwrap(), ["jait:openai"]);
+        db.execute(
+            "INSERT INTO provider_usage VALUES('a','rejected',NULL,NULL)",
+            [],
+        )
+        .unwrap();
+        let mut budget = DispatchBudget::default();
+        assert_eq!(claim(&mut budget, &task).unwrap(), ["jait:openai"]);
+        assert!(!budget.waiting);
+        task.verification[2].required = true;
+        assert!(claim(&mut budget, &task).is_none());
+        assert!(budget.waiting);
+        db.execute(
+            "UPDATE provider_usage SET resets_at='2001-01-01T00:00:00Z'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(claim(&mut DispatchBudget::default(), &task).unwrap(), keys);
+    }
 
     #[test]
     fn plan_tools_quota_only_waits_for_current_exhausted_windows() {

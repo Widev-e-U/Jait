@@ -40,7 +40,14 @@ enum IndexDatabase {
     Legacy(Arc<Mutex<Connection>>),
     Worker(crate::db::worker::DatabaseWorker),
 }
+#[derive(Default)]
+struct Activity {
+    queries: u64,
+    paths: u64,
+    sessions: std::collections::HashSet<[u8; 32]>,
+}
 pub struct CodeGraphService {
+    activity: Mutex<HashMap<(String, String), Activity>>,
     db: IndexDatabase,
     pub data_root: String,
     pub home: String,
@@ -79,6 +86,7 @@ impl CodeGraphService {
             clock: default_clock(),
             build,
             revision,
+            activity: Mutex::default(),
             active: Mutex::new(HashMap::new()),
             export_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
@@ -98,6 +106,7 @@ impl CodeGraphService {
             clock: default_clock(),
             build,
             revision,
+            activity: Mutex::default(),
             active: Mutex::new(HashMap::new()),
             export_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
@@ -119,12 +128,19 @@ impl CodeGraphService {
             let execute = execute.clone();
             let env = env.clone();
             Box::pin(async move {
-                let request = |args: Vec<String>| ExecRequest {
-                    command: "git".into(),
-                    args,
-                    cwd: None,
-                    env: env.clone(),
-                    signal: None,
+                let request = |args: Vec<String>| {
+                    let mut env = env.clone();
+                    env.insert("GIT_OPTIONAL_LOCKS".into(), "0".into());
+                    env.insert("GIT_CONFIG_COUNT".into(), "1".into());
+                    env.insert("GIT_CONFIG_KEY_0".into(), "core.fsmonitor".into());
+                    env.insert("GIT_CONFIG_VALUE_0".into(), "false".into());
+                    ExecRequest {
+                        command: "git".into(),
+                        args,
+                        cwd: None,
+                        env,
+                        signal: None,
+                    }
                 };
                 let (head, status) = tokio::join!(
                     execute(request(vec![
@@ -135,23 +151,29 @@ impl CodeGraphService {
                     ])),
                     execute(request(vec![
                         "-C".into(),
-                        root,
+                        root.clone(),
                         "status".into(),
-                        "--porcelain".into()
+                        "--porcelain".into(),
+                        "-z".into(),
+                        "--no-renames".into(),
+                        "-uall".into(),
+                        "--".into(),
+                        ".".into()
                     ]))
                 );
-                match (head, status) {
-                    (Ok(head), Ok(status)) => Some(format!(
-                        "{}{}",
-                        js_trim(&head.stdout),
-                        if status.stdout.is_empty() {
-                            ""
-                        } else {
-                            ":dirty"
-                        }
-                    )),
-                    _ => None,
+                let head = head.ok()?;
+                let head = js_trim(&head.stdout).to_owned();
+                let status = status.ok()?.stdout;
+                if head.is_empty() {
+                    return None;
                 }
+                if status.is_empty() {
+                    return Some(head);
+                }
+                tokio::task::spawn_blocking(move || dirty_revision(&root, &head, &status))
+                    .await
+                    .ok()
+                    .flatten()
             })
         })
     }
@@ -180,6 +202,52 @@ impl CodeGraphService {
         digest.update(format!("{}\0{}", user.unwrap_or("system"), root).as_bytes());
         let key = hex::encode(digest.finalize());
         path_join(&[&self.data_root, &key[..24], "graphify"])
+    }
+    pub(crate) fn record_lookup(&self, root: &str, user: &str, session: &str, method: &str) {
+        let Ok(root) = self.normalize_project_root(root) else {
+            return;
+        };
+        let Ok(mut activity) = self.activity.lock() else {
+            return;
+        };
+        let entry = activity.entry((user.to_owned(), root)).or_default();
+        match method {
+            "query" => entry.queries += 1,
+            "shortestPath" => entry.paths += 1,
+            _ => return,
+        }
+        entry
+            .sessions
+            .insert(Sha256::digest(session.as_bytes()).into());
+    }
+    pub(crate) async fn status(&self, root: &str, user: Option<&str>) -> Result<Value, GraphError> {
+        let root = self.normalize_project_root(root)?;
+        let mut index = self.get_index(&root, user).await?;
+        if index["status"] == "ready" {
+            let current = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                (self.revision)(root.clone()),
+            )
+            .await
+            .ok()
+            .flatten();
+            index["freshness"] = json!(
+                match (index["sourceRevision"].as_str(), current.as_deref()) {
+                    (Some(a), Some(b)) if a != b => "stale",
+                    (Some(_), Some(_)) => "current",
+                    _ => "unknown",
+                }
+            );
+            index["currentRevision"] = json!(current);
+        }
+        if let Ok(activity) = self.activity.lock() {
+            let empty = Activity::default();
+            let entry = activity
+                .get(&(user.unwrap_or_default().into(), root))
+                .unwrap_or(&empty);
+            index["toolUsage"] = json!({"queries":entry.queries,"paths":entry.paths,"sessions":entry.sessions.len()});
+        }
+        Ok(index)
     }
     pub async fn get_index(&self, root: &str, user: Option<&str>) -> Result<Value, GraphError> {
         let root = self.normalize_project_root(root)?;
@@ -340,6 +408,8 @@ impl CodeGraphService {
         )
         .await?;
         let result: Result<Value, GraphError>=async {
+            let revision=(self.revision)(root.into()).await;
+            check_cancelled(&signal)?;
             let result=(self.build)(BuildRequest {project_root:root.into(),output_dir:output.clone(),signal}).await?;
             self.check_graph_path(root, user, &result.graph_path)?;
             if !Path::new(&result.graph_path).exists() {
@@ -348,7 +418,6 @@ impl CodeGraphService {
             let content=read_graph_file(&result.graph_path).await?;
             let parsed=Self::parse_content(&content)?;
             let version=hex::encode(Sha256::digest(String::from_utf8_lossy(&content).as_bytes()));
-            let revision=(self.revision)(root.into()).await;
             self.save(root,user,json!({"repositoryId":repository,"status":"ready","graphPath":result.graph_path,"graphVersion":version,"sourceRevision":revision,"graphifyVersion":result.version,"stats":parsed.stats,"graphRagStatus":"not-prepared","graphRagPath":null,"error":null})).await
         }.await;
         if let Err(error) = &result {
@@ -526,10 +595,9 @@ async fn read_graph_file(path: &str) -> Result<Vec<u8>, GraphError> {
 }
 
 #[cfg(unix)]
-fn read_graph_file_sync(path: &Path) -> std::io::Result<Vec<u8>> {
+fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
     use std::{
         ffi::CString,
-        io::Read,
         os::{
             fd::{AsRawFd, FromRawFd},
             unix::ffi::OsStrExt,
@@ -577,7 +645,7 @@ fn read_graph_file_sync(path: &Path) -> std::io::Result<Vec<u8>> {
         }
         current = unsafe { std::fs::File::from_raw_fd(fd) };
     }
-    const MAX_GRAPH_BYTES: u64 = 64 * 1024 * 1024;
+
     let metadata = current.metadata()?;
     if !metadata.is_file() {
         return Err(std::io::Error::new(
@@ -585,7 +653,52 @@ fn read_graph_file_sync(path: &Path) -> std::io::Result<Vec<u8>> {
             "graph is not a regular file",
         ));
     }
-    if metadata.len() > MAX_GRAPH_BYTES {
+    Ok(current)
+}
+
+#[cfg(unix)]
+fn dirty_revision(root: &str, head: &str, status: &str) -> Option<String> {
+    use std::path::Component;
+    let mut digest = Sha256::new();
+    digest.update(status.as_bytes());
+    for record in status.split_terminator('\0') {
+        let path = Path::new(record.get(3..)?);
+        if path
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_)))
+        {
+            return None;
+        }
+        if record.starts_with('D') || record.as_bytes()[1] == b'D' {
+            continue;
+        }
+        let meta = open_regular(&Path::new(root).join(path))
+            .ok()?
+            .metadata()
+            .ok()?;
+        digest.update(meta.len().to_le_bytes());
+        digest.update(
+            meta.modified()
+                .ok()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_nanos()
+                .to_le_bytes(),
+        );
+    }
+    Some(format!("{head}:dirty:{}", hex::encode(digest.finalize())))
+}
+#[cfg(not(unix))]
+fn dirty_revision(_: &str, _: &str, _: &str) -> Option<String> {
+    None
+}
+
+#[cfg(unix)]
+fn read_graph_file_sync(path: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let current = open_regular(path)?;
+    const MAX_GRAPH_BYTES: u64 = 64 * 1024 * 1024;
+    if current.metadata()?.len() > MAX_GRAPH_BYTES {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "graph exceeds 64 MiB limit",
@@ -674,4 +787,23 @@ mod secure_graph_read_tests {
         assert!(read_graph_file_sync(&base.join("linked-directory/graph.json")).is_err());
         fs::remove_dir_all(base).unwrap();
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn dirty_revision_detects_repeated_edits_and_rejects_escape() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
+        .join(".jait/artifacts/disposable")
+        .join(format!("graph-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("test.rs");
+    let root = root.to_str().unwrap();
+    std::fs::write(&file, "first").unwrap();
+    let before = dirty_revision(root, "abc", " M test.rs\0").unwrap();
+    std::fs::write(&file, "second").unwrap();
+    assert_ne!(before, dirty_revision(root, "abc", " M test.rs\0").unwrap());
+    assert!(dirty_revision(root, "abc", " M ../outside\0").is_none());
 }

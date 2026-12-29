@@ -146,6 +146,11 @@ pub trait ProviderAdapter: Send + Sync {
         None
     }
     fn check_availability(&self) -> BoxFuture<'static, Result<(), String>>;
+    /// Only paired accounts distinguish retaining a selection from local launch.
+    /// The caller still verifies the active device and its advertised provider type.
+    fn paired_account_for_move(&self, _user: &str, _node: Option<&str>) -> Option<bool> {
+        None
+    }
     /// Models offered by this adapter, without selecting one for the user.
     fn catalogue_models(&self) -> BoxFuture<'static, Result<Vec<Value>, String>> {
         Box::pin(async { Ok(Vec::new()) })
@@ -191,11 +196,24 @@ impl ProviderRegistry {
             .cloned()
     }
     pub fn get_for_user(&self, id: &str, user: &str) -> Option<Arc<dyn ProviderAdapter>> {
-        self.get(id).filter(|p| {
-            p.owner_user_id()
-                .filter(|s| !s.is_empty())
-                .is_none_or(|owner| owner == user)
-        })
+        self.lookup_for_user(id, user).ok().flatten()
+    }
+
+    /// Keep a hidden account distinct from an unregistered capability in one lookup.
+    pub(crate) fn lookup_for_user(
+        &self,
+        id: &str,
+        user: &str,
+    ) -> Result<Option<Arc<dyn ProviderAdapter>>, ()> {
+        let adapter = self.get(id);
+        if adapter
+            .as_ref()
+            .and_then(|p| p.owner_user_id())
+            .is_some_and(|owner| !owner.is_empty() && owner != user)
+        {
+            return Err(());
+        }
+        Ok(adapter)
     }
     pub fn is_visible_to(&self, id: &str, user: &str) -> bool {
         self.get_for_user(id, user).is_some()

@@ -1,0 +1,15 @@
+# Undelivered chat steering verification
+
+Strict OpenSpec validation passed in execution `898e069d-9e68-4d4e-880d-bd28a1a8fcd9` on terminal `term-01a2be66-49d2-7ba4-b63e-16912ef4b30a` before runtime edits.
+
+The route returns a deferred receipt when it enqueues a steer. The native and ACP paths can discard pending guidance when a failing or cancelled turn closes the channel. The terminal stream frame carries no outcome for an accepted steer that never reached either delivery path. Delivered guidance has its own receipt. A parked entry is excluded from automatic queue draining. The design now uses ordered per-ID outcome frames to stay within the existing stream frame limit. Strict validation of the revised OpenSpec passed in execution `ceb72c93-80d0-437e-a13c-2f470ff5ca6a` on the same terminal before runtime edits.
+
+The gateway now keeps delivery state for each accepted ticket after its message leaves memory. Native and ACP delivery mark tickets as attempted when they start handling guidance. Explicit withdrawal remains serialized with its queue write. At settlement the owning turn stores and publishes an ID-only event for each queued ticket that never reached either delivery path. The ordinary stream and replay share the persisted frame. Formatting and whitespace checks passed in execution `13559834-c325-4f46-90db-9ceb23d149dd` on terminal `term-01a2be6f-9aec-7e0b-95ca-1eda551a61de`. The mounted and isolated steering checks are tracked in execution `906d9cf9-6ac9-4e64-8b45-d87610cd4c31` on the same terminal.
+
+The first mounted run passed nine cases. The owner replay case found the correct outcome with the standard historical `replay: true` marker. Its assertion now checks the full live and replay shapes separately. The corrected test and isolated steering coverage are tracked in execution `d4489c28-8072-47f5-9d7c-acc4f38920d4` on terminal `term-01a2be79-2ade-7f21-923e-b9f2129437bc`.
+
+The focused Rust batch passed in execution `d4489c28-8072-47f5-9d7c-acc4f38920d4` on terminal `term-01a2be79-2ade-7f21-923e-b9f2129437bc`. The isolated matrix build reached its input check and rejected a concurrent change to `packages/gateway-rust/docs/matrix-reviews.json` before running cases. The matrix-only rerun is tracked in execution `378b01f1-1c6b-4096-a1f1-cea2a7f16a05` on the same terminal. Scoped formatting and whitespace checks passed in execution `f6e4882a-e087-462b-a90f-d49ec9a79f27` on the same terminal.
+
+The isolated Thread steering case passed in execution `378b01f1-1c6b-4096-a1f1-cea2a7f16a05` on terminal `term-01a2be79-2ade-7f21-923e-b9f2129437bc`. The focused mounted check confirmed the exact live and replay outcomes, 404 denial for a foreign owner, an untouched parked entry and one provider turn. The web queue still uses its existing pending label. Rendering the new gateway outcome in clients requires a separate integration.
+
+The corrected isolated run passed all three cases with unchanged inputs in execution `9179a793-5f36-40b9-9f36-692e680650ab` on terminal `term-01a2be79-2ade-7f21-923e-b9f2129437bc`. The Thread steering case passed again.

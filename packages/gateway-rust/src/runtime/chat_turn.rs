@@ -17,7 +17,10 @@ use crate::{
         ConsentAwareExecutor, ExecuteOptions, ToolExecutionContext, ToolResult,
     },
     security::project_tool_batch,
-    tools::tool_schema_depth,
+    tools::{
+        request_context::{ToolExcerptReferences, ToolExcerptSource, ToolExcerptSources},
+        tool_schema_depth,
+    },
 };
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
@@ -38,6 +41,7 @@ pub enum TurnEvent {
     #[serde(skip)]
     HistoryCheckpoint {
         content: String,
+        first_retained_id: Option<String>,
     },
     User {
         content: String,
@@ -78,7 +82,7 @@ impl TurnEvent {
     /// assistant thinking is replayed as reasoning_content.
     pub fn to_message(&self) -> Value {
         match self {
-            Self::HistoryCheckpoint { content } => json!({"role":"system","content":content}),
+            Self::HistoryCheckpoint { content, .. } => json!({"role":"system","content":content}),
             Self::User { content } => json!({"role":"user","content":content}),
             Self::UploadedUser { parts, .. } => json!({"role":"user","content":parts}),
             Self::SyntheticUser { content, .. } => json!({"role":"user","content":content}),
@@ -127,6 +131,10 @@ pub trait TurnPersistence: Send + Sync {
     }
     fn append(&self, event: TurnEvent) -> BoxFuture<'_, Result<(), String>>;
 
+    fn active_trace_message(&self) -> BoxFuture<'_, Option<Arc<str>>> {
+        Box::pin(async { None })
+    }
+
     /// Checkpoints are disposable model context. Failure to cache a live
     /// summary cannot fail a turn or permit a write to the message journal.
     fn save_history_checkpoint(
@@ -137,6 +145,34 @@ pub trait TurnPersistence: Send + Sync {
         Box::pin(async {})
     }
 }
+/// Source-backed boundaries in a native request, separate from the model payload.
+#[derive(Clone, Copy)]
+pub struct RequestPromptPositions {
+    pub current: usize,
+    pub prior: Option<usize>,
+}
+
+/// Provenance carried separately from the native provider request.
+#[derive(Clone, Copy, Default)]
+pub struct RequestSources<'a> {
+    pub(super) excerpts: Option<ToolExcerptReferences<'a>>,
+    pub(super) checkpoint: Option<RequestCheckpoint<'a>>,
+    pub(super) prior_instruction: Option<RequestPriorInstruction<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct RequestPriorInstruction<'a> {
+    pub(super) chat_id: &'a str,
+    pub(super) message_id: &'a str,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct RequestCheckpoint<'a> {
+    pub(super) chat_id: &'a str,
+    pub(super) source: &'a HistoryCheckpointSource,
+    pub(super) system_index: usize,
+}
+
 pub trait TurnProvider: Send + Sync {
     fn periodic_reminder(&self) -> Option<&str> {
         None
@@ -177,6 +213,18 @@ pub trait TurnProvider: Send + Sync {
         sink: EventSink,
     ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
         self.stream(body, cancellation, sink)
+    }
+
+    fn stream_with_prompt_positions<'a>(
+        &'a self,
+        body: Value,
+        prompts: RequestPromptPositions,
+        input_budget: f64,
+        _sources: RequestSources<'a>,
+        cancellation: &'a ProcessCancellation,
+        sink: EventSink,
+    ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
+        self.stream_for_turn(body, prompts.current, input_budget, cancellation, sink)
     }
 }
 impl TurnProvider for OpenAiHttp {
@@ -402,7 +450,9 @@ pub struct TurnHistory<T> {
     pub(crate) prefix: ReplayPrefix,
     pub(crate) messages: Vec<T>,
     pub(crate) prompts: Vec<(usize, String)>,
+    pub(crate) tool_sources: ToolExcerptSources,
     pub(crate) checkpoint: Option<ReplayCheckpoint>,
+    pub(crate) imported_checkpoint: Option<HistoryCheckpointSource>,
     pub(crate) summarized_imported_prompts: u64,
 }
 
@@ -412,14 +462,23 @@ impl<T> TurnHistory<T> {
             prefix: ReplayPrefix::default(),
             messages,
             prompts: Vec::new(),
+            tool_sources: ToolExcerptSources::new(),
             checkpoint: None,
+            imported_checkpoint: None,
             summarized_imported_prompts: 0,
         }
     }
 }
 
+pub(crate) struct HistoryCheckpointSource {
+    pub(super) system_index: usize,
+    pub(super) first_retained_id: String,
+    pub(super) original_units: usize,
+}
+
 pub(crate) struct ReplayCheckpoint {
     pub(crate) first_retained: usize,
+    pub(crate) first_retained_id: String,
     pub(crate) summary: String,
     pub(crate) summarized_prompts: u64,
 }
@@ -654,9 +713,17 @@ impl TurnCoordinator<'_> {
             prefix,
             messages: mut history,
             mut prompts,
+            mut tool_sources,
             checkpoint,
+            imported_checkpoint,
             summarized_imported_prompts,
         } = history;
+        let can_trace_tools = self.provider.uses_saved_history_checkpoints()
+            && tools
+                .get("chat_traces")
+                .is_some_and(|tool| tool.name == "chat.traces" && !tool.compatibility_only);
+        let mut active_trace = None;
+        let mut checkpoint_source = imported_checkpoint;
         let mut summarized_prompts = summarized_imported_prompts;
         let (mut ids, mut history_bytes) =
             validate_turn_history_with_bytes(&history, self.config.max_history_bytes)?;
@@ -669,12 +736,14 @@ impl TurnCoordinator<'_> {
         if self.provider.uses_saved_history_checkpoints()
             && let Some(ReplayCheckpoint {
                 first_retained,
+                first_retained_id,
                 summary,
                 summarized_prompts: saved_count,
             }) = checkpoint
             && first_retained < history.len()
         {
-            let mut replay = vec![TurnEvent::HistoryCheckpoint { content: summary }.to_message()];
+            let original_units = summary.encode_utf16().count();
+            let mut replay = vec![json!({"role":"system", "content":summary})];
             replay.extend_from_slice(&history[first_retained..]);
             replay.push(user.to_message());
             if validate_turn_history(&replay, self.config.max_history_bytes).is_ok() {
@@ -689,9 +758,20 @@ impl TurnCoordinator<'_> {
                     true
                 });
                 summarized_prompts = saved_count;
+                checkpoint_source = Some(HistoryCheckpointSource {
+                    system_index: 0,
+                    first_retained_id,
+                    original_units,
+                });
             }
         }
         let mut current_prompt = history.len();
+        let prior_instruction = if self.provider.uses_saved_history_checkpoints() {
+            prompts.last()
+        } else {
+            None
+        };
+        let mut prior_prompt = prior_instruction.map(|(index, _)| *index);
         let mut can_compact = !prompts.is_empty()
             && matches!(
                 user,
@@ -759,10 +839,10 @@ impl TurnCoordinator<'_> {
                     batch.extend((0..input.len()).filter_map(|_| input.try_recv().ok()));
                 }
                 for message in batch {
-                    if message.ticket.withdrawn() {
+                    check_cancelled(&context.cancellation)?;
+                    if !message.ticket.begin_delivery() {
                         continue;
                     }
-                    check_cancelled(&context.cancellation)?;
                     self.persist_tracked(
                         &mut history,
                         &mut history_bytes,
@@ -813,6 +893,18 @@ impl TurnCoordinator<'_> {
                 replay.extend_from_slice(&history[checkpoint.first_retained..]);
                 if validate_turn_history(&replay, self.config.max_history_bytes).is_ok() {
                     current_prompt = current_prompt - checkpoint.first_retained + 1;
+                    prior_prompt = prior_prompt
+                        .and_then(|index| index.checked_sub(checkpoint.first_retained))
+                        .map(|index| index + 1);
+                    checkpoint_source =
+                        checkpoint
+                            .first_retained_id
+                            .as_ref()
+                            .map(|id| HistoryCheckpointSource {
+                                system_index: 0,
+                                first_retained_id: id.clone(),
+                                original_units: checkpoint.summary.encode_utf16().count(),
+                            });
                     bounded(
                         self.persistence
                             .save_history_checkpoint(checkpoint, context.cancellation.clone()),
@@ -841,8 +933,11 @@ impl TurnCoordinator<'_> {
                 } else {
                     None
                 };
-            let prompt_index =
-                current_prompt + usize::from(live_view.is_some()) + usize::from(reminder.is_some());
+            let prepended = usize::from(live_view.is_some()) + usize::from(reminder.is_some());
+            let prompt_positions = RequestPromptPositions {
+                current: current_prompt + prepended,
+                prior: prior_prompt.map(|index| index + prepended),
+            };
             // Rebuild only for retry. The provider owns and can adjust its copy
             // of the request without cloning it on the successful path.
             let build_body = || {
@@ -865,26 +960,45 @@ impl TurnCoordinator<'_> {
                 }
                 body
             };
+            let excerpts = can_trace_tools.then_some(ToolExcerptReferences {
+                chat: &context.session_id,
+                sources: &tool_sources,
+            });
+            let sources = RequestSources {
+                excerpts,
+                checkpoint: checkpoint_source.as_ref().map(|source| RequestCheckpoint {
+                    chat_id: &context.session_id,
+                    source,
+                    system_index: source.system_index + prepended,
+                }),
+                prior_instruction: prior_instruction
+                    .filter(|(_, message_id)| prior_prompt.is_some() && !message_id.is_empty())
+                    .map(|(_, message_id)| RequestPriorInstruction {
+                        chat_id: &context.session_id,
+                        message_id,
+                    }),
+            };
             let fit_body = |mut body, budget| {
-                let prompt = request_context::fit(&mut body, budget, prompt_index, synthetic)
-                    .ok_or(TurnError::SettingRejected(request_context::TOO_LARGE))?;
+                let prompt =
+                    request_context::fit(&mut body, budget, prompt_positions, synthetic, excerpts)
+                        .ok_or(TurnError::SettingRejected(request_context::TOO_LARGE))?;
                 Ok::<_, TurnError>((body, prompt))
             };
             let retry_body = |fit_budget| {
                 let body = build_body();
                 match fit_budget {
                     Some(budget) => fit_body(body, budget),
-                    None => Ok((body, prompt_index)),
+                    None => Ok((body, prompt_positions)),
                 }
             };
             let mut request_budget = self.provider.input_token_budget().min(learned_budget);
             let mut reductions = 0;
             let mut fit_budget = None;
             let mut body = build_body();
-            let mut projected_prompt = prompt_index;
+            let mut projected_prompts = prompt_positions;
             if request_budget != usize::MAX && request_context::estimate(&body) > request_budget {
                 fit_budget = Some(request_budget);
-                (body, projected_prompt) = fit_body(body, request_budget)?;
+                (body, projected_prompts) = fit_body(body, request_budget)?;
             }
             // Fast upper-bound avoids walking the entire request body on normal turns.
             let fast_upper = history_bytes
@@ -974,10 +1088,11 @@ impl TurnCoordinator<'_> {
                                 sink_ptr: round_sink_ptr,
                                 batch: round_batch,
                             },
-                            self.provider.stream_for_turn(
+                            self.provider.stream_with_prompt_positions(
                                 body,
-                                projected_prompt,
+                                projected_prompts,
                                 input_budget,
+                                sources,
                                 &context.cancellation,
                                 round_sink,
                             ),
@@ -988,10 +1103,11 @@ impl TurnCoordinator<'_> {
                     .await
                 } else {
                     bounded(
-                        self.provider.stream_for_turn(
+                        self.provider.stream_with_prompt_positions(
                             body,
-                            projected_prompt,
+                            projected_prompts,
                             input_budget,
+                            sources,
                             &context.cancellation,
                             round_sink,
                         ),
@@ -1021,7 +1137,7 @@ impl TurnCoordinator<'_> {
                         });
                         emit_tool_event(&sink, notice, &context.cancellation, deadline).await?;
                     }
-                    (body, projected_prompt) = retry_body(fit_budget)?;
+                    (body, projected_prompts) = retry_body(fit_budget)?;
                     continue;
                 }
                 let classification = match &result {
@@ -1045,7 +1161,7 @@ impl TurnCoordinator<'_> {
                             return Err(TurnError::SettingRejected(request_context::TOO_LARGE));
                         }
                         fit_budget = Some(request_budget);
-                        (body, projected_prompt) = retry_body(fit_budget)?;
+                        (body, projected_prompts) = retry_body(fit_budget)?;
                         if json_encoded_len(&body)
                             .map_or(true, |len| len > self.config.max_history_bytes)
                         {
@@ -1098,21 +1214,12 @@ impl TurnCoordinator<'_> {
                     deadline,
                 )
                 .await?;
-                (body, projected_prompt) = retry_body(fit_budget)?;
+                (body, projected_prompts) = retry_body(fit_budget)?;
             };
             let parsed = match result {
                 Ok(Ok(parsed)) => parsed,
                 failed => {
-                    let event = {
-                        let partial = partial.lock().unwrap();
-                        (!partial.content.is_empty() || !partial.thinking.is_empty()).then(|| {
-                            TurnEvent::Assistant {
-                                content: partial.content.clone(),
-                                thinking: partial.thinking.clone(),
-                                tool_calls: vec![],
-                            }
-                        })
-                    };
+                    let event = partial.lock().unwrap().acknowledged_reply();
                     if let Some(event) = event {
                         self.persist(
                             &mut history,
@@ -1167,12 +1274,22 @@ impl TurnCoordinator<'_> {
                 Some(names) => names.into_iter().collect(),
                 None => wire_tool_names(&schemas).map(str::to_owned).collect(),
             };
+            // Prior rounds consume a bounded turn's allowance. Continuous chats
+            // keep their cumulative usage for reporting and renew the round allowance.
+            let call_budget = match self.config.rounds {
+                TurnRounds::Bounded(_) => self
+                    .config
+                    .max_tool_calls
+                    .checked_sub(total_calls)
+                    .ok_or(TurnError::ToolCallLimit)?,
+                TurnRounds::Continuous { .. } => self.config.max_tool_calls,
+            };
             if schedule
                 && !advertised.is_empty()
                 && parsed.tool_calls.is_empty()
                 && !parsed.content_text.is_empty()
                 && !final_round
-                && total_calls < self.config.max_tool_calls
+                && call_budget > 0
             {
                 ledger.refresh(self.tools.execution_snapshots(context), round);
                 if ledger.defer() {
@@ -1259,16 +1376,12 @@ impl TurnCoordinator<'_> {
                     (call, tool, input, steps)
                 })
                 .collect::<Vec<_>>();
-            let call_budget = match self.config.rounds {
-                TurnRounds::Bounded(_) => self.config.max_tool_calls - total_calls,
-                TurnRounds::Continuous { .. } => self.config.max_tool_calls,
-            };
-            if calls.iter().map(|(_, _, _, steps)| steps).sum::<usize>() > call_budget {
-                return Err(TurnError::ToolCallLimit);
-            }
-            let mut nested_budget = self.config.max_tool_calls
-                - total_calls
-                - calls.iter().map(|(_, _, _, n)| n).sum::<usize>();
+            let mut nested_budget = calls
+                .iter()
+                .try_fold(call_budget, |remaining, (_, _, _, steps)| {
+                    remaining.checked_sub(*steps)
+                })
+                .ok_or(TurnError::ToolCallLimit)?;
             let assistant = TurnEvent::Assistant {
                 content: parsed.content_text,
                 thinking: parsed.thinking_text,
@@ -1323,6 +1436,14 @@ impl TurnCoordinator<'_> {
             )
             .await?
             .map_err(TurnError::Persistence)?;
+            if can_trace_tools && total_calls == 0 {
+                active_trace = bounded(
+                    self.persistence.active_trace_message(),
+                    &context.cancellation,
+                    deadline,
+                )
+                .await?;
+            }
             self.persist_tracked(&mut history, &mut history_bytes, assistant, deadline)
                 .await?;
             let mut stop = None;
@@ -1546,13 +1667,18 @@ impl TurnCoordinator<'_> {
                     &mut history,
                     &mut history_bytes,
                     TurnEvent::Tool {
-                        tool_call_id: call.id,
+                        tool_call_id: call.id.clone(),
                         name,
                         result,
                     },
                     cleanup_deadline.or(deadline),
                 )
                 .await?;
+                if let Some(source) = active_trace.as_ref().and_then(|message_id| {
+                    ToolExcerptSource::from_message(Arc::clone(message_id), history.last()?)
+                }) {
+                    tool_sources.insert(call.id, source);
+                }
                 // The outcome is already durable. A failed consumer must never
                 // change that outcome or leave later tool ids unanswered.
                 for frame in std::iter::once(result_event)
@@ -1676,7 +1802,29 @@ struct PartialResponse {
     bytes: usize,
     display_segments: usize,
     tool_call_ids: std::collections::BTreeSet<String>,
+    acknowledged_content: usize,
+    acknowledged_thinking: usize,
 }
+
+impl PartialResponse {
+    // The ordered sinks check the byte limit before starting a write. If the
+    // write fails or its future is dropped, keep the previous UTF-8 boundaries.
+    fn acknowledge(&mut self) {
+        self.acknowledged_content = self.content.len();
+        self.acknowledged_thinking = self.thinking.len();
+    }
+
+    fn acknowledged_reply(&self) -> Option<TurnEvent> {
+        (self.acknowledged_content != 0 || self.acknowledged_thinking != 0).then(|| {
+            TurnEvent::Assistant {
+                content: self.content[..self.acknowledged_content].to_owned(),
+                thinking: self.thinking[..self.acknowledged_thinking].to_owned(),
+                tool_calls: vec![],
+            }
+        })
+    }
+}
+
 fn partial_sink(
     sink: EventSink,
     limit: usize,
@@ -1722,7 +1870,9 @@ fn partial_sink(
             if event["type"] == "context_usage" && event["composition"].is_object() {
                 event["compactedBytes"] = json!(compacted_bytes);
             }
-            sink(event).await
+            sink(event).await?;
+            capture.lock().unwrap().acknowledge();
+            Ok(())
         })
     });
     (forwarding, partial)
@@ -1779,6 +1929,7 @@ fn partial_batch_sink(
             if !exceeded || accepted > 0 {
                 events.truncate(accepted);
                 batch_sink(events).await?;
+                capture.lock().unwrap().acknowledge();
             }
             if exceeded {
                 return Err("Partial response exceeds persistence limit".into());
@@ -1921,8 +2072,61 @@ mod tests {
             ]
         );
         let partial = captured.lock().unwrap();
-        assert_eq!((&*partial.content, &*partial.thinking), ("ok", "ab"));
+        assert!(matches!(
+            partial.acknowledged_reply(),
+            Some(TurnEvent::Assistant {content, thinking, ..}) if content == "ok" && thinking == "ab"
+        ));
         assert!(partial.tool_call_ids.is_empty());
+    }
+
+    #[tokio::test]
+    async fn partial_history_excludes_failed_or_dropped_writes() {
+        for batch in [false, true] {
+            for dropped in [false, true] {
+                let write: BatchEventSink = Arc::new(move |events| {
+                    Box::pin(async move {
+                        if events[0]["content"] == "saved 🦀" {
+                            Ok(())
+                        } else if dropped {
+                            std::future::pending().await
+                        } else {
+                            Err("write failed".into())
+                        }
+                    })
+                });
+                let one = write.clone();
+                let (single, captured) = partial_sink(
+                    Arc::new(move |event| one(vec![event])),
+                    256,
+                    "attempt".into(),
+                    0,
+                );
+                single(json!({"type":"token","content":"saved 🦀"}))
+                    .await
+                    .unwrap();
+                let next = json!({"type":"thinking","content":"unwritten"});
+                let pending = if batch {
+                    let send = partial_batch_sink(write, captured.clone(), 256, "attempt".into());
+                    send(vec![
+                        next,
+                        json!({"type":"token","content":"also unwritten"}),
+                    ])
+                } else {
+                    single(next)
+                };
+                if dropped {
+                    use futures_util::FutureExt;
+                    assert!(pending.now_or_never().is_none());
+                } else {
+                    assert_eq!(pending.await.unwrap_err(), "write failed");
+                }
+                assert!(matches!(
+                    captured.lock().unwrap().acknowledged_reply(),
+                    Some(TurnEvent::Assistant {content, thinking, ..})
+                        if content == "saved 🦀" && thinking.is_empty()
+                ));
+            }
+        }
     }
 
     #[derive(Default)]
@@ -2133,8 +2337,7 @@ mod tests {
         );
         assert!(tools.calls.lock().unwrap().is_empty());
     }
-    #[tokio::test]
-    async fn code_mode_nested_calls_keep_owner_and_turn_limits() {
+    fn nested_call_config() -> TurnConfig {
         let mut settings = config();
         let definition = crate::tools::code_mode::definition();
         settings.tools.push(TurnTool {
@@ -2152,6 +2355,84 @@ mod tests {
             "properties": {"path": {"type": "string"}},
             "required": ["path"],
         }));
+        settings
+    }
+
+    #[tokio::test]
+    async fn continuous_call_budget_renews_without_losing_nested_or_total_limits() {
+        let mut settings = nested_call_config();
+        settings.rounds = TurnRounds::Continuous {
+            checkpoint_every: 1,
+        };
+        let args = json!({"code":r#"call("file.read", #{path: "a"}); return call("file.read", #{path: "b"});"#});
+        let first = || {
+            reply(vec![
+                call("one", "file_read", r#"{"path":"one"}"#),
+                call("two", "file_read", r#"{"path":"two"}"#),
+            ])
+        };
+        let provider = Provider::new(vec![
+            first(),
+            reply(vec![call("outer", "tools_execute", &args.to_string())]),
+            reply(vec![]),
+        ]);
+        let tools = Tools::new(ToolResult::message(true, "contents"));
+        let store = Store::default();
+        let coordinator = TurnCoordinator {
+            config: settings.clone(),
+            provider: &provider,
+            tools: &tools,
+            persistence: &store,
+        };
+        let outcome = coordinator
+            .run(vec![], "read".into(), &context(), sink())
+            .await
+            .unwrap();
+        assert_eq!((outcome.rounds, outcome.tool_calls), (3, 4));
+        {
+            let calls = tools.calls.lock().unwrap();
+            assert_eq!(calls.len(), 3);
+            assert_eq!(calls[2].1, json!({"path":"a"}));
+            assert_eq!(calls[2].2.user_id, "owner");
+        }
+        assert!(store.events.lock().unwrap().iter().any(|e|matches!(e,TurnEvent::Tool{result,..} if !result.ok && result.message.contains("Turn tool call limit"))));
+
+        // No partial dispatch for an excessive continuous round, or a further
+        // call after a bounded turn has spent its cumulative allowance.
+        for (rounds, extra) in [(settings.rounds, 3), (TurnRounds::Bounded(4), 1)] {
+            let provider = Provider::new(vec![
+                first(),
+                reply(
+                    (0..extra)
+                        .map(|i| call(&format!("more-{i}"), "file_read", "{}"))
+                        .collect(),
+                ),
+            ]);
+            let tools = Tools::new(ToolResult::message(true, "contents"));
+            let store = Store::default();
+            let coordinator = TurnCoordinator {
+                config: TurnConfig {
+                    rounds,
+                    ..settings.clone()
+                },
+                provider: &provider,
+                tools: &tools,
+                persistence: &store,
+            };
+            assert_eq!(
+                coordinator
+                    .run(vec![], "read".into(), &context(), sink())
+                    .await
+                    .unwrap_err(),
+                TurnError::ToolCallLimit
+            );
+            assert_eq!(tools.calls.lock().unwrap().len(), 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn code_mode_nested_calls_keep_owner_and_turn_limits() {
+        let settings = nested_call_config();
         let args = json!({"code":r#"call("file.read", #{path: "a"}); return call("file.read", #{path: "b"});"#});
         let provider = Provider::new(vec![
             reply(vec![call("nested", "tools_execute", &args.to_string())]),
@@ -2650,6 +2931,7 @@ mod tests {
                     messages,
                     checkpoint: Some(ReplayCheckpoint {
                         first_retained: 3,
+                        first_retained_id: "retained".into(),
                         summary: summary.into(),
                         summarized_prompts: 1,
                     }),
@@ -2765,6 +3047,71 @@ mod tests {
             })
         }
     }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn acp_storage_exhaustion_keeps_only_saved_text_and_never_resends() {
+        use crate::providers::acp_provider::ACP_DELIVERY_FULL;
+        use crate::runtime::chat_acp::backpressure_tests::burst_model;
+
+        // Fill all 32 spill pages and the pending 256-event page. Pace the
+        // fixture so this tests the storage limit, not the transport limit.
+        let mut model = burst_model(8_500);
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/disposable")
+            .join(format!("acp-full-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let audit = dir.join("attempts");
+        model.config.args.push(audit.to_string_lossy().into_owned());
+        model.config.args[1] = model.config.args[1]
+            .replace(
+                "IFS= read -r prompt",
+                r#"IFS= read -r prompt; echo prompt >> "$2""#,
+            )
+            .replace(
+                "i=$((i + 1))",
+                "i=$((i + 1))\nif [ $((i % 64)) -eq 0 ]; then sleep 0.02; fi",
+            );
+        let store = Store::default();
+        let tools = Tools::new(ToolResult::message(true, "unused"));
+        let coordinator = TurnCoordinator {
+            config: config(),
+            provider: &model,
+            tools: &tools,
+            persistence: &store,
+        };
+        let single: EventSink = Arc::new(|event| {
+            Box::pin(async move {
+                if event["type"] == "token" && event["content"] != "0" {
+                    std::future::pending::<()>().await;
+                }
+                Ok(())
+            })
+        });
+        let scoped = ScopedBatchSink {
+            sink_ptr: Arc::as_ptr(&single) as *const () as usize,
+            batch: Arc::new(|_| Box::pin(std::future::pending())),
+        };
+        let result = ACTIVE_BATCH_SINK
+            .scope(
+                scoped,
+                coordinator.run(vec![], "read".into(), &context(), single),
+            )
+            .await;
+        let attempts = std::fs::read_to_string(audit).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(
+            result.unwrap_err(),
+            TurnError::Provider(ACP_DELIVERY_FULL.into())
+        );
+        assert_eq!(attempts, "prompt\n");
+        assert!(tools.calls.lock().unwrap().is_empty());
+        assert!(matches!(
+            store.events.lock().unwrap().as_slice(),
+            [TurnEvent::User {..}, TurnEvent::Assistant {content, thinking, tool_calls}]
+                if content == "0" && thinking.is_empty() && tool_calls.is_empty()
+        ));
+    }
+
     #[tokio::test]
     async fn cancelled_stream_persists_displayed_partial_tokens_without_tool_calls() {
         let provider = PartialProvider {

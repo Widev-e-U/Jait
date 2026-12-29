@@ -6,7 +6,9 @@ use crate::{
     db::worker::{DatabaseWorker, OperationError},
     services::{
         chat_traces::{ChatTracesOptions, ChatTracesService},
+        projects::ProjectService,
         session_search::{SessionSearchOptions, SessionSearchResult, SessionSearchService},
+        sessions::SessionService,
     },
     tools::{core_io::HostError, memory_tools::MemoryToolResult},
 };
@@ -64,30 +66,57 @@ pub(crate) fn restrict_to_session(
     Ok(())
 }
 
+pub(crate) enum ConversationScope {
+    OwnerHistory { current_chat: Option<String> },
+    CurrentChat(String),
+}
+
 pub(crate) async fn execute_mounted(
     db: &DatabaseWorker,
     name: String,
     mut input: Value,
     owner: String,
-    restricted_session: Option<String>,
+    scope: ConversationScope,
 ) -> Result<MemoryToolResult, HostError> {
     if owner.is_empty() {
         return Err(HostError::Error(
             "Conversation tools require an authenticated owner".into(),
         ));
     }
-    let session_only = restricted_session.is_some();
-    if let Some(session) = restricted_session {
-        restrict_to_session(&name, &mut input, &session)
-            .map_err(|message| HostError::Error(message.into()))?;
-    }
+    let (session_only, current_chat) = match scope {
+        ConversationScope::CurrentChat(session) => {
+            restrict_to_session(&name, &mut input, &session)
+                .map_err(|message| HostError::Error(message.into()))?;
+            (true, None)
+        }
+        ConversationScope::OwnerHistory { current_chat } => (false, current_chat),
+    };
     db.run(move |conn| {
         let context = ToolContext {
             user_id: Some(owner),
         };
         match name.as_str() {
             "session.search" => {
-                let mut result = session_search(conn, serde_json::from_value(input)?, &context)?;
+                let options: SessionSearchOptions = serde_json::from_value(input)?;
+                let read = conn.unchecked_transaction()?;
+                let project = if let Some((session, owner)) =
+                    current_chat.as_deref().zip(context.user_id.as_deref())
+                    && options.session_id.is_none()
+                    && options.thread_id.is_none()
+                    && let Some(project_id) = SessionService::new(&read)
+                        .get(session, Some(owner))?
+                        .and_then(|chat| chat.project_id)
+                {
+                    ProjectService::new(&read).get_accessible(&project_id, owner)?
+                } else {
+                    None
+                };
+                let mut result = search_with_project(
+                    &read,
+                    options,
+                    &context,
+                    project.as_ref().map(|project| project.id.as_str()),
+                )?;
                 // The live registry uses JSON values and needs valid string boundaries.
                 for row in &mut result.data.results {
                     row.content = Utf16Text::from(String::from_utf16_lossy(&row.content.0));
@@ -131,11 +160,20 @@ fn nullish(value: Option<&Value>) -> Option<&Value> {
 }
 pub fn session_search(
     db: &Connection,
-    mut input: SessionSearchOptions,
+    input: SessionSearchOptions,
     context: &ToolContext,
 ) -> rusqlite::Result<ToolResult<SearchData>> {
+    search_with_project(db, input, context, None)
+}
+
+fn search_with_project(
+    db: &Connection,
+    mut input: SessionSearchOptions,
+    context: &ToolContext,
+    project_id: Option<&str>,
+) -> rusqlite::Result<ToolResult<SearchData>> {
     input.user_id = context.user_id.clone();
-    let results = SessionSearchService::new(db).search(&input)?;
+    let results = SessionSearchService::new(db).search_prefer_project(&input, project_id)?;
     let lines = results
         .iter()
         .map(|r| {
@@ -213,6 +251,13 @@ fn scoped_traces(
             data: json!({"chatId":input.chat_id,"found":false}),
         });
     }
+    if result["toolCall"].is_object() {
+        return Ok(ToolResult {
+            ok: true,
+            message: units("Recovered the retained tool attempt."),
+            data: result,
+        });
+    }
     let lines = result["threads"]
         .as_array()
         .into_iter()
@@ -253,4 +298,143 @@ fn scoped_traces(
         message,
         data: result,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{db, routes::auth::AuthState};
+    use std::path::Path;
+
+    #[tokio::test]
+    async fn native_session_search_prefers_only_verified_current_project_matches() {
+        let db = db::open_database(Path::new(":memory:")).unwrap();
+        db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO users (id,username,password_hash,created_at,updated_at)
+             VALUES ('owner','owner','fixture','1','1'),('foreign','foreign','fixture','1','1');
+             INSERT INTO projects (id,user_id,title,node_id,created_at,last_active_at,status)
+             VALUES ('active-project','owner','Active','gateway','1','1','active'),
+                    ('other-project','owner','Other','gateway','1','1','active'),
+                    ('private-project','foreign','Private','gateway','1','1','active');
+             INSERT INTO sessions(id,user_id,project_id,created_at,last_active_at,status)
+             VALUES ('current','owner','active-project','1','1','active'),
+                    ('prior','owner','active-project','1','1','active'),
+                    ('unrelated','owner','other-project','1','1','active'),
+                    ('unverified','owner','private-project','1','1','active'),
+                    ('foreign-chat','foreign','active-project','1','1','active');
+             INSERT INTO messages(id,session_id,role,content,created_at)
+             VALUES ('old-decision','prior','user','migration guide','2025-01-01'),
+                    ('recent-1','unrelated','user','migration guide','2026-01-01'),
+                    ('recent-2','unrelated','user','migration guide','2026-01-02'),
+                    ('recent-3','unrelated','user','migration guide','2026-01-03'),
+                    ('unverified-message','unverified','user','migration guide','2024-01-01'),
+                    ('foreign-message','foreign-chat','user','migration guide','2026-01-04');
+             INSERT INTO agent_threads(id,user_id,session_id,title,provider_id,created_at,updated_at)
+             VALUES ('prior-worker','owner','prior','Prior worker','fixture','1','1'),
+                    ('other-worker','owner','unrelated','Other worker','fixture','1','1'),
+                    ('foreign-worker','foreign','prior','Foreign worker','fixture','1','1');
+             INSERT INTO agent_thread_activities(id,thread_id,kind,summary,created_at)
+             VALUES ('prior-activity','prior-worker','message','migration guide','2025-01-02'),
+                    ('other-activity','other-worker','message','migration guide','2026-01-02'),
+                    ('foreign-activity','foreign-worker','message','migration guide','2026-01-04');",
+        )
+        .unwrap();
+        let auth = AuthState::new(db, "fixture-secret".into()).unwrap();
+        let worker = auth.worker();
+        let search = |scope, input| {
+            execute_mounted(
+                &worker,
+                "session.search".into(),
+                input,
+                "owner".into(),
+                scope,
+            )
+        };
+        let owner_history = |session: &str| ConversationScope::OwnerHistory {
+            current_chat: Some(session.to_owned()),
+        };
+        let ids = |result: MemoryToolResult| {
+            result.data.unwrap()["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["id"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+
+        let selected = search(
+            owner_history("current"),
+            json!({"query":"migration guide","limit":2,"userId":"foreign","projectId":"other-project"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ids(selected), ["prior-activity", "old-decision"]);
+        let filled = search(
+            owner_history("current"),
+            json!({"query":"migration guide","limit":10}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            ids(filled),
+            [
+                "prior-activity",
+                "old-decision",
+                "recent-3",
+                "other-activity",
+                "recent-2",
+                "recent-1",
+                "unverified-message"
+            ]
+        );
+
+        for chat in ["unverified", "foreign-chat", "missing"] {
+            let legacy = search(
+                owner_history(chat),
+                json!({"query":"migration guide","limit":2}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(ids(legacy), ["recent-3", "other-activity"]);
+        }
+        let exact_chat = search(
+            owner_history("current"),
+            json!({"query":"migration guide","sessionId":"unrelated","limit":1}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ids(exact_chat), ["recent-3"]);
+        let exact_thread = search(
+            owner_history("current"),
+            json!({"query":"migration guide","threadId":"other-worker","includeMessages":false,"limit":1}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ids(exact_thread), ["other-activity"]);
+        let exact_foreign = search(
+            owner_history("current"),
+            json!({"query":"migration guide","sessionId":"foreign-chat"}),
+        )
+        .await
+        .unwrap();
+        assert!(ids(exact_foreign).is_empty());
+
+        let restricted = search(
+            ConversationScope::CurrentChat("prior".into()),
+            json!({"query":"migration guide"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ids(restricted), ["prior-activity", "old-decision"]);
+        assert!(
+            search(
+                ConversationScope::CurrentChat("prior".into()),
+                json!({"query":"migration guide","sessionId":"unrelated"}),
+            )
+            .await
+            .is_err()
+        );
+        auth.shutdown().await.unwrap();
+    }
 }

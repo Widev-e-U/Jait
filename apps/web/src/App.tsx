@@ -5803,7 +5803,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
               <header
                 data-desktop-titlebar
                 aria-label="Desktop toolbar"
-                className="relative z-[90] flex h-[var(--desktop-header-height)] shrink-0 items-center justify-end gap-2 bg-gradient-to-b from-muted/60 to-background dark:from-black"
+                className="relative flex h-[var(--desktop-header-height)] shrink-0 items-center justify-end gap-2 bg-gradient-to-b from-muted/60 to-background dark:from-black"
               >
                 {isAuthenticated && <GatewaySwitch inline />}
                 <NotificationBell className="!size-9 last:mr-4 hover:bg-muted" />

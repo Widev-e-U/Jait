@@ -1654,6 +1654,32 @@ async fn tool_discovery_respects_visibility_over_http_and_mcp() {
             .any(|tool| tool["name"] == "tools_list"),
         "{advertised}"
     );
+    // A session id alone is not a live interactive provider grant.
+    for name in [
+        "email_accounts",
+        "plan_template_list",
+        "thread_control",
+        "agent_profiles_inspect",
+        "meeting_notes_list",
+    ] {
+        assert!(
+            !advertised["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == name)
+        );
+        let denied: Value = mcp("tools/call", json!({"name":name, "arguments":{}}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(denied["result"]["isError"], true, "{denied}");
+    }
     let invoked: Value = mcp("tools/call", json!({"name":"tools_list", "arguments":{}}))
         .send()
         .await
@@ -1672,6 +1698,15 @@ async fn tool_discovery_respects_visibility_over_http_and_mcp() {
     assert!(!catalogue.contains("**jait.link**"), "{result}");
     assert!(catalogue.contains("**file.write**"), "{result}");
     assert!(!catalogue.contains("**file.read**"), "{result}");
+    for name in [
+        "email_accounts",
+        "plan.template.list",
+        "thread.control",
+        "meeting.notes.list",
+        "agent.profiles.inspect",
+    ] {
+        assert!(!catalogue.contains(&format!("**{name}**")), "{name}");
+    }
 
     let searched: Value = mcp(
         "tools/call",
@@ -1697,6 +1732,140 @@ async fn tool_discovery_respects_visibility_over_http_and_mcp() {
         matches.iter().all(|tool| tool["name"] != "file.read"),
         "{result}"
     );
+}
+
+#[cfg(unix)]
+async fn check_acp_chat_tools(client: &reqwest::Client, base: &str, token: &str, refs: &[Value]) {
+    let core = refs.iter().find(|r| r["name"] == "jait_core").unwrap();
+    let rpc = async |server: &Value, method: &str, params: Value| {
+        let body: Value = client
+            .post(server["url"].as_str().unwrap())
+            .header(
+                "Authorization",
+                server["headers"][0]["value"].as_str().unwrap(),
+            )
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        body["result"].clone()
+    };
+    let call = async |server: &Value, name: &str, args: Value| {
+        let result = rpc(server, "tools/call", json!({"name":name, "arguments":args})).await;
+        assert_eq!(result["isError"], false, "{name}: {result}");
+        serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+
+    let list = rpc(core, "tools/list", json!({})).await;
+    for name in [
+        "email_accounts",
+        "email_list",
+        "email_read",
+        "email_draft",
+        "email_send",
+        "email_draft_attachment_add",
+        "email_attachment_save",
+        "plan_template_list",
+        "thread_control",
+        "meeting_notes_list",
+        "agent_profiles_inspect",
+    ] {
+        assert_eq!(
+            list["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|t| t["name"] == name)
+                .count(),
+            1,
+            "{name}"
+        );
+    }
+    let accounts = call(core, "email_accounts", json!({})).await;
+    assert_eq!(accounts["data"]["accounts"], json!([]), "{accounts}");
+    // The test user has no mailbox. An account error proves the second call
+    // reached the mail service instead of failing at tool lookup.
+    let inbox = rpc(
+        core,
+        "tools/call",
+        json!({"name":"email_list","arguments":{}}),
+    )
+    .await;
+    assert_eq!(inbox["isError"], true, "{inbox}");
+    assert!(
+        inbox["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("No email account connected"),
+        "{inbox}"
+    );
+    let templates = call(core, "plan_template_list", json!({})).await;
+    assert!(templates["data"].is_array(), "{templates}");
+    let catalog = call(core, "jait_catalog", json!({"pageId":"email"})).await;
+    assert!(catalog["data"]["pages"][0]["toolCount"].as_u64().unwrap() > 0);
+    let search = call(core, "tools_search", json!({"query":"email_accounts"})).await;
+    assert!(
+        search["data"]["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "email_accounts"),
+        "{search}"
+    );
+
+    let script = json!({"name":"tools_execute","arguments":{"code":r#"return call("email_accounts", #{});"#}});
+    for server in refs {
+        let nested = call(server, "tools_execute", script["arguments"].clone()).await;
+        assert_eq!(nested["data"]["data"]["accounts"], json!([]), "{nested}");
+    }
+
+    // A settings change must take effect even on an already-open turn.
+    for disabled in ["file.write", "file.read"] {
+        client
+            .patch(format!("{base}/api/auth/settings"))
+            .bearer_auth(token)
+            .json(&json!({"disabled_tools":["email_accounts", disabled]}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let list = rpc(core, "tools/list", json!({})).await;
+        let tools = list["tools"].as_array().unwrap();
+        let listed = call(core, "tools_list", json!({})).await;
+        let text = listed["data"]["catalogue"].as_str().unwrap();
+        for (name, visible) in [
+            ("email_accounts", false),
+            ("email_draft_attachment_add", disabled != "file.read"),
+            ("email_attachment_save", disabled != "file.write"),
+            ("email_list", true),
+        ] {
+            assert_eq!(tools.iter().any(|t| t["name"] == name), visible, "{name}");
+            assert_eq!(text.contains(&format!("**{name}**")), visible, "{name}");
+        }
+    }
+    let direct = rpc(
+        core,
+        "tools/call",
+        json!({"name":"email_accounts","arguments":{}}),
+    )
+    .await;
+    assert_eq!(direct["isError"], true, "{direct}");
+    for server in refs {
+        let denied = rpc(server, "tools/call", script.clone()).await;
+        assert_eq!(denied["isError"], true, "{denied}");
+        assert!(
+            denied
+                .to_string()
+                .contains("Unavailable tool: email_accounts"),
+            "{denied}"
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -1758,50 +1927,64 @@ async fn run_acp_question(scenario: AcpQuestion) {
     // stays in the prompt until the harness verifies what they authorize.
     let gateway = Gateway::start_with(|command, directory| {
         let agent = r#"
-import json, pathlib, sys, time
-
-def request():
-    return json.loads(sys.stdin.readline())
-
-def respond(req, result):
-    print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": result}), flush=True)
-
-respond(request(), {"protocolVersion": 1})
-new = request()
-assert new["method"] == "session/new"
-turn = 2 if pathlib.Path("mcp-refs-1.json").exists() else 1
-if pathlib.Path("mcp-refs-2.json").exists():
-    pathlib.Path("duplicate-acp").touch()
-    sys.exit(1)
-respond(new, {"sessionId": "test-acp"})
-model = request()
-assert model["method"] == "session/set_config_option"
-assert model["params"]["configId"] == "model"
-respond(model, {})
-prompt = request()
-assert prompt["method"] == "session/prompt"
-pathlib.Path("mcp-refs.partial").write_text(json.dumps({
-    "servers": new["params"]["mcpServers"], "model": model["params"]["value"], "prompt": prompt["params"]["prompt"],
-}))
-pathlib.Path("mcp-refs.partial").rename(f"mcp-refs-{turn}.json")
-deadline = time.monotonic() + 75
-while not pathlib.Path(f"finish-acp-{turn}").exists():
-    if time.monotonic() >= deadline:
-        sys.exit("ACP fixture timed out waiting for the test to finish the turn")
-    time.sleep(0.02)
-respond(prompt, {"stopReason": "end_turn"})
-sys.stdin.readline()
+import assert from "node:assert/strict";
+import {existsSync, renameSync, writeFileSync} from "node:fs";
+import {createInterface} from "node:readline";
+import {setTimeout as delay} from "node:timers/promises";
+const lines = createInterface({input:process.stdin, crlfDelay:Infinity})[Symbol.asyncIterator]();
+async function request(method) {
+  const {done,value}=await lines.next();
+  if (done) process.exit(0);
+  const req=JSON.parse(value);
+  assert.equal(req.method,method);
+  return req;
+}
+function respond(req,result) {
+  console.log(JSON.stringify({jsonrpc:"2.0",id:req.id,result}));
+}
+respond(await request("initialize"), {protocolVersion:1});
+const session = await request("session/new");
+const turn = existsSync("mcp-refs-1.json") ? 2 : 1;
+if (existsSync("mcp-refs-2.json")) {
+  writeFileSync("duplicate-acp", "");
+  process.exit(1);
+}
+respond(session,{sessionId:"test-acp"});
+const model=await request("session/set_config_option");
+assert.equal(model.params.configId,"model");
+respond(model,{});
+const prompt=await request("session/prompt");
+writeFileSync("mcp-refs.partial", JSON.stringify({
+  servers:session.params.mcpServers,model:model.params.value,prompt:prompt.params.prompt,
+}), {mode:0o600});
+renameSync("mcp-refs.partial","mcp-refs-"+turn+".json");
+const deadline=performance.now()+75000;
+while (!existsSync("finish-acp-"+turn)) {
+  if (performance.now()>=deadline) throw Error("ACP fixture timed out waiting for the test to finish the turn");
+  await delay(20);
+}
+respond(prompt,{stopReason:"end_turn"});
+await lines.next();
 "#;
-        let script = directory.join("agent.py");
+        let node = std::env::var_os("JAIT_TEST_NODE_BIN")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::split_paths(&std::env::var_os("PATH")?)
+                    .filter(|dir| dir.is_absolute())
+                    .map(|dir| dir.join("node"))
+                    .find(|path| path.is_file())
+            })
+            .expect("the offline fixture needs Node");
+        let script = directory.join("agent.mjs");
         std::fs::write(&script, agent).unwrap();
         command
-            .env("JAIT_ACP_COMMAND", "/usr/bin/python3")
+            .env("JAIT_ACP_COMMAND", &node)
             .env("JAIT_ACP_ARGS", json!([script]).to_string());
         if project_tools {
             command.env(
                 "JAIT_ACP_PROVIDERS",
                 json!([{
-                    "id":"project-acp", "auth":false, "command":"/usr/bin/python3", "args":[script]
+                    "id":"project-acp", "auth":false, "command":&node, "args":[script]
                 }])
                 .to_string(),
             );
@@ -1908,6 +2091,9 @@ sys.stdin.readline()
     assert_eq!(first["model"], "original-model");
     let refs = first["servers"].as_array().unwrap();
     assert_eq!(refs.len(), 2);
+    if matches!(scenario, AcpQuestion::Attached | AcpQuestion::ProjectTools) {
+        check_acp_chat_tools(&client, &gateway.base, token, refs).await;
+    }
     if project_tools {
         let server = refs
             .iter()
@@ -1965,7 +2151,11 @@ sys.stdin.readline()
         .await
         .unwrap();
         assert_eq!(listed["result"]["isError"], false, "{listed}");
-        assert!(listed["result"]["content"].to_string().contains("agent.py"));
+        assert!(
+            listed["result"]["content"]
+                .to_string()
+                .contains("agent.mjs")
+        );
 
         let terminal = request(
             json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
@@ -3101,7 +3291,7 @@ async fn run_native_steering(mode: NativeSteeringRetry) {
         segments,
         vec![
             json!({"type":"text","content":"Initial answer. "}),
-            json!({"type":"steering","content":"Update this","displayContent":"Visible correction","attachments":[image]}),
+            json!({"type":"steering","content":"Update this","displayContent":"Visible correction","queuedMessageId":"native-guidance","attachments":[image]}),
             json!({"type":"text","content":"Updated answer."}),
         ]
     );

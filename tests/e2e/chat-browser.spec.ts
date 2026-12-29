@@ -69,7 +69,8 @@ test('chat browser supports takeover, sign-in interaction, sharing, reload and e
   await expect(page.getByRole('region', { name: 'Chat browser', exact: true })).toHaveAttribute('data-browser-minimized', 'true')
   expired = true
   await page.evaluate(async () => {
-    const { publishGatewayEvent } = await import('/src/lib/gateway-events.ts')
+    const source = new URL('/src/lib/gateway-events.ts', location.origin)
+    const { publishGatewayEvent }: typeof import('../../apps/web/src/lib/gateway-events') = await import(source.href)
     publishGatewayEvent('preview.session', { session: { sessionId: 'chat-fixture', status: 'stopped' } })
   })
   await page.getByRole('button', { name: 'Expand browser', exact: true }).click()
@@ -225,6 +226,182 @@ test('the unified header navigates, refreshes and keeps the same browser through
   await expect(panel.getByRole('button', { name: /^(Share with agent|Take control)$/ })).toHaveAttribute('aria-label', 'Take control')
 })
 
+test('the Rust public browser uses the chat grant and never offers project recovery', async ({ page }) => {
+  const sessionId = 'public-chat'
+  const browserId = 'preview-839046221'
+  const pageUrl = 'https://public.example.test/guide'
+  const viewer = '/noVNC/vnc_lite.html?path=api/live-view/839046221/websockify'
+  await page.addInitScript(({ sessionId, browserId, pageUrl }) => {
+    Reflect.set(window, '__chatBrowserFixture', {
+      sessionId, messageCount: 0,
+      call: {
+        callId: 'approved', tool: 'mcp__jait_core__browser_open', args: { url: pageUrl },
+        status: 'success', startedAt: 1, completedAt: 2,
+        result: { ok: true, message: 'Opened', data: {
+          browserId, documentUrl: pageUrl, title: 'Fixture page',
+          browserSession: { sessionId, browserId, controller: 'agent', publicBrowser: true, status: 'ready' },
+        } },
+      },
+    })
+  }, { sessionId, browserId, pageUrl })
+
+  let reads = 0
+  let grants = 0
+  let stopped = false
+  let restarts = 0
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/preview/session/public-chat', async route => {
+    reads++
+    await pending
+    await route.fulfill({ json: { session: {
+      sessionId, browserId, publicBrowser: true, sharedWithAgent: true, origin: 'agent',
+      status: stopped ? 'stopped' : 'ready', target: stopped ? pageUrl : null,
+      url: stopped ? null : viewer, metrics: { url: pageUrl },
+    } } })
+  })
+  await page.route('**/api/preview/access', route => {
+    grants++
+    const source = new URL(route.request().postDataJSON().source)
+    expect(source.searchParams.get('path')).toBe('api/live-view/839046221/websockify')
+    expect(source.searchParams.get('view_only')).toBe('1')
+    source.searchParams.set('path', 'preview/fixture/live/839046221/websockify')
+    return route.fulfill({ json: { url: source.href } })
+  })
+  await page.route(/\/api\/preview\/(?:restart|reopen)$/, route => {
+    restarts++
+    return route.fulfill({ status: 403, json: { error: 'Unexpected project recovery' } })
+  })
+  await page.route('**/noVNC/vnc_lite.html?**', route => route.fulfill({
+    contentType: 'text/html',
+    body: '<body>Fixture viewer<script>parent.postMessage({type:"jait-vnc-status",status:"connected"},location.origin)</script></body>',
+  }))
+  await page.goto('/chat-browser-repro.html')
+  const panel = page.getByLabel('Chat browser', { exact: true })
+  try {
+    await expect(panel.getByText('Connecting to browser…')).toBeVisible()
+    await expect(panel.locator('iframe')).toHaveCount(0)
+    await expect(panel.getByText('No live browser is available for this chat.')).toHaveCount(0)
+  } finally { release() }
+  await expect(panel.getByTitle('Agent browser')).toHaveAttribute('src', /preview%2Ffixture%2Flive%2F839046221/)
+  await expect(panel.getByLabel('Browser URL')).toHaveValue(pageUrl)
+  await expect(page.getByLabel('Browser activity')).toContainText('Fixture page')
+  expect(reads).toBe(1)
+  expect(grants).toBe(1)
+  for (const width of [1100, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    await openBrowserMenu(page)
+    await expect(panel.getByRole('button', { name: 'Take control' })).toBeVisible()
+    await expect(panel.getByRole('button', { name: 'Browser tools' })).toHaveCount(0)
+    await expect(panel.getByRole('button', { name: 'Restart browser' })).toHaveCount(0)
+  }
+  expect(await page.evaluate(id => localStorage.getItem('jait:browser-last-url:' + id), sessionId)).toBeNull()
+
+  stopped = true
+  await page.reload()
+  await expect(panel.getByText('No live browser is available for this chat.')).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Reload last page' })).toHaveCount(0)
+  await expect(panel.locator('iframe')).toHaveCount(0)
+  expect(restarts).toBe(0)
+  expect(grants).toBe(1)
+})
+
+test('a later owner handoff wins over delayed sharing and another browser’s history', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 800 })
+  const sessionId = 'chat-fixture'
+  const session = {
+    sessionId, browserId: 'preview-839046221', status: 'ready', publicBrowser: true,
+    url: '/noVNC/vnc_lite.html?path=api/live-view/839046221/websockify',
+    sharedWithAgent: true, metrics: { url: 'https://public.example.test/start' },
+  }
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/preview/session/chat-fixture', route => route.fulfill({ json: { session } }))
+  await page.route('**/api/preview/access', route => route.fulfill({ json: { url: route.request().postDataJSON().source } }))
+  await page.route('**/noVNC/vnc_lite.html?**', route => route.fulfill({
+    contentType: 'text/html',
+    body: '<body>Viewer<script>parent.postMessage({type:"jait-vnc-status",status:"connected"},location.origin)</script></body>',
+  }))
+  await page.route('**/api/preview/share', async route => {
+    const { sharedWithAgent } = route.request().postDataJSON()
+    const reply = { ...session, sharedWithAgent }
+    if (sharedWithAgent) await pending
+    else session.sharedWithAgent = false
+    await route.fulfill({ json: { session: reply } })
+  })
+  await page.route('**/api/preview/history', route => route.fulfill({ json: {
+    session: { ...session, browserId: 'preview-539042111', metrics: { url: 'https://previous.example.test/' } },
+  } }))
+  await page.goto('/chat-browser-repro.html')
+  const panel = page.getByLabel('Chat browser', { exact: true })
+  const address = panel.getByLabel('Browser URL')
+  await expect(address).toHaveValue(session.metrics.url)
+  await panel.getByRole('button', { name: 'Take control' }).click()
+  const share = panel.getByRole('button', { name: 'Share with agent' })
+  try {
+    await share.click()
+    await expect(share).toBeDisabled()
+    session.metrics = { url: 'https://public.example.test/owner' }
+    await page.evaluate(sessionId => window.dispatchEvent(new CustomEvent('jait-browser-handoff', {
+      detail: { sessionId, pending: true },
+    })), sessionId)
+    await expect(address).toHaveValue(session.metrics.url)
+  } finally { release() }
+  await expect(share).toBeEnabled()
+  await expect(panel).toHaveAttribute('data-browser-controller', 'user')
+  await panel.getByRole('button', { name: 'Back', exact: true }).click()
+  await expect(panel.getByText('Browser session unavailable.')).toBeVisible()
+  await expect(address).toHaveValue(session.metrics.url)
+})
+
+test('a late project restart cannot replace the owner’s newer public browser', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 800 })
+  const original = {
+    sessionId: 'chat-fixture', browserId: 'preview-6080', status: 'ready', sharedWithAgent: true,
+    url: '/noVNC/vnc_lite.html?path=api/live-view/6080/websockify',
+    metrics: { url: 'http://localhost:3000/project' },
+  }
+  const replacement = {
+    ...original, browserId: 'preview-839046221', publicBrowser: true, sharedWithAgent: false,
+    url: '/noVNC/vnc_lite.html?path=api/live-view/839046221/websockify',
+    metrics: { url: 'https://public.example.test/owner' },
+  }
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/preview/session/chat-fixture', route => route.fulfill({ json: { session: original } }))
+  await page.route('**/api/preview/access', route => route.fulfill({ json: { url: route.request().postDataJSON().source } }))
+  await page.route('**/noVNC/vnc_lite.html?**', route => route.fulfill({
+    contentType: 'text/html',
+    body: '<body>Viewer<script>parent.postMessage({type:"jait-vnc-status",status:"connected"},location.origin)</script></body>',
+  }))
+  await page.route('**/api/preview/restart', async route => {
+    await pending
+    await route.fulfill({ json: { session: original } })
+  })
+  await page.goto('/chat-browser-repro.html')
+  const panel = page.getByLabel('Chat browser', { exact: true })
+  const address = panel.getByLabel('Browser URL')
+  await expect(address).toHaveValue(original.metrics.url)
+  try {
+    await openBrowserMenu(page)
+    const restarting = page.waitForRequest('**/api/preview/restart')
+    await panel.getByRole('button', { name: 'Restart browser' }).click()
+    await restarting
+    await page.evaluate(async session => {
+      const source = new URL('/src/lib/gateway-events.ts', location.origin)
+      const { publishGatewayEvent }: typeof import('../../apps/web/src/lib/gateway-events') = await import(source.href)
+      publishGatewayEvent('preview.session', { session })
+    }, replacement)
+    await expect(address).toHaveValue(replacement.metrics.url)
+    await expect(panel).toHaveAttribute('data-browser-controller', 'user')
+  } finally { release() }
+  // The control becomes enabled only after the restart request has settled.
+  await expect(panel.getByRole('button', { name: 'Share with agent', exact: true }).first()).toBeEnabled()
+  await expect(panel).toHaveAttribute('data-browser-controller', 'user')
+  await expect(address).toHaveValue(replacement.metrics.url)
+  await expect(panel.getByTitle('Agent browser')).toHaveAttribute('src', /839046221/)
+})
+
 test('the first browser tool opens the large panel automatically', async ({ page }) => {
   await page.addInitScript(() => Reflect.set(window, '__chatBrowserFixture', { initiallyUnused: true }))
   await page.route('**/api/preview/session/chat-fixture', route => route.fulfill({ json: { session: { status: 'ready', url: '/noVNC/vnc_lite.html?path=api/live-view/6080/websockify', sharedWithAgent: true } } }))
@@ -267,7 +444,12 @@ test('browser window moves and resizes within chat and restores after filling th
   const moved = (await panel.boundingBox())!
   await panel.getByRole('button', { name: 'Fill workspace', exact: true }).click()
   await expect(panel).toHaveAttribute('data-browser-maximized', 'true')
-  const parent = await panel.evaluate(el => { const p = el.offsetParent!; const b = p.getBoundingClientRect(); return { width: p.clientWidth, height: p.clientHeight, x: b.x, y: b.y } })
+  const parent = await panel.evaluate(el => {
+    if (!(el instanceof HTMLElement) || !el.offsetParent) throw new Error('Browser panel has no layout parent')
+    const p = el.offsetParent
+    const b = p.getBoundingClientRect()
+    return { width: p.clientWidth, height: p.clientHeight, x: b.x, y: b.y }
+  })
   await expect.poll(async () => Math.round((await panel.boundingBox())!.height)).toBe(parent.height)
   const filled = (await panel.boundingBox())!
   expect(filled.width).toBe(parent.width)

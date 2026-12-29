@@ -4,7 +4,7 @@ import {createPublicKey,verify,createHmac} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {request as httpRequest} from 'node:http';
 import {registerAgentGithubAppRoutes} from '../../../packages/gateway/src/routes/agent-github-apps.ts';
-import {createAgentGithubTool,createAgentGithubTokenTool} from '../../../packages/gateway/src/tools/agent-github-tools.ts';
+import {createAgentGithubTools} from '../../../packages/gateway/src/tools/agent-github-tools.ts';
 import {signAuthToken} from '../../../packages/gateway/src/security/http-auth.ts';
 import {AgentGithubAppService,buildAppJwt} from '../../../packages/gateway/src/services/agent-github-apps.ts';
 import {UserSecretService} from '../../../packages/gateway/src/services/user-secrets.ts';
@@ -71,7 +71,7 @@ export async function dispatch(call:any){
    };
   }
   const deps={service:()=>{lifecycle.push('initialize');if(call.initError)throw Error(call.initError);return service;},currentAgentId:({userId,threadId}:any)=>{lifecycle.push({user:userId,thread:threadId??null});return userId==='u'&&threadId==='thread-a'?'a':undefined;}};
-  const tools=[createAgentGithubTool(deps),createAgentGithubTokenTool(deps)];
+  const tools=createAgentGithubTools(deps);
   if(call.mode==='composition'){
    const requireGateway=createRequire(new URL('../../../packages/gateway/package.json',import.meta.url));
    const {default:fastify}=await import(requireGateway.resolve('fastify'));

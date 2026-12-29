@@ -5,7 +5,7 @@ import { Sparkles, GripHorizontal, Hand, Loader2, Maximize2, PictureInPicture2, 
 import { BrowserViewLayout } from '@/components/remote/browser-view-layout'
 import { NoVncSessionView } from '@/components/remote/no-vnc-session-view'
 import { apiFetch } from '@/lib/api-fetch'
-import { readBrowserCollapsed, readBrowserLastUrl, rememberBrowserCollapsed, rememberBrowserLastUrl } from '@/lib/browser-panel-state'
+import { browserSessionForChat, forgetBrowserLastUrl, readBrowserCollapsed, readBrowserLastUrl, rememberBrowserCollapsed, rememberBrowserLastUrl } from '@/lib/browser-panel-state'
 import { constrainBrowserWindow, resizeBrowserWindow, type BrowserWindowBox } from '@/lib/browser-window'
 import { getApiUrl } from '@/lib/gateway-url'
 import { TooltipHint } from '@/components/ui/tooltip'
@@ -18,7 +18,13 @@ interface BrowserPreview {
   url?: string
   browserId?: string
   sharedWithAgent?: boolean
+  publicBrowser?: boolean
   metrics?: { url?: string } | null
+}
+
+async function readSession(response: Response, sessionId: string, browserId?: string) {
+  const { session } = await response.json() as { session?: BrowserPreview }
+  return browserSessionForChat(session, sessionId, browserId)
 }
 
 interface BrowserState { sessionId: string; browserId?: string; url: string | null; sharedWithAgent: boolean; verified: boolean; currentUrl?: string | null }
@@ -58,7 +64,8 @@ function liveViewUrl(value: unknown): string | null {
 export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
   data?: Record<string, unknown>; sessionId?: string | null; authToken?: string | null; autoOpen: boolean
 }) {
-  const record = (data?.browserSession ?? (liveViewUrl(data?.url) ? { ...data, previewUrl: data?.url, controller: data?.sharedWithAgent ? 'agent' : 'user' } : undefined)) as Record<string, unknown> | undefined
+  const hint = (data?.browserSession ?? (liveViewUrl(data?.url) ? { ...data, previewUrl: data?.url, controller: data?.sharedWithAgent ? 'agent' : 'user' } : undefined)) as Record<string, unknown> | undefined
+  const record = sessionId ? browserSessionForChat(hint, sessionId) : hint
   const id = sessionId ?? (typeof record?.sessionId === 'string' ? record.sessionId : undefined)
   const browserId = typeof data?.browserId === 'string' ? data.browserId : undefined
   const initialLayoutResolved = useRef(false)
@@ -85,9 +92,17 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
   const [state, setState] = useState<BrowserState | null>(() => id && liveViewUrl(record?.previewUrl) ? {
     sessionId: id, browserId, url: liveViewUrl(record?.previewUrl), sharedWithAgent: record?.controller === 'agent', verified: false,
   } : null)
-  const [lastUrl, setLastUrl] = useState<string | null>(() => readBrowserLastUrl(id))
+  const [connecting, setConnecting] = useState(true)
+  // Keep the last session kind after a stop. A public page requires a new
+  // reviewed navigation and must never become a project recovery URL.
+  const [publicBrowser, setPublicBrowser] = useState(record?.publicBrowser === true || data?.publicBrowser === true)
+  const [lastUrl, setLastUrl] = useState<string | null>(() => publicBrowser ? null : readBrowserLastUrl(id))
   const [busyAction, setBusyAction] = useState<'control' | 'restart' | null>(null)
   const busy = busyAction !== null
+  // A read, control change or gateway event supersedes earlier replies.
+  // Coalesce refreshes during a write so they see the new controller.
+  const sessionRevision = useRef(0)
+  const pendingAction = useRef<{ refresh?: () => void } | null>(null)
   const [error, setError] = useState('')
   const headers = authToken ? { Authorization: `Bearer ${authToken}` } : undefined
 
@@ -176,10 +191,9 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
     if (!id) return
     let cancelled = false
     const controller = new AbortController()
-    let pushedRevision = 0
-    let lastPushedSession: BrowserPreview | undefined
     const apply = (session?: BrowserPreview) => {
       if (cancelled) return
+      setConnecting(session?.status === 'starting')
       if (session?.status === 'ready' && !initialLayoutResolved.current) {
         initialLayoutResolved.current = true
         // Persisted tool evidence may describe an old controller. On chat entry,
@@ -187,7 +201,12 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
         setMaximized(false)
         setExpandedState(autoOpen && !(readBrowserCollapsed(id) ?? (session.sharedWithAgent !== true)))
       }
-      if (session?.status === 'ready') {
+      if (session?.publicBrowser === true) {
+        setPublicBrowser(true)
+        setLastUrl(null)
+        forgetBrowserLastUrl(id)
+      } else if (session?.status === 'ready') {
+        setPublicBrowser(false)
         const page = session.metrics?.url ?? session.target
         if (typeof page === 'string') { rememberBrowserLastUrl(id, page); setLastUrl(page) }
       }
@@ -197,24 +216,27 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
     }
     let recoveryAttempted = false
     const load = async () => {
-      const revision = pushedRevision
+      if (cancelled) return
+      const revision = ++sessionRevision.current
+      const current = () => !cancelled && revision === sessionRevision.current
       try {
         const response = await apiFetch(`${getApiUrl()}/api/preview/session/${encodeURIComponent(id)}`, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined, signal: controller.signal })
-        if (!response.ok) { if (!cancelled && revision === pushedRevision) apply(); return }
-        let { session } = await response.json() as { session?: BrowserPreview }
-        if (cancelled) return
-        if (revision !== pushedRevision) session = lastPushedSession
-        const recoveryRevision = pushedRevision
-        if (!recoveryAttempted && session?.status === 'stopped' && session?.origin === 'agent' && session?.target) {
+        if (!response.ok) { if (current()) apply(); return }
+        let session = await readSession(response, id)
+        if (!current()) return
+        if (!recoveryAttempted && !session?.publicBrowser && session?.status === 'stopped' && session?.origin === 'agent' && session?.target) {
           recoveryAttempted = true
           const recovered = await apiFetch(`${getApiUrl()}/api/preview/restart`, {
             method: 'POST', headers: { ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}), 'Content-Type': 'application/json' },
             body: JSON.stringify({ sessionId: id }), signal: controller.signal,
           })
-          if (recovered.ok) ({ session } = await recovered.json())
+          if (recovered.ok) session = await readSession(recovered, id)
         }
-        if (recoveryRevision === pushedRevision) apply(session)
-      } catch { /* Leave the last live view available during a temporary disconnect. */ }
+        if (current()) apply(session)
+      } catch {
+        // Leave the last live view available during a temporary disconnect.
+        if (current()) setConnecting(false)
+      }
     }
     const handoff = (event: Event) => {
       const detail = (event as CustomEvent<{ sessionId: string; pending: boolean }>).detail
@@ -223,37 +245,57 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
       void load()
     }
     window.addEventListener('jait-browser-handoff', handoff)
-    const stopReading = subscribeGatewayRefresh([], load)
+    // A handoff is authoritative immediately. A routine reconnect can
+    // wait for an in-flight takeover or restart before checking state.
+    const stopReading = subscribeGatewayRefresh([], async () => {
+      if (pendingAction.current) pendingAction.current.refresh = load
+      else await load()
+    })
     const stopUpdates = subscribeGatewayEvents(['preview.session'], ({ payload }) => {
       const session = (payload as { session?: BrowserPreview } | undefined)?.session
       if (session?.sessionId !== id) return
-      pushedRevision++
-      lastPushedSession = session
+      sessionRevision.current++
       apply(session)
     })
     return () => {
+      sessionRevision.current++
       cancelled = true; controller.abort(); stopReading(); stopUpdates()
       window.removeEventListener('jait-browser-handoff', handoff)
     }
   }, [id, authToken, autoOpen, setExpanded])
 
+  const beginAction = (action: 'control' | 'restart') => {
+    pendingAction.current = {}
+    setBusyAction(action)
+    setError('')
+    return ++sessionRevision.current
+  }
+  const finishAction = () => {
+    const refresh = pendingAction.current?.refresh
+    pendingAction.current = null
+    setBusyAction(null)
+    refresh?.()
+  }
   const setShared = async () => {
-    if (!state?.verified || busy) return
-    setBusyAction('control'); setError('')
+    if (!state?.verified || pendingAction.current) return
+    const revision = beginAction('control')
     try {
       const response = await apiFetch(`${getApiUrl()}/api/preview/share`, {
         method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId: state.sessionId, sharedWithAgent: !state.sharedWithAgent }),
       })
       if (!response.ok) throw new Error('Could not change browser control. Try again.')
-      const { session } = await response.json()
-      setState((previous) => previous ? { ...previous, sharedWithAgent: session.sharedWithAgent === true } : null)
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not change browser control.') }
-    finally { setBusyAction(null) }
+      const session = await readSession(response, state.sessionId, state.browserId)
+      if (revision !== sessionRevision.current) return
+      if (!session || typeof session.sharedWithAgent !== 'boolean') throw new Error('Could not change browser control. Try again.')
+      setState({ ...state, sharedWithAgent: session.sharedWithAgent })
+    } catch (cause) {
+      if (revision === sessionRevision.current) setError(cause instanceof Error ? cause.message : 'Could not change browser control.')
+    } finally { finishAction() }
   }
   const restartBrowser = async () => {
-    if (!id || busy) return
-    setBusyAction('restart'); setError('')
+    if (!id || pendingAction.current || publicBrowser) return
+    const revision = beginAction('restart')
     try {
       // A stopped browser is gone from the gateway, so reopen it at the remembered page.
       const response = await apiFetch(`${getApiUrl()}/api/preview/${state ? 'restart' : 'reopen'}`, {
@@ -261,13 +303,16 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
         body: JSON.stringify(state ? { sessionId: id } : { sessionId: id, url: lastUrl }),
       })
       if (!response.ok) throw new Error('Could not restart the browser. Try again.')
-      const { session } = await response.json()
-      setState(session?.status === 'ready' ? {
-        sessionId: id, browserId: session.browserId, url: liveViewUrl(session.url),
+      const session = await readSession(response, id)
+      if (revision !== sessionRevision.current) return
+      if (!session) throw new Error('Could not restart the browser. Try again.')
+      setState(session.status === 'ready' ? {
+        sessionId: id, browserId: session.browserId, url: liveViewUrl(session.url), currentUrl: session.metrics?.url ?? session.target,
         sharedWithAgent: session.sharedWithAgent === true, verified: true,
       } : null)
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not restart the browser.') }
-    finally { setBusyAction(null) }
+    } catch (cause) {
+      if (revision === sessionRevision.current) setError(cause instanceof Error ? cause.message : 'Could not restart the browser.')
+    } finally { finishAction() }
   }
   const defaultFrame = workspace ? { ...frame, width: Math.max(0, frame.width - sidebarInset) } : frame
   const initialBox = panelBox(true, defaultFrame, keyboardOpen)
@@ -319,10 +364,12 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
   const menuControls = <>
     <div className="border-t pt-2 text-xs font-medium">Browser view</div>
     <div ref={setControlsContainer} className="space-y-2" />
-    <button type="button" disabled={busy} onClick={() => void restartBrowser()}
-      className="flex w-full items-center gap-2 rounded px-2 py-2 text-left hover:bg-muted disabled:opacity-50">
-      <RotateCcw className="h-4 w-4" /> Restart browser
-    </button>
+    {!publicBrowser && (
+      <button type="button" disabled={busy} onClick={() => void restartBrowser()}
+        className="flex w-full items-center gap-2 rounded px-2 py-2 text-left hover:bg-muted disabled:opacity-50">
+        <RotateCcw className="h-4 w-4" /> Restart browser
+      </button>
+    )}
   </>
   const controls = <>
     <div role="group" aria-label="Browser size" data-browser-size={size} className="flex h-8 shrink-0 items-center overflow-hidden rounded border">
@@ -362,7 +409,7 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
       ))}
       {manipulating && <div className="absolute inset-0 z-40" />}
       <div className={expanded ? `min-h-0 flex-1 ${maximized || fullscreen ? '' : 'rounded-xl [&_[data-browser-layout]]:rounded-xl'}` : 'h-full w-full pointer-events-none'} inert={!expanded ? true : undefined}>
-        <BrowserViewLayout compact={!expanded} addressBar={{ sessionId: id, authToken, currentUrl: state?.currentUrl ?? lastUrl, sharedWithAgent: state?.sharedWithAgent === true, disabled: busy || !state?.verified, controls, menuControls, primaryControl, overflowControl, leading: !maximized && !fullscreen ? (<TooltipHint content="Drag to move · Arrow keys to move">
+        <BrowserViewLayout compact={!expanded} addressBar={{ sessionId: id, browserId: state?.browserId, authToken, devtoolsAvailable: !publicBrowser, currentUrl: state?.currentUrl ?? (connecting ? null : lastUrl), sharedWithAgent: state?.sharedWithAgent === true, disabled: busy || !state?.verified, controls, menuControls, primaryControl, overflowControl, leading: !maximized && !fullscreen ? (<TooltipHint content="Drag to move · Arrow keys to move">
           <button type="button" aria-label="Move browser"
             className="hidden h-8 shrink-0 touch-none items-center text-muted-foreground md:flex md:cursor-move"
             onPointerDown={event => beginGesture(event)} {...gestureEvents}
@@ -379,9 +426,10 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
         </TooltipHint>) : undefined }}>
           <div className={`h-full overflow-hidden ${maximized || fullscreen ? '' : 'rounded-b-xl'}`}>{state?.url ? <NoVncSessionView source={state.url} title="Agent browser" controlsContainer={controlsContainer}
             hideControls={!expanded} onKeyboardOpenChange={setKeyboardOpen} viewOnly={busy || !state.verified} className={`h-full w-full border-0 bg-white ${maximized || fullscreen ? '' : expanded ? 'rounded-b-xl' : 'rounded-lg'}`} />
+            : connecting ? <p role="status" className="p-3 text-muted-foreground">Connecting to browser…</p>
             : <div className="space-y-2 p-3 text-muted-foreground">
               <p>No live browser is available for this chat.</p>
-              {lastUrl && <>
+              {!publicBrowser && lastUrl && <>
                 <p className="break-all" data-browser-last-url>Last page: {lastUrl}</p>
                 <button type="button" disabled={busy} onClick={() => void restartBrowser()}
                   className="flex items-center gap-2 rounded border px-2 py-1.5 text-foreground hover:bg-muted disabled:opacity-50">

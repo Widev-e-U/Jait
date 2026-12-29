@@ -100,13 +100,14 @@ async fn provider_routes_through_the_binary() {
             }
             let response = client.post(target).json(&body).send().await.unwrap();
             assert_eq!(response.status(), 200);
-            response.json::<Value>().await.unwrap()["access_token"]
-                .as_str()
-                .unwrap()
-                .to_owned()
+            let body = response.json::<Value>().await.unwrap();
+            (
+                body["access_token"].as_str().unwrap().to_owned(),
+                body["user"]["id"].as_str().unwrap().to_owned(),
+            )
         }
     };
-    let owner = register("owner", None).await;
+    let (owner, owner_id) = register("owner", None).await;
     let invite = client
         .post(url("/api/auth/invitations"))
         .bearer_auth(&owner)
@@ -117,7 +118,7 @@ async fn provider_routes_through_the_binary() {
         .json::<Value>()
         .await
         .unwrap();
-    let other = register("other", Some(invite["invitation"].clone())).await;
+    let (other, other_id) = register("other", Some(invite["invitation"].clone())).await;
     let call = |method: reqwest::Method, path: String, token: String, body: Option<Value>| {
         let client = client.clone();
         let target = url(&path);
@@ -480,6 +481,39 @@ async fn provider_routes_through_the_binary() {
             }
         }
     }
+    // The second account still has its own saved session. Check the complete
+    // profile set before clearing that session for the empty refresh below.
+    assert_ne!(other_id, owner_id);
+    let (status, body) = call(
+        M::GET,
+        "/api/provider-usage/summary?refresh=0".into(),
+        x.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let profiles = body["profiles"].as_array().unwrap();
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0]["id"], format!("jait-backend:{other_id}:ollama"));
+    assert_eq!(profiles[0]["providerType"], "ollama");
+    assert!(!body.to_string().contains("saved-cookie"));
+    assert!(!body.to_string().contains("saved-api-key"));
+    let (status, cleared) = call(
+        M::POST,
+        ollama_session.into(),
+        x.clone(),
+        Some(json!({"session": null})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(cleared, json!({"ok":true}));
+    let (status, settings_after) = call(M::GET, settings.into(), x.clone(), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        settings_after["api_keys"],
+        json!({"OLLAMA_API_KEY":"saved-api-key"})
+    );
+
     let (status, body) = call(
         M::GET,
         "/api/provider-usage/summary?refresh=force".into(),
@@ -622,12 +656,28 @@ async fn provider_routes_through_the_binary() {
     }
 }
 
-/// Writes an executable `/bin/sh` script.
 #[cfg(unix)]
-fn script(path: &std::path::Path, body: &str) {
+fn provider_commands(root: &std::path::Path, folder: &str, scripts: &[(&str, &str)]) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
-    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if let Some(path) = std::env::var_os("JAIT_TEST_PROVIDER_COMMANDS") {
+        let bin = PathBuf::from(path);
+        assert_eq!(
+            bin,
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/offline-commands")
+                .join(folder)
+        );
+        for (name, script) in scripts {
+            assert_eq!(std::fs::read(bin.join(name)).unwrap(), script.as_bytes());
+        }
+        return bin;
+    }
+    for (name, script) in scripts {
+        let file = root.join(name);
+        std::fs::write(&file, script).unwrap();
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    root.to_path_buf()
 }
 
 #[cfg(unix)]
@@ -638,16 +688,19 @@ async fn local_provider_cli_update_through_the_binary() {
         .join(format!("provider-update-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
-    script(
-        &root.join("npm"),
-        r#"[ "$#" = 3 ] && [ "$1" = install ] && [ "$2" = --global ] && [ "$3" = '@openai/codex@latest' ] || exit 9
-[ -z "$JWT_SECRET" ] || exit 8
-printf '%s' "$3" > "$HOME/installed-package""#,
-    );
-    script(
-        &root.join("codex"),
-        r#"[ "$1" = --version ] && [ -f "$HOME/installed-package" ] || exit 9
-printf 'codex-cli 1.2.3\n'"#,
+    let bin = provider_commands(
+        &root,
+        "provider-install",
+        &[
+            (
+                "npm",
+                include_str!("fixtures/offline-commands/provider-install/npm"),
+            ),
+            (
+                "codex",
+                include_str!("fixtures/offline-commands/provider-install/codex"),
+            ),
+        ],
     );
     let latest_version = std::sync::Arc::new(std::sync::Mutex::new("1.2.3"));
     let registry_version = latest_version.clone();
@@ -665,7 +718,7 @@ printf 'codex-cli 1.2.3\n'"#,
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let registry = tokio::spawn(async move { axum::serve(listener, registry).await.unwrap() });
     let gateway = Gateway::start_with(&[
-        ("PATH", root.to_string_lossy().into_owned()),
+        ("PATH", bin.to_string_lossy().into_owned()),
         ("JAIT_RUST_PROVIDER_REGISTRY_TEST_ORIGIN", origin),
         (
             "JAIT_ACP_PROVIDERS",
@@ -745,10 +798,13 @@ async fn provider_update_checks_background_service_populates_and_refreshes_provi
         .join(format!("provider-update-bg-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
-    script(
-        &root.join("codex"),
-        r#"[ "$1" = --version ] && [ -z "$JWT_SECRET" ] || exit 9
-printf 'codex-cli 1.0.0\n'"#,
+    let bin = provider_commands(
+        &root,
+        "provider-version",
+        &[(
+            "codex",
+            include_str!("fixtures/offline-commands/provider-version/codex"),
+        )],
     );
     let latest_version = std::sync::Arc::new(std::sync::Mutex::new("1.2.0".to_owned()));
     let state_version = latest_version.clone();
@@ -769,7 +825,7 @@ printf 'codex-cli 1.0.0\n'"#,
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let registry = tokio::spawn(async move { axum::serve(listener, registry).await.unwrap() });
     let gateway = Gateway::start_with(&[
-        ("PATH", root.to_string_lossy().into_owned()),
+        ("PATH", bin.to_string_lossy().into_owned()),
         ("JAIT_RUST_PROVIDER_REGISTRY_TEST_ORIGIN", origin),
         ("JAIT_PROVIDER_UPDATE_CHECK_INTERVAL_MS", "150".into()),
         (
@@ -843,17 +899,6 @@ printf 'codex-cli 1.0.0\n'"#,
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// A fake ACP agent that answers the first `initialize` request with `result`.
-#[cfg(unix)]
-fn fake_acp_agent(path: &std::path::Path, result: Value) {
-    let reply = json!({"jsonrpc":"2.0","id":1,"result":result}).to_string();
-    script(
-        path,
-        // Blocks on stdin (a builtin, as PATH holds only fakes) until the probe shuts it down.
-        &format!("IFS= read -r request\nprintf '%s\\n' '{reply}'\nIFS= read -r more"),
-    );
-}
-
 #[cfg(unix)]
 #[tokio::test]
 async fn configured_acp_agent_managed_auth_status_through_the_binary() {
@@ -862,20 +907,30 @@ async fn configured_acp_agent_managed_auth_status_through_the_binary() {
         .join(format!("fake-bin-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&bin).unwrap();
     let bin = bin.canonicalize().unwrap();
-    // Provider CLIs: Codex reports a signed-in user, Claude Code does not.
-    script(
-        &bin.join("codex"),
-        r#"[ "$1 $2" = "login status" ] || exit 9"#,
+    let bin = provider_commands(
+        &bin,
+        "acp-status",
+        &[
+            (
+                "codex",
+                include_str!("fixtures/offline-commands/acp-status/codex"),
+            ),
+            (
+                "claude",
+                include_str!("fixtures/offline-commands/acp-status/claude"),
+            ),
+            (
+                "signed-in-acp",
+                include_str!("fixtures/offline-commands/acp-status/signed-in-acp"),
+            ),
+            (
+                "plain-acp",
+                include_str!("fixtures/offline-commands/acp-status/plain-acp"),
+            ),
+        ],
     );
-    script(&bin.join("claude"), "exit 1");
     let signed_in_agent = bin.join("signed-in-acp");
-    fake_acp_agent(
-        &signed_in_agent,
-        json!({"protocolVersion":1,"authMethods":[{"id":"chatgpt","name":"ChatGPT"}],
-               "agentCapabilities":{"auth":{"logout":true}}}),
-    );
     let plain_agent = bin.join("plain-acp");
-    fake_acp_agent(&plain_agent, json!({"protocolVersion":1,"authMethods":[]}));
     let definitions = json!([
         {"id":"agent-auth", "command":"missing-acp-agent-for-auth-test", "auth":false},
         {"id":"gateway-auth", "command":"missing-acp-agent-for-auth-test"},
@@ -1034,28 +1089,6 @@ async fn configured_acp_agent_managed_auth_status_through_the_binary() {
     );
 }
 
-/// A fake ACP agent: replies to `initialize` (id 1) with `init`, then answers one more
-/// request (id 2) with `{}` and records its method as `<state>/<name>-<method>`.
-#[cfg(unix)]
-fn recording_acp_agent(path: &std::path::Path, init: Value, state: &std::path::Path, name: &str) {
-    let reply = json!({"jsonrpc":"2.0","id":1,"result":init}).to_string();
-    let state = state.to_string_lossy();
-    script(
-        path,
-        &format!(
-            r#"IFS= read -r request
-printf '%s\n' '{reply}'
-IFS= read -r second || exit 0
-case "$second" in
-  *'"authenticate"'*) : > "{state}/{name}-authenticate" ;;
-  *'"logout"'*) : > "{state}/{name}-logout" ;;
-esac
-printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{}}}}'
-IFS= read -r more"#
-        ),
-    );
-}
-
 #[cfg(unix)]
 async fn wait_for_file(path: &std::path::Path) -> String {
     for _ in 0..100 {
@@ -1074,61 +1107,59 @@ async fn acp_provider_login_and_logout_through_the_binary() {
         .join("../../.jait/artifacts/binary-providers-tests")
         .join(format!("acp-login-{}", uuid::Uuid::new_v4()));
     let bin = root.join("bin");
-    let state = root.join("state");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::create_dir_all(&state).unwrap();
-    let (bin, state) = (bin.canonicalize().unwrap(), state.canonicalize().unwrap());
-    let s = state.to_string_lossy();
-    // Codex: a device login that waits until it is killed; logout leaves a marker.
-    script(
-        &bin.join("codex"),
-        &format!(
-            r#"case "$1 $2" in
-  "login status") exit 1 ;;
-  "login --device-auth") printf 'Open https://auth.example.test/device\nEnter code ABCD-EFGH\n'; IFS= read -r never; exit 0 ;;
-  "logout ") : > "{s}/codex-cli-logout"; exit 0 ;;
-esac
-exit 9"#
-        ),
+    let bin = bin.canonicalize().unwrap();
+    let bin = provider_commands(
+        &bin,
+        "acp-login",
+        &[
+            (
+                "codex",
+                include_str!("fixtures/offline-commands/acp-login/codex"),
+            ),
+            (
+                "claude",
+                include_str!("fixtures/offline-commands/acp-login/claude"),
+            ),
+            (
+                "codex-acp",
+                include_str!("fixtures/offline-commands/acp-login/codex-acp"),
+            ),
+            (
+                "claude-acp",
+                include_str!("fixtures/offline-commands/acp-login/claude-acp"),
+            ),
+            (
+                "browser-acp",
+                include_str!("fixtures/offline-commands/acp-login/browser-acp"),
+            ),
+            (
+                "plain-acp",
+                include_str!("fixtures/offline-commands/acp-login/plain-acp"),
+            ),
+        ],
     );
-    // Claude Code: a terminal login that reads a pasted code; logout leaves a marker.
-    script(
-        &bin.join("claude"),
-        &format!(
-            r#"[ "$LOGIN_FIXTURE" = "only-claude" ] && [ -z "${{JAIT_ACP_PROVIDERS+x}}" ] || exit 47
-case "$1 $2" in
-  "auth status") exit 1 ;;
-  "auth login") printf 'Paste the authorization code:\n'; IFS= read -r code; printf '%s' "$code" > "{s}/claude-code"; exit 0 ;;
-  "auth logout") : > "{s}/claude-cli-logout"; exit 0 ;;
-esac
-exit 9"#
-        ),
-    );
-    let agent = |name: &str, init: Value| {
-        let path = bin.join(format!("{name}-acp"));
-        recording_acp_agent(&path, init, &state, name);
-        path.to_string_lossy().into_owned()
+    let agent = |name: &str| {
+        bin.join(format!("{name}-acp"))
+            .to_string_lossy()
+            .into_owned()
     };
     let definitions = json!([
         {"id":"codex-account", "name":"Codex", "providerType":"codex",
-         "command": agent("codex", json!({"protocolVersion":1,
-            "authMethods":[{"id":"chat-gpt","name":"ChatGPT"}],
-            "agentCapabilities":{"auth":{"logout":true}}}))},
+         "command": agent("codex")},
         {"id":"claude-account", "name":"Claude Code", "providerType":"claude-code", "env":{"LOGIN_FIXTURE":"only-claude"},
-         "command": agent("claude", json!({"protocolVersion":1,
-            "authMethods":[{"id":"claude-login","name":"Claude login",
-              "_meta":{"terminal-auth":{"command":"claude","args":["auth","login"],"label":"Claude Code"}}}]}))},
+         "command": agent("claude")},
         {"id":"browser-account", "name":"Browser Agent", "providerType":"custom",
-         "command": agent("browser", json!({"protocolVersion":1,
-            "authMethods":[{"id":"other","name":"Other"},{"id":"chat-gpt","name":"ChatGPT"}],
-            "agentCapabilities":{"auth":{"logout":true}}}))},
+         "command": agent("browser")},
         {"id":"plain-account", "name":"Plain Agent", "providerType":"custom",
-         "command": agent("plain", json!({"protocolVersion":1,"authMethods":[]}))},
+         "command": agent("plain")},
     ]);
     let gateway = Gateway::start_with(&[
         ("JAIT_ACP_PROVIDERS", definitions.to_string()),
         ("PATH", bin.to_string_lossy().into_owned()),
     ]);
+    let state = gateway.directory.join("state");
+    std::fs::create_dir(&state).unwrap();
     let codex_auth = gateway.directory.join(".codex").join("auth.json");
     std::fs::create_dir_all(codex_auth.parent().unwrap()).unwrap();
     std::fs::write(&codex_auth, r#"{"OPENAI_API_KEY":"sk-test"}"#).unwrap();

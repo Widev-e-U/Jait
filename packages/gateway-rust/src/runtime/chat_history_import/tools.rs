@@ -82,7 +82,7 @@ impl Replay {
                     (!payload.is_null()).then(|| payload.clone())
                 } else {
                     Some(
-                        json!({"trace":{"tool":"chat.traces","args":{"chatId":session,"includeThreads":false,"includeToolCalls":true},"messageId":message,"callId":id}}),
+                        json!({"trace":{"tool":"chat.traces","args":{"chatId":session,"messageId":message,"callId":id,"includeThreads":false,"includeToolCalls":true},"messageId":message,"callId":id}}),
                     )
                 };
                 ToolResult {

@@ -8,7 +8,7 @@ function table(headers, rows, id = '') {
   <tbody>${rows.map(row => '<tr>' + row.map(cell => '<td>' + plain(cell) + '</td>').join('') + '</tr>').join('\n')}</tbody></table></div>`;
 }
 
-export function browserMatrix({ sources, read, page, groups, state, verified, live, pending, all }) {
+export function browserMatrix({ sources, read, page, groups, state, verified, live, pending, all, breakdown }) {
   const section = heading => {
     const start = page.indexOf('## ' + heading);
     if (start < 0) throw Error('Missing ' + heading);
@@ -17,12 +17,12 @@ export function browserMatrix({ sources, read, page, groups, state, verified, li
       if (line.startsWith('## ')) break;
       if (line.startsWith('| ') && !line.includes('---')) lines.push(line.slice(1,-1).split('|').map(s => s.trim()));
     }
-    return table(lines[0], lines.slice(1));
+    return lines.length ? table(lines[0], lines.slice(1)) : '<p>' + plain(page[start + 2]) + '</p>';
   };
   const metric = (label, n, total) => `<article>${label}<strong>${n} / ${total}</strong>
     <progress value="${n}" max="${total}"></progress> ${(100*n/total).toFixed(2)}%</article>`;
   const items = groups.flatMap(([label, entries]) => entries.map(x => {
-    const privateEvent = Boolean(x.exclusionTests?.length);
+    const privateEvent = state(x) === 'private-tested';
     const tests = privateEvent ? x.exclusionTests : x.binaryTests;
     const status = privateEvent ? 'Private event'
       : state(x) === 'native-tested' ? 'Mapped' : state(x) === 'missing' ? 'Incomplete' : 'Reference only';
@@ -33,6 +33,7 @@ export function browserMatrix({ sources, read, page, groups, state, verified, li
   }));
   const log = page[page.indexOf('## Improvement log and refresh') + 2];
   const map = translationMap({sources,items,read,escape});
+  const focus = pending.length ? 'Open interfaces' : 'Private events';
   const html = `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Jait · Rust gateway matrix</title>
@@ -51,14 +52,15 @@ ${mapCss}
 </style>
 <body><b>JAIT &nbsp; / &nbsp; ENGINEERING</b>
 <h1>Rust gateway translation map</h1>
-<nav><a href="#metrics">Coverage</a><a href="#open">Open work</a><a href="#advantages">Rust advantages</a><a href="#contracts">Search interfaces</a><a href="#log">Cycle log</a></nav>
+<nav><a href="#metrics">Coverage</a><a href="#open">${focus}</a><a href="#advantages">Rust advantages</a><a href="#contracts">Search interfaces</a><a href="#log">Cycle log</a></nav>
 ${map.html}
 <h2 id="metrics">Coverage</h2>
 <section>${metric('Interfaces with mapped tests',all.length-pending.length,all.length)}${metric('Verified, unchanged TypeScript files',verified,live.length)}</section>
-<p><b>${pending.length} open interfaces.</b> A mapping identifies test evidence. Neither percentage measures translated lines, passing tests or readiness to switch gateways.</p>
-<nav><a href="#open">Open work</a><a href="#advantages">Rust advantages</a><a href="#source">Source reviews</a><a href="#contracts">Search interfaces</a><a href="#log">Cycle log</a></nav>
+<p>${pending.length ? '<b>' + pending.length + ' open interfaces.</b> ' : ''}${breakdown} Neither percentage measures translated lines, passing tests or readiness to switch gateways.</p>
+<nav><a href="#open">${focus}</a><a href="#advantages">Rust advantages</a><a href="#source">Source reviews</a><a href="#contracts">Search interfaces</a><a href="#log">Cycle log</a></nav>
 <h2>Interface coverage</h2>${section('Interface coverage')}
-<h2 id="open">Open work</h2>${section('Open interfaces')}
+<h2 id="open">${focus}</h2>${section(focus)}
+${pending.length ? '<h2>Private events</h2>' + section('Private events') : ''}
 <h2 id="advantages">Where Rust improves on TypeScript</h2>${section('Where Rust improves on TypeScript')}
 <p>Performance remains unranked until both gateways run matched workloads.</p>
 <h2 id="source">Source reviews</h2><p>${plain(page[4])}</p>${section('Source coverage')}

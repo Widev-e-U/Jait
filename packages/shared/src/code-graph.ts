@@ -45,6 +45,9 @@ export interface CodeGraphIndex {
   graphPath?: string | null;
   graphVersion?: string | null;
   sourceRevision?: string | null;
+  currentRevision?: string | null;
+  freshness?: "current" | "stale" | "unknown";
+  toolUsage?: { queries: number; paths: number; sessions: number };
   graphifyVersion?: string | null;
   stats?: CodeGraphStats | null;
   graphRagStatus: GraphRagIndexStatus;

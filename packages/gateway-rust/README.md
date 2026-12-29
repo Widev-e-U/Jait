@@ -520,10 +520,16 @@ WebSocket connection. It also checks that ending a turn stops the command.
 
 On Unix, the application mounts preview routes and attaches the browser tools to
 the preview runtime. Set both `JAIT_RUST_PREVIEW_DOCKER_EXECUTABLE` and
-`JAIT_RUST_PREVIEW_DOCKER_SOCKET` to enable the managed browser. A tool needs
-an active sharing grant for the same chat. Navigation also requires approval
-and must stay on the approved origin. Secret-safe mode suppresses browser
-captures, including cached browser events in sharing responses.
+`JAIT_RUST_PREVIEW_DOCKER_SOCKET` to enable the managed browser. Build the
+[public Obscura image](../../docs/gateway-rust-public-browser.md#configuration)
+on the configured Docker engine. `JAIT_RUST_PUBLIC_BROWSER` defaults to
+`obscura`. Only an explicit `chromium` setting selects Chromium for public
+sites. Local project previews continue to use Chromium on their approved origin.
+
+Each public navigation requires individual approval. The first approval
+opens and shares a temporary browser in this chat. Changing public origins
+starts a fresh session. Agent interactions require an active sharing grant.
+Secret-safe mode suppresses browser captures, including cached events.
 
 `binary_session_routes` uses a simulated Docker and browser process. The test
 covers privacy and revocation during capture. It cannot certify browser engine
@@ -872,14 +878,18 @@ Composed tests in `tests/binary_thread_turns.rs` cover delivery and read state
 (`goal_changes_during_chat_turn_suppress_completion_notifications`), and the title-only fallback
 and backend default for ACP (`acp_completion_notification_uses_the_owners_jait_backend_default`).
 
-When a local HTTP chat reaches the native model round cap, its live stream and replay
-end with `done` and `hit_max_rounds: true`. The [web chat hook](../../apps/web/src/hooks/useChat.ts)
-uses that flag to show Continue. The [TypeScript chat route](../gateway/src/routes/chat.ts)
-also suppresses completion notifications when `hitMaxRounds` is set. TypeScript runs HTTP
-chat in continuous mode and produces the assistant pause text only for bounded runs of its
-[agent loop](../gateway/src/tools/agent-loop.ts). Rust retains the four-round cap to bound
-model and tool execution. The composed test `chat_round_limit_offers_continue_without_a_completion_notification`
-checks live delivery, replay, and a follow-up through the same session.
+Saved-settings HTTP chat treats `JAIT_MAX_ROUNDS` as a checkpoint interval. Each
+continuous round reserves its direct and nested tool calls from the same allowance.
+The composed test `continuous_chat_notifies_only_after_the_final_answer` checks
+checkpoint continuation, final notification, replay and follow-up. See the
+[migration guide](../../docs/gateway-rust-migration.md).
+
+Bounded factories retain a cumulative call limit. When the final round ends with
+tool work, the live stream and replay end with `done` and `hit_max_rounds: true`.
+The [web chat hook](../../apps/web/src/hooks/useChat.ts) uses that flag to show
+Continue. The [route test](src/routes/chat_tests.rs)
+`chat_round_limit_offers_continue_without_a_completion_notification` covers
+both streams, suppressed notification and the next message.
 
 Local HTTP chat also sets `has_timed_out_tools` on successful terminal frames when a
 failed tool result reports a timeout, matching the TypeScript route's check of the

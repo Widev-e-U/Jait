@@ -384,6 +384,7 @@ async fn project_membership_is_owner_managed_and_revocable() {
             .status(),
         400
     );
+    check_sharing_choices(&gateway, &client, &owner, &member, private_id).await;
     assert_eq!(
         client
             .patch(&share_url)
@@ -701,16 +702,32 @@ async fn project_membership_is_owner_managed_and_revocable() {
             .status(),
         404
     );
-    let archived: Value = client
+    let owner_archived = client
+        .get(url("/api/projects?status=archived"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(owner_archived.status(), 200);
+    let owner_archived: Value = owner_archived.json().await.unwrap();
+    assert!(
+        owner_archived["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|project| project["id"] == id),
+        "archived project missing from the owner's list: {owner_archived}"
+    );
+    let member_archived = client
         .get(url("/api/projects?status=archived"))
         .bearer_auth(&member)
         .send()
         .await
-        .unwrap()
-        .json()
-        .await
         .unwrap();
-    assert!(!archived.to_string().contains(id));
+    assert_eq!(member_archived.status(), 200);
+    let member_archived: Value = member_archived.json().await.unwrap();
+    assert!(member_archived["projects"].is_array());
+    assert!(!member_archived.to_string().contains(id));
     assert_eq!(
         client
             .get(&project_url)
@@ -820,6 +837,67 @@ async fn project_membership_is_owner_managed_and_revocable() {
             .status(),
         404
     );
+}
+
+async fn check_sharing_choices(
+    gateway: &Gateway,
+    client: &reqwest::Client,
+    owner: &str,
+    member: &str,
+    id: &str,
+) {
+    let url = format!("{}/api/sessions/{id}", gateway.base);
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    // Send raw JSON so serialization cannot collapse the repeated keys.
+    for (body, status, shared) in [
+        (
+            r#"{"sharedWithProject":false,"sharedWithProject":true}"#,
+            400_u16,
+            false,
+        ),
+        (
+            r#"{"sharedWithProject":true,"sharedWithProject":true}"#,
+            400,
+            false,
+        ),
+        (
+            r#"{"metadata":{"sharedWithProject":false},"sharedWithProject":true}"#,
+            200,
+            true,
+        ),
+        (
+            r#"{"sharedWithProject":true,"sharedWithProje\u0063t":false}"#,
+            400,
+            true,
+        ),
+        (r#"{"sharedWithProject":false}"#, 200, false),
+    ] {
+        let reply = client
+            .patch(format!("{url}/share"))
+            .bearer_auth(owner)
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(reply.status(), status, "{body}");
+        let result = reply.json::<Value>().await.unwrap();
+        if status == 400 {
+            assert_eq!(result["code"], "FST_ERR_CTP_INVALID_JSON_BODY");
+        } else {
+            assert_eq!(result["sharedWithProject"], shared);
+        }
+        let stored: bool = db
+            .query_row(
+                "SELECT shared_with_project FROM sessions WHERE id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, shared, "{body}");
+        let view = client.get(&url).bearer_auth(member).send().await.unwrap();
+        assert_eq!(view.status(), if shared { 200 } else { 404 }, "{body}");
+    }
 }
 
 #[tokio::test]

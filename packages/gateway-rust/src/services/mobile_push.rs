@@ -1,6 +1,9 @@
 //! Firebase mobile notification service. Explicit account/DB/clock/lane inputs;
 //! no ambient environment, live credentials, runtime registration or coverage credit.
-use super::attention::{AttentionCleared, AttentionItem};
+use super::{
+    attention::{AttentionCleared, AttentionItem},
+    notification_delivery,
+};
 use crate::{db::worker::DatabaseWorker, runtime::blocking::BlockingLane};
 use futures_util::{StreamExt, future::BoxFuture};
 use rusqlite::params;
@@ -164,6 +167,80 @@ struct AccessToken {
     value: String,
     expires_at: i64,
 }
+#[derive(Clone)]
+enum DispatchCheck {
+    Attention {
+        key: String,
+        expires_at: Option<i64>,
+    },
+    SavedChat {
+        session: String,
+        id: String,
+        replace_id: String,
+    },
+    SavedUser(Arc<Map<String, Value>>),
+    Registration,
+}
+
+impl DispatchCheck {
+    fn eligible(
+        &self,
+        db: &rusqlite::Connection,
+        device: &PushRegistration,
+    ) -> rusqlite::Result<bool> {
+        use super::{
+            chat_notifications::ChatNotificationsService, json_state::SessionStateService,
+        };
+
+        // Read the device and receipt from one snapshot. Never hold it over transport.
+        let tx = db.unchecked_transaction()?;
+        let owner = device.user_id.as_str();
+        if owner.is_empty()
+            || !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM mobile_push_registrations
+             WHERE device_id=?1 AND user_id=?2 AND token=?3 AND enabled=1)",
+                params![device.device_id, owner, device.token],
+                |row| row.get::<_, bool>(0),
+            )?
+        {
+            return Ok(false);
+        }
+        match self {
+            Self::Attention { key, .. } => {
+                notification_delivery::external_is_unread(&tx, owner, key)
+            }
+            Self::SavedUser(notice) => notification_delivery::user_is_unread(&tx, owner, notice),
+            // Independent sends and dismissals have no required unread receipt.
+            Self::Registration => Ok(true),
+            Self::SavedChat {
+                session,
+                id,
+                replace_id,
+            } => {
+                if session.is_empty() || !tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND user_id=?2 AND status IS NOT 'deleted')",
+                    params![session, owner], |row| row.get::<_, bool>(0),
+                )? {
+                    return Ok(false);
+                }
+                let notifications =
+                    ChatNotificationsService::new(Some(SessionStateService::new(&tx)));
+                Ok(notifications.get(session)?.is_some_and(|entry| {
+                    let state = &entry["state"];
+                    entry["userId"] == owner
+                        && state["id"] == id.as_str()
+                        && state["replaceId"] == replace_id.as_str()
+                        && state["read"] == false
+                }))
+            }
+        }
+    }
+}
+
+fn attention_ttl(expires_at: i64, now: i64) -> String {
+    format!("{}s", expires_at.saturating_sub(now).max(0) / 1000)
+}
+
 pub struct MobilePushService {
     database: DatabaseWorker,
     account: Option<FirebaseServiceAccount>,
@@ -181,7 +258,7 @@ impl super::attention::AttentionSink for MobilePushAttentionSink {
         let service = self.0.clone();
         let item = item.clone();
         Ok(Some(Box::pin(async move {
-            service.send_attention(&item).await
+            service.send_attention_item(&item, true).await
         })))
     }
     fn cleared(&self, event: &AttentionCleared) -> super::attention::SinkResult {
@@ -335,6 +412,7 @@ impl MobilePushService {
         data: BTreeMap<String, String>,
         ttl: Option<&str>,
         alarm: bool,
+        check: DispatchCheck,
     ) -> Result<()> {
         let Some(account) = &self.account else {
             return Ok(());
@@ -344,7 +422,30 @@ impl MobilePushService {
             .try_acquire()
             .map_err(|_| "Mobile push capacity exhausted")?;
         let token = self.access_token(account).await?;
+        let device = registration.clone();
+        let expiry = match &check {
+            DispatchCheck::Attention { expires_at, .. } => *expires_at,
+            _ => None,
+        };
+        let eligible = self
+            .database
+            .run(move |db| Ok(check.eligible(db, &device)?))
+            .await
+            .map_err(|error| error.to_string())?;
+        if !eligible {
+            return Ok(());
+        }
+        let remaining_ttl = if let Some(expiry) = expiry {
+            let now = (self.clock)();
+            if expiry <= now {
+                return Ok(());
+            }
+            Some(attention_ttl(expiry, now))
+        } else {
+            None
+        };
         let mut android = json!({"priority":"high"});
+        let ttl = remaining_ttl.as_deref().or(ttl);
         if let Some(ttl) = ttl {
             android["ttl"] = json!(ttl);
         }
@@ -381,6 +482,7 @@ impl MobilePushService {
         ttl: Option<String>,
         best_effort: bool,
         alarm: bool,
+        check: DispatchCheck,
     ) -> Result<usize> {
         let count = registrations.len();
         if count > MAX_DEVICES
@@ -401,8 +503,9 @@ impl MobilePushService {
             .map(|registration| {
                 let data = data.clone();
                 let ttl = ttl.clone();
+                let check = check.clone();
                 Box::pin(async move {
-                    self.send_data(&registration, data, ttl.as_deref(), alarm)
+                    self.send_data(&registration, data, ttl.as_deref(), alarm, check)
                         .await
                 }) as BoxFuture<'_, Result<()>>
             })
@@ -442,33 +545,44 @@ impl MobilePushService {
             Some("86400s".into()),
             false,
             true,
+            DispatchCheck::Registration,
         )
         .await
     }
     pub async fn send_attention(&self, item: &AttentionItem) -> Result<()> {
+        self.send_attention_item(item, false).await
+    }
+
+    async fn send_attention_item(&self, item: &AttentionItem, queued: bool) -> Result<()> {
         let Some(user) = item.user_id.as_deref().filter(|u| !u.is_empty()) else {
             return Ok(());
         };
         if self.account.is_none() {
             return Ok(());
         }
-        let ttl = item
+        let expires_at = item
             .data
             .expires_at
             .as_deref()
             .map(|s| {
                 chrono::DateTime::parse_from_rfc3339(s)
-                    .map(|d| {
-                        format!(
-                            "{}s",
-                            ((d.timestamp_millis().saturating_sub((self.clock)())) as f64 / 1000.0)
-                                .floor()
-                                .max(0.0)
-                        )
-                    })
+                    .map(|date| date.timestamp_millis())
                     .map_err(|_| "Invalid attention expiry".to_string())
             })
             .transpose()?;
+        let attention = if queued {
+            DispatchCheck::Attention {
+                key: item.key.clone(),
+                expires_at,
+            }
+        } else {
+            DispatchCheck::Registration
+        };
+        let ttl = if queued {
+            None
+        } else {
+            expires_at.map(|expiry| attention_ttl(expiry, (self.clock)()))
+        };
         let data = BTreeMap::from([
             ("type".into(), "attention.raised".into()),
             ("key".into(), item.key.clone()),
@@ -477,7 +591,7 @@ impl MobilePushService {
                 serde_json::to_string(item).map_err(|_| "Cannot serialize attention item")?,
             ),
         ]);
-        self.deliver(self.list(user).await?, data, ttl, false, false)
+        self.deliver(self.list(user).await?, data, ttl, false, false, attention)
             .await?;
         Ok(())
     }
@@ -505,6 +619,7 @@ impl MobilePushService {
             Some("60s".into()),
             false,
             false,
+            DispatchCheck::Registration,
         )
         .await?;
         Ok(())
@@ -513,6 +628,49 @@ impl MobilePushService {
         &self,
         user: &str,
         notification: &Map<String, Value>,
+    ) -> Result<usize> {
+        self.send_chat_payload(user, notification, DispatchCheck::Registration)
+            .await
+    }
+
+    pub(crate) async fn send_saved_user_notification(
+        &self,
+        user: &str,
+        notification: Map<String, Value>,
+    ) -> Result<()> {
+        let notice = Arc::new(notification);
+        self.send_chat_payload(user, &notice, DispatchCheck::SavedUser(notice.clone()))
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn send_saved_chat(
+        &self,
+        user: &str,
+        notification: &Map<String, Value>,
+    ) -> Result<()> {
+        let field = |key: &str| {
+            notification
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .ok_or("Missing chat identity")
+        };
+        let check = DispatchCheck::SavedChat {
+            session: field("sessionId")?,
+            id: field("id")?,
+            replace_id: field("replaceId")?,
+        };
+        self.send_chat_payload(user, notification, check).await?;
+        Ok(())
+    }
+
+    async fn send_chat_payload(
+        &self,
+        user: &str,
+        notification: &Map<String, Value>,
+        check: DispatchCheck,
     ) -> Result<usize> {
         if self.account.is_none() {
             return Ok(0);
@@ -586,6 +744,7 @@ impl MobilePushService {
             Some("3600s".into()),
             true,
             false,
+            check,
         )
         .await
     }
@@ -611,6 +770,7 @@ impl MobilePushService {
             Some("3600s".into()),
             true,
             false,
+            DispatchCheck::Registration,
         )
         .await?;
         Ok(())

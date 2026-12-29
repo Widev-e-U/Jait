@@ -1,5 +1,8 @@
 //! Normalization of native and external provider todo result shapes.
-use crate::{services::storage::json_text, text::js_trim};
+use crate::{
+    services::storage::json_text,
+    text::{js_trim, js_whitespace},
+};
 use serde_json::{Value, json};
 fn canonical(value: &Value) -> Value {
     serde_json::from_str(&json_text(value)).expect("finite JSON")
@@ -54,10 +57,10 @@ pub fn extract_todo_result_items(
     args: &Value,
 ) -> Result<Option<Value>, String> {
     let raw_name = js_trim(tool_name.unwrap_or("")).to_lowercase();
-    let name = raw_name
-        .strip_prefix("run ")
-        .map(str::trim_start)
-        .unwrap_or(raw_name.as_str());
+    let name = match raw_name.strip_prefix("run") {
+        Some(rest) if rest.starts_with(js_whitespace) => js_trim(rest),
+        _ => raw_name.as_str(),
+    };
     let todo = matches!(
         name,
         "todo" | "todowrite" | "todo_write" | "update_steps" | "write_todos"
@@ -72,10 +75,11 @@ pub fn extract_todo_result_items(
     if let Some(items) = args.get("todoList") {
         return Ok(normalize(items));
     }
-    let Some(todos) = args.get("todos").or_else(|| args.get("steps")) else {
-        return Ok(None);
-    };
-    let Some(todos) = todos.as_array() else {
+    let Some(todos) = args
+        .get("todos")
+        .and_then(Value::as_array)
+        .or_else(|| args.get("steps").and_then(Value::as_array))
+    else {
         return Ok(None);
     };
     let mut mapped = vec![];
@@ -85,7 +89,7 @@ pub fn extract_todo_result_items(
                 .filter(|v| !v.is_null())
                 .unwrap_or(&json!("pending")),
         )?;
-        let status = match status.trim().to_lowercase().as_str() {
+        let status = match js_trim(&status).to_lowercase().as_str() {
             "completed" | "done" => "completed",
             "in_progress" | "in-progress" => "in-progress",
             _ => "not-started",

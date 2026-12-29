@@ -1,0 +1,7 @@
+- [x] Compare opt-out, explicit suppression, opt-in, unattended mode, and Codex against the bundled builder offline.
+- [x] Check the project note before enabling the note step in the Rust gateway.
+- [x] Verify opted-out builds preserve both legacy notes, preserve the local note, and still generate the map and report.
+- [x] Verify the existing opt-in and builder modes through isolated fixtures.
+- [x] Update the improvement log and verify the regenerated matrix.
+- [x] Verify native preflight.
+- [ ] Pass the separate strict contract audit. The current audit reports three stale team-chat entries and 3,727 pending parity requirements.

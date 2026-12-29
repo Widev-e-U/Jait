@@ -23,6 +23,7 @@ pub const MCP_EXPOSED_CORE_TOOL_NAMES: &[&str] = &[
     "jait.todos",
     "jait.terminal",
     "user.ask",
+    "user.notify",
     "tools.list",
     "tools.search",
     "tools.execute",
@@ -48,11 +49,14 @@ pub struct RegisteredTool<C> {
     pub definition: Value,
     pub execute: ExecutePort<C>,
 }
+pub(super) fn matches_utcp_owner(definition: &Value, user: Option<&str>) -> bool {
+    let metadata = &definition["sourceMetadata"];
+    metadata["kind"] == "utcp" && user.is_some_and(|id| !id.is_empty() && metadata["ownerId"] == id)
+}
+
 impl<C> RegisteredTool<C> {
     pub(super) fn matches_utcp_owner(&self, user: Option<&str>) -> bool {
-        let metadata = &self.definition["sourceMetadata"];
-        metadata["kind"] == "utcp"
-            && user.is_some_and(|id| !id.is_empty() && metadata["ownerId"] == id)
+        matches_utcp_owner(&self.definition, user)
     }
 }
 
@@ -950,14 +954,18 @@ fn json_errors(errors: &[Utf16Text]) -> Errors<'_> {
     Errors { errors }
 }
 
-// Mirrors tools/input-redaction.ts, including header arrays and identifier keys.
+// Match tools/input-redaction.ts, including header arrays and identifier keys.
+// Keep the vault's compact proxy-authorization spelling private at every boundary.
+#[cfg(test)]
+mod input_redaction_tests;
+
 pub(crate) fn utcp_input_field(key: &str, headers: bool) -> (String, bool) {
     use regex::Regex;
     use std::sync::LazyLock;
     static CAMEL: LazyLock<Regex> = LazyLock::new(|| Regex::new("([a-z])([A-Z])").unwrap());
     static SECRET: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-        "(?:^|_)(?:authorization|auth|api_?key|access_?token|refresh_?token|id_?token|client_?secret|password|secret|token|cookie|auth_?token)$"
+        "(?:^|_)(?:authorization|proxy_?authorization|auth|api_?key|access_?token|refresh_?token|id_?token|client_?secret|password|secret|token|cookie|auth_?token)$"
     ).unwrap()
     });
     let normalized = CAMEL

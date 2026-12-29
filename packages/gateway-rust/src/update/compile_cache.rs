@@ -70,6 +70,33 @@ pub fn cache_directory(explicit: Option<&str>, state_dir: Option<&str>, home: &P
 /// The environment variable Node itself honours for its on-disk module cache.
 pub const COMPILE_CACHE_VARIABLE: &str = "NODE_COMPILE_CACHE";
 
+/// Open the default desktop cache beneath the exact private state path.
+#[cfg(target_os = "linux")]
+pub(crate) fn scoped_desktop_cache(
+    state_dir: &Path,
+) -> Option<crate::security::scoped_file::ScopedFileRoot> {
+    use crate::security::scoped_file::ScopedFileRoot;
+    use std::os::unix::fs::MetadataExt;
+
+    if std::env::var_os(COMPILE_CACHE_VARIABLE).is_some_and(|value| !value.is_empty())
+        || std::env::var_os("NODE_DISABLE_COMPILE_CACHE").is_some_and(|value| value == "1")
+    {
+        return None;
+    }
+    let dot = Path::new(".");
+    let state = ScopedFileRoot::open_canonical(state_dir).ok()?;
+    let metadata = state.metadata(dot).ok()?;
+    // SAFETY: geteuid has no input arguments and returns the effective user.
+    if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o077 != 0 {
+        return None;
+    }
+    let relative = Path::new("cache/node-compile");
+    state.ensure_directory(relative).ok()?;
+    let cache = state.open_directory(relative).ok()?;
+    let directory = cache.metadata(dot).ok()?;
+    (directory.uid() == metadata.uid() && directory.mode() & 0o022 == 0).then_some(cache)
+}
+
 /// The launcher-side effect of `bin/compile-cache.mjs` (step 2): the one
 /// environment entry that must be present in every spawned Node child.
 #[derive(Debug, Clone, PartialEq, Eq)]

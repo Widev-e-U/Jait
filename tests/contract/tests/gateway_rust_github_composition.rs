@@ -477,10 +477,22 @@ async fn real_http_tool_and_environment_share_store_cache_and_host_authority() {
         {"op":"http","method":"POST","path":"/api/agents/a/github-app/installation","user":"u","body":{"installationId":"99"},"responses":[{"status":200,"data":{"id":99,"account":{"login":"fixture"}}}]},
         {"op":"tool","user":"u","thread":"thread-a","input":{"action":"test"},"responses":[{"status":201,"data":{"token":"fixture-token","expires_at":"2023-11-14T23:13:20.123Z"}},{"status":200,"data":{"total_count":1,"repositories":[{"full_name":"fixture/repo"}]}}]},
         {"op":"env","user":"u","agent":"a"},
-        {"op":"tool","user":"u","thread":"thread-a","token":true,"input":{}},
+        {"op":"tool","user":"u","thread":"thread-a","token":true,"input":{},"responses":[{"status":200,"data":{"total_count":0,"repositories":[]}}]},
         {"op":"http","method":"GET","path":"/api/agents/a/github-app","user":"u"},
         {"op":"http","method":"DELETE","path":"/api/agents/a/github-app","user":"u"},
         {"op":"env","user":"u","agent":"a"}
+    ]),false).await;
+}
+#[tokio::test]
+async fn test_verifies_missing_or_revoked_connections_before_repository_access() {
+    let app = json!({"status":200,"data":{"id":123,"slug":"fixture","name":"Fixture App"}});
+    let found = json!({"id":42,"account":{"login":"owner","type":"User"}});
+    composition(json!([
+        {"op":"http","method":"POST","path":"/api/agents/a/github-app/manual","user":"u","body":{"appId":"123","privateKey":RSA_KEY}},
+        {"op":"tool","user":"u","thread":"thread-a","input":{"action":"test"},"responses":[app,{"status":200,"data":[found]},{"status":201,"data":{"token":"fixture-token","expires_at":"2023-11-14T23:13:20.123Z"}},{"status":200,"data":{"total_count":2,"repositories":[]}}]},
+        {"op":"sql","sql":"UPDATE agent_github_apps SET data=json_set(data,'$.status','revoked') WHERE user_id='u' AND agent_id='a'"},
+        {"op":"tool","user":"u","thread":"thread-a","token":true,"input":{},"responses":[app,{"status":200,"data":found},{"status":200,"data":{"total_count":1,"repositories":[]}}]},
+        {"op":"tool","user":"u","thread":"thread-a","input":{"action":"verify"},"responses":[app,{"status":200,"data":found}]}
     ]),false).await;
 }
 #[tokio::test]
@@ -637,7 +649,7 @@ async fn environment_composition_preserves_sparse_null_empty_and_explicit_bot_me
             {"op":"http","method":"POST","path":"/api/agents/a/github-app/installation","user":"u","body":{"installationId":"99"},"responses":[{"status":200,"data":{"id":99}}]},
             {"op":"sql","sql":format!("UPDATE agent_github_apps SET data={expression} WHERE user_id='u' AND agent_id='a'")},
             {"op":"env","user":"u","agent":"a","responses":[{"status":201,"data":{"token":"fixture-token","expires_at":"2023-11-14T23:13:20.123Z"}}]},
-            {"op":"tool","token":true,"input":{"agentId":"a"},"user":"u"}
+            {"op":"tool","token":true,"input":{"agentId":"a"},"user":"u","responses":[{"status":200,"data":{"total_count":0,"repositories":[]}}]}
         ]),false).await;
     }
 }

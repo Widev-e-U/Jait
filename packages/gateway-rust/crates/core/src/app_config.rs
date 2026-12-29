@@ -148,6 +148,8 @@ pub struct AppConfig {
     pub omniroute_api_key: String,
     /// Max context window tokens (auto-detected from the model name if unset).
     pub context_window: u64,
+    /// Explicit, valid CONTEXT_WINDOW before per-model fallback.
+    pub context_window_override: Option<u64>,
     /// Autonomous checkpoint interval for user-facing Jait turns.
     ///
     /// `0` uses the default 64-round interval. The loop continues after each
@@ -182,6 +184,8 @@ pub struct AppConfig {
     /// as "Jait" being transcribed as "Jade". Override with env
     /// `JAIT_STT_PROMPT`.
     pub stt_prompt: String,
+    /// An always-open microphone receives only an explicitly configured hint.
+    pub realtime_stt_prompt: Option<String>,
     /// URL of an upstream/primary gateway to link to as a filesystem node.
     /// When set, this gateway opens an outbound WS to the primary, registers
     /// itself as a browseable fs-node, and serves browse/roots/op requests from
@@ -456,10 +460,8 @@ pub const DEFAULT_STT_PROMPT: &str =
 pub fn load_with(lookup: impl Fn(&str) -> Option<String>) -> AppConfig {
     let lookup = &lookup;
 
-    // Auto-detect provider: if OPENAI_API_KEY is set, default to openai.
-    // `!!process.env[...]` tests presence, not truthiness, and the explicit
-    // value is used verbatim (empty string included).
-    let has_openai_key = lookup("OPENAI_API_KEY").is_some();
+    // TS checks the untrimmed key for truthiness unless a provider is explicit.
+    let openai_api_key = string_or(lookup, "OPENAI_API_KEY", "");
     let explicit_provider = lookup("LLM_PROVIDER");
 
     // Generated fallback secrets must stay stable for the process lifetime:
@@ -480,10 +482,12 @@ pub fn load_with(lookup: impl Fn(&str) -> Option<String>) -> AppConfig {
     // `inferContextWindow` is fed the *raw* `OPENAI_MODEL` (no trimming) and the
     // shared default is `gpt-4o`.
     let openai_model = string_or(lookup, "OPENAI_MODEL", "gpt-4o");
-    let context_window = lookup("CONTEXT_WINDOW")
+    let context_window_override = lookup("CONTEXT_WINDOW")
         .as_deref()
-        .and_then(parse_context_window_override)
-        .unwrap_or_else(|| u64::from(infer_context_window(&openai_model)));
+        .and_then(parse_context_window_override);
+    let context_window =
+        context_window_override.unwrap_or_else(|| u64::from(infer_context_window(&openai_model)));
+    let stt_prompt = lookup("JAIT_STT_PROMPT").map(|raw| js_trim(&raw).to_owned());
 
     AppConfig {
         port: port_or(lookup, "PORT", 8000),
@@ -495,7 +499,7 @@ pub fn load_with(lookup: impl Fn(&str) -> Option<String>) -> AppConfig {
         jwt_secret,
         llm_provider: match explicit_provider {
             Some(raw) => LlmProvider::from_explicit(&raw),
-            None if has_openai_key => LlmProvider::OpenAi,
+            None if !openai_api_key.is_empty() => LlmProvider::OpenAi,
             None => LlmProvider::Ollama,
         },
         ollama_url: string_or(lookup, "OLLAMA_URL", "http://localhost:11434"),
@@ -504,12 +508,13 @@ pub fn load_with(lookup: impl Fn(&str) -> Option<String>) -> AppConfig {
             "OLLAMA_MODEL",
             "CognitiveComputations/dolphin-mistral-nemo:12b",
         ),
-        openai_api_key: string_or(lookup, "OPENAI_API_KEY", ""),
+        openai_api_key,
         openai_model,
         openai_base_url: string_or(lookup, "OPENAI_BASE_URL", "https://api.openai.com/v1"),
         omniroute_base_url: string_or(lookup, "OMNIROUTE_BASE_URL", "http://localhost:20128/v1"),
         omniroute_api_key: string_or(lookup, "OMNIROUTE_API_KEY", ""),
         context_window,
+        context_window_override,
         agent_max_rounds: parsed_u32_or(lookup, "JAIT_MAX_ROUNDS", 0),
         ollama_context_window: parsed_u32_or(lookup, "OLLAMA_CONTEXT_LENGTH", 32_768),
         hook_secret,
@@ -529,7 +534,11 @@ pub fn load_with(lookup: impl Fn(&str) -> Option<String>) -> AppConfig {
         realtime_voice: trimmed_nonempty_or(lookup, "OPENAI_REALTIME_VOICE", "marin"),
         voice_escalation_async_ms: parsed_u64_or(lookup, "JAIT_VOICE_ESCALATION_ASYNC_MS", 12_000),
         voice_escalation_filler_ms: parsed_u64_or(lookup, "JAIT_VOICE_ESCALATION_FILLER_MS", 2_500),
-        stt_prompt: trimmed_or(lookup, "JAIT_STT_PROMPT", DEFAULT_STT_PROMPT),
+        stt_prompt: stt_prompt
+            .as_deref()
+            .unwrap_or(DEFAULT_STT_PROMPT)
+            .to_owned(),
+        realtime_stt_prompt: stt_prompt.filter(|prompt| !prompt.is_empty()),
         primary_gateway,
         primary_token: trimmed_or(lookup, "JAIT_PRIMARY_TOKEN", ""),
         node_name: trimmed_or(lookup, "JAIT_NODE_NAME", ""),
@@ -824,9 +833,13 @@ mod tests {
         let both = load_pairs(&[("LLM_PROVIDER", "ollama"), ("OPENAI_API_KEY", "sk-x")]);
         assert_eq!(both.llm_provider, LlmProvider::Ollama);
 
-        // Presence, not truthiness: an empty OPENAI_API_KEY still selects openai.
+        // JavaScript treats the empty string as false and preserves whitespace.
         let present_empty = load_pairs(&[("OPENAI_API_KEY", "")]);
-        assert_eq!(present_empty.llm_provider, LlmProvider::OpenAi);
+        assert_eq!(present_empty.llm_provider, LlmProvider::Ollama);
+        assert_eq!(
+            load_pairs(&[("OPENAI_API_KEY", " ")]).llm_provider,
+            LlmProvider::OpenAi
+        );
         assert_eq!(present_empty.openai_api_key, "");
         let present = load_pairs(&[("OPENAI_API_KEY", "sk-test")]);
         assert_eq!(present.llm_provider, LlmProvider::OpenAi);
@@ -910,6 +923,32 @@ mod tests {
         assert_ne!(infer_context_window("gpt-4-turbo"), 8_192);
         // Precedence: claude-3/claude-4 before the generic claude.
         assert_ne!(infer_context_window("claude-3-opus"), 100_000);
+    }
+
+    #[test]
+    fn explicit_context_window_is_distinct_from_the_model_default() {
+        assert_eq!(load_empty().context_window_override, None);
+        for raw in ["", "0", "1.5", "-1", "9007199254740992"] {
+            let config = load_pairs(&[("OPENAI_MODEL", "gpt-4"), ("CONTEXT_WINDOW", raw)]);
+            assert_eq!(config.context_window_override, None);
+            assert_eq!(config.context_window, 8_192);
+        }
+        let config = load_pairs(&[("OPENAI_MODEL", "gpt-4"), ("CONTEXT_WINDOW", "8192")]);
+        assert_eq!(config.context_window_override, Some(8_192));
+        assert_eq!(config.context_window, 8_192);
+    }
+
+    #[test]
+    fn realtime_transcription_only_uses_an_explicit_hint() {
+        assert_eq!(load_empty().realtime_stt_prompt, None);
+        for raw in ["", "  ", "\u{feff}"] {
+            let config = load_pairs(&[("JAIT_STT_PROMPT", raw)]);
+            assert_eq!(config.realtime_stt_prompt, None);
+            assert_eq!(config.stt_prompt, "");
+        }
+        let config = load_pairs(&[("JAIT_STT_PROMPT", "  Vocabulary  ")]);
+        assert_eq!(config.realtime_stt_prompt.as_deref(), Some("Vocabulary"));
+        assert_eq!(config.stt_prompt, "Vocabulary");
     }
 
     #[test]

@@ -4,6 +4,7 @@
 //! expiration always dispatches to a blocking task instead of blocking Tokio I/O.
 use crate::{
     db::identifiers::uuidv7,
+    execution::process_runner::ProcessCancellation,
     security::{
         contracts::Risk,
         tool_permissions::{ConsentLevel, PolicySource},
@@ -83,6 +84,10 @@ pub struct ConsentRequest {
     pub can_approve_forever: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub individual_approval: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch_eligible: Option<bool>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -504,8 +509,7 @@ const MAX_SNAPSHOT_ITEMS: usize = 4096;
 // Bound the number of session entries examined while holding the ownership lease.
 #[allow(dead_code, reason = "Staged migration code has no runtime caller yet")]
 const MAX_LEASED_BATCH_SCAN: usize = 128;
-#[allow(dead_code, reason = "Staged migration code has no runtime caller yet")]
-const MAX_LEASED_BATCH_CLAIMS: usize = 128;
+pub(crate) const MAX_LEASED_BATCH_CLAIMS: usize = 128;
 const MAX_SNAPSHOT_ID_BYTES: usize = 1024 * 1024;
 
 fn pending_identities(state: &State) -> Result<Vec<PendingIdentity>, &'static str> {
@@ -537,15 +541,49 @@ fn pending_identities(state: &State) -> Result<Vec<PendingIdentity>, &'static st
     }
     Ok(identities)
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ReviewedSelectionItem {
+    pub(crate) request_id: String,
+    pub(crate) revision: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ReviewedSelectionStatus {
+    Approved,
+    Unavailable,
+    IndividualReviewRequired,
+    DuplicateAction,
+    FinalizationFailed,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ReviewedSelectionOutcome {
+    pub(crate) request_id: String,
+    pub(crate) status: ReviewedSelectionStatus,
+}
+
+pub(crate) type ReviewedSelectionClaims =
+    (Vec<ReviewedSelectionOutcome>, Vec<(String, DecisionClaim)>);
+
+struct ReviewedCachedStatus {
+    owner: String,
+    cancellation: ProcessCancellation,
+}
+
 enum ConsentAdmission {
     Standard,
     Individual,
     OnceBy(String),
+    ReviewedCachedStatus(ReviewedCachedStatus),
 }
 
 pub(crate) struct Pending {
     individual_only: bool,
     required_owner: Option<String>,
+    reviewed_cached_status: Option<ReviewedCachedStatus>,
     approval_key: Option<String>,
     approval_user_id: Option<String>,
     request: SharedRequest,
@@ -886,6 +924,25 @@ impl ConsentManager {
         self.enqueue_consent(input, ConsentAdmission::Standard, approval_user_id, None)
     }
 
+    /// The caller binds the prompt to the concrete native cached status effect.
+    pub(crate) fn request_reviewed_cached_status(
+        &self,
+        input: RequestConsent,
+        owner: String,
+        cancellation: ProcessCancellation,
+        approval_user_id: Option<String>,
+    ) -> Result<ConsentHandle, String> {
+        self.enqueue_consent(
+            input,
+            ConsentAdmission::ReviewedCachedStatus(ReviewedCachedStatus {
+                owner,
+                cancellation,
+            }),
+            approval_user_id,
+            None,
+        )
+    }
+
     /// Set the approval scope before publishing the request to any observer.
     pub(crate) fn request_individual_consent(
         &self,
@@ -929,10 +986,14 @@ impl ConsentManager {
         approval_user_id: Option<String>,
         approval_key: Option<String>,
     ) -> Result<ConsentHandle, String> {
-        let individual_only = !matches!(admission, ConsentAdmission::Standard);
-        let required_owner = match admission {
-            ConsentAdmission::OnceBy(owner) => Some(owner),
-            _ => None,
+        let individual_only = matches!(
+            admission,
+            ConsentAdmission::Individual | ConsentAdmission::OnceBy(_)
+        );
+        let (required_owner, reviewed_cached_status) = match admission {
+            ConsentAdmission::OnceBy(owner) => (Some(owner), None),
+            ConsentAdmission::ReviewedCachedStatus(effect) => (None, Some(effect)),
+            _ => (None, None),
         };
         let timeout = input
             .timeout_ms
@@ -948,8 +1009,10 @@ impl ConsentManager {
             None
         };
         let can_approve_forever = approval_user_id.as_ref().map(|_| true);
+        let id = uuidv7().to_string();
+        let reviewed_revision = reviewed_cached_status.as_ref().map(|_| id.clone());
         let request = SharedRequest(Arc::new(Mutex::new(ConsentRequest {
-            id: uuidv7().to_string(),
+            id: id.clone(),
             action_id: input.action_id,
             tool_name: input.tool_name,
             summary: input.summary,
@@ -962,8 +1025,9 @@ impl ConsentManager {
             status: ConsentStatus::Pending,
             can_approve_forever,
             individual_approval: individual_only.then_some(true),
+            batch_eligible: reviewed_revision.as_ref().map(|_| true),
+            reviewed_revision,
         })));
-        let id = request.snapshot().id;
         let (send, answer) = watch::channel(Answer::Waiting);
         let handle = ConsentHandle {
             id: id.clone(),
@@ -995,6 +1059,7 @@ impl ConsentManager {
             state.pending.insert(Pending {
                 individual_only,
                 required_owner,
+                reviewed_cached_status,
                 approval_key,
                 approval_user_id,
                 request: request.clone(),
@@ -1308,14 +1373,29 @@ impl ConsentManager {
             approval_scope,
             reason,
         };
+        Ok(Some(self.take_decision_claim(
+            &mut state,
+            index,
+            expected_session,
+            decision,
+        )))
+    }
+
+    fn take_decision_claim(
+        &self,
+        state: &mut State,
+        index: u64,
+        session: &str,
+        decision: ConsentDecision,
+    ) -> DecisionClaim {
         let entry = state.pending.remove(index);
         entry.timer.abort();
         state.transitions_in_flight += 1;
-        remember_decision(&mut state, expected_session, &decision);
+        remember_decision(state, session, &decision);
         let _ = state
             .pending_changes
-            .send(resolved_event(expected_session, &decision));
-        Ok(Some(DecisionClaim {
+            .send(resolved_event(session, &decision));
+        DecisionClaim {
             started: false,
             entry,
             decision,
@@ -1323,8 +1403,97 @@ impl ConsentManager {
                 inner: self.inner.clone(),
                 finalized: false,
             },
-        }))
+        }
     }
+
+    /// Evaluate the selection and its combined effect under the caller's ownership lease.
+    pub(crate) fn claim_reviewed_selection(
+        &self,
+        session: &str,
+        owner: &str,
+        items: Vec<ReviewedSelectionItem>,
+        prepared: PreparedDecisionTime,
+    ) -> Result<ReviewedSelectionClaims, String> {
+        use ReviewedSelectionStatus::*;
+
+        if !Arc::ptr_eq(&self.inner, &prepared.inner) || items.len() > MAX_LEASED_BATCH_CLAIMS {
+            return Err("invalid reviewed consent batch".into());
+        }
+        let mut state = self.inner.state.lock().unwrap();
+        let mut action_counts = HashMap::new();
+        let mut candidates = Vec::new();
+        let mut outcomes = Vec::with_capacity(items.len());
+        for item in items {
+            let (status, candidate) =
+                state
+                    .pending
+                    .seq(&item.request_id)
+                    .map_or((Unavailable, None), |index| {
+                        let entry = &state.pending.entries[&index];
+                        let request = entry.request.0.lock().unwrap();
+                        if request.id != item.revision
+                            || request.session_id != session
+                            || request.status != ConsentStatus::Pending
+                            || Instant::now() >= entry.deadline
+                            || entry
+                                .required_owner
+                                .as_deref()
+                                .is_some_and(|user| user != owner)
+                            || entry.reviewed_cached_status.as_ref().is_some_and(|effect| {
+                                effect.owner != owner || effect.cancellation.is_cancelled()
+                            })
+                        {
+                            return (Unavailable, None);
+                        }
+                        if entry.individual_only || entry.reviewed_cached_status.is_none() {
+                            return (IndividualReviewRequired, None);
+                        }
+                        (Unavailable, Some((index, request.action_id.clone())))
+                    });
+            if let Some((index, action)) = candidate {
+                *action_counts.entry(action.clone()).or_insert(0) += 1;
+                candidates.push((outcomes.len(), index, action));
+            }
+            outcomes.push(ReviewedSelectionOutcome {
+                request_id: item.request_id,
+                status,
+            });
+        }
+
+        // Every remaining effect is the same bounded, already-admitted local cached read.
+        // Overlapping action identities are ambiguous, so withhold every occurrence.
+        let mut claims = Vec::with_capacity(candidates.len());
+        for (position, index, action_id) in candidates {
+            let outcome = &mut outcomes[position];
+            if action_counts[&action_id] > 1 {
+                outcome.status = DuplicateAction;
+                continue;
+            }
+            let entry = &state.pending.entries[&index];
+            if Instant::now() >= entry.deadline
+                || entry
+                    .reviewed_cached_status
+                    .as_ref()
+                    .is_none_or(|effect| effect.cancellation.is_cancelled())
+            {
+                continue;
+            }
+            let decision = ConsentDecision {
+                request_id: outcome.request_id.clone(),
+                action_id,
+                approved: true,
+                decided_at: prepared.decided_at.clone(),
+                decided_via: DecisionVia::Click,
+                approval_scope: Some(ApprovalScope::Once),
+                reason: None,
+            };
+            let claim = self.take_decision_claim(&mut state, index, session, decision);
+            outcome.status = Approved;
+            claims.push((outcome.request_id.clone(), claim));
+        }
+        Ok((outcomes, claims))
+    }
+
     /// Capture the exclusive sequence boundary for an operation while the caller
     /// holds its session/host authority lease. A boundary conveys no authority.
     #[allow(dead_code, reason = "Staged migration code has no runtime caller yet")]
@@ -1689,24 +1858,13 @@ impl ConsentManager {
                 state.pending_override_clears.insert(session.into());
             }
         }
-        // TS persistSessionApproveAll swallows storage failures, but Rust
-        // intentionally treats failed persistence as not enabling an
-        // override (see the consent-manager contract compatibility case):
-        // swallow the error, and only apply the enable when it persisted.
-        let mut persisted = true;
         if let Some(store) = &self.inner.options.store {
-            persisted = match iso((self.inner.options.clock)()) {
-                Ok(at) => store
-                    .persist_session_approve_all(session, enabled, &at)
-                    .is_ok(),
-                Err(_) => false,
-            };
+            let at = iso((self.inner.options.clock)())?;
+            store.persist_session_approve_all(session, enabled, &at)?;
         }
         let mut state = self.inner.state.lock().unwrap();
         if enabled {
-            if persisted {
-                state.approve_all.insert(session.into());
-            }
+            state.approve_all.insert(session.into());
         } else {
             state.pending_override_clears.remove(session);
         }

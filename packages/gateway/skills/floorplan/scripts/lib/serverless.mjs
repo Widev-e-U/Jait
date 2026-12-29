@@ -8,6 +8,7 @@
 // variables (${opt:stage}, ${self:custom.x}) are kept as text; ${file(./other.yml)} is read in place.
 
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 
 const CONFIG_NAME = /(^|\/)serverless[\w.-]*\.ya?ml$/i;
 // samples in a test folder describe no real endpoints (the folders whose routes the other frameworks skip too)
@@ -226,15 +227,27 @@ const FILE_REF = /^\$\{file\(\s*['"]?([^'")]+?)['"]?\s*\)(?::([\w.-]+))?(?:\s*,[
  * Endpoints and background triggers from every Serverless config in the project.
  * @param files scan files ({ path, repo, symbols, imports })
  * @param read  (path) => file text, '' when it can't be read
+ * @param includeOrigin  include content fingerprints for supported direct routes
  * @returns { routes: [{ file, method, path, line, handler, framework, auth?, config }], triggers, configs, unresolved }
  */
-export function serverlessRoutes(files, read) {
+export function serverlessRoutes(files, read, includeOrigin = false) {
   const byPath = new Map(files.map((f) => [f.path, f]));
   // (a config too big for the scan to read is left alone too, rather than read here after all)
   const configs = files.filter((f) => isServerlessConfig(f.path) && !TEST_DIR.test(f.path) && !f.tooLarge);
   if (!configs.length) return { routes: [], triggers: [], configs: [], unresolved: [] };
   const parsed = new Map();
-  const load = (p) => { if (!parsed.has(p)) parsed.set(p, byPath.has(p) && !byPath.get(p).tooLarge ? parseYaml(read(p)) : null); return parsed.get(p); };
+  const configFingerprints = new Map();
+  const load = (p) => {
+    if (!parsed.has(p)) {
+      const text = byPath.has(p) && !byPath.get(p).tooLarge ? read(p) : '';
+      // Keep aliases, includes, tags and multi-document YAML outside the direct subset.
+      if (includeOrigin && text && !/[$&*!]|(?:^|\n)\s*(?:<<\s*:|---(?:\s|$)|\.\.\.(?:\s|$))/.test(text)) {
+        configFingerprints.set(p, contentFingerprint(text));
+      }
+      parsed.set(p, parseYaml(text));
+    }
+    return parsed.get(p);
+  };
 
   // ${file(./x.yml)} and ${file(./x.yml):functions} replaced by what they point at, relative to the file they're in
   const included = new Set();
@@ -272,7 +285,10 @@ export function serverlessRoutes(files, read) {
     used.push(p);
     for (const [name, fn] of fns) {
       const events = Array.isArray(fn.events) ? fn.events : [];
-      const target = handlerTarget(String(fn.handler || ''), serviceDir, byPath, read);
+      const configured = String(fn.handler || '');
+      const fingerprint = configFingerprints.get(p);
+      const direct = fingerprint && /^(?:\.\/)?(?:[\w-]+\/)*[\w-]+\.[A-Za-z_][\w]*$/.test(configured);
+      const target = handlerTarget(configured, serviceDir, byPath, read, direct);
       if (!target) { if (fn.handler && events.length) unresolved.push({ name, handler: String(fn.handler), config: p }); continue; }
       for (const ev of events) {
         if (!ev || typeof ev !== 'object') continue;
@@ -280,18 +296,21 @@ export function serverlessRoutes(files, read) {
         if (kind === 'http' || kind === 'httpApi') {
           const e = httpEvent(kind, spec);
           if (!e) continue;
-          routes.push({ file: target.file, method: e.method, path: e.path, line: target.line, handler: target.handler, framework: 'serverless', ...(e.auth ? { auth: e.auth } : {}), ...(target.wrap ? { wrapFile: target.wrap.file, wrapLine: target.wrap.line, wrapName: target.wrap.name } : {}), config: p });
+          routes.push({ file: target.file, method: e.method, path: e.path, line: target.line, handler: target.handler, framework: 'serverless', ...(e.auth ? { auth: e.auth } : {}), ...(target.wrap ? { wrapFile: target.wrap.file, wrapLine: target.wrap.line, wrapName: target.wrap.name } : {}), config: p, ...(target.directFingerprint ? { directOrigin: { config: fingerprint, source: target.directFingerprint } } : {}) });
         } else if (BACKGROUND.includes(kind)) {
           triggers.push({ name, on: kind, ...(describeTrigger(spec) ? { what: describeTrigger(spec) } : {}), file: target.file, line: target.line });
         }
       }
     }
   }
-  const seen = new Set();
-  return {
-    routes: routes.filter((r) => { const k = `${r.file}|${r.method}|${r.path}`; if (seen.has(k)) return false; seen.add(k); return true; }),
-    triggers, configs: used, unresolved,
-  };
+  const distinct = new Map();
+  for (const route of routes) {
+    const key = `${route.file}|${route.method}|${route.path}`;
+    const earlier = distinct.get(key);
+    if (earlier) delete earlier.directOrigin;
+    else distinct.set(key, route);
+  }
+  return { routes: [...distinct.values()], triggers, configs: used, unresolved };
 }
 
 /** An `http:` or `httpApi:` event as { method, path, auth }; null when its address isn't written out. */
@@ -342,12 +361,17 @@ function describeTrigger(spec) {
  * function in another of the project's files (`export const signUp = (e) => wrap(e, opts, users.signUp)`),
  * the endpoint goes to that file, since it holds the code that does the work.
  */
-function handlerTarget(handler, serviceDir, byPath, read) {
+function contentFingerprint(text) {
+  return createHash('sha256').update(text).digest('hex');
+}
+
+function handlerTarget(handler, serviceDir, byPath, read, includeOrigin) {
   const m = /^(.+)\.([A-Za-z_$][\w$]*)$/.exec(handler.trim());
   if (!m) return null;
   const base = path.posix.normalize(path.posix.join(serviceDir, m[1].replace(/^\.\//, '')));
   let file = HANDLER_EXT.map((e) => byPath.get(base + e)).find(Boolean);
   if (!file) return null;
+  const directFile = file;
   let name = m[2];
   // a handlers file that re-exports it: `export { signUp } from './users'` or `export * from './users'`
   if (!(file.symbols || []).some((s) => s.name === name)) {
@@ -361,9 +385,15 @@ function handlerTarget(handler, serviceDir, byPath, read) {
   const lineOf = (f, n) => (f.symbols || []).find((s) => s.name === n)?.line || 1;
   const own = { file: file.path, line: lineOf(file, name), handler: name };
   if (/\.py$/.test(file.path)) return own;
-  const hop = wrappedHandler(read(file.path), name, file, byPath);
+  const text = read(file.path);
+  const hop = wrappedHandler(text, name, file, byPath);
   // the wrapper is kept too: a sign-in check handed to it (withAuth, requireUser) protects the endpoint
-  return hop ? { file: hop.file.path, line: lineOf(hop.file, hop.name), handler: hop.name, wrap: { file: own.file, line: own.line, name } } : own;
+  if (hop) return { file: hop.file.path, line: lineOf(hop.file, hop.name), handler: hop.name, wrap: { file: own.file, line: own.line, name } };
+  if (includeOrigin && file === directFile && name === m[2] && text &&
+      HANDLER_EXT.filter((extension) => byPath.has(base + extension)).length === 1) {
+    own.directFingerprint = contentFingerprint(text);
+  }
+  return own;
 }
 
 /** The function an export passes the request on to, when it's clearly one function from another project file. */

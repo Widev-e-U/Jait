@@ -13,6 +13,10 @@ use std::{
 };
 
 #[cfg(unix)]
+#[path = "profiles/project_check.rs"]
+mod project_check;
+
+#[cfg(unix)]
 #[path = "profiles/teams.rs"]
 mod teams;
 
@@ -416,16 +420,16 @@ async fn browser_profiles_routes_persist_and_enforce_isolation_through_the_binar
 #[cfg(unix)]
 #[tokio::test]
 async fn browser_profiles_use_pinned_docker_and_reclaim_owned_sessions_through_the_binary() {
-    // All HTTP requests reach the production composition without setup command overrides.
+    // Exercise production setup, with only the Docker engine replaced by a checked fixture.
+    let engine = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/offline-commands/profile-docker"
+    );
+    if let Some(mounted) = std::env::var_os("JAIT_TEST_PROFILE_DOCKER") {
+        assert_eq!(std::path::Path::new(&mounted), std::path::Path::new(engine));
+    }
     let mut gateway = Gateway::start(&[
-        (
-            "JAIT_RUST_PREVIEW_DOCKER_EXECUTABLE",
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/fixtures/fake-profile-docker.py"
-            )
-            .to_owned(),
-        ),
+        ("JAIT_RUST_PREVIEW_DOCKER_EXECUTABLE", engine.to_owned()),
         (
             "JAIT_RUST_PREVIEW_DOCKER_SOCKET",
             "/run/jait-profiles-fixture.sock".to_owned(),

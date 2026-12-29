@@ -783,6 +783,12 @@ async fn native_history_tool_previews_match_typescript_and_keep_full_details() {
         {"callId":"edit","status":"success","tool":"mcp__jait__file_patch",
          "args":{"path":"src/main.rs","old_string":bulky,"new_string":"replacement"},"output":bulky},
         {"callId":"pending","status":"pending","tool":"terminal.run","output":bulky},
+        {"callId":"wrapped-command","status":"success","tool":"execute",
+         "args":{"ServerName":"jait_core","ToolName":"jait_terminal",
+                 "Arguments":{"command":format!("echo start && {bulky}"),"terminalId":"term-1"}},"output":bulky},
+        {"callId":"wrapped-todo","status":"success","tool":"execute",
+         "args":{"ServerName":"jait_core","ToolName":"todo",
+                 "Arguments":{"todoList":[{"id":1,"title":bulky,"status":"in-progress"}]}},"output":bulky},
     ]);
     {
         let db = db::open_database(&config(&directory).database_path).unwrap();

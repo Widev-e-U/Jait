@@ -153,6 +153,13 @@ rejected. The runner installs nothing and retains a failed report if any require
 case fails. Chromium's packaged runtime also requires the normal gateway build,
 including the bridge assets copied by copy-shell-integration.mjs.
 
+The `coverage` and `interfaces` commands in `tests/contract/run.mjs` use the
+locked `tests/contract-audit` package. Both run the same Rust sources that
+`test --bins` and Clippy check in the main contract package. They share a
+checkout-specific Cargo target and serialize with each other on Linux, so
+a gateway build can proceed while an audit runs. Keep the audit dependency
+versions and JSON features aligned with the main package.
+
 The coverage audit reads each shared Rust source/report once per invocation and
 checks its exact bytes again before saving the verdict. Cached evidence cannot
 hide a report or source changed during the audit; case IDs and passing statuses
@@ -654,9 +661,16 @@ execution still requires a separate source/assertion review before credit.
 `node tests/contract/tooling/native-source-review.mjs` executes the explicitly
 reviewed source registry in `reviews/native-source-reconciliation.json`. Each
 entry preserves the original component review, scope limits, source SHA-256 and
-exact Rust test IDs. The runner bounds suite concurrency, rejects missing/skipped
-results and source drift, and writes a TypeScript-reference evidence report to
-`.jait/artifacts/contracts/native-review-*/`. It awards no native progress.
+exact Rust test IDs. The review enters the build queue once, compiles all
+selected suites together, and runs the executables from that Cargo invocation
+in registry order. Each suite has two test threads and its own three-minute
+execution limit. On Linux the command retains the lock until execution ends.
+A timeout waiting for the queue exits with code 75 before any test runs.
+
+Missing executables, incomplete results, failed tests and source changes all
+prevent a passing report. Look in `.jait/artifacts/contracts/native-review-*/`
+for the build log, individual suite logs and TypeScript-reference report.
+The review awards no native progress.
 
 After reviewing a successful report, `--apply <report.json>` validates current
 source fingerprints and updates the corresponding source inventory entries.

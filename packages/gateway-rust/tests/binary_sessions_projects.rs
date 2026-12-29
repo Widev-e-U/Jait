@@ -72,6 +72,64 @@ impl Drop for Gateway {
 }
 
 #[tokio::test]
+async fn session_creation_rejects_repeated_routing_fields() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let registration = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"matrix-owner","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = registration["access_token"].as_str().unwrap();
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let counts = || {
+        db.query_row(
+            "SELECT (SELECT count(*) FROM sessions), (SELECT count(*) FROM projects)",
+            [],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .unwrap()
+    };
+    let before = counts();
+    let create = |body: &str| {
+        client
+            .post(format!("{}/api/sessions", gateway.base))
+            .bearer_auth(token)
+            .header("content-type", "application/json")
+            .body(body.to_owned())
+    };
+    for body in [
+        r#"{"projectId":null,"projectId":""}"#,
+        r#"{"projectPath":"/fixture/first","projectPath":"/fixture/last"}"#,
+        r#"{"nodeId":"gateway","nodeId":"gateway"}"#,
+        r#"{"nodeId":null,"node\u0049d":"gateway"}"#,
+    ] {
+        let response = create(body).send().await.unwrap();
+        assert_eq!(response.status(), 400, "{body}");
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["code"],
+            "FST_ERR_CTP_INVALID_JSON_BODY"
+        );
+        assert_eq!(counts(), before);
+    }
+    let accepted = create(r#"{"projectPath":"/fixture/single","nodeId":"gateway"}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(accepted.status(), 201);
+    assert_eq!(counts(), (before.0 + 1, before.1 + 1));
+}
+
+#[tokio::test]
 async fn sessions_and_projects_are_owned_through_the_binary() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()
@@ -237,6 +295,44 @@ async fn sessions_and_projects_are_owned_through_the_binary() {
     )
     .await;
     assert_eq!(status, 404);
+    // Send raw JSON so the client cannot collapse repeated fields before the gateway sees them.
+    let patch = |body: &str| {
+        client
+            .patch(url(&format!("/api/sessions/{id}")))
+            .bearer_auth(&owner)
+            .header("content-type", "application/json")
+            .body(body.to_owned())
+    };
+    for body in [
+        r#"{"name":"First","name":"Last"}"#,
+        r#"{"fallbackName":"First","fallbackName":"Last"}"#,
+        r#"{"name":"Side effect","nodeId":"absent","node\u0049d":"gateway"}"#,
+        r#"{"provider":null,"provider":"jait"}"#,
+        r#"{"model":"early","mod\u0065l":"late"}"#,
+        r#"{"reasoningEffort":"high","reasoningEffort":"high"}"#,
+    ] {
+        let response = patch(body).send().await.unwrap();
+        assert_eq!(response.status(), 400, "{body}");
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["code"],
+            "FST_ERR_CTP_INVALID_JSON_BODY"
+        );
+        let (status, saved) =
+            call(M::GET, format!("/api/sessions/{id}"), owner.clone(), None).await;
+        assert_eq!(status, 200);
+        assert_eq!(saved, got, "{body}");
+    }
+    let valid =
+        patch(r#"{"name":"Valid","model":"top","metadata":{"model":"nested","model":"ignored"}}"#)
+            .send()
+            .await
+            .unwrap();
+    assert_eq!(valid.status(), 200);
+    let (status, saved) = call(M::GET, format!("/api/sessions/{id}"), owner.clone(), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(saved["name"], "Valid");
+    let metadata: Value = serde_json::from_str(saved["metadata"].as_str().unwrap()).unwrap();
+    assert_eq!(metadata["chat"]["model"], "top");
     let (status, patched) = call(
         M::PATCH,
         format!("/api/sessions/{id}"),

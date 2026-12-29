@@ -584,31 +584,20 @@ async fn notification_read(State(state): State<MobileRoutes>, request: Request) 
         if let Some(hub) = hub {
             hub.clear_chat_notification(&user.id, session, id).await;
         }
-    } else {
-        let owner = user.id.clone();
-        let delivery = id.to_owned();
-        match state
-            .auth
-            .worker()
-            .run(move |db| {
-                Ok(crate::services::notification_delivery::read(
-                    db, &owner, &delivery,
-                )?)
-            })
-            .await
-        {
-            Ok(true) => {
-                if let Some(hub) = hub {
-                    hub.publish_notification_cleared(
-                        &user.id,
-                        "",
-                        crate::services::notification_delivery::receipt(id),
-                    );
-                }
+    } else if crate::ws_user_authority::read_user_delivery(
+        &state.auth.worker(),
+        user.id,
+        id.to_owned(),
+        move |owner, receipt| {
+            if let Some(hub) = hub {
+                hub.publish_notification_cleared(&owner, "", receipt);
             }
-            Ok(false) => {}
-            Err(_) => return error(503, "Notification storage unavailable"),
-        }
+        },
+    )
+    .await
+    .is_err()
+    {
+        return error(503, "Notification storage unavailable");
     }
     axum::http::StatusCode::NO_CONTENT.into_response()
 }

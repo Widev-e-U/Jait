@@ -1,0 +1,3 @@
+#!/bin/sh
+[ "$1" = --version ] && [ -z "$JWT_SECRET" ] || exit 9
+printf 'codex-cli 1.0.0\n'

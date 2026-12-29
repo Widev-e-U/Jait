@@ -1,0 +1,41 @@
+## Why
+
+The gateway matrix lists two reviewed private socket exclusions as open work and several TypeScript references have changed since review. Readers need a test mapping for each contract and a reliable count of source reviews.
+
+## What Changes
+
+Show public behavior and private exclusions separately within the mapped total. Review changed and unfinished sources against native behavior, correct gaps and bind any earned credit to current tests.
+
+## Impact
+
+The Rust gateway, focused tests and generated reports are in scope. Keep the existing API inventory, privacy boundaries, source denominator and replacement gates.
+
+Review the missing provider usage fields and usage-aware model selection against the updated TypeScript gateway. Keep the existing provider transport, account scope, fixed provider destinations and consent boundaries.
+
+Connect provider context control to the same supervised ACP session that reports the available commands and current occupancy. Verify request order, recovery and cancellation locally.
+
+Review the task transition table, run status, dependency updates and worker scheduling against the TypeScript orchestrator. Keep the existing transaction boundaries and owner, quota and interruption checks.
+
+Bring MCP tool naming into line with the reference gateway when dots and underscores collide. Preserve the existing per-session, per-owner and profile visibility boundaries.
+
+Review canonical terminal chat paths and recent storage migrations against their TypeScript references. Keep the existing directory handles for actual filesystem access and restrict database checks to local fixtures.
+
+Verify automatic loop measurements, including which file updates may trigger a chat notification and how the tracker recovers across pauses and restarts.
+
+Verify the authority and scoped authorization used by local provider calls for IPv4 and IPv6 listeners.
+
+Verify settings access signatures for both provider runtime modes. Prevent a parked provider session from carrying a settings grant into a restricted turn.
+
+Verify saved terminal connections, audit redaction and the messenger packaging command with private local fixtures. Cover file limits and interrupted writes, ensure the same sensitive fields are recognized before storage and during execution, and check the real bundler with no deployment.
+
+Bring the GitHub App verification action and legacy connection check into line with the current reference. Use local service doubles throughout, preserve consent, and keep private keys and installation credentials out of tool results.
+
+Review the current catalog owner filter and explicit terminal routing. Use fake registries and dispatch recorders to ensure a tool cannot reveal another user's metadata or run a command on the wrong host.
+
+Review the GitHub pull request service with offline TypeScript comparisons and the existing disposable local Git fixtures. Cover response fields, mutation arguments, conflict handling and failure behavior without calling a forge.
+
+Review the saved worker profile and dispatch paths with synthetic accounts. Compare task reports with the reference validator, including invalid shapes, output bounds, redaction and per-attempt ownership.
+
+Review the Rust Code Mode worker and its provider and MCP callers. Preserve Rune as the native scripting language and enforce the existing permission checks for every nested tool invocation.
+
+Make the offline binary fixtures portable to the existing isolated Node image. Check the persisted steering receipt alongside the replay order. Keep the supervised gateway running throughout validation.

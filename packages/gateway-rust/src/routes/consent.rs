@@ -8,7 +8,8 @@ use crate::{
         consent_executor::supports_permanent_tool_approval,
         consent_manager::{
             ApprovalScope, ApproveForeverOutcome, ConsentManager, ConsentQueueEvent, ConsentStatus,
-            DecisionVia, ReconciledConsent,
+            DecisionVia, MAX_LEASED_BATCH_CLAIMS, ReconciledConsent, ReviewedSelectionItem,
+            ReviewedSelectionOutcome, ReviewedSelectionStatus,
         },
         tool_permissions::{ConsentLevel, ToolPermission, resolve_tool_permission},
     },
@@ -22,7 +23,10 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 /// The host supplies ControlAccess::session, including owned thread fallback.
 /// Missing stores must deny access, rather than infer ownership from reachability.
@@ -43,6 +47,23 @@ pub type ConsentScopedClaim = Arc<
 /// and returns the ids this call resolved.
 pub type ConsentBatchClaim =
     Arc<dyn Fn(&str, &str, Option<String>) -> Result<Vec<String>, String> + Send + Sync>;
+pub(crate) type ReviewedSelectionClaim = Arc<
+    dyn Fn(
+            &str,
+            &str,
+            Vec<ReviewedSelectionItem>,
+        ) -> Result<Option<Vec<ReviewedSelectionOutcome>>, String>
+        + Send
+        + Sync,
+>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReviewedSelectionBody {
+    session_id: String,
+    items: Vec<ReviewedSelectionItem>,
+}
+
 /// `(user, session)`; switches an owned chat session to full-access mode (persisting
 /// `chat.providerRuntimeMode = "full-access"`, syncing clients, and updating active ACP/MCP
 /// sessions) before pending consents are resolved.
@@ -224,6 +245,7 @@ pub struct ConsentRoutes {
     pub scoped_claim: Option<ConsentScopedClaim>,
     /// Same lease for the approve-all paths; without it they approve one by one.
     pub batch_claim: Option<ConsentBatchClaim>,
+    pub(crate) reviewed_selection: Option<ReviewedSelectionClaim>,
     /// Invoked before `approve_pending` when `POST /api/consent/:id/approve-all` passes
     /// `switchToFullAccess: true`.
     pub on_switch_to_full_access: Option<ConsentSwitchToFullAccess>,
@@ -255,6 +277,7 @@ impl ConsentRoutes {
                 get(handle).post(handle).delete(handle),
             )
             .route("/api/consent/count", get(handle))
+            .route("/api/consent/reviewed-batch", get(handle).post(handle))
             .route("/api/consent/{id}", get(handle))
             .route("/api/consent/{id}/approve", post(handle))
             .route("/api/consent/{id}/reject", post(handle))
@@ -277,6 +300,9 @@ impl ConsentRoutes {
         body: Value,
     ) -> Result<(u16, Value), String> {
         let p: Vec<&str> = parts.iter().map(String::as_str).collect();
+        if method == Method::POST && p.as_slice() == ["api", "consent", "reviewed-batch"] {
+            return self.approve_reviewed_selection(&user, body);
+        }
         let is_tool_approvals = p.get(2) == Some(&"tool-approvals");
         let request_action = p.len() == 4 && method == Method::POST && !is_tool_approvals;
         let session = if p.get(2) == Some(&"pending") && !request_action {
@@ -557,6 +583,51 @@ impl ConsentRoutes {
         };
         Ok((200, result))
     }
+    fn approve_reviewed_selection(&self, user: &str, body: Value) -> Result<(u16, Value), String> {
+        let invalid = || (400, json!({"error": "INVALID_CONSENT_SELECTION"}));
+        let Ok(body) = serde_json::from_value::<ReviewedSelectionBody>(body) else {
+            return Ok(invalid());
+        };
+        if body.items.len() > MAX_LEASED_BATCH_CLAIMS {
+            return Ok((
+                422,
+                json!({
+                    "error": "CONSENT_SELECTION_LIMIT",
+                    "maxItems": MAX_LEASED_BATCH_CLAIMS
+                }),
+            ));
+        }
+        let mut ids = HashSet::new();
+        if body.session_id.trim().is_empty()
+            || body.items.is_empty()
+            || body.items.iter().any(|item| {
+                item.request_id.trim().is_empty()
+                    || item.revision.trim().is_empty()
+                    || !ids.insert(item.request_id.as_str())
+            })
+        {
+            return Ok(invalid());
+        }
+        let Some(claim) = &self.reviewed_selection else {
+            return Ok(not_found(None));
+        };
+        let Some(outcomes) = claim(user, &body.session_id, body.items)? else {
+            return Ok(not_found(None));
+        };
+        for outcome in &outcomes {
+            if outcome.status == ReviewedSelectionStatus::Approved {
+                self.write_audit(
+                    Some(&body.session_id),
+                    "consent.approve",
+                    json!({"requestId": outcome.request_id, "scope": "once", "reviewedBatch": true}),
+                )?;
+            }
+        }
+        Ok((
+            200,
+            json!({"sessionId": body.session_id, "outcomes": outcomes}),
+        ))
+    }
     fn decide_owned(
         &self,
         user: &str,
@@ -827,6 +898,7 @@ mod owned_snapshot_tests {
             claim: None,
             scoped_claim: None,
             batch_claim: None,
+            reviewed_selection: None,
             on_switch_to_full_access: None,
             lane: lane(),
             active_profile_name: None,
@@ -878,6 +950,7 @@ mod owned_snapshot_tests {
                 claim: None,
                 scoped_claim: None,
                 batch_claim: None,
+                reviewed_selection: None,
                 on_switch_to_full_access: None,
                 lane: lane(),
                 active_profile_name: None,
@@ -935,6 +1008,7 @@ mod owned_snapshot_tests {
             claim: None,
             scoped_claim: None,
             batch_claim: None,
+            reviewed_selection: None,
             on_switch_to_full_access: None,
             lane: lane(),
             active_profile_name: None,
@@ -981,6 +1055,7 @@ mod owned_snapshot_tests {
             claim: None,
             scoped_claim: None,
             batch_claim: None,
+            reviewed_selection: None,
             on_switch_to_full_access: None,
             lane: lane(),
             active_profile_name: None,
@@ -1250,6 +1325,7 @@ mod owned_snapshot_tests {
             claim: None,
             scoped_claim: None,
             batch_claim: None,
+            reviewed_selection: None,
             on_switch_to_full_access: Some(Arc::new(move |user, session| {
                 let status = switch_manager
                     .get_request(&req1_id)

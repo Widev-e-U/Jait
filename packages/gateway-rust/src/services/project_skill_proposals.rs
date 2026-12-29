@@ -49,6 +49,8 @@ pub struct CreateProposal {
 
 struct Proposal {
     summary: Value,
+    reverts_proposal_id: Option<String>,
+    publication_order: Option<i64>,
     before_content: String,
     after_content: String,
     project_root: String,
@@ -59,6 +61,9 @@ impl Proposal {
         let mut result = self.summary;
         result["beforeContent"] = json!(self.before_content);
         result["afterContent"] = json!(self.after_content);
+        if let Some(id) = self.reverts_proposal_id {
+            result["revertsProposalId"] = json!(id);
+        }
         result
     }
 }
@@ -77,14 +82,24 @@ fn summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 
 fn record(db: &Connection, project: &str, id: &str) -> Result<Proposal, ProposalError> {
     db.query_row(
-        &format!("SELECT {SUMMARY}, before_content, after_content, project_root FROM project_skill_proposals WHERE project_id=? AND id=?"),
+        &format!(
+            "SELECT {SUMMARY}, before_content, after_content, project_root,
+             reverts_proposal_id, publication_order
+             FROM project_skill_proposals
+             LEFT JOIN project_skill_proposal_revisions ON proposal_id=id
+             WHERE project_id=? AND id=?"
+        ),
         params![project, id],
-        |row| Ok(Proposal {
-            summary: summary(row)?,
-            before_content: row.get(7)?,
-            after_content: row.get(8)?,
-            project_root: row.get(9)?,
-        }),
+        |row| {
+            Ok(Proposal {
+                summary: summary(row)?,
+                before_content: row.get(7)?,
+                after_content: row.get(8)?,
+                project_root: row.get(9)?,
+                reverts_proposal_id: row.get(10)?,
+                publication_order: row.get(11)?,
+            })
+        },
     )
     .optional()?
     .ok_or(ProposalError::Missing)
@@ -164,12 +179,59 @@ pub fn create(
     owner: &str,
     input: CreateProposal,
 ) -> Result<Value, ProposalError> {
-    if input.after_content.len() > MAX_BYTES || input.after_content.contains('\0') {
+    check_content(&input.after_content)?;
+    let transaction = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+    let root = root(&transaction, project, owner)?;
+    check_source(&transaction, project, owner, &input.source_session_id)?;
+    let (digest, content) = snapshot(&directory(&root, &input.skill_id)?)?;
+    check_base(&digest, &input.base_digest)?;
+    insert_proposal(transaction, project, &root, input, content, None)
+}
+
+pub fn prepare_revert(
+    db: &Connection,
+    project: &str,
+    owner: &str,
+    original_id: &str,
+    source_session_id: String,
+) -> Result<Value, ProposalError> {
+    let transaction = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+    let root = root(&transaction, project, owner)?;
+    check_source(&transaction, project, owner, &source_session_id)?;
+    let original = record(&transaction, project, original_id)?;
+    check_current_revision(&transaction, project, &original, None)?;
+    let directory = proposal_directory(&root, &original)?;
+    let (digest, content) = snapshot(&directory)?;
+    if content != original.after_content {
+        return Err(revert_conflict());
+    }
+    check_content(&original.before_content)?;
+    let input = CreateProposal {
+        skill_id: original.summary["skillId"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+        source_session_id,
+        base_digest: digest,
+        after_content: original.before_content,
+    };
+    insert_proposal(
+        transaction,
+        project,
+        &root,
+        input,
+        content,
+        Some(original_id),
+    )
+}
+
+fn check_content(content: &str) -> Result<(), ProposalError> {
+    if content.len() > MAX_BYTES || content.contains('\0') {
         return Err(ProposalError::Invalid(
             "The proposed skill must be valid text, up to 24 KiB",
         ));
     }
-    let frontmatter = parse_frontmatter(&input.after_content)
+    let frontmatter = parse_frontmatter(content)
         .map_err(|_| ProposalError::Invalid("The skill needs valid frontmatter"))?;
     if [frontmatter.name, frontmatter.description]
         .iter()
@@ -179,26 +241,55 @@ pub fn create(
             "The skill needs a name and a description",
         ));
     }
-    let transaction = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
-    let root = root(&transaction, project, owner)?;
-    if SessionService::new(&transaction)
-        .get(&input.source_session_id, Some(owner))?
+    Ok(())
+}
+
+fn check_source(
+    db: &Connection,
+    project: &str,
+    owner: &str,
+    source: &str,
+) -> Result<(), ProposalError> {
+    if SessionService::new(db)
+        .get(source, Some(owner))?
         .is_none_or(|session| session.project_id.as_deref() != Some(project))
     {
         return Err(ProposalError::Invalid(
             "Select a source chat from this project",
         ));
     }
-    let (digest, content) = snapshot(&directory(&root, &input.skill_id)?)?;
-    check_base(&digest, &input.base_digest)?;
+    Ok(())
+}
+
+fn insert_proposal(
+    transaction: Transaction<'_>,
+    project: &str,
+    root: &str,
+    input: CreateProposal,
+    content: String,
+    reverts: Option<&str>,
+) -> Result<Value, ProposalError> {
     if content == input.after_content {
         return Err(ProposalError::Invalid("The proposed skill is unchanged"));
     }
-    let existing: Option<String> = transaction.query_row(
-        "SELECT id FROM project_skill_proposals WHERE project_id=? AND skill_id=? AND source_session_id=? AND base_digest=? AND after_content=? AND status IN ('pending', 'applying') LIMIT 1",
-        params![project, input.skill_id, input.source_session_id, input.base_digest, input.after_content],
-        |row| row.get(0),
-    ).optional()?;
+    let existing: Option<String> = transaction
+        .query_row(
+            "SELECT id FROM project_skill_proposals
+         LEFT JOIN project_skill_proposal_revisions ON proposal_id=id
+         WHERE project_id=? AND skill_id=? AND source_session_id=? AND base_digest=?
+           AND after_content=? AND status IN ('pending', 'applying') AND reverts_proposal_id IS ?
+         LIMIT 1",
+            params![
+                project,
+                input.skill_id,
+                input.source_session_id,
+                input.base_digest,
+                input.after_content,
+                reverts
+            ],
+            |row| row.get(0),
+        )
+        .optional()?;
     if let Some(id) = existing {
         return Ok(record(&transaction, project, &id)?.into_json());
     }
@@ -214,8 +305,14 @@ pub fn create(
     let id = uuidv7().to_string();
     transaction.execute(
         "INSERT INTO project_skill_proposals (id, project_id, project_root, skill_id, source_session_id, base_digest, before_content, after_content, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
-        params![id, project, root, input.skill_id, input.source_session_id, digest, content, input.after_content],
+        params![id, project, root, input.skill_id, input.source_session_id, input.base_digest, content, input.after_content],
     )?;
+    if let Some(original) = reverts {
+        transaction.execute(
+            "INSERT INTO project_skill_proposal_revisions (proposal_id, reverts_proposal_id) VALUES (?, ?)",
+            params![id, original],
+        )?;
+    }
     let proposal = record(&transaction, project, &id)?;
     transaction.commit()?;
     Ok(proposal.into_json())
@@ -238,6 +335,7 @@ pub fn decide(
     match (apply, proposal.summary["status"].as_str()) {
         (false, Some("pending")) => return finish(transaction, project, id, status),
         (true, Some("pending")) => {
+            check_revert(&transaction, project, owner, &proposal)?;
             let directory = proposal_directory(&root, &proposal)?;
             check_base(
                 &snapshot(&directory)?.0,
@@ -267,7 +365,9 @@ pub fn decide(
         Some("applying") => (),
         _ => return Err(ProposalError::Conflict("The proposal decision changed")),
     }
-    let directory = match publish(&project_root, &proposal) {
+    let result = check_revert(&transaction, project, owner, &proposal)
+        .and_then(|()| publish(&project_root, &proposal));
+    let directory = match result {
         Ok(directory) => directory,
         Err(error) => {
             transaction.execute(
@@ -281,7 +381,90 @@ pub fn decide(
     // The directory entry must be durable before committing the database
     // decision. A sync error leaves the previous 'applying' state retryable.
     directory.sync()?;
+    transaction.execute(
+        "INSERT INTO project_skill_proposal_revisions (proposal_id, publication_order)
+         VALUES (?, (SELECT COALESCE(MAX(publication_order), 0) + 1
+                     FROM project_skill_proposal_revisions))
+         ON CONFLICT(proposal_id) DO UPDATE SET publication_order=excluded.publication_order",
+        [id],
+    )?;
     finish(transaction, project, id, status)
+}
+
+fn revert_conflict() -> ProposalError {
+    ProposalError::Conflict("The applied skill revision is no longer current")
+}
+
+fn check_current_revision(
+    db: &Connection,
+    project: &str,
+    original: &Proposal,
+    reversal: Option<&str>,
+) -> Result<(), ProposalError> {
+    if original.summary["status"] != "applied" {
+        return Err(ProposalError::Conflict(
+            "Only an applied proposal can be reversed",
+        ));
+    }
+    let resolved_at = original.summary["resolvedAt"].as_str();
+    if original.publication_order.is_none() && resolved_at.is_none() {
+        return Err(revert_conflict());
+    }
+    let superseded: bool = db.query_row(
+        "SELECT EXISTS(
+           SELECT 1 FROM project_skill_proposals
+           LEFT JOIN project_skill_proposal_revisions ON proposal_id=id
+           WHERE project_id=?1 AND skill_id=?2 AND id!=?3
+             AND ((status='applying' AND id IS NOT ?4)
+               OR (status='applied' AND (
+                 publication_order > ?5
+                 OR (?5 IS NULL AND publication_order IS NOT NULL)
+                 OR (publication_order IS NULL AND (resolved_at IS NULL OR resolved_at >= ?6))
+               )))
+         )",
+        params![
+            project,
+            original.summary["skillId"].as_str(),
+            original.summary["id"].as_str(),
+            reversal,
+            original.publication_order,
+            resolved_at,
+        ],
+        |row| row.get(0),
+    )?;
+    if superseded {
+        return Err(revert_conflict());
+    }
+    Ok(())
+}
+
+fn check_revert(
+    db: &Connection,
+    project: &str,
+    owner: &str,
+    proposal: &Proposal,
+) -> Result<(), ProposalError> {
+    let Some(original) = &proposal.reverts_proposal_id else {
+        return Ok(());
+    };
+    check_source(
+        db,
+        project,
+        owner,
+        proposal.summary["sourceSessionId"]
+            .as_str()
+            .unwrap_or_default(),
+    )?;
+    let original = record(db, project, original)?;
+    check_current_revision(db, project, &original, proposal.summary["id"].as_str())?;
+    if original.project_root != proposal.project_root
+        || original.summary["skillId"] != proposal.summary["skillId"]
+        || original.after_content != proposal.before_content
+        || original.before_content != proposal.after_content
+    {
+        return Err(revert_conflict());
+    }
+    Ok(())
 }
 
 fn finish(

@@ -1,4 +1,4 @@
-//! Chat access to the owner's profile store and explicitly shared previews.
+//! Chat access to isolated public browsers, shared previews and owner profiles.
 #[cfg(target_os = "linux")]
 #[path = "browser_record.rs"]
 mod recording;
@@ -18,6 +18,11 @@ pub(super) enum PageAction<'a> {
         &'a str,
         &'a crate::execution::process_runner::ProcessCancellation,
         &'a OnceLock<crate::execution::process_runner::ProcessCancellation>,
+    ),
+    Evaluate(
+        &'a Value,
+        &'a crate::execution::process_runner::ProcessCancellation,
+        &'a crate::execution::process_runner::ProcessCancellation,
     ),
     ReviewClick(
         &'a Value,
@@ -65,7 +70,7 @@ pub(crate) struct BrowserTools {
 #[cfg(unix)]
 fn open_definition(name: &str) -> Value {
     json!({"name":name,"category":"browser","tier":"standard","source":"builtin",
-        "description":"Inspect this chat's shared preview. Pass a URL to navigate within the approved local origin before inspecting it.",
+        "description":"Inspect this chat's shared browser. With a URL, request individual approval to open a public HTTP(S) site in an isolated browser or navigate within a shared local preview. A new public origin starts a fresh browser.",
         "parameters":{"type":"object","additionalProperties":false,"properties":{
             "browserId":{"type":"string"},"url":{"type":"string","maxLength":4096},"selector":{"type":"string","maxLength":4096}}}})
 }
@@ -96,9 +101,15 @@ fn definitions() -> Vec<Value> {
             "parameters":{"type":"object","additionalProperties":false,"properties":{
                 "browserId":{"type":"string"},"selector":{"type":"string","maxLength":4096},
                 "target":{"type":"string","maxLength":500},"expected":{"type":"string","maxLength":8192}}}}),
+            json!({"name":"browser.eval","category":"browser","tier":"standard","source":"builtin",
+            "description":"Run a JavaScript expression once in the current public page, with individual approval. Returns the value and awaits promises. Cannot run on local previews or after private handoff.",
+            "parameters":{"type":"object","additionalProperties":false,"required":["expression"],"properties":{
+                "browserId":{"type":"string","maxLength":256},
+                "expression":{"type":"string","minLength":1,"maxLength":8192},
+                "timeoutMs":{"type":"integer","minimum":1,"maximum":300000}}}}),
             open_definition("browser.open"),
             json!({"name":"browser.navigate","category":"browser","tier":"standard","source":"builtin",
-            "description":"Navigate the shared preview within its approved local origin and read the resulting page.",
+            "description":"Request individual approval to open and read a public HTTP(S) page in this chat's isolated browser or navigate within a shared local preview. Changing public origins starts a fresh browser.",
             "parameters":{"type":"object","additionalProperties":false,"required":["url"],"properties":{"browserId":{"type":"string"},"url":{"type":"string","maxLength":4096}}}}),
             json!({"name":"browser.snapshot","category":"browser","tier":"standard","source":"builtin",
             "description":"Read a text snapshot of the managed preview shared with this chat.",
@@ -321,6 +332,21 @@ fn managed_browser_input<'a>(
         args.remove(route_key);
     }
     Ok(input)
+}
+
+#[cfg(unix)]
+fn navigation_failure(target: &str) -> Value {
+    // Classify only the supplied destination. Never reveal a private preview's URL.
+    let local = url::Url::parse(crate::text::js_trim(target)).is_ok_and(|url| {
+        url.port_or_known_default().is_some_and(|port| {
+            super::preview_origin_relay::loopback_destinations(&url, port).is_ok()
+        })
+    });
+    if local {
+        json!({"ok":false,"message":"Share a ready, non-secret preview in this chat and use its exact scheme, host and port. Check the browser ID if supplied."})
+    } else {
+        json!({"ok":false,"message":"Use a public HTTP or HTTPS website on port 80 or 443 without credentials, or the exact shared local preview origin. For public text only, request web.fetch separately."})
+    }
 }
 
 impl BrowserTools {
@@ -626,12 +652,21 @@ impl BrowserTools {
                     (
                         // Replaced below with `Navigated to {documentUrl}`.
                         String::new(),
-                        PageAction::Navigate(url, &ctx.cancellation),
+                        PageAction::Navigate(crate::text::js_trim(url), &ctx.cancellation),
                     )
                 }
                 _ => return invalid(),
             };
-            let read = runtime.agent_page(&ctx.user_id, &ctx.session_id, &input, action);
+            let read = async {
+                if let PageAction::Navigate(raw, _) = action
+                    && let Some(url) = super::preview_origin_relay::public_browser_url(raw)
+                {
+                    return runtime.public_page(ctx, &input, url).await.map(Some);
+                }
+                Ok(runtime
+                    .agent_page(&ctx.user_id, &ctx.session_id, &input, action)
+                    .await)
+            };
             let result = tokio::select! {
                 biased;
                 () = ctx.cancellation.wait_cancelled() => return cancelled(),
@@ -641,7 +676,8 @@ impl BrowserTools {
                         _ => Ok(read.await),
                     }
                 } => match result {
-                    Ok(page) => page,
+                    Ok(Ok(page)) => page,
+                    Ok(Err(message)) => return json!({"ok":false,"message":message}),
                     Err(_) => return json!({"ok":false,"message":"Timed out waiting for a visible selector"}),
                 },
             };
@@ -694,8 +730,8 @@ impl BrowserTools {
             if matches!(action, PageAction::Interact(..)) {
                 return json!({"ok":false,"message":"Preview action unavailable. Check sharing, privacy and the current target before retrying."});
             }
-            if matches!(action, PageAction::Navigate(..)) {
-                return json!({"ok":false,"message":"Cannot navigate this preview. Check sharing, privacy and the approved local origin before retrying."});
+            if let PageAction::Navigate(target, _) = action {
+                return navigation_failure(target);
             }
         }
         json!({"ok":false,"message":"A shared, non-secret preview is required for this session."})
@@ -900,11 +936,113 @@ impl BrowserTools {
         })
     }
 
-    pub(crate) fn click_reviewer(&self) -> crate::security::consent_executor::ClickReviewer {
+    pub(crate) fn browser_action_reviewer(
+        &self,
+    ) -> crate::security::consent_executor::BrowserActionReviewer {
         let settings = self.clone();
-        Arc::new(move |input, ctx| {
+        Arc::new(move |name, input, ctx| {
             let tools = settings.clone();
-            Box::pin(async move { tools.review_click(input, ctx).await })
+            Box::pin(async move {
+                match name {
+                    "browser.click" => tools.review_click(input, ctx).await,
+                    "browser.eval" => tools.review_evaluation(input, ctx).await,
+                    _ => None,
+                }
+            })
+        })
+    }
+
+    async fn review_evaluation(
+        &self,
+        input: &Value,
+        ctx: &ToolExecutionContext,
+    ) -> Option<crate::security::consent_executor::ReviewedBrowserAction> {
+        use crate::security::consent_executor::{ReviewedBrowserAction, ToolResult};
+        let routed =
+            managed_browser_input("browser.eval", std::borrow::Cow::Borrowed(input)).ok()?;
+        let input = routed.as_ref();
+        if !input
+            .as_object()?
+            .keys()
+            .all(|key| matches!(key.as_str(), "expression" | "browserId" | "timeoutMs"))
+        {
+            return None;
+        }
+        let expression = input["expression"].as_str()?;
+        if expression.trim().is_empty()
+            || expression.encode_utf16().count() > 8192
+            || expression.contains('\0')
+        {
+            return None;
+        }
+        let timeout = match input.get("timeoutMs") {
+            None => 30_000,
+            Some(value) => value.as_u64().filter(|v| (1..=300_000).contains(v))?,
+        };
+        let runtime = self.runtime.get().and_then(Weak::upgrade)?;
+        let revoked = runtime.task_grant(ctx).await?;
+        let review = runtime
+            .agent_page(
+                &ctx.user_id,
+                &ctx.session_id,
+                input,
+                PageAction::Evaluate(
+                    &json!({"kind":"reviewEvaluation"}),
+                    &ctx.cancellation,
+                    &revoked,
+                ),
+            )
+            .await?;
+        let target = json!({"browserId":review["browserId"].as_str()?});
+        let document = &review["document"];
+        let preview = json!({
+            "url":document["url"].as_str()?, "expression":expression, "timeoutMs":timeout,
+        })
+        .as_object()?
+        .clone();
+        let operation = json!({"kind":"evaluate","document":document,"expression":expression,"timeoutMs":timeout});
+        let grant = revoked.clone();
+        Some(ReviewedBrowserAction {
+            summary: "Evaluate JavaScript in the reviewed public page".into(),
+            preview,
+            navigates: true,
+            revoked,
+            effect: Arc::new(move |_, _, context, permit| {
+                let (runtime, target, operation, grant) = (
+                    runtime.clone(),
+                    target.clone(),
+                    operation.clone(),
+                    grant.clone(),
+                );
+                Box::pin(async move {
+                    let _permit = permit;
+                    let data = runtime
+                        .agent_page(
+                            &context.user_id,
+                            &context.session_id,
+                            &target,
+                            PageAction::Evaluate(&operation, &context.cancellation, &grant),
+                        )
+                        .await;
+                    let Some(data) = data else {
+                        return Ok(ToolResult::message(
+                            false,
+                            "Evaluation stopped. Check the current page, sharing and timeout before retrying.",
+                        ));
+                    };
+                    let ok = data["result"]["ok"] == true;
+                    Ok(ToolResult {
+                        ok,
+                        message: if ok {
+                            "browser.eval executed"
+                        } else {
+                            "browser.eval failed"
+                        }
+                        .into(),
+                        data: Some(data),
+                    })
+                })
+            }),
         })
     }
 
@@ -912,25 +1050,32 @@ impl BrowserTools {
         &self,
         input: &Value,
         ctx: &ToolExecutionContext,
-    ) -> Option<crate::security::consent_executor::ReviewedClick> {
-        use crate::security::consent_executor::{ReviewedClick, ToolResult};
+    ) -> Option<crate::security::consent_executor::ReviewedBrowserAction> {
+        use crate::security::consent_executor::{ReviewedBrowserAction, ToolResult};
         let routed =
             managed_browser_input("browser.click", std::borrow::Cow::Borrowed(input)).ok()?;
         let input = routed.as_ref();
         let runtime = self.runtime.get().and_then(Weak::upgrade)?;
         let resolved;
+        let selection = OnceLock::new();
         let input = if input.get("target").is_some() {
             if input.get("selector").is_some() || input.get("expected").is_some() {
                 return None;
             }
             let target = fast_click_target(input)?;
             let snapshot = runtime
-                .agent_page(&ctx.user_id, &ctx.session_id, input, PageAction::Read)
+                .agent_page(
+                    &ctx.user_id,
+                    &ctx.session_id,
+                    input,
+                    PageAction::FastClickSnapshot(target, &ctx.cancellation, &selection),
+                )
                 .await?;
             let prepared = super::browser_fast_click::prepare(&snapshot, target).ok()?;
             let request = super::browser_fast_click::request(&prepared, target);
-            let result = tokio::time::timeout(
-                std::time::Duration::from_secs(3),
+            let selected = super::browser_fast_click::confirm(
+                &prepared,
+                selection.get()?,
                 super::chat_tools::run_decision(
                     self.database.clone(),
                     ctx.user_id.clone(),
@@ -938,13 +1083,10 @@ impl BrowserTools {
                     None,
                 ),
             )
-            .await
-            .ok()?;
-            let selected = super::browser_fast_click::select(&prepared, &result)
-                .ok()?
-                .clone();
+            .await?;
             let mut object = input.as_object()?.clone();
             object.remove("target");
+            object.insert("browserId".into(), json!(snapshot["browserId"].as_str()?));
             object.insert("selector".into(), json!(selected.selector));
             object.insert("expected".into(), json!(selected.guard.to_string()));
             resolved = Value::Object(object);
@@ -963,6 +1105,11 @@ impl BrowserTools {
             )
             .await?;
         let revoked = pinned.into_inner()?;
+        // Taking control during the model choice invalidates the selection,
+        // even if the same page is shared again before review completes.
+        if selection.get().is_some_and(|grant| grant.is_cancelled()) {
+            return None;
+        }
         let review = &captured["review"];
         let selector = review["selector"]
             .as_str()
@@ -1002,7 +1149,7 @@ impl BrowserTools {
         let target = json!({"browserId":captured["browserId"].as_str()?,"selector":selector});
         let click = json!({"kind":"click","review":review,"ticket":operation["ticket"]});
         let token = revoked.clone();
-        Some(ReviewedClick {
+        Some(ReviewedBrowserAction {
             summary: summary.into(),
             preview,
             navigates: kind != "control",
@@ -1346,6 +1493,20 @@ mod tests {
             "documentTimeOrigin": 1777777777777.25_f64,
             "tagName": "input", "name": "Label", "text": "", "inputType": "text"
         })
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn browser_navigation_failure_distinguishes_external_and_local_targets() {
+        let external = navigation_failure("https://example.test/private?key=hidden");
+        assert_eq!(external["ok"], false);
+        assert!(external["message"].as_str().unwrap().contains("web.fetch"));
+        assert!(!external.to_string().contains("hidden"));
+        for url in ["http://localhost:3000", "http://127.0.0.1", "http://[::1]"] {
+            let local = navigation_failure(url);
+            assert_eq!(local["ok"], false);
+            assert!(local["message"].as_str().unwrap().contains("Share a ready"));
+        }
     }
 
     #[tokio::test]

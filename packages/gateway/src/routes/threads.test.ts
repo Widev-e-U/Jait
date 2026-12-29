@@ -1,5 +1,6 @@
 import Fastify from "fastify";
 import { EventEmitter } from "node:events";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../config.js";
 import { migrateDatabase, openDatabase } from "../db/index.js";
@@ -1311,6 +1312,45 @@ describe("thread routes", () => {
 
     await app.close();
     sqlite.close();
+  });
+
+  it("sends selected native instructions on start and follow-up without changing the user transcript", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    const app = Fastify();
+    try {
+      migrateDatabase(sqlite);
+      const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+      const threadService = new ThreadService(db);
+      const providerRegistry = new ProviderRegistry();
+      const provider = new MockThreadProvider("codex");
+      providerRegistry.register(provider);
+      const skillRegistry = new SkillRegistry();
+      await skillRegistry.discover([{ path: fileURLToPath(new URL("../../skills", import.meta.url)), source: "bundled" }]);
+      registerThreadRoutes(app, config, { threadService, providerRegistry, skillRegistry });
+      const headers = await authHeader(config.jwtSecret, "user-1");
+      const thread = threadService.create({
+        userId: "user-1", title: "Workflows", providerId: "codex", workingDirectory: process.cwd(),
+      });
+      const request = (action: string, message: string) => app.inject({
+        method: "POST", url: `/api/threads/${thread.id}/${action}`, headers,
+        payload: { message, titleTask: "" },
+      });
+
+      const first = "Show my Messenger inbox";
+      expect((await request("start", first)).statusCode).toBe(200);
+      await waitFor(() => provider.sendTurn.mock.calls.length > 0);
+      expect(provider.sendTurn).toHaveBeenCalledWith("mock-session-1", expect.stringContaining("messenger.rooms"), undefined);
+      expect(provider.sendTurn).not.toHaveBeenCalledWith("mock-session-1", expect.stringContaining("email_accounts"), undefined);
+      provider.emit({ type: "turn.completed", sessionId: "mock-session-1" });
+      const second = "Zeige meine Besprechungsnotizen";
+      expect((await request("send", second)).statusCode).toBe(200);
+      expect(provider.sendTurn).toHaveBeenLastCalledWith("mock-session-1", expect.stringContaining("meeting.notes.read"), undefined);
+      const messages = threadService.getActivities(thread.id).filter(a => a.kind === "message").map(a => a.summary);
+      expect(messages).toEqual(expect.arrayContaining([first, second]));
+    } finally {
+      await app.close();
+      sqlite.close();
+    }
   });
 
   it("prepends the auto-matched skills discovery block on the first thread turn", async () => {

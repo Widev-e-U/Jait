@@ -1,0 +1,5 @@
+- [x] Record six offline bundled builder cases covering canonical, padded, unattended, and unknown values.
+- [ ] Normalize only recognized configured agent values at the shared managed builder boundary.
+- [ ] Verify map metadata, untouched notes, and preserved fallback and protection through isolated Rust binary fixtures.
+- [ ] Update the improvement log and verify the regenerated matrix and retained interface mappings.
+- [ ] Run native preflight and the separate strict contract coverage gate.

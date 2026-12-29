@@ -207,6 +207,7 @@ impl ProviderHistory {
 }
 
 pub(super) mod context;
+pub(super) mod terminal_work;
 
 #[cfg(test)]
 mod tests;

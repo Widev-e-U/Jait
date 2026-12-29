@@ -216,15 +216,11 @@ async fn scenario(mut call: Value) {
                 ),
                 "count" => json!(manager.pending_count()),
                 "enable" => {
-                    manager
-                        .enable_approve_all_for_session(step["session"].as_str().unwrap())
-                        .expect("approve-all session setup");
+                    manager.enable_approve_all_for_session(step["session"].as_str().unwrap())?;
                     Value::Null
                 }
                 "disable" => {
-                    manager
-                        .disable_approve_all_for_session(step["session"].as_str().unwrap())
-                        .expect("approve-all session setup");
+                    manager.disable_approve_all_for_session(step["session"].as_str().unwrap())?;
                     Value::Null
                 }
                 "enabled" => json!(
@@ -291,12 +287,21 @@ async fn scenario(mut call: Value) {
         "approvals":if call["storage"]==true {query(&db,"SELECT session_id,approve_all,updated_at FROM consent_session_approvals ORDER BY rowid")}else{Value::Null}});
     normalize(&mut actual);
     normalize(&mut expected);
-    // Intentional Rust safety differences: failed persistence cannot enable an override,
-    // and shutdown claims the whole snapshot before invoking observers.
+    // Rust reports failed writes and keeps the failed override disabled.
+    // Shutdown claims the whole snapshot before invoking observers.
     if call["compatibility"] == "failed_override" {
-        let index = if call["seed"].is_string() { 1 } else { 2 };
-        assert_eq!(expected["results"][index], json!(true));
-        expected["results"][index] = json!(false);
+        let (failed_steps, message): (&[usize], &str) = if call["seed"].is_string() {
+            (&[0, 2], "no such table: consent_session_approvals")
+        } else {
+            (&[1], "blocked fixture")
+        };
+        for &index in failed_steps {
+            assert!(expected["results"][index].is_null());
+            expected["results"][index] = json!({"error":true,"message":message});
+        }
+        let enabled_index = if call["seed"].is_string() { 1 } else { 2 };
+        assert_eq!(expected["results"][enabled_index], json!(true));
+        expected["results"][enabled_index] = json!(false);
     }
     if call["compatibility"] == "atomic_cancel" {
         assert_eq!(expected["events"][2]["pending"], json!(1));

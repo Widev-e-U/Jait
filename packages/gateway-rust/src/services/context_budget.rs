@@ -50,7 +50,7 @@ pub fn context_fingerprint(messages: &[Value], identity: &str) -> String {
         messages.iter().map(wire).collect::<Vec<_>>()
     ]))
 }
-fn counter(v: &Value) -> bool {
+pub(crate) fn counter(v: &Value) -> bool {
     v.as_f64()
         .is_some_and(|n| (0. ..=9_007_199_254_740_991.).contains(&n) && n.fract() == 0.)
 }

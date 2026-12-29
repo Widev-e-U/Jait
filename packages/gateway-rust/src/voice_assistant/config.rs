@@ -46,10 +46,18 @@ pub fn authorize(
             "OpenAI API key not configured. Set it in Settings → API Keys.",
         ));
     }
-    let prompt = setting(&user_keys, "STT_PROMPT").unwrap_or(&config.stt_prompt);
+    let prompt = user_keys
+        .get("STT_PROMPT")
+        .map(|value| crate::app_config::js_trim(value))
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| crate::app_config::js_trim(&config.stt_prompt));
     let model = setting(&user_keys, "OPENAI_REALTIME_MODEL").unwrap_or(&config.model);
     let transcribe_model =
         setting(&user_keys, "OPENAI_REALTIME_TRANSCRIBE_MODEL").unwrap_or(&config.transcribe_model);
+    let mut transcription = json!({"model": transcribe_model});
+    if !prompt.is_empty() {
+        transcription["prompt"] = json!(prompt);
+    }
     let voice = setting(&user_keys, "OPENAI_REALTIME_VOICE").unwrap_or(&config.voice);
     let mut url =
         url::Url::parse(&config.realtime_url).map_err(|_| (4003, "OpenAI connection failed"))?;
@@ -77,7 +85,7 @@ pub fn authorize(
         "instructions":instructions,
         "output_modalities":["audio"],
         "audio":{
-            "input":{"format":format,"turn_detection":turn_detection(&user_keys,&config.environment),"transcription":{"model":transcribe_model,"prompt":prompt}},
+            "input":{"format":format,"turn_detection":turn_detection(&user_keys,&config.environment),"transcription":transcription},
             "output":{"format":format,"voice":voice},
         },
         "tools":tool_schemas,
@@ -111,12 +119,9 @@ pub fn turn_detection(
         return Value::Null;
     }
     if mode == "semantic_vad" {
-        let raw = pick("OPENAI_REALTIME_SEMANTIC_EAGERNESS").unwrap_or("auto");
-        let eagerness = if ["low", "medium", "high", "auto"].contains(&raw) {
-            raw
-        } else {
-            "auto"
-        };
+        let eagerness = pick("OPENAI_REALTIME_SEMANTIC_EAGERNESS")
+            .filter(|value| matches!(*value, "low" | "medium" | "high" | "auto"))
+            .unwrap_or("high");
         return json!({"type":"semantic_vad","eagerness":eagerness,"create_response":true,"interrupt_response":true});
     }
     let number = |key: &str, fallback: f64| {
@@ -155,6 +160,25 @@ mod tests {
             username: "User".into(),
         })
     }
+    #[test]
+    fn transcription_omits_blank_prompts_and_uses_configured_vocabulary() {
+        for (server, user, expected) in [
+            ("", "", json!({"model":"t"})),
+            (" ", "  ", json!({"model":"t"})),
+            ("server", " ", json!({"model":"t","prompt":"server"})),
+            ("server", " user ", json!({"model":"t","prompt":"user"})),
+        ] {
+            let mut config = config();
+            config.stt_prompt = server.into();
+            let keys = BTreeMap::from([("STT_PROMPT".into(), user.into())]);
+            let connection = authorize(identity(), keys, &config, &[]).unwrap();
+            assert_eq!(
+                connection.session_update["session"]["audio"]["input"]["transcription"],
+                expected
+            );
+        }
+    }
+
     #[test]
     fn user_key_and_prompt_override_server_and_auth_fails_closed() {
         let config = config();
@@ -200,6 +224,24 @@ mod tests {
             Some(4003)
         );
     }
+    #[test]
+    fn voice_starts_with_the_request_and_accepts_interruptions() {
+        let connection = authorize(identity(), BTreeMap::new(), &config(), &[]).unwrap();
+        let session = &connection.session_update["session"];
+        assert_eq!(
+            session["audio"]["input"]["turn_detection"],
+            json!({
+                "type": "semantic_vad",
+                "eagerness": "high",
+                "create_response": true,
+                "interrupt_response": true
+            })
+        );
+        let instructions = session["instructions"].as_str().unwrap();
+        assert!(instructions.contains("Begin with the user's request"));
+        assert!(!instructions.contains("greet them by name"));
+    }
+
     #[test]
     fn settings_choose_the_turn_detection_mode_before_the_environment() {
         let env = BTreeMap::from([("OPENAI_REALTIME_TURN_DETECTION".into(), "server_vad".into())]);

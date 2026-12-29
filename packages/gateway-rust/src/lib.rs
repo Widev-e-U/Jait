@@ -25,10 +25,11 @@ pub mod ws;
 pub mod ws_user_authority;
 
 pub use jait_gateway_core::{
-    app_config, config, contracts, coordination, health, nodes, observability, prompts, sessions,
+    app_config, config, contracts, coordination, health, nodes, observability, sessions,
     state_directory, time, transport,
 };
 pub use jait_gateway_db::{db, identifiers};
+pub use jait_gateway_prompts as prompts;
 
 use jait_gateway_core::text;
 

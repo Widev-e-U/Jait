@@ -56,4 +56,25 @@ Sources: [work state and output validation](../packages/gateway/src/services/age
 
 The Rust tree contains a flag-gated responsibility service, source adapters, and background startup wiring. It uses the shared responsibility queries and prompt contract from the TypeScript tree. Its team runtime also has a general-work branch. The local deployment and runtime checks in this specification cover TypeScript. Rust remains under development and its production cutover requires the repository's migration and coverage gates.
 
+The [Rust scheduler](../packages/gateway-rust/src/services/persona_self_check.rs) considers running and blocked threads, queued and running deliveries, active direct chats and recovery records. A historical blocked delivery whose thread has ended does not keep an agent busy. An interruption alone does not authorize another run.
+
+For a [project check](../packages/gateway-rust/src/services/persona_self_check/project.rs), the decision can consider a member's open milestones and saved adaptive rules on an active team goal. The runner checks the owner's local project, profile, tool limits and current assignment again before starting a supervised thread. A provider with its own tools can run only an unrestricted project check. Private checks and responsibility events keep their existing provider limits.
+
+## Project review triggers in the Rust implementation
+
+The [pending review queue](../packages/gateway-rust/src/services/persona_self_check/reviews.rs) applies to active project goals in reporting hierarchies. It adds no subscriptions and changes no saved agent settings.
+
+| Change | Who can assess it |
+| --- | --- |
+| A milestone gains an owner or becomes actionable | The current owner |
+| A worker's milestone becomes blocked or met | The coordinator, within existing duties |
+| A qualifying delegated assignment ends without a queued response | The coordinator, if the assignment and its permissions still match |
+| A decision chooses to wait | The same agent can reassess after 15 minutes, an hour or one day |
+
+The gateway stores one pending review per user, agent and room. A new qualifying event replaces a pending timer. Repeated edits to notes alone create no event. When the last actionable milestone moves to another person, the room update removes the previous owner's reminder. Anyone who still owns an actionable milestone keeps their reminder. A five-second check reads due records from the database, and the normal startup and periodic reviews provide a fallback. A quiet project without adaptive rules can wait six hours after an idle decision. An agent separately following adaptive rules can reassess at the normal interval. A failed decision backs off, then returns to periodic review. A busy agent waits. The checks confer no permission to work.
+
+For example, an old milestone note may say a worker is running while the current assignment has ended. The coordinator receives bounded assignment statuses for the current goal. The project decision and the resulting thread both exclude private conversations and raw thread errors. An unexplained interruption can prompt a review. Explicit owner and tool stops stay passive. The gateway neither replays historical cancellations as new events nor resumes an interrupted worker based on a timer.
+
+These rules cover local project reviews. They do not expand private connector access, change the provider for a live task, or turn the project review into an external notification. See the [design and research](../openspec/changes/restore-project-agent-checks/design.md) for scope and trade-offs.
+
 Sources: [Rust responsibility service](../packages/gateway-rust/src/services/agent_work.rs), [Rust source adapters](../packages/gateway-rust/src/services/agent_work/sources.rs), [Rust startup](../packages/gateway-rust/src/runtime/application.rs), [migration gates](gateway-rust-migration.md).

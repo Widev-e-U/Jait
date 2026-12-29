@@ -239,37 +239,27 @@ async fn code_graph_routes_enforce_owned_project_boundaries() {
 /// network install. It answers the pinned version probe and writes the graph file that the
 /// extract step must produce.
 #[cfg(unix)]
-const FAKE_GRAPHIFY: &str = r#"#!/bin/sh
-case "$1" in
-  --version) echo "graphify 0.9.30" ;;
-  extract)
-    out=""
-    while [ "$#" -gt 0 ]; do
-      if [ "$1" = "--out" ]; then shift; out="$1"; fi
-      shift
-    done
-    mkdir -p "$out/graphify-out" || exit 1
-    cat > "$out/graphify-out/graph.json" <<'GRAPH' || exit 1
-{"nodes":[null, ["ignored"], {"id":"n1","label":"main","source_file":"main.rs"},
-          {"id":"n1","label":"duplicate"}, {"id":"n2","label":"helper","source_file":"main.rs"}],
- "links":[false, {"source":["n1"],"target":"n2"},
-          {"source":{"id":"n1"},"target":"n2","relation":"calls",
-           "confidence":"extracted","source_file":"main.rs","source_line":42},
-          {"source":"n2","target":"missing"}],
- "edges":[{"source":"n2","target":"n1","relation":"ignored"}]}
-GRAPH
-    ;;
-  *) exit 2 ;;
-esac
-"#;
+const FAKE_GRAPHIFY: &str = include_str!("fixtures/offline-commands/graph-extractor");
 
 #[cfg(unix)]
 fn fake_graphify(directory: &std::path::Path) -> Vec<(&'static str, String)> {
     use std::os::unix::fs::PermissionsExt;
-    let program = directory.join("bin").join("graphify");
-    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-    std::fs::write(&program, FAKE_GRAPHIFY).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = if let Some(path) = std::env::var_os("JAIT_TEST_GRAPH_EXTRACTOR") {
+        let path = PathBuf::from(path);
+        assert_eq!(
+            path,
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/offline-commands/graph-extractor")
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), FAKE_GRAPHIFY.as_bytes());
+        path
+    } else {
+        let program = directory.join("bin").join("graphify");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(&program, FAKE_GRAPHIFY).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program
+    };
     vec![
         (
             "JAIT_GRAPHIFY_COMMAND",

@@ -264,7 +264,7 @@ pub(crate) fn cancelled(cancel: &ProcessCancellation) -> SkillResult<()> {
     }
 }
 
-/// Insertion order is retained when later sources override existing IDs.
+/// Later sources override earlier ones except for bundled core workflows.
 #[derive(Clone, Default)]
 pub struct SkillRegistry {
     skills: Vec<Skill>,
@@ -290,6 +290,13 @@ impl SkillRegistry {
     pub fn add(&mut self, skill: Skill) -> SkillResult<()> {
         let bytes = skill_weight(&skill)?;
         let index = self.skills.iter().position(|s| s.id == skill.id);
+        if let Some(i) = index
+            && self.skills[i].source == SkillSource::Bundled
+            && crate::services::thread_router::is_core_skill(&skill.id)
+            && (skill.source != SkillSource::Bundled || self.skills[i].file_path != skill.file_path)
+        {
+            return Ok(());
+        }
         let replaced = index
             .map(|i| skill_weight(&self.skills[i]))
             .transpose()?
@@ -578,6 +585,48 @@ mod tests {
         assert_eq!(fm.name.as_deref(), Some("Plain"));
         assert_eq!(fm.description.as_deref(), Some("A skill"));
     }
+    #[test]
+    fn core_workflows_keep_their_bundled_identity() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("gateway/skills");
+        let mut registry = SkillRegistry::default();
+        registry
+            .discover(
+                &[(path, SkillSource::Bundled)],
+                &ProcessCancellation::default(),
+            )
+            .unwrap();
+        for (id, expected) in [
+            ("email", SkillSource::Bundled),
+            ("debugging", SkillSource::Plugin),
+        ] {
+            let mut other = registry.get(id).unwrap().clone();
+            other.source = SkillSource::Plugin;
+            other.file_path = PathBuf::from("plugin/SKILL.md");
+            registry.add(other).unwrap();
+            assert_eq!(registry.get(id).unwrap().source, expected);
+        }
+
+        // Copying the bundled path must not let a plugin replace core metadata.
+        let mut bundled = registry.get("email").unwrap().clone();
+        let mut plugin = bundled.clone();
+        plugin.source = SkillSource::Plugin;
+        plugin.description = "plugin override".into();
+        registry.add(plugin).unwrap();
+        let current = registry.get("email").unwrap();
+        assert_eq!(current.source, SkillSource::Bundled);
+        assert_eq!(current.description, bundled.description);
+
+        bundled.description = "refreshed bundle".into();
+        registry.add(bundled).unwrap();
+        assert_eq!(
+            registry.get("email").unwrap().description,
+            "refreshed bundle"
+        );
+    }
+
     #[test]
     fn budgets_and_empty_prompt() {
         assert!(parse_frontmatter(&"x".repeat(MAX_SKILL_BYTES + 1)).is_err());

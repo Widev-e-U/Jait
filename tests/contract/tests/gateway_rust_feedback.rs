@@ -202,6 +202,79 @@ fn usage_summary_preserves_quota_order_labels_plan_precedence_and_error_metadata
         assert_eq!(actual, expected, "{}", v["name"]);
     }
 }
+#[tokio::test]
+async fn open_router_key_usage_and_errors_match_typescript_without_network_access() {
+    use jait_gateway::services::{
+        backend_usage::BackendUsageRefresher,
+        subscription_usage_fetchers::{UsageResponse, UsageTransport},
+    };
+    let cases = json!([
+        {"missing":true},
+        {"body":{"data":{"usage":1.25,"limit_remaining":null,"other":"ignore"}}},
+        {"body":{"data":{"usage":0.75,"limit_remaining":0.0}}},
+        {"body":{"data":{"usage":9.5,"limit_remaining":1.25,"expires_at":"2999-01-01"}}},
+        {"body":{"data":{"usage":2,"limit_remaining":0,"expires_at":"2000-01-01"}}},
+        {"body":{"data":{"usage":2,"limit_remaining":1,"is_management_key":true}}},
+        {"body":{"data":{"usage":2,"limit_remaining":1,"is_provisioning_key":true}}},
+        {"body":{"data":{"usage":"bad","limit_remaining":0}}},
+        {"body":{"data":{"usage":2,"limit_remaining":"bad"}}},
+        {"body":{"data":{"usage":2}}},
+        {"body":{}},
+        {"status":429,"body":{"error":"private"}},
+        {"status":401,"body":{"error":"private"}}
+    ]);
+    let expected = reference(json!({"op":"nativefeedback.openRouter","now":NOW,"cases":cases}));
+    let refresh = BackendUsageRefresher::new(None);
+    let trace = Arc::new(Mutex::new(Vec::new()));
+    assert_eq!(
+        expected["results"].as_array().unwrap().len(),
+        cases.as_array().unwrap().len()
+    );
+    for (index, item) in cases.as_array().unwrap().iter().enumerate() {
+        let status = item["status"].as_u64().unwrap_or(200) as u16;
+        let body = item["body"].to_string();
+        let log = trace.clone();
+        let transport: UsageTransport = Arc::new(move |request| {
+            assert_eq!(request.timeout_ms, 2000);
+            assert_eq!(request.method, "GET");
+            let authorized =
+                request.headers == [("Authorization".to_owned(), "Bearer fixture".to_owned())];
+            log.lock().unwrap().push(json!([
+                request.url,
+                request.redirect.as_str(),
+                authorized,
+                request.timeout_ms > 0
+            ]));
+            let bytes = body.as_bytes().to_vec();
+            Box::pin(async move { Ok(UsageResponse::with_chunks(status, vec![bytes])) })
+        });
+        let key = (item["missing"] != true).then_some("fixture");
+        let value = refresh
+            .open_router(&format!("fixture-{index}"), key, false, &transport)
+            .await;
+        let outcome = &expected["results"][index];
+        if let Some(data) = value.open_router_key_usage {
+            let actual = json!(data);
+            assert_eq!(outcome.as_object().unwrap().len(), 2);
+            assert_eq!(
+                actual["usage"].as_f64().unwrap(),
+                outcome["usage"].as_f64().unwrap()
+            );
+            if outcome["limitRemaining"].is_null() {
+                assert_eq!(actual.get("limitRemaining"), Some(&Value::Null));
+            } else {
+                assert_eq!(
+                    actual["limitRemaining"].as_f64().unwrap(),
+                    outcome["limitRemaining"].as_f64().unwrap()
+                );
+            }
+        } else {
+            assert_eq!(value.error.as_deref().unwrap(), outcome.as_str().unwrap());
+        }
+    }
+    assert_eq!(json!(*trace.lock().unwrap()), expected["trace"]);
+}
+
 #[test]
 fn usage_retry_after_deadlines_and_errors_match_typescript() {
     let headers = [
@@ -486,6 +559,20 @@ fn provider_retry_classification_backoff_and_notices_match_reference() {
         (Some(429), "retry in 1m30s".to_owned()),
         (Some(429), "retry in 1m31s".to_owned()),
         (Some(429), "please log in".to_owned()),
+        (
+            None,
+            "Session is busy with other work, such as a compaction".into(),
+        ),
+        (None, "Session is busy with other work".into()),
+        (None, "COMPACT is still active, retry in 10s".into()),
+        (None, "still running: compaction".into()),
+        (None, "compact\rongoing".into()),
+        (None, "compact\u{2028}ongoing".into()),
+        (None, format!("compact{}ongoing", "😀".repeat(60))),
+        (None, format!("compact{}ongoing", "😀".repeat(61))),
+        (Some(429), "compaction ongoing".into()),
+        (None, "compaction ongoing, billing".into()),
+        (None, "compaction ongoing, retry in 2m".into()),
         (None, "word_429_rest".to_owned()),
         (None, "é429é".to_owned()),
         (None, "preoverloaded".to_owned()),

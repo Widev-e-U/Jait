@@ -786,44 +786,42 @@ async fn wyoming_requires_matching_operator_destination_and_credential() {
 }
 
 async fn reference_transcripts(fixture: &str, providers: &[&str]) -> Vec<String> {
-    let script = r#"
-import { VoiceService } from './packages/gateway/src/voice/service.ts';
-
-const [fixture, ...providers] = process.argv.slice(1);
-const voice = new VoiceService();
-const signal = AbortSignal.timeout(5_000);
-const prompt = '  Jait  ';
-const cases = {
-  'whisper-raw': () => voice.transcribeViaWhisper({
-    audioBase64: 'cmF3IGF1ZGlv', whisperUrl: fixture, signal,
-  }),
-  'whisper-prompted': () => voice.transcribeViaWhisper({
-    audioBase64: 'cHJvbXB0ZWQgYXVkaW8=', whisperUrl: fixture, prompt, signal,
-  }),
-  gpt: () => voice.transcribeViaGpt({
-    audioBase64: 'aGk=', apiKey: 'gpt-key', baseUrl: `${fixture}/v1/`,
-    model: 'gpt-4o-mini-transcribe', prompt, signal,
-  }),
-  elevenlabs: () => voice.transcribeViaElevenLabs({
-    audioBase64: 'aGk=', apiKey: 'el-key', endpoint: `${fixture}/v1/speech-to-text/`,
-    model: 'scribe_v2', languageCode: 'de', signal,
-  }),
-};
-console.log(JSON.stringify(await Promise.all(providers.map(provider => cases[provider]()))));
-"#;
+    // The isolated image can execute Node but does not contain the source
+    // checkout. The runner mounts a bundle of this same reference read-only.
+    let mut command = if let Some(script) = std::env::var_os("JAIT_TEST_VOICE_REFERENCE") {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("voice-reference.mjs");
+        assert_eq!(PathBuf::from(script), path);
+        let mut command = tokio::process::Command::new("/usr/local/bin/node");
+        command.arg(path);
+        command
+    } else {
+        let mut command = tokio::process::Command::new("bun");
+        command.args([
+            "--no-env-file",
+            "--no-install",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/voice-reference.ts"
+            ),
+        ]);
+        command
+    };
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = tokio::time::timeout(
         Duration::from_secs(10),
-        tokio::process::Command::new("bun")
+        command
             .current_dir(root)
-            .args(["--no-env-file", "-e", script, fixture])
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("__JAIT_CLI", "1")
+            .arg(fixture)
             .args(providers)
             .kill_on_drop(true)
             .output(),
     )
     .await
     .expect("TypeScript transcription fixture timed out")
-    .expect("Bun is required for the TypeScript transcription comparison");
+    .expect("The TypeScript transcription comparison needs the configured runtime");
     assert!(
         output.status.success(),
         "TypeScript transcription fixture failed: {}",
@@ -849,64 +847,88 @@ async fn whisper_transcribes_raw_and_prompted_audio_through_the_binary() {
             assert!(content_type.starts_with("multipart/form-data; boundary="));
             let body = std::str::from_utf8(&audio).unwrap();
             assert!(body.contains("name=\"audio\"; filename=\"audio.wav\""));
+            if body.contains("\r\n\r\ndefault audio\r\n") {
+                assert!(body.contains(&format!(
+                    "name=\"prompt\"\r\n\r\n{}\r\n",
+                    jait_gateway::app_config::DEFAULT_STT_PROMPT
+                )));
+                return axum::Json(json!({"text":"default transcript"})).into_response();
+            }
             assert!(body.contains("\r\n\r\nprompted audio\r\n"));
             assert!(body.contains("name=\"prompt\"\r\n\r\nJait\r\n"));
             axum::Json(json!({"text":"prompted transcript"})).into_response()
         }),
     );
     let upstream = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
-    let gateway = Gateway::start_with_env([("WHISPER_URL", whisper_url.as_str())]);
+    let reference = reference_transcripts(
+        &whisper_url,
+        &["whisper-default", "whisper-raw", "whisper-prompted"],
+    )
+    .await;
+    assert_eq!(
+        reference,
+        [
+            "default transcript",
+            "raw transcript",
+            "prompted transcript"
+        ]
+    );
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
         .unwrap();
-    let registration = client
-        .post(format!("{}/api/auth/register", gateway.base))
-        .json(&json!({"username":"owner","password":"owner-pass-123"}))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json::<Value>()
-        .await
-        .unwrap();
-    let token = registration["access_token"].as_str().unwrap();
-    let transcribe = |audio: &str| {
-        client
-            .post(format!("{}/api/voice/transcribe-audio", gateway.base))
-            .bearer_auth(token)
-            .json(&json!({"provider":"whisper","audioBase64":audio}))
-            .send()
-    };
-    let reference = reference_transcripts(&whisper_url, &["whisper-raw", "whisper-prompted"]).await;
-    assert_eq!(reference, ["raw transcript", "prompted transcript"]);
-    for ((audio, settings), text) in [
-        ("cmF3IGF1ZGlv", None),
-        (
-            "cHJvbXB0ZWQgYXVkaW8=",
-            Some(json!({"api_keys":{"STT_PROMPT":"  Jait  "}})),
-        ),
-    ]
-    .into_iter()
-    .zip(reference)
-    {
-        if let Some(settings) = settings {
-            client
-                .patch(format!("{}/api/auth/settings", gateway.base))
-                .bearer_auth(token)
-                .json(&settings)
-                .send()
-                .await
-                .unwrap()
-                .error_for_status()
-                .unwrap();
+    for explicit_blank in [false, true] {
+        let mut env = vec![("WHISPER_URL", whisper_url.as_str())];
+        if explicit_blank {
+            env.push(("JAIT_STT_PROMPT", ""));
         }
+        let gateway = Gateway::start_with_env(env);
+        let registration = client
+            .post(format!("{}/api/auth/register", gateway.base))
+            .json(&json!({"username":"owner","password":"owner-pass-123"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let token = registration["access_token"].as_str().unwrap();
+        let transcribe = |audio: &str| {
+            client
+                .post(format!("{}/api/voice/transcribe-audio", gateway.base))
+                .bearer_auth(token)
+                .json(&json!({"provider":"whisper","audioBase64":audio}))
+                .send()
+        };
+        let (audio, text) = if explicit_blank {
+            ("cmF3IGF1ZGlv", &reference[1])
+        } else {
+            ("ZGVmYXVsdCBhdWRpbw==", &reference[0])
+        };
         let response = transcribe(audio).await.unwrap();
         assert_eq!(response.status(), 200);
         assert_eq!(
             response.json::<Value>().await.unwrap(),
             json!({"text":text})
+        );
+
+        // The account hint overrides the default even when the operator disabled it.
+        client
+            .patch(format!("{}/api/auth/settings", gateway.base))
+            .bearer_auth(token)
+            .json(&json!({"api_keys":{"STT_PROMPT":"  Jait  "}}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let response = transcribe("cHJvbXB0ZWQgYXVkaW8=").await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            json!({"text":reference[2]})
         );
     }
     upstream.abort();
@@ -978,7 +1000,7 @@ async fn gpt_and_elevenlabs_transcribe_configured_audio_through_the_binary() {
         ("ELEVENLABS_API_KEY", "el-key"),
         ("ELEVENLABS_STT_URL", elevenlabs_url.as_str()),
         ("ELEVENLABS_LANGUAGE_CODE", "de"),
-        ("STT_PROMPT", "  Jait  "),
+        ("JAIT_STT_PROMPT", "  Jait  "),
     ]);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))

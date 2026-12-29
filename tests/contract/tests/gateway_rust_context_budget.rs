@@ -166,6 +166,28 @@ fn native(c: &Value) -> Value {
             }
             json!({"state":state,"commands":commands,"error":error})
         }
+        "contextbudget.unavailable" => {
+            let db = rusqlite::Connection::open_in_memory().unwrap();
+            db.execute_batch("CREATE TABLE session_state (session_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT, updated_at TEXT NOT NULL, PRIMARY KEY(session_id,key)); PRAGMA query_only=ON;").unwrap();
+            let mut store = ContextEvidence::default();
+            let scope = json!({"sessionId":"session","userId":"owner"});
+            let message = if c["oversized"] == true {
+                "🦀".repeat(500_000)
+            } else {
+                "unavailable".into()
+            };
+            let projection = store.project_persisted(
+                &db,
+                &json!({"ok":true,"message":message}),
+                &scope,
+                2048,
+                1000,
+            );
+            let projected: Value =
+                serde_json::from_str(projection["content"].as_str().unwrap()).unwrap();
+            assert_eq!(store.snapshot("session"), json!({"records":{}}));
+            json!({"notice":projected["contextEvidence"],"saved":projection.get("reference").is_some()})
+        }
         "contextbudget.evidence" => {
             let now = c["now"].as_u64().unwrap_or(1000);
             let mut store = ContextEvidence::default();
@@ -464,6 +486,40 @@ fn feature_native_compaction_never_invents_capability_or_rewrites_history() {
 }
 
 #[test]
+fn native_compaction_rejects_unsafe_counts_and_caps_retry_delays() {
+    let state =
+        json!({"commands":["compress","compact"],"usedTokens":70000,"contextWindow":475000});
+    let mut cases = Vec::new();
+    for field in ["usedTokens", "contextWindow"] {
+        let mut invalid = state.clone();
+        invalid[field] = json!(9_007_199_254_740_992_u64);
+        cases.push(json!({"op":"contextbudget.native","state":invalid}));
+    }
+    for failures in [1, 5, 6] {
+        let mut prior = state.clone();
+        prior["failures"] = json!(failures);
+        prior["retryAfter"] = json!(100000);
+        cases.push(json!({"op":"contextbudget.native","state":prior,"fail":true}));
+    }
+    let mut retry = state;
+    retry["failures"] = json!(6);
+    retry["retryAfter"] = json!(100000);
+    cases.push(json!({"op":"contextbudget.native","state":retry}));
+    let out = compare(cases);
+    for invalid in &out[..2] {
+        assert_eq!(invalid["commands"], json!([]));
+    }
+    assert_eq!(out[2]["state"]["retryAfter"], 220000);
+    for capped in &out[3..5] {
+        assert_eq!(capped["state"]["failures"], 6);
+        assert_eq!(capped["state"]["retryAfter"], 1900000);
+    }
+    assert_eq!(out[5]["commands"], json!(["/compact"]));
+    assert_eq!(out[5]["state"]["failures"], 0);
+    assert!(out[5]["state"].get("retryAfter").is_none());
+}
+
+#[test]
 fn production_loop_and_mcp_recovery_enforce_the_combined_context_contract() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -533,6 +589,30 @@ fn native_factory_and_real_sqlite_recovery_match_the_reference_after_restart() {
     assert_eq!(out[1]["page"]["ok"], true);
     assert_eq!(out[1]["restored"]["anchor"], "fingerprint");
     assert!(out[1]["denied"].is_null());
+}
+
+#[test]
+fn unavailable_evidence_distinguishes_storage_failure_from_size_limit() {
+    let output = compare(vec![
+        json!({"op":"contextbudget.unavailable","oversized":false}),
+        json!({"op":"contextbudget.unavailable","oversized":true}),
+    ]);
+    for value in &output {
+        assert_eq!(value["notice"]["available"], false);
+        assert_eq!(value["saved"], false);
+    }
+    assert!(
+        output[0]["notice"]["recovery"]
+            .as_str()
+            .unwrap()
+            .contains("chat.traces")
+    );
+    assert!(
+        output[1]["notice"]["recovery"]
+            .as_str()
+            .unwrap()
+            .contains("pagination")
+    );
 }
 
 #[test]

@@ -64,6 +64,41 @@ fn seed() -> String {
     s
 }
 #[test]
+fn direct_thread_ids_and_team_room_hints_are_visible_only_to_the_owner() {
+    let seed = seed()
+        + "INSERT INTO team_rooms(id,user_id,root_agent_id,data) VALUES ('room','owner','root','{}');";
+    let rows = scenario(
+        &seed,
+        vec![
+            json!({"chatId":"t1","userId":"owner","activityLimit":2}),
+            json!({"chatId":"t1","userId":"owner","includeThreads":false}),
+            json!({"chatId":"t3","userId":"owner"}),
+            json!({"chatId":"room","userId":"owner"}),
+            json!({"chatId":"room","userId":"other"}),
+        ],
+    );
+    assert_eq!(rows[0]["found"], true);
+    assert_eq!(rows[0]["session"], Value::Null);
+    assert_eq!(
+        rows[0]["counts"],
+        json!({"messages":0,"threads":1,"threadActivities":2})
+    );
+    assert_eq!(rows[0]["threads"][0]["activities"][0]["id"], "t1-a3");
+    assert_eq!(rows[1]["found"], true);
+    assert_eq!(rows[1]["threads"], json!([]));
+    assert_eq!(rows[2]["found"], false);
+    assert_eq!(rows[3]["found"], false);
+    assert!(
+        rows[3]["notFoundHint"]
+            .as_str()
+            .unwrap()
+            .contains("team.chat")
+    );
+    assert_eq!(rows[4]["found"], false);
+    assert!(rows[4].get("notFoundHint").is_none());
+}
+
+#[test]
 fn traces_enforce_session_and_thread_owner_filters_and_report_missing_chat_uniformly() {
     let out = scenario(
         &seed(),

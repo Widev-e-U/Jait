@@ -1,0 +1,7 @@
+# Native deletion boundaries
+
+The [authenticated handler](../../../packages/gateway-rust/src/routes/reminders.rs) tries the ordinary [reminder service](../../../packages/gateway-rust/src/services/reminders.rs) first. It invokes the optional memory port only when that service returns false. The [reference service](../../../packages/gateway/src/services/reminders.ts) and Rust currently use a positive read as proof of deletion. Preserve the missing result for a failed owner lookup. After a match, require one direct change. Treat a skipped delete as a storage error so that a colliding memory cannot be removed by fallback.
+
+Use a transaction for the lookup and delete on the caller's existing database worker. Commit only after the operation succeeds. Keep an external memory port outside that transaction. For the [native memory port](../../../packages/gateway-rust/src/routes/reminders/memory.rs), retain the owner, surface and expiry predicates and give the single statement an explicit rollback boundary. An error raised after a SQLite write may preserve earlier row changes unless the transaction rolls back. Preserve the zero-row memory miss. Keep error details private.
+
+Use an authenticated router with migrated tables and independent database reads. Exercise skipped writes and failures after mutation, then remove the failure and retry. Repeat through the binary collision fixture and existing reminder and memory contracts. Inspect the transaction and callback boundaries directly.

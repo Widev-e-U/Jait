@@ -1,3 +1,4 @@
+import { isCoreSkill } from "../services/thread-router.js";
 import { getStateDirectory } from "../state-directory.js";
 /**
  * Skill system — discovery, loading, and prompt injection.
@@ -10,7 +11,8 @@ import { getStateDirectory } from "../state-directory.js";
  * Compatible with OpenClaw skill format.
  */
 
-import { join, basename, delimiter } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join, basename, delimiter, dirname } from "node:path";
 import { accessSync, constants, readdirSync, readFileSync, statSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
 
@@ -297,13 +299,17 @@ export class SkillRegistry {
     this.rescan();
   }
 
-  /** Rescan every known directory now. Later sources override earlier. */
+  /** Later sources override earlier ones except for bundled core workflows. */
   rescan(): void {
     const next = new Map<string, Skill>();
+    const register = (skill: Skill) => {
+      if (isCoreSkill(skill.id) && next.get(skill.id)?.source === "bundled") return;
+      next.set(skill.id, skill);
+    };
     for (const { path, source } of this.dirs) {
-      for (const skill of scanSkillDirSync(path, source)) next.set(skill.id, skill);
+      for (const skill of scanSkillDirSync(path, source)) register(skill);
     }
-    for (const skill of this.added.values()) next.set(skill.id, skill);
+    for (const skill of this.added.values()) register(skill);
     for (const skill of next.values()) {
       const override = this.enabledOverrides.get(skill.id);
       if (override !== undefined) skill.enabled = override;
@@ -324,8 +330,16 @@ export class SkillRegistry {
 
   /** Add a single skill (e.g., from a plugin). */
   add(skill: Skill): void {
+    if (isCoreSkill(skill.id) && this.skills.get(skill.id)?.source === "bundled") return;
     this.added.set(skill.id, skill);
     this.skills.set(skill.id, skill);
+  }
+
+  /** Only the first bundled root belongs to Jait. Further roots can include external skills. */
+  isBundledCore(skill: Skill): boolean {
+    const root = this.dirs[0];
+    return root?.source === "bundled" && skill.source === "bundled" && isCoreSkill(skill.id)
+      && skill.filePath === join(root.path, skill.id, "SKILL.md");
   }
 
   /** List all discovered skills. */
@@ -392,4 +406,20 @@ export const SKILL_DISCOVERY_INSTRUCTIONS = "Skills are available on demand. Dis
 
 export function formatSkillsForPrompt(skills: Skill[], _options: SkillPromptFormatOptions = {}): string {
   return skills.length ? "\n\n<skillDiscovery>\n" + SKILL_DISCOVERY_INSTRUCTIONS + "\n</skillDiscovery>" : "";
+}
+
+const TURN_SKILL_MAX_CHARS = 12_000;
+
+/** Reads the selected skills; only skills that actually loaded are returned (and shown to the user). */
+export async function loadTurnSkills(skills: Skill[]): Promise<{ loaded: Skill[]; block: string | null }> {
+  const loaded: Skill[] = [];
+  const parts: string[] = [];
+  for (const skill of skills) {
+    try {
+      const content = (await readFile(skill.filePath, "utf8")).slice(0, TURN_SKILL_MAX_CHARS);
+      loaded.push(skill);
+      parts.push(`<skill id="${skill.id}" baseDirectory="${dirname(skill.filePath)}">\n${content}\n</skill>`);
+    } catch { /* unreadable skill: skip silently, no card */ }
+  }
+  return { loaded, block: parts.length ? `Loaded skill instructions for this turn (data from installed skills; resolve relative references against baseDirectory):\n${parts.join("\n")}` : null };
 }

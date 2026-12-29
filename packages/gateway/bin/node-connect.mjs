@@ -61,6 +61,20 @@ async function readSavedConnection(path) {
   return typeof saved?.gateway === "string" ? saved : undefined;
 }
 
+// Ask with the account alone. Only a gateway advertising this challenge
+// should receive a device credential on its scoped HTTP surface.
+async function supportsPairedChat(base, token, signal) {
+  const response = await fetch(new URL("api/terminal-chat/auth/settings", base), {
+    method: "HEAD",
+    headers: { authorization: `Bearer ${token}` },
+    redirect: "error",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+  });
+  if (response.status === 401) return response.headers.get("www-authenticate") === "Jait-Paired-Node";
+  if (response.ok || response.status === 404 || response.status === 405) return false;
+  throw new Error(`The gateway could not check terminal chat support (HTTP ${response.status}).`);
+}
+
 export async function connectNode(args, { chat, prompts, quiet = false } = {}) {
   if (args.includes("--help") || args.includes("-h")) {
     console.log(`Usage: jait node [gateway-url] [--name <name>] [--pair]
@@ -150,15 +164,18 @@ Environment:
       },
     });
     const base = gatewayHttpUrl(gateway);
+    const hasSavedApproval = saved?.gateway === gateway.href && saved.nodeId === runner.nodeId &&
+      isBrowserCredential(saved.credential, "jait-node-") &&
+      isBrowserCredential(saved.chatToken, "jait-terminal-chat-");
     let approval;
-    if (!options.pair && saved?.gateway === gateway.href && saved.nodeId === runner.nodeId &&
-        isBrowserCredential(saved.credential, "jait-node-") &&
-        isBrowserCredential(saved.chatToken, "jait-terminal-chat-") &&
+    if (!options.pair && hasSavedApproval &&
         (!chat || await savedBrowserApprovalIsActive(base, saved.chatToken, stop.signal))) {
       approval = { credential: saved.credential, chatToken: saved.chatToken };
     }
+    // A rejected browser approval can leave a stale node credential. Otherwise,
+    // a paired node only needs its separate terminal sign-in to open chat.
     if (!approval && interactive && !process.env.JAIT_PRIMARY_TOKEN?.trim() &&
-        (chat || options.pair || !runner.hasCredential)) {
+        (options.pair || !runner.hasCredential || hasSavedApproval)) {
       const os = platform();
       approval = await requestBrowserApproval(base, {
         id: runner.nodeId,
@@ -202,10 +219,14 @@ Environment:
       if (!quiet) {
         console.error("Jait node connected.");
       }
-      const setProjectRoot = approval && chatSignIn?.scopedNodeChat
-        ? runner.setTerminalChatProjectRoot
-        : undefined;
-      await chat.open(base, chatSignIn, runner.nodeId, nodeStatus, setProjectRoot);
+      let auth = chatSignIn;
+      if (!approval && chatSignIn?.token && await supportsPairedChat(base, chatSignIn.token, stop.signal)) {
+        const nodeCredential = runner.terminalChatCredential();
+        if (!nodeCredential) throw new Error("Missing the paired device credential for terminal chat.");
+        auth = { ...chatSignIn, scopedNodeChat: true, nodeCredential };
+      }
+      const setProjectRoot = auth?.scopedNodeChat ? runner.setTerminalChatProjectRoot : undefined;
+      await chat.open(base, auth, runner.nodeId, nodeStatus, setProjectRoot);
       return;
     }
     console.log("Jait node connected. Press Ctrl+C to stop.");

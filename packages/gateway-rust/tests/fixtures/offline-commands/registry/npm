@@ -1,0 +1,6 @@
+#!/bin/sh
+if [ "$#" -ne 3 ] || [ "$1" != view ] || [ "$2" != @jait/gateway ] || [ "$3" != version ]; then
+    exit 1
+fi
+IFS= read -r version < "$HOME/published-version" || exit 1
+printf '\357\273\277%s\n' "$version"

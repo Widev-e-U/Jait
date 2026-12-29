@@ -218,6 +218,11 @@ pub(crate) fn limit(n: Option<f64>, default: usize, max: usize) -> usize {
 mod draft;
 #[path = "mime.rs"]
 mod mime;
+
+#[cfg(test)]
+pub(super) fn parse_fixture_mime(source: &[u8], max: usize) -> Result<ParsedMime, String> {
+    mime::parse(source, max, &AtomicBool::new(false))
+}
 use super::{connection::PinnedMailServer, imap::*};
 use crate::runtime::blocking::BlockingLane;
 use base64::{Engine, engine::general_purpose::STANDARD};

@@ -978,3 +978,628 @@ Cycle 6 coverage result — Exit 1. The contract audit found 1,043 verified decl
 - All eight isolated Rust cases passed, including both private event exclusions (`3a12f559`). Six Floorplan cases passed again after formatting (`e5b51bef`). The GET status row earned green credit. The final rerun and refreshed references also preserved the authorized project lookup, concurrent flow save and serialized refresh reviews.
 - The checked matrix retains all 1,297 squares with ten green, 27 untranslated sources and 15 awaiting review. The inventory retains all 754 public mappings and both private exclusions. The GET status regression extends its existing mapping. The two private events retain exclusion evidence without broadcast credit. The 89 inventory tooling checks and 27 progress and source review checks passed, covering all 98 entry checks (`20ea8777`, `d8fb7b01`).
 - Native preflight passed for all 539 sources after regenerating the API inventory (`062f7383`). The separate contract inventory audit and its retry flagged three concurrent TypeScript team-chat changes and reported 3,727 pending parity requirements (`89a3afc7`, `09617a51`). Gateway replacement remains blocked. The managed gateway was active, and UTCP manual writes remained disabled (`21da0bb7`).
+
+### Cycle 125 · Read Floorplan JSON saved with a UTF-8 marker
+
+- The authenticated Rust status route accepts a single leading UTF-8 byte order mark in scoped scan, architecture and graph JSON. It keeps existing status fallbacks for invalid files. In five offline comparisons, the TypeScript gateway lost the marked artifacts while the bundled Node reader accepted one leading marker and rejected repeated markers, a marker after whitespace and malformed JSON (`72cfcf1e`).
+- Nine isolated Rust cases passed against the pinned source inputs, including the status regression, six existing Floorplan cases and both private event exclusions (`343da223`). The bundled JSON helper moved from absent to partial. The Floorplan GET status mapping gained the regression, and four existing green reviews were refreshed against the tested files.
+- The checked matrix retains all 1,297 squares with ten green, 26 untranslated sources and 15 awaiting review. The inventory retains all 754 public mappings and both private exclusions without broadcast credit. All 130 inventory, review and build tooling checks passed (`b8969a5a`).
+- Native preflight passed for all 539 sources after the inventory update (`7aacf492`). The separate contract audit found three stale TypeScript team-chat entries and 3,727 pending parity requirements (`b7773e07`). Gateway replacement remains blocked. The managed gateway was active, and UTCP manual writes remained disabled.
+
+### Cycle 126. Refresh the saved Floorplan blueprint
+
+- Rust refresh now uses the saved blueprint plan and architecture from the authorized project. It validates both before replacing the scan cache and holds the project script lock through the build. Invalid plans leave the existing scan, graph and page intact. The ordinary code scan still uses its existing path.
+- Four offline reference cases passed (b5c693ec-0597-41bd-ba26-3ec5305409cb). TypeScript refreshed from real source and cleared the blueprint graph marker. The bundled refresh rebuilt the edited plan, preserved the existing artifacts on invalid input and still accepted the explicit from-code workflow.
+- Eleven isolated Rust cases passed against matching input hashes (2ca22bba-6c5d-4ac5-b0bb-21c2c869b08a). They cover edited and invalid plans, the same-project lock, seven existing Floorplan behaviors and both private event exclusions. The plan command moved from absent to partial. Its standalone converter and builder still use the bundled scripts.
+- The checked matrix retains 1,297 squares with ten green, 25 untranslated and 15 awaiting review. The inventory retains 754 public mappings and both private exclusions without broadcast credit. All 130 inventory and source tooling regressions passed (f3380ffd-e61b-4933-a7e0-aa8c3490db03).
+- Native preflight passed separately after the provider move (c74dfe60-bc6e-4c69-b316-e95d632d2dc2). The separate contract audit remains blocked by three changed TypeScript team-chat entries and 3,727 pending parity requirements (3844ef93-dcf2-4b83-82d7-b9ed210a8290).
+
+### Cycle 127. Reject duplicate Floorplan blueprint file identities
+
+- Rust refresh now rejects two planned file paths that resolve to the same lexical identity. It checks the bundled converter's output before replacing the scan cache. The existing map artifacts survive rejection, and unique files keep their original path spelling.
+- The offline bundled Node comparison accepted duplicate identities written with an embedded current-directory segment or repeated separator. The Rust binary rejected both forms and retained the scan, graph and page. The isolated run passed all 12 cases against matching inputs, including both existing private event exclusions (7e7254d6-507b-4ffc-9c9b-094a10de748c).
+- The blueprint helper moved from absent to partial. The refresh route gained one binary regression and retained its separate green review for preventing a scan from interrupting the build. The checked matrix contains 1,297 squares with ten green, 24 untranslated and 15 awaiting review. It retains all 754 public mappings and both private exclusions without broadcast credit.
+- The 98 inventory and source tooling tests passed (e82c1bf2-4d5a-43c9-8067-b7953e2deab1). The separate contract coverage run still flags three changed team-chat entries and 3,727 pending parity requirements (1dc6d324-78f4-4c86-ba6d-4e2182087581).
+
+### Cycle 128. Honor the Floorplan Claude note opt-out
+
+- The authenticated Rust gateway checks the project’s local note inside the script lock before it enables legacy note edits. A project that opted out keeps its local note and both legacy notes, still gets the map, and sees the existing opt-out report. A local note that cannot be read safely also suppresses the note step.
+- The offline bundled Node builder rewrote both legacy notes after reporting that the project opted out. Rust preserved all three notes in both build and source-backed refresh. The fixture also checked opt-in, a linked local note, and the Codex, unattended and blueprint modes. All 14 isolated binary cases passed against verified frozen inputs, including both private event exclusions (db72116f-188c-4cc6-82b4-652f040ba16b). The inputs listed for the reviewed Floorplan comparisons match that snapshot. Unrelated chat and team files changed afterward, so the run does not establish a fresh checkpoint for the full gateway.
+- The Claude note helper moved from absent to partial. Build and refresh gained three test mappings in total. The build comparison adds one green square, and four earlier Floorplan comparisons were refreshed against the same tested snapshot and their checked offline references. The earlier thread-stop comparison needs fresh verification because its Rust route changed, so the matrix now displays it without green credit.
+- The 108 inventory checks and native preflight passed. The separate strict contract audit still reports three stale team-chat entries and 3,727 pending parity requirements (8f883193-a874-4e11-b178-2b0a03d892f9).
+
+### Cycle 129. Refresh Health dismissals in Floorplan exports
+
+- A shared Floorplan page that includes Health now uses the selected project's current saved dismissals. It recounts issues, omits private reasons, and retains the offline export policy. The read stays within the project and rejects linked files.
+- The offline TypeScript export retained the build-time counts of one high, one medium and two low. Rust reported one of each with the current dismissals and one high, one medium and three low after they were cleared. The authenticated regression also checked linked-file handling, omitted Health and unchanged inputs. All 15 offline binary cases passed, including both private event exclusions (01d02949-f105-4f0d-b17c-1a6af38d23c9).
+- The bundled Health helper moved from absent to partial. The export route gained the new regression and one green comparison, and five Floorplan comparisons were refreshed against tested inputs. The earlier thread-stop comparison still needs fresh verification.
+
+### Cycle 130. Honor configured Floorplan agent modes
+
+- Rust recognizes padded and mixed-case Claude, Codex and none settings during managed builds and refreshes. Missing and unknown settings retain the existing fallback. The build still respects project note opt-out and protects notes in unattended and blueprint runs.
+- The offline bundled builder fell back to Claude and rewrote two legacy notes for each padded Codex and none case. The authenticated Rust regression kept the existing notes and recorded the selected modes. All 16 offline binary cases passed, including both private event exclusions (1f73d626-76de-4e61-ab0d-b63e9ea7c144).
+- The bundled agent helper moved from absent to partial. The build and refresh mappings gained the regression, and six existing comparisons were refreshed against tested inputs. Three older comparisons need fresh tests after the shared application code changed. Their original reviews remain in the ledger.
+
+### Cycle 131. Preserve dotted Floorplan file labels
+
+- Managed Linux builds and source-backed refreshes now distinguish filenames such as invoice.create.ts and invoice.cancel.ts. Authored labels, graph identities, ownership, import links and canonical inputs stay intact. The alternate scan is passed privately in memory.
+- The bundled TypeScript builder rendered both files as Invoice. The isolated Rust gateway rendered Invoice create and Invoice cancel while keeping Preview invoice. All 19 binary cases passed, including both private event exclusions (3508f0ae-f35c-43b8-8dda-c29d8a2e8b8f).
+- The bundled naming helper moved from absent to partial. The build and refresh mappings gained the regression. Fresh offline TypeScript references and the isolated Rust tests restored two Activity reviews and the saved UTCP ownership review. The previous thread-stop review remains in the ledger pending fresh verification.
+
+### Cycle 132. Preserve nested Next Pages screens
+
+- Authenticated managed Linux builds and source-backed refreshes preserve distinct screens when an index directory would collapse their URLs. Existing URL IDs now point to the ordinary pages they represent, and the nested pages receive distinct IDs. The canonical project inputs stay intact. The adjusted hints travel with the private alternate scan.
+- The offline bundled scanner and builder merged two page pairs at / and /settings. The isolated Rust gateway kept their ordinary peers and added /index and /index/settings. All 19 offline binary cases passed, including both private event exclusions (b2b358de-3f45-44ac-91f9-ea9e5f7aa58c).
+- A standalone Rust decision check also covered separate app ownership, an already claimed URL, and a matching URL in a different app.
+- The screen helper moved from absent to partial. The build and refresh mappings gained the regression, six Floorplan reviews were refreshed, and the fresh paired-stop reference and isolated Rust regression restored the Thread stop review. A fresh offline title comparison and the exact Rust title case on the same binary retained the paired title review (180522a5-af67-4c1f-95c8-fce5c1328730). The dotted-label regression passed again.
+- The regenerated inventory kept 754 public mappings and both private-event exclusions. The checked matrix has 12 of 1,297 green squares and 19 untranslated source rows (2814c6cc-e95b-4d6b-9cc7-36675ce5c0ac). Native preflight passed (25e5790a-e544-42ad-afcd-e16b60af6a0a). The separate strict contract check found three stale Team Chat inventory entries and 3,727 pending requirements (bf944273-225b-4f0d-905b-4f50ffb2e7d3).
+
+### Cycle 133. Scope confirmed Supabase routes
+
+- Authenticated managed Linux builds and source-backed refreshes keep Supabase routes and inferred calls inside the confirmed mount for the same entry file. Sibling, imported and direct routes stay available, and the canonical scan and authored files remain intact.
+- The bundled scanner and builder included two out-of-mount declarations and their inferred calls. The isolated Rust fixture omits those declarations, also checks the segment boundary against an already prefixed sibling URL, and keeps route associations and call-site lines after route indexes shift. All 23 offline cases passed, including both private event exclusions (4005c41d-dcbe-404a-aed1-81e47b8e741e).
+- The bundled Supabase source moved from absent to partial. The build and refresh mappings gained the regression, and six existing Floorplan reviews were refreshed with their original comparisons intact.
+- The regenerated inventory kept 754 public mappings and both private-event exclusions. The checked matrix has 12 of 1,297 green squares and 18 untranslated source rows (5eb26c52-9a67-4639-b774-3ea1f2ab1882). Native preflight passed (a0d7dffc-314c-4c80-9780-c74c1f9a2654). The separate strict contract check found three stale Team Chat inventory entries and 3,727 pending requirements (a6bc4913-9f5f-4a34-9860-a4f626bd57a6).
+
+### Cycle 134. Cancel staged UTCP manual approval
+
+- The private Rust stage checks cancellation while waiting for the authenticated owner's one-time decision and again before returning the approved proposal. Dropping a pending stage resolves its consent request, rejects a late approval and leaves other requests and stored manuals intact.
+- In the offline TypeScript fixture, cancellation during a chat approval left the request open until explicitly rejected. Rust cleared the request while preserving the original manual bytes. All six focused tests passed (c2abc920-20b5-4983-b895-935c17e52a9f).
+- All 25 offline binary cases passed, including both private event exclusions and an authenticated check that one-time approval cannot enable the public manual writer (1192bdcf-c09e-474a-8294-523e1c7d3000). The run archived and checked 9,749 frozen inputs (57bc4aef-5219-4a6c-8488-19b5767c83af).
+- The tools execute route gained the disabled-write regression. The checked matrix retains 12 of 1,297 green squares, 18 untranslated sources, 754 public mappings and both private-event exclusions (ebb49111-a0fc-4d66-a3aa-18695084d815). Native preflight passed (1d0ec8f7-ae5e-421a-a96c-ab5817fdf81f). The separate strict contract check still reports three stale Team Chat inventory entries and 3,727 pending requirements (26f76ed6-0c84-4a67-84e4-12f1c09136f5).
+
+### Cycle 135. Revalidate staged UTCP ownership under the commit lock
+
+- The private Rust commit candidate carries the one-time decision, exact proposal and prior target. The gateway serializes admission for the scoped document within its process. Under the lock it rechecks the caller, active chat, current directory, stored target and cancellation. The candidate retains the guard, and the public writer and discovery stay disabled for this stage.
+- Seven offline TypeScript cases used disposable files and a stub manager. TypeScript saved five proposals despite cancellation or a queued caller or target change. Rust refused those changes and kept the manual bytes and unrelated rows. All eight focused tests passed (d70faabe-3662-4e42-9262-52e6ea15985a).
+- All 25 frozen cases passed, including both private event exclusions and the authenticated disabled-write regression (24693fd7-f195-4857-a66f-52fa3e3c4bb0). The run archived and checked 9,764 frozen inputs (73ad6890-69e4-410a-8c61-62937a75c0c0). Fresh TypeScript and Rust results restored the existing saved-owner comparison after the scoped reader changed (0a022d01-fe77-4973-95fd-b7bb899194b3).
+- The checked matrix retains 12 of 1,297 green squares, 18 untranslated sources, 754 public mappings and both private event exclusions (55081262-880f-4e3b-8359-e1afe0635927). Native preflight passed (288abe20-3619-47e7-97df-8ec0659f5b4c). The separate strict contract check still reports three stale Team Chat inventory entries and 3,727 pending requirements (5902bbf3-3aae-42f6-b73f-8870ba249f5a).
+
+### Cycle 136. Scope inline Bun route tables
+
+- Managed Linux Floorplan builds and source-backed refreshes omit proven unrelated Bun route rows and their inferred calls. Actual inline, static, explicit and indirect routes remain available. An exact source content match is required, and the canonical scan and authored files remain intact.
+- The bundled scanner and builder showed two false routes and their inferred calls. The isolated Rust fixture checks their removal through build and refresh, the original call-site lines, and preservation when source has changed since the scan. All 26 offline cases passed (397ac770-0f53-41b9-a31a-90d8d5f78bf2).
+- The bundled route-table helper moved from absent to partial. Build and refresh gained one regression each, and six existing reviews were refreshed with their comparison claims preserved.
+- The standalone scanner checks and socket-denied bundled graph comparison passed (966f6092-3036-4733-896f-f22784fe850f, 795abc31-9d49-4d1a-a6ca-82e78b1ea9fe). The archive and closeout verified 9,775 frozen inputs (80f7abba-f548-49d0-92e3-5810d0395fa5).
+- The checked matrix has 11 of 1,297 green squares, 17 untranslated sources, 754 public mappings and both private-event exclusions (6a3e86af-8967-4902-a8f4-08b463720b2e). The review gate reports one stale Stop comparison after a concurrent threads route edit.
+- Native preflight passed (40df590b-c3de-407c-9158-e98555cdff9d). The separate strict contract audit reports four stale inventory entries, a renamed Session Search metadata case still cited under its old name, and 3,727 pending requirements (177cb70a-ff86-4b12-a361-fb99f75dcb11).
+
+### Cycle 137. Recheck comment-only C# sign-in findings
+
+- Managed Linux Floorplan builds and source-backed refreshes re-evaluate an inline auth finding for a uniquely matched C# method-group declaration when the check appears in a trailing comment. The scoped file must match its scan identity. The builder retains explicit authorization, other auth evidence and the same route identities.
+- The bundled scanner treated a comment as an inline check and left the route out of its health findings. The isolated Rust fixture checks reported locations, the explicit guard, the old cache after a same-size source edit and the refreshed scan. All 27 offline cases passed (6fc079e5-12e5-462e-8053-b79b981e6238).
+- The C# helper moved from absent to partial. Both build and refresh gained this regression. The six Floorplan comparison claims and the paired Stop claim were refreshed with current binaries.
+- The offline bundled graph and projected scan confirmed the change (aeadf4d8-8b93-441f-a14b-212e506f5280, 673926ea-76e2-48b8-a9f5-2cad0230cf03). A separate TypeScript replay confirmed the paired Stop comparison (754c6ae5-ebad-4cf0-b43b-20b5c9103bbb). The archive and closeout checked 9,795 frozen inputs (a60abc94-bf43-49c3-af17-fb494e758702).
+- The first matrix check showed 12 of 1,297 green squares, 16 untranslated sources, 754 public mappings and both private-event exclusions. The review gate passed at that checkout (9605443a-ef9d-4022-9d6d-2f24ac601e28). Concurrent edits to the Rust application and threads route subsequently made four reviews stale. The matrix now shows 8 green squares. Both Activity comparisons, paired Stop and configured UTCP connections require a fresh review (8b434c81-9d96-47c4-bb8f-6e64bcb304e0). Native preflight passed separately (521bc8f8-c619-4bc9-bd9a-28e9ca2b0546). The separate strict contract audit reports four stale inventory entries, an outdated Session Search test ID, and 3,727 pending requirements (55ed3e97-b46b-437d-8f76-eaa970d82c3a).
+
+### Cycle 138. Scope HTTP links inferred from a Fetch body
+
+- Managed Linux Floorplan builds and source-backed refreshes omit a link when verified source attributes its path only to a supported literal Fetch body. Genuine requests, ambiguous calls, routes, authored files and the saved scan are preserved.
+- The bundled build and refresh both drew false links. The isolated binary checks the corrected graph, later and same-line real calls, a source change after the scan and the refreshed scan. All 28 offline cases passed, including the two private-event exclusions and the disabled UTCP writer (1f0fae92-22fe-4a97-8544-225857613907).
+- The bundled extractor moved to partial, and build and refresh each gained the new regression. Current frozen results and pinned references were used to refresh six Floorplan reviews and the four stale Activity, UTCP ownership and paired Stop reviews.
+- The archive verified 9,813 frozen inputs. All 50 interface and matrix tooling tests passed (f6fa01d5-2982-4416-904d-2f36d51aae9f). The regenerated matrix shows 12 of 1,297 green squares and 15 untranslated sources. It retains all 754 public mappings and both private-event exclusions.
+- Native preflight passed independently (ba6fa2d6-62e0-4e31-84da-b105c5e129bc). Strict contract coverage still blocks migration with four stale inventory entries, an outdated Session Search test reference and 3,727 pending requirements (70cf951c-edac-488d-af45-e88192f05946).
+
+### Cycle 139. Verify direct Serverless handler exports
+
+- Managed Linux Floorplan builds and source-backed refreshes omit a proven private Serverless handler and its inferred links. The proof binds a direct target to the exact scoped config and module. Exported, re-exported, duplicate and competing targets remain visible.
+- The offline standalone comparison matches the archived scan and retains the private route. Managed scan evidence only covers unambiguous direct routes. The isolated binary checks build and refresh, old caches, same-size edits, and preservation of authored files. All 30 offline cases passed, including both private-event exclusions and the disabled UTCP writer (c49b4db2-c1d9-40ef-88cc-9242ecb13541).
+- The Serverless helper moved to partial, and build and refresh each gained the new regression. Six existing Floorplan reviews were refreshed with matching frozen inputs.
+- The archive verified 9,833 frozen inputs. The regenerated matrix has 12 of 1,297 green squares and 14 untranslated sources. It retains all 754 public mappings and both private-event exclusions.
+- The frozen runner now supplies the checked, read-only bundled skill at the path used by both fixture lookups and passes the pinned Node path through the cleared gateway environment. The existing viewer asset test and the runner regression passed.
+- The offline reference preserved the standalone graph and checked the managed route evidence (928aeb13-8ad8-47a0-a17e-e208ada2fea3). The separate strict contract audit reports six stale source entries, an outdated Session Search test reference and 3,727 pending requirements (dfaa06dd-39cb-4193-ba1b-8d371643c072).
+
+### Cycle 140. Scope Nuxt links to real calls
+
+- Managed Linux Floorplan builds and source-backed refreshes drop a composable link inferred only from quoted text in the exact scanned source. Real calls, explicit and merged imports, and ambiguous syntax retain the bundled links. Canonical scan data and authored files remain intact.
+- The pinned offline reference retained the false link and the controls. The isolated binary checked both build and refresh, preserved the stale result after a same-size edit until rescan, and passed all 31 cases including both private-event exclusions and the disabled UTCP writer. The reference ran in Jait terminal execution 5025e9e6-23a0-434e-82f8-0d62e363d977 and the binary batch ran in 5d7f99ec-c9cd-4ed5-9c20-95a407d1e1b2.
+- The Nuxt helper moved to partial. Build and refresh each gained the new test, and six existing Floorplan reviews were refreshed using the same claims and passing regressions. The closeout verifies 9,848 frozen inputs.
+- The checked matrix has 12 of 1,297 green squares and 13 untranslated sources. It retains all 754 public mappings and both private-event exclusions.
+
+### Cycle 141. Preserve the module kind of typed imports
+
+- Managed Linux Floorplan builds and source-backed refreshes use the exact typed module for a proven .mjs or .cjs sibling import. Existing runtime targets, merged links and missing typed siblings retain their recorded links. Canonical scan data and authored files remain intact.
+- The bundled scanner chose the generic .ts sibling where the installed TypeScript resolver chose .mts or .cts. The isolated binary checked both build and refresh, preserved the recorded link after a same-size target edit until rescan, and passed all 32 cases including both private-event exclusions and the disabled UTCP writer. The TypeScript comparison ran in 38d1d3ec-9e38-4d81-9c41-aafe6969aca7, the bundled graph controls ran in 52aeb757-e227-4601-894e-a897c45e6d81, and the isolated binary batch ran in 048713bb-db76-4e97-960e-40341ac863a7.
+- The module resolver moved to partial. Build and refresh each gained the new test, and six existing Floorplan reviews were refreshed using the same claims and passing regressions. The closeout verifies 9,858 frozen inputs.
+- The first compile stopped at a chat caller still supplying excerpts to the new request source argument. The retry passes the same source bundle already used by the adjacent branch, preserving the checkpoint and excerpt fields.
+- The checked matrix has 12 of 1,297 green squares and 12 untranslated sources. It retains all 754 public mappings and both private-event exclusions.
+
+### Cycle 142. Link explicit Fetch methods to Express all-method routes
+
+- Managed Linux Floorplan builds and source-backed refreshes link an explicit Fetch method to a proven exact Express app.all route. Existing matches, competing destinations and stale sources preserve the bundled result.
+- The bundled scanner and builder omitted the PUT link on the identical fixture. The isolated gateway recovered that link and retained the default Fetch, wrong-method, competing-route and stale-source controls. Both private events remained excluded, and the UTCP manual write route remained disabled. The bundled comparison ran in 6bcd2c8a-8e5a-47c7-9bbf-61f4b47e150b and the isolated binary batch ran in c9f2414a-5f5c-4ee5-9732-483468905f70.
+- The shared Floorplan route matcher moved to partial. Build and refresh each gained the new test, and six existing Floorplan reviews were refreshed using the same passing regressions. The closeout verifies 9,873 frozen inputs.
+- The checked matrix has 12 of 1,297 green squares and 11 untranslated sources. It retains all 754 public mappings and both private-event exclusions.
+
+### Cycle 143. Keep the desktop Floorplan cache inside its exact state directory
+
+- Linux desktop Floorplan children use an opened Node cache directory beneath their exact private desktop state path. An operator cache override or the Node-disable setting keeps its existing behavior.
+- The bundled bootstrap used a trimmed sibling for two valid directory names. The isolated binary checked default, explicit, disabled and nonprivate cache cases and confirmed that the sibling contains no cache files. The desktop fixture checked the Linux server slot, the separate desktop state lock, and restart and shutdown behavior. Both private events remained excluded, and the UTCP manual write route remained disabled. The bundled comparison ran in 803e207a-dc27-49d9-abb2-2a8d09503b32, the directory probe ran in 613bc92d-d962-44b9-af27-134ff8786439, and the isolated binary batch ran in 5907df00-66ac-4506-94f3-08db65df6757.
+- The Node bootstrap source moved to partial. Floorplan scan gained the new desktop test, and nine existing reviews passed their original regressions. The closeout verifies 9,908 frozen inputs.
+- The checked matrix has 12 of 1,297 green squares and 10 untranslated sources. It retains all 754 public mappings and both private-event exclusions.
+- The isolated orchestration workspace double passed against its offline TypeScript fixture in Jait terminal execution 06880862-56de-4030-abfb-799e95d1ed14. Its ledger entry records the test evidence while keeping its production mapping and matrix credit unchanged.
+- Native preflight passed independently with 539 entries matching all three inventories in execution 831a9a85-c185-4fe5-9348-6f3e10945ae8. Strict contract coverage reported one outdated Session Search test ID and 3,728 pending requirements in separate execution 38f3e103-07c2-4ea8-8dae-deac18a45e2a.
+
+### Cycle 144. Scope the managed Floorplan viewer page
+
+- The managed viewer opens its HTML through the directory-anchored file reader. A missing or linked file returns the existing missing-map response. An ordinary built map still receives the viewer shim.
+- The offline bundled command reported a missing build and left the unattended fixture untouched. All 36 isolated Rust cases passed, including the scoped viewer request and both private-event exclusions (`.jait/artifacts/gateway-rust/matrix-batch-4_cuxs2k/report.json`). Six existing Floorplan reviews were refreshed.
+- The standalone opener moved to partial. The checked matrix retains 12 of 1,297 green squares with nine untranslated sources, all 754 public mappings and both private exclusions.
+- Separate native preflight passed. The strict contract audit reports an outdated Session Search test reference and 3,728 pending requirements.
+
+### Cycle 145. Preview Floorplan worksheets without writing project files
+
+- The managed query reports the worksheet groups and counts from the authorized built graph. The preview bounds graph size and output and preserves existing worksheets and descriptions.
+- Both offline bundled reports match the tested counts. The standalone command removed an existing worksheet and added description entries (`.jait/artifacts/gateway-rust/cycle-145-describe-reference-9fH0F0/standalone-archived.sha256`). All 36 isolated Rust cases passed (`.jait/artifacts/gateway-rust/matrix-batch-or9nkdwn/report.json`).
+- The bundled worksheet generator moved to partial, with eight untranslated sources left. The checked matrix retains 12 of 1,297 green squares, 754 public mappings and both private-event exclusions.
+- Native preflight passed independently. The separate strict contract audit reports an outdated Session Search case ID and 3,728 pending requirements.
+
+### Cycle 146. Read Floorplan cached changes from the authorized project
+
+- The managed query reads the scoped built graph and refresh cache. It links exact changed paths to cards and treats omitted change lists as empty. It rejects malformed and linked caches.
+- The network-isolated standalone comparison found the exact rename card with a complete cache and reproduced its failure with an older cache. All 36 offline Rust cases passed, including both private-event exclusions and the disabled UTCP manual write regression.
+- The binary report and its 9,949 verified input records are retained in `.jait/artifacts/gateway-rust/matrix-batch-mn5420gm`. The frozen source manifest is retained in `.jait/artifacts/gateway-rust/cycle-146-closeout-5BaszN`.
+- The bundled recent-work script moved to partial. Six existing Floorplan reviews were refreshed. The checked matrix has seven untranslated sources and 12 of 1,297 green squares, with all 754 public mappings and both private-event exclusions.
+- Native preflight passed independently. Strict contract coverage reported the outdated Session Search case ID and 3,728 pending requirements in separate execution 59296eab-b377-40c6-b20b-1bd5d2b6c8e0.
+
+### Cycle 147. Verify interrupted Plan Run recovery
+
+- All three network-isolated TypeScript restart tests and all 20 frozen Rust binary cases passed. The composed Plan Run regression kills the gateway with an active worker, confirms the run is paused after restart, rejects a different signed-in account, and lets the owner retry the interrupted task.
+- All 9,949 frozen input checksums matched. The comparison and checksums are recorded in `.jait/artifacts/gateway-rust/cycle-147-plan-restart-reference-NztEyL/reviewed-evidence.sha256`. Tracked executions are d39b1b4f-8cb1-4d1a-8d7a-5bd19bb82bde and e8fee1cb-1103-4a21-9e7f-8a829b1d66a2.
+- The crash child remains a test-only source. The checked matrix shows 12 of 1,297 green squares and seven untranslated sources. It retains all 754 public interface mappings and both private-event exclusions.
+- Native preflight passed independently in execution 7b38d47a-c7e6-4fb0-a3bd-6d15a462c966. Strict contract coverage reported the outdated Session Search source case and 3,728 pending requirements in separate execution c14c9d85-4b3d-421e-8811-e766b20e1d7f.
+
+### Cycle 148. Reject linked staged update files on Linux
+
+- The staged package inspector opens manifests and runtime entries through a directory-anchored reader. It rejects linked entries and directories at required file paths. The offline bundled JavaScript inspector accepted the ordinary package, a linked dependency manifest, a linked runtime entry and a directory at a required file path. Reference execution b74fcd50-bf53-405a-bfd7-b489d04fedee saved the results in `.jait/artifacts/gateway-rust/cycle-148-update-reference-a3g8C6/reference.log`.
+- Both focused Rust unit cases passed. The first binary attempt stopped before package inspection. Mounting the fixed npm and activation stubs read-only kept the private writable fixture mount non-executable. All seven isolated binary cases then passed in execution 70c06bdc-e6a3-4f0f-bf9b-7ae5dcdbd112, including both private-event exclusions. The update route checked authentication, rejection with stage cleanup and no activation handoff, and handoff arguments for an ordinary package.
+- All 9,955 frozen input records matched. The report is `.jait/artifacts/gateway-rust/matrix-batch-a0_l6bfo/report.json`. The matrix credits the scoped update apply comparison and retains all 754 mapped public interfaces and both private-event exclusions.
+- Native preflight passed independently in execution ec71d3a2-dafa-4683-a4c1-327b9be3bfe5. Strict contract coverage reported the obsolete Session Search case ID and 3,728 pending requirements in separate execution 5f2302f8-6745-414e-9793-9229588ae0d9.
+
+### Cycle 149. Resolve npm shrinkwrap in the offline native inventory
+
+- The Linux gateway binary reads one explicitly selected npm package directory through the scoped file reader. It reports direct dependencies and resolves npm shrinkwrap before an ordinary package lock. Linked, malformed and oversized preferred inputs fail before the command reports results.
+- The socket-isolated shared scanner reported version 1.2.3 for the ordinary package lock, no resolution for shrinkwrap alone, and version 1.2.3 when a conflicting shrinkwrap specified 1.4.0. Rust resolved the shrinkwrap-only fixture and reported 1.4.0 for the conflict. The reference reports are in `.jait/artifacts/gateway-rust/cycle-149-dependency-reference-80E0TJ`.
+- All seven offline Rust cases and all 9,961 frozen inputs verified in execution 0fccbfe3-4856-4335-b4b4-37a2c2a740e6. The report is `.jait/artifacts/gateway-rust/matrix-batch-asxtesz1/report.json`. Both private-event exclusions and disabled public UTCP manual writes passed.
+- The dependency scanner moved from absent to partial for the explicit offline npm command. The checked matrix has six untranslated sources and 13 of 1,297 green squares with all 754 public mappings and both private-event exclusions.
+- Separate native preflight passed in execution 18e7cb5b-dace-424e-8e12-c7ae8928c4d8. Strict contract coverage reported the obsolete Session Search case ID and 3,728 pending requirements in separate execution 818cdb27-7e1f-42e1-9187-4e115821c42d.
+
+### Cycle 150. Verify the isolated browser checkout fixture
+
+- The Rust integration fixture serves a synthetic checkout on loopback and exercises it through the composed preview proxy. The owner sees both rewritten redirects and the valid shipping redirect. Anonymous and different signed-in accounts are refused. Missing terms and whitespace-only shipping names return the shipping form. Oversized form bodies are refused.
+- The socket-isolated TypeScript fixture preserved both normal redirects, accepted valid shipping and rejected missing terms. It accepted the whitespace-only shipping name. The comparison is saved in terminal execution 36107586-4bc0-4133-a125-cbea6d0da01f.
+- The first Rust attempt stopped at closed registration for the second account. The retry used the existing owner invitation flow and passed all seven offline cases. All 9,966 frozen inputs matched in execution 43ccbc04-af61-4b99-b2f6-59c8acff4082. The report and checksums are recorded in `.jait/artifacts/gateway-rust/cycle-150-native-checkout-retry-Ff04CT/reviewed-evidence.sha256`.
+- The synthetic storefront source moved to partial for the test-only checkout slice. The checked matrix has five untranslated sources and 13 of 1,297 green squares. It retains all 754 public interface mappings and both private-event exclusions.
+- Native preflight passed independently in execution d6181f87-9daa-44d1-ada4-3514b8843113. Strict contract coverage reported the obsolete Session Search case ID and 3,728 pending requirements in separate execution f665e0b0-8066-4aeb-9d91-2acabaefc7d1.
+
+### Cycle 151. Reject incomplete browser benchmark samples
+
+- The test-only Rust comparison validates the full ordered checkout operations before calculating total and per-tool statistics. It matches the TypeScript report for complete samples and rejects omissions, reordering, changed step or tool identities, extra steps and invalid durations.
+- The socket-isolated TypeScript reference reported a 12 ms median and one browser click per journey for two complete samples. Mixing a complete and incomplete sample lowered those figures to 2 ms and 0.5 clicks per journey. Reference evidence is saved in terminal execution 618acb18-6b58-4d77-9018-eee10ed6ddb1.
+- All nine isolated Rust cases passed and 9,971 frozen input checksums matched in execution d348a784-5790-4445-b1ae-ec093a80dffb. The report and checksums are saved in `.jait/artifacts/gateway-rust/cycle-151-browser-summary-native-p9wEYj/reviewed-evidence.sha256`.
+- The browser benchmark flow moved to partial for test-only total and per-tool summaries. The checked matrix has four untranslated sources and 13 of 1,297 green squares with all 754 public mappings and both private-event exclusions.
+- Native preflight passed separately in execution 4b8ae987-4d74-44a9-9d98-1eb64a8f4be4. Strict contract coverage reported the obsolete Session Search case ID and 3,728 pending requirements in separate execution 264fab96-a4a4-4486-8a2a-c506001f9324.
+
+### Cycle 152. Verify the bundled Floorplan layout script
+
+- The authenticated native viewer regression checks that both the built page and served page inline the full escaped ELK bundle once. Both pages must authorize the exact inline script by hash and limit connections to their own origin.
+- The socket-isolated standalone builder produced the same single inline script and content policy. The report and reference checksums are saved from execution b7102867-c955-49b9-b456-a0949cccb7ad in `.jait/artifacts/gateway-rust/cycle-152-elk-reference-iEcVVB`.
+- The first frozen run passed the viewer regression. The inventory scanner then misread a quote in the new assertion and missed a later test. The assertion now uses the equivalent escaped character literal. The fresh batch passed all 13 offline cases and matched 9,975 input checksums. Six existing Floorplan reviews were refreshed using exact reruns and the unmodified reference inputs. The report from execution e91e113f-6c02-47e5-b180-8ff55526508b is recorded in `.jait/artifacts/gateway-rust/cycle-152-floorplan-reviewed-recheck-ihIIRH/reviewed-evidence.sha256`.
+- The shared asset moved to partial for verified native build and serving integration. The checked matrix has three untranslated sources and 13 of 1,297 green squares with all 754 public mappings and both private-event exclusions.
+- Native preflight passed independently in execution b455e26c-f0ad-4af0-897e-cd87a6ba7097. The corrected inventory passed separately in execution d78e16b8-9203-422b-92bf-74a76f973452. Strict contract coverage reported the obsolete Session Search case ID and 3,728 pending requirements in separate execution 64b0c95d-4694-4e95-9898-1a6f490e3b63.
+
+### Cycle 153. Preserve the interrupted Plan Run attempt across repeated restarts
+
+- The isolated native gateway fixture now checks that a second restart and a resume request without an owner decision preserve the original interrupted attempt and paused run. The existing checks still cover cross-account refusal and the owner's explicit retry.
+- All three socket-isolated TypeScript restart tests passed. This reference includes the abrupt crash and explicit owner retry after one restart. The result is recorded in `.jait/artifacts/gateway-rust/cycle-153-plan-restart-reference-host-VPXQxV/reviewed-evidence.sha256` from execution b6b28abd-8056-4677-9f1e-9505c6b6524d.
+- The first Rust run confirmed the attempt record and conflict response, but the assertion compared the run update timestamp as well. The retry checks the durable recovery fields. All seven offline Rust cases passed and 9,979 input checksums matched. The report from execution 4d09f7bf-e7d3-41e4-91eb-720bd6ee479e is recorded in `.jait/artifacts/gateway-rust/cycle-153-plan-native-retry-69qjz1/reviewed-evidence.sha256`.
+- The Plan Run crash child moved to partial for test-only native coverage. The checked matrix has two untranslated sources and 13 of 1,297 green squares with all 754 public mappings and both private-event exclusions.
+- Native preflight and interface inventory passed separately from strict contract coverage. Preflight execution 3bf5d868-e5ba-41b7-b1e4-64768f43191f passed. Strict coverage execution 2eec70e9-f48d-46b8-a1b9-dc4298d1432b reported the obsolete Session Search case ID and 3,728 pending requirements.
+
+### Cycle 154. Verify independent inert workspace fixture results
+
+- The Rust test double now checks that editing one caller's returned location and scope vectors leaves the next caller's results intact. The original fixture contract still passes, including the clean scope and no-merge behavior.
+- The socket-isolated TypeScript fixture returned the same inert path and branch, an independent empty scope result, and no integration. The report is saved in `.jait/artifacts/gateway-rust/cycle-154-inert-reference-enO3JE/reviewed-evidence.sha256` from execution 21754eb5-38ef-4d82-b85b-0a725558c417.
+- All nine offline Rust cases and 9,983 input checksums passed, including the recent Plan Run crash regression. The evidence from execution 768ba638-a700-41d7-98a1-be3d18e0c039 is recorded in `.jait/artifacts/gateway-rust/cycle-154-inert-native-GOoXeU/reviewed-evidence.sha256`.
+- The inert workspace source moved to partial for test-only native coverage. The checked matrix has one untranslated source and 13 of 1,297 green squares with all 754 public mappings and both private-event exclusions.
+- Native preflight and interface inventory passed separately in execution f1546925-f329-4e44-9d17-b03e1db7ca8a. Strict coverage execution 597c64b2-1931-49df-aa33-4904b94cd6c4 reports the obsolete Session Search case ID and 3,728 pending requirements.
+
+### Cycle 155. Record native startup readiness for the Node Web Crypto shim
+
+- Both isolated Node reference cases passed. The shim preserved the existing global object by identity and installed Node Web Crypto when the object was absent. Execution 831ea2a5-73db-4ad2-af28-b02eebb4d834 recorded the inputs and results in `.jait/artifacts/gateway-rust/cycle-155-startup-reference-GBmTvE/reviewed-evidence.sha256`.
+- The isolated native contract exercised concurrent first use on ordinary OS threads before gateway or Tokio initialization. The existing token operations and key, expiry, and resource checks passed. All 935 native input checksums matched. Execution 527ece8f-c793-45a5-816a-55d0ed6d963d recorded the result in `.jait/artifacts/gateway-rust/cycle-155-startup-native-W3Cugj/reviewed-evidence.sha256`.
+- The Node-only shim moved from absent to partial for verified native startup readiness. The tests exercise different runtime mechanisms and the existing comparative credit stays at 13 of 1,297 squares.
+- The regenerated matrix and inventory checks passed in execution f50dd28d-0e0c-4214-aff1-c620f9eff065. There are zero untranslated sources, with all 754 public mappings and both private-event exclusions retained. Native preflight passed independently in execution 11a8b797-bb42-42f9-a48c-531017484742. The separate strict contract coverage execution a74c100b-dd7d-4664-9e9e-f585f1db3c62 still reports the obsolete Session Search case ID and 3,728 pending requirements. The managed gateway is active.
+
+### Cycle 156. Verify owner-only question cancellation against TypeScript
+
+- The isolated Question HTTP contract now checks the exact differences for an unowned request and still compares every other response and side effect. TypeScript lists the request and accepts cancellation with a resolution event. Rust excludes it from public listing, returns 409 on cancellation, emits no resolution event, and leaves the request pending. All 12 tests passed in execution 1c010cd2-e767-40a6-903d-1a87e46c5d4d. All 1,993 inputs matched the saved manifest in `.jait/artifacts/gateway-rust/cycle-156-question-http-AA4H9R/`.
+- The isolated gateway regression confirmed that requests with absent, empty, or whitespace-only owners cannot be resolved over public HTTP, retain their waiting result, and can still be resolved internally. An authenticated stored owner can cancel their own request. Execution 4f94148f-88f8-43b4-b017-3a31bf5974af passed, with all 934 saved inputs matching. The matrix gives green credit to the cancellation route for the tested unowned-request difference.
+- The frozen smoke batch passed all six cases against 9,991 unchanged inputs in execution f93a229c-e158-4535-abbd-1cb30398aa12, including both private-event exclusions. Native preflight and the interface inventory passed separately in execution ffa9e6e2-6bd3-4b22-8cee-3d6883027405. The separate strict coverage audit, execution 558981e1-1a8d-463a-968a-59844bc2192b, reports the obsolete Session Search case ID and 3,728 pending requirements.
+- The full offline native-source review passed all 37 suites and 254 registered cases in execution d99bd48c-e1d1-4032-acdb-89a14b6d4fcb. The existing Session Search coverage entry now points to the passing metadata case, which compares the original schema and verifies the two added exact trace selectors. The repair revalidated all 1,098 SHA-256 fingerprints and changed only that case ID and report reference. Separate native preflight passed again in execution ddac0532-840e-477d-8726-90d0bb4cda8b. Strict contract coverage execution 34948fa7-6b53-4f95-a387-342915fe9ac9 found no invalid claims and still blocks migration on 3,728 pending requirements.
+
+### Cycle 157. Map composed gateway evidence for question list ownership
+
+- The isolated differential fixture showed that TypeScript includes the unowned question in the unfiltered and repeated-session-filter lists. Rust omits it and preserves the owned responses. The isolated composed gateway test showed that authenticated lists exclude requests with absent, empty, and whitespace-only owners and do not disclose the first caller's request to the second caller. Both exact tests passed in execution 660871ac-03be-420d-a249-55a8641aeb67, with all 1,995 inputs bound in `.jait/artifacts/gateway-rust/cycle-157-question-list-On92f0/reviewed-evidence.sha256`.
+- The public GET route now maps the composed owner test alongside the existing empty-list and authentication checks. Reviewed evidence earns green credit for the public list filter. The cancellation comparison and the two private-event exclusions retain their existing evidence.
+- Native preflight passed independently in execution 2fdde1b3-8ce1-4c0e-9e74-9f667d9c4f33, and the managed gateway is active. The separate strict contract coverage audit in execution e639582f-9628-451c-b4c3-a1acab5ba72a found no invalid claims and reports 3,411 pending test declarations and 317 pending source reviews.
+
+### Cycle 158. Verify owner-only submission for pending questions
+
+- The isolated Question HTTP fixture submitted a valid answer to an unowned pending request. TypeScript returned 200, delivered the normalized answer, emitted a resolution event and removed the request from pending. Rust returned 409, delivered no answer, emitted no resolution event and kept the request pending.
+- All 13 Question HTTP tests and the composed gateway ownership regression passed offline in execution 1531976c-4481-4973-b09d-5b26987efeb9. All 1,995 inputs matched the saved manifest in `.jait/artifacts/gateway-rust/cycle-158-question-submit-dZaEcJ/`. The submit route earns green credit for the verified difference.
+- Native preflight and the public inventory and private exclusion test passed in execution fa97690b-19dc-45cd-a7cb-72a43114a063. The managed gateway is active. The separate strict contract coverage audit in execution e1c0b28f-6e9a-43aa-a756-9dfe5305a3d9 found no invalid claims and still reports 3,728 pending requirements.
+
+### Cycle 159. Verify archived membership on the public project list
+
+- The isolated TypeScript HTTP fixture confirmed that an archived project is listed for its owner and existing member, and hidden from a separate account. An unauthenticated request received 401. The first fixture lacked the session service needed to mount the route. The corrected fixture used the pinned Bun runtime and passed in execution 6cb52ab3-bba8-4e24-a967-a15c44e602b2 with 1,059 matching inputs.
+- The frozen Rust gateway returned successful archived lists for the owner and member. The owner saw the project and the member did not. The seven-case offline batch passed in execution f9241771-bc7e-48e6-ac38-217b254bdafa, including both private-event exclusions. The report and input manifest are in `.jait/artifacts/gateway-rust/matrix-batch-205f7lct/`. The public list now maps this regression alongside its existing tests. The route gains green credit and the existing archived project comparison was refreshed.
+- Native preflight, the public interface inventory regression and the managed gateway check passed in execution 1e61776e-98e3-4ff4-8639-f009f0e9afb8. The separate strict contract coverage audit in execution e5bf5b85-3782-49d1-803d-b523766892d0 found no invalid claims and remains blocked on 3,728 requirements.
+
+### Cycle 160. Verify the Project Service activity audience
+
+- All 14 Project Service contract tests passed in network isolation in execution c38ab8d8-3a56-4357-af53-4d4fd90bd91a, with 2,682 matching inputs. The pinned Bun reference sent two activity notices to an owner whose membership was also stored, one to a member, and none to an outsider or a revoked member. Execution 8a3b7d11-76fc-4d32-aca1-7760f54f4c6e passed with 1,059 matching inputs.
+- The previous freeze predated the latest matrix review. The refreshed frozen run passed all seven offline binary cases in execution 11b2c5bb-efab-4ea1-8a33-4f076aec495f, including both private-event exclusions. Rust delivered one event to each authorized client and stopped delivery to the revoked member. The Project Service source row earns green credit for this bounded difference. The report and inputs are in `.jait/artifacts/gateway-rust/matrix-batch-8uhxyhe8/`.
+- Separate native preflight and the public inventory and private exclusion test passed in execution be464783-12fb-4d4a-8c8d-5bb58f8c873e. Strict contract coverage execution c80ebd1b-fb14-482e-b61a-f5191fa98700 found no invalid claims and remains blocked on 3,728 requirements. The managed gateway is active.
+
+### Cycle 161. Verify that private shutdown checkpoints match the interrupted turn
+
+- The isolated TypeScript startup selector admitted turns with matching and stale shutdown checkpoints in execution 64a1d720-bba5-4e86-9558-872d45997e00. All 1,059 inputs matched the saved manifest in `.jait/artifacts/gateway-rust/cycle-161-shutdown-reference-qlhIGX/`.
+- In two passes through the Rust offline import command, only the matching turn entered recovery. Its attempt count stayed at one, and the stale turn's marker stayed in the database. All seven frozen binary regressions passed in execution 2ef64615-6ace-4bd4-86ed-970f8e76a694, including the existing replay and socket exclusion tests for both private events. The 10,012-input manifest and results are in `.jait/artifacts/gateway-rust/matrix-batch-393p_n0g/`.
+- The shutdown checkpoint square earns comparative credit for turn matching. The matrix requires a current, independently listed exclusion test for private comparisons. The public interface count stays at 754 mapped of 756 listed. Native preflight, the inventory regression, and the managed gateway check passed in execution 48be4ced-28b3-4921-822e-78881f1ccb70.
+- The separate strict contract coverage audit found no invalid claims and remains blocked on 3,728 requirements in execution 75ff45d2-f5c7-4243-ae20-048e95cd8b89. The regenerated matrix, inventory and fingerprint checks passed at 19 of 1,297 green in execution 6b8ddc46-2122-4053-b5bf-fe492ef2d460.
+
+### Cycle 162. Verify ownership on the Question HTTP source row
+
+- The isolated TypeScript comparison listed the unowned request and accepted its resolution. The Rust HTTP handlers hid it from lists, refused submission and cancellation, and preserved the pending request. All 13 Question HTTP contracts, 20 resume contracts, and the composed gateway ownership regression passed offline in execution bc53a324-1a43-40ef-8c46-0dd67a84badc. The 2,684 checksums and test reports are in `.jait/artifacts/gateway-rust/cycle-162-question-source-RtC1Nr/`. The source row earns green credit for this ownership behavior.
+- All seven frozen binary cases passed in execution 10ec41be-6ae4-4a56-9670-8978253a7f60. Both private events retain their exclusion tests. The desktop notification still has no verified comparative advantage. The frozen report is in `.jait/artifacts/gateway-rust/matrix-batch-4hng3q7g/`.
+- Native preflight, the inventory regression, and the managed gateway check passed in execution 7141cf42-e653-43e4-8613-f7ac01c1e476. The separate strict contract coverage audit found no invalid claims and remains blocked on 3,728 requirements in execution bdd8d42f-ac7b-4478-b9b5-5af74e78ccc5.
+
+### Cycle 163. Verify Question Service ownership in reconnect snapshots
+
+- The isolated TypeScript control plane included the owned question and the internal question in the same accessible session. Rust emitted only the owned identity and let the service cancel the internal request. The reference fixture passed in execution 130cce51-1e05-40e6-b943-90b8f169500e with 1,059 matching inputs. The composed Rust comparison and all 34 input and resume contract tests passed in execution bac989ac-ad2f-4921-a9ab-a8981a407ec4 with 2,685 matching inputs.
+- All eight frozen binary cases passed in execution 0d94c490-071c-4778-bbc3-7f424a6ed73b, including question owner scoping and both private-event exclusions. The report and 10,021-input manifest are in `.jait/artifacts/gateway-rust/matrix-batch-0apsu2jf/`. The comparison files matched the frozen manifest. The Question Service source square earns green credit. The regenerated matrix and review checks passed at 21 of 1,297 green in execution 21b9469a-ca95-4924-935c-82d16b0049b6.
+- Native preflight and interface inventory passed in execution 6ab3c082-b30f-4724-a1ca-4ae247693501. The managed gateway was active. The separate strict contract coverage audit in execution d8770b27-f645-446e-8c98-b309617727a8 found no invalid claims and remains blocked on 3,728 requirements.
+
+### Cycle 164. Bound the desktop smoke shutdown fallback
+
+- Rust's desktop smoke helper now applies the existing ten-second termination timeout after the thirty-second graceful stop deadline. If the child ignores SIGTERM, the helper returns a timeout and leaves the child available for caller cleanup. The isolated Node reference waited after an identical child ignored the signal. The reference comparison and all four existing Node cleanup tests passed in execution 5c0cf8e5-d19e-4e03-abdc-4b3ee89297af. Ten native helper tests and four related Rust contract tests passed in execution 65f91443-d7d7-47e1-ad1a-b1be1cf840a3.
+- All seven frozen binary cases passed in execution a545f2e4-b294-47c8-9251-1ee346739ee9, including desktop host shutdown and both private-event exclusions. The report and 10,025-input manifest are in `.jait/artifacts/gateway-rust/matrix-batch-a537goni/`. The comparison source files matched the frozen manifest. The desktop smoke source remains partial because the packaged smoke orchestration has no native counterpart. The regenerated matrix has 21 of 1,297 green squares.
+- Native preflight, the interface inventory, and the managed gateway check passed in execution 2d29f26d-150f-4be7-aef3-e5b2f7edddac. The separate strict contract coverage audit in execution 132771e7-a03d-4090-9ecb-49d4747c5d37 found no invalid claims and remains blocked on 3,728 requirements.
+
+### Cycle 165. Stabilize tied Session Search candidates before limiting results
+
+- The isolated TypeScript service picked the first inserted record in both indexes when relevance and timestamps tied. Rust orders by record ID before limiting each index. With either insertion order, the targeted Rust regression returned the same record and excluded another owner's newer record. The TypeScript fixture and input manifest are in `.jait/artifacts/gateway-rust/cycle-165-search-reference-JfTGzB/`. The Rust regression and all 15 history contracts passed in execution dcf1fc7d-eb31-4376-972b-6948097427ef, with 2,684 matching inputs saved in `.jait/artifacts/gateway-rust/cycle-165-search-native-kl6JRS/`.
+- All six frozen smoke cases passed in execution 644f5b4b-e4de-4c80-98a5-8a0e982867d9. The report in `.jait/artifacts/gateway-rust/matrix-batch-0z7r5dv4/` verifies both private-event exclusions, and its frozen comparison inputs match the reviewed files. The Session Search source review earns one green square.
+- Native preflight, interface inventory and the managed gateway check passed in execution d57fb906-e3ae-47f0-898b-9605c983f8b6. The separate strict contract coverage audit remains blocked on 3,728 requirements in execution 5ea984b2-71b9-443f-ac50-02d0c027b6c3.
+- Matrix generation, inventory, and review checks passed in execution 5328a33f-6b12-4969-9526-3b609a06b43d with 22 of 1,297 green and all 754 public mappings. Strict OpenSpec validation passed.
+
+### Cycle 166. Redact compact proxy authorization names in UTCP audit copies
+
+- The isolated TypeScript audit helper left compact proxy authorization keys visible and passed 23 compatibility assertions. The Rust audit regression redacts those fields and passes the original input to execution. The scoped rule lives in the audit copy so the classifier used by stored credentials and OpenAPI keeps its prior behavior. The exact audit test and 47 UTCP tests passed in execution 226bc2db-ca33-41a0-a4a2-de3d8509f926 before an invalid trailing runner subcommand. The corrected registry execution 62b20dd6-c91f-4d5a-aad5-c100b8cdc437 passed all 13 tests. The saved input hashes match the current files.
+- All 20 offline frozen binary cases passed in execution d81d42b6-78a7-4283-b73a-ce91bc5b375b with unchanged inputs. The report in `.jait/artifacts/gateway-rust/matrix-batch-sg6amfik/` covers both private WebSocket exclusions. The source ledger marks the helper partial pending a full classifier and caller review. The matrix retains 22 of 1,297 green squares.
+- Native preflight, inventory and the managed gateway check passed in execution dcbf603c-37cd-4e50-ad3a-2a19aa6254fd. Strict OpenSpec validation passed in execution c634f294-5246-4242-afcf-118c3b65133d. Separate strict contract coverage remains blocked on 3,728 requirements in execution 83bc36e8-4199-4d99-b35b-d7f7aaf4d000.
+
+### Cycle 167. Read bounded Vibe root-journal usage for saved Linux accounts
+
+- Rust uses new, complete records from the default root journal as a fallback and preserves usage reported by ACP. The matched TypeScript fixture counted a multiply linked file and replayed an old record after rename. The five Rust checks passed in execution a03dc04f-dbef-4c0f-b7d4-11eb1fbbb3b6, the matched TypeScript comparison passed in 0da94bc8-6124-49b6-8f53-bc6c4b50a03b, and six TypeScript journal tests passed in 73683a15-d51f-4084-a46d-a33d57497bf5. The source remains partial because custom journal locations and child sessions lack verified coverage.
+- The frozen run passed seven of eight cases, including both private-event exclusions and saved ACP account selection, in execution 843d744e-59d1-4985-9961-29e8d0342cfe. The Codex reset-credit case returned HTTP 502. Its fixture writes an executable into disposable storage, and the same isolated image refused direct execution from the noexec mount in execution 33accf0f-0adb-48cc-bdb8-2c9599e29f65. The case requires an executable fixture compatible with the offline policy.
+- Both affected reader comparisons passed fresh frozen binary checks with unchanged inputs in execution c55c693f-3c7f-4d97-b6ca-ca0122ac6fe5. The report is in `.jait/artifacts/gateway-rust/matrix-batch-bs8h7e19/`. The TypeScript Floorplan and update references passed in c482d86a-24a8-4eb3-8b9b-c9633fc1b36d and 7622f150-29a1-4ca5-bea2-58382d4841a9. The two existing review fingerprints now match the shared reader.
+- Native preflight, inventory and the managed gateway check passed in execution a4cf46cc-4ec2-44c9-9bc0-a206bea0df97. The separate strict contract coverage audit remains blocked on 3,728 requirements in execution f49dd687-3154-4bad-9c58-57d1c436eeec.
+
+### Cycle 168. Check UTCP responses after vault redaction
+
+- Rust's saved public HTTPS tool handler now checks string values again after vault redaction and withholds the response if a credential still matches. The isolated TypeScript reference retained a match after replacement in execution 6ebee303-0b96-4556-b1bb-6d93dd6df512. Both focused Rust tests passed in execution ff81d209-786e-451f-abdf-d1d9ee674243. The reviewed source files matched the frozen inputs. The vault source remains partial because these checks cover saved vault discovery and response redaction.
+- All six offline binary cases passed in execution 2229bf13-8a71-4c77-bcf7-e05534cee3a8, including owner-scoped saved discovery and both private-event exclusions. The report is in `.jait/artifacts/gateway-rust/matrix-batch-yib2f46l/`.
+- Strict OpenSpec validation and formatting passed. Native preflight, inventory and the managed gateway check passed in execution 337b550b-bdea-4876-8c95-36d4057fe219. The separate strict contract coverage audit remains blocked on 3,728 requirements in execution edb77e6c-5f95-4521-8e9a-e38cf390ece3.
+
+
+### Cycle 169. Verify authenticated listing of duplicate UTCP manual IDs
+
+- The Rust binary confirmed that neither authenticated owner sees a duplicate saved ID in either order. Each owner sees their own unique manual and listing preserves the saved bytes. The isolated TypeScript reference listed the duplicate for whichever owner appeared last in execution 0c2839b0-4c8f-474c-8f71-4ac30911e02b. The source review is partial because the comparison covers one listing behavior.
+- The initial frozen run stopped at the second account’s registration in execution 07c7c8c8-0b27-4f55-8793-c1db54ff01ac. Using the first account’s authenticated invitation fixed the fixture. The corrected frozen run passed all six cases in execution 99e1866d-d7db-49ca-8592-4293c96c1306, with matching source fingerprints. The report is in `.jait/artifacts/gateway-rust/matrix-batch-s7b9yka8/`.
+- Native preflight and inventory passed in execution 39f4762a-1d07-431f-967c-dc3dd3dfe0d6. The separate strict contract coverage audit remains blocked on 3,728 requirements in execution 9adde44d-d69b-469b-af1d-3030bc3241e5. Manual writes remain disabled.
+- Matrix generation, inventory, review fingerprints and all four matrix policy tests passed in execution 8cf3a33c-ce4f-4a11-a0f8-9ddb12084bfb. The checked matrix has 22 of 1,297 green squares, retains all 754 public mappings and both private-event exclusions, and awards no new credit for the partial listing review. Native preflight passed again in execution 3ce0258b-b17c-462f-9b89-1d2bc6bf6c02.
+
+### Cycle 170. Verify duplicate UTCP ownership under the commit lock
+
+- The staged Rust add rejects the pending proposal if a second owner's row for the same manual ID appears while it waits for the configuration lock. The regression checks both row orders and verifies that the saved file remains byte-for-byte identical. The focused run also passed cancellation during the wait and after lock admission in execution 912f4983-f799-4c16-b7c3-68c84c775bed.
+- The isolated TypeScript handler replaced both synthetic target rows in either order with discovery stubbed, in execution d0afcb9c. The reference fixture, Rust and TypeScript input hashes, and logs are in `.jait/artifacts/gateway-rust/cycle-170-utcp-lock-65fFfN/`. All seven frozen Rust binary cases passed on matching inputs in execution 5773fd24-981f-4c95-82b4-29350bd1df9f, including the disabled write path after one-time owner consent and both private-event exclusions. This staged comparison earns no new green credit.
+- Native preflight and all four matrix policy tests passed in execution 13af4328-bfeb-4582-ae08-1b9223cf7289. The separate strict contract coverage audit remains blocked on 3,728 requirements in execution e58b4041-c315-4cce-afd8-3690f86ffed7.
+
+### Cycle 171. Discard filtered native meeting completions
+
+- Rust sends an incomplete-response error when the provider marks a question or summary as filtered. A filtered summary leaves no saved note and can be retried. The focused case passed in execution 2f410015-3b2d-4dfe-91a0-9e5e96c19358. All eight frozen cases passed with unchanged inputs in execution 3605585d-f212-471a-88bb-48b3ca41bfce, including both meeting fixtures and both private-event exclusions.
+- The mocked TypeScript provider returned filtered text for questions and summaries. The authenticated question route also returned the filtered text with HTTP 200 in execution 39ab804a-7a58-4833-a84c-cbd45a579a7a. The matched Rust binary returned HTTP 502 and accepted an answer without a finish reason. The fixtures, manifests and logs are in `.jait/artifacts/gateway-rust/cycle-171-meeting-qoxu9x/`. The question endpoint earns one reviewed green square. The provider source remains partial.
+- The separate strict contract coverage audit remains blocked on 3,728 requirements in execution 3f1374af-9411-4a7c-84aa-57fa21763d6d.
+- Matrix regeneration and its freshness check passed at 23 of 1,297 green in execution c8c873cd-d374-47a3-8979-cefbc1570db7. Strict OpenSpec, inventory, all four matrix policy tests, and review fingerprint checks passed in execution de92f0bc-6eca-45df-8b49-5cd2efcf917d. Native preflight passed separately with 539 entries and zero issues in execution f36a22db-25b2-441a-a106-5947719a0f6d.
+
+### Cycle 172. Prevent caching of authenticated subscription body errors
+
+- Rust sends the existing `Cache-Control: no-store` policy when the authenticated subscription route rejects malformed or oversized bodies. Both return the existing HTTP 400 response and leave the subscription list empty. The isolated TypeScript route returned 400 and 413 without the header and left the list empty in execution 74d4c50c. A successful GET sent the header on both gateways.
+- All eight frozen Rust binary cases passed in execution f16a14f1-ce28-46ca-965d-6a262a42477e. They cover the subscription route, responsibility webhook and private runner, and both private-event exclusions. The current source hashes match the frozen binary and TypeScript reference inputs in `.jait/artifacts/gateway-rust/cycle-172-subscriptions-SlA3xA/`. The POST endpoint earns one reviewed green square. The TypeScript route source remains partial.
+- Native preflight, inventory, and the managed gateway check passed in execution 2e56dad4-a4ca-4bf8-be3c-66c55fde9fa4. Separate strict contract coverage remains blocked on 3,728 requirements in execution 782bb0e3-1a8c-4484-89af-4924ed8f9090. UTCP manual writes remain disabled.
+- Matrix regeneration and the freshness check passed at 24 of 1,297 green in execution 7f5f0693-4ac5-427a-a4bb-bc67e2684ca0. Inventory and review fingerprints passed in 3de55f67-7ee9-45d8-9c26-7402ad9282b6, all four matrix policy tests passed in de5d782d-3e5d-413e-bdd3-d3bfe1aa5289, and native preflight passed again in 1a095cda-c116-41a1-bd0b-e2e5864861db.
+
+### Cycle 173. Reject conflicting calendar responsibility snapshots
+
+- Rust rejects a calendar snapshot when two eligible copies of one event ID have different projections. The focused regression checks both input orders, preservation of the saved cursor and event count, and acceptance of identical copies. The isolated TypeScript reference scheduled different deadlines for opposite orders in execution 62034cd4-3acc-4021-8e31-7e3fdedcf142.
+- All three focused Rust tests and eight frozen binary cases passed in execution 5337367e-6faf-41f4-ad6c-8d9a31ab2bd0, including the existing responsibility and private-event exclusion cases. The source and fixture fingerprints match the manifest in `.jait/artifacts/gateway-rust/cycle-173-calendar-F6H6mL/`. The source review is partial. The calendar regression is a focused library test and earns no new green square.
+- Native preflight, inventory, matrix policy and the managed gateway check passed in execution dc92d248-cf0b-48e2-bf00-99306e5002cd. Separate strict contract coverage remains blocked on 3,728 requirements in execution ecff9654-2573-4cce-b2da-25e91ca54ab8. UTCP manual writes remain disabled.
+
+### Cycle 174. Reject conflicting inbox responsibility snapshots
+
+- Rust rejects an inbox snapshot when copies of one eligible message ID provide different evidence. The focused regression checks both orders, preservation of the saved cursor and event count, and recovery with identical copies. The isolated TypeScript reference selected different evidence for the two orders in execution f82eaf2f-9b48-41e4-967d-96bc41e9e769.
+- Four focused Rust tests and eight frozen binary cases passed in execution 30df4a82-662d-4d4c-99ad-634ab3895822, including both private-event exclusions. The Rust and TypeScript fingerprints match the manifests in `.jait/artifacts/gateway-rust/cycle-174-email-hpEYAr/`. The agent-sources review remains partial, and its inbox-specific regression runs at the library level.
+- Native preflight, inventory and matrix policy passed in execution 6068065f-caa0-4cf1-bc24-3bf8412ed6c1. The separate strict contract coverage audit remains blocked on 3,728 requirements in execution 8ec14562-1666-469d-89ec-8f40e05d87a7. The managed gateway is active, and UTCP manual writes remain disabled.
+
+### Cycle 175. Recheck profile pause before saving an agent source refresh
+
+- Rust rechecks for an active registration with an unpaused profile inside the write transaction. The focused regression verifies that a pending successful fetch and a pending failed fetch leave the saved cursor and event count unchanged while the only profile is paused, and that a valid refresh persists after resume. The offline TypeScript fixture advanced the cursor and emitted an event after the pause in execution 619890e8.
+- Five focused tests and eight frozen binary cases passed in execution 651d10fb-519f-4abf-a0e3-ca19396cf828, including both private-event exclusions. The Rust and TypeScript fingerprints match the manifests in `.jait/artifacts/gateway-rust/cycle-175-pause-c81jxY/`. The agent-sources review remains partial. The pause-specific regression runs at the library level and earns no new green credit.
+- Native preflight, inventory and matrix policy passed in execution 81af71a9-483b-4ec2-b61a-e9c0534c728e. The separate strict contract coverage audit remains blocked on 3,728 requirements in execution f0c108f9-2777-4733-915c-95b88742aaa7. The managed gateway is active, and UTCP manual writes remain disabled.
+
+### Cycle 176. Discard incomplete private agent completions
+
+- Rust rejects private Chat Completions replies marked filtered or token-limited before returning their text, including replies with valid result JSON. The offline TypeScript runner returned filtered JSON and rejected token-limited replies in execution 47875a0b. Both accepted an ordinary stop and an omitted finish reason.
+- Three focused Rust tests and eight frozen binary cases passed in execution cee33f17-8e70-4cfc-8905-5d5f61b176d6, including both private-event exclusions. The Rust and TypeScript fingerprints match the manifests in `.jait/artifacts/gateway-rust/cycle-176-completion-FmEkoJ/`. The agent-runner review is partial. The finish-reason regression runs at the library level and earns no new green square.
+- Native preflight, inventory and matrix policy passed in execution b6db5139-b3dd-4213-9d2d-22efc84a6ea1. Separate strict contract coverage remains blocked on 3,728 requirements in execution 1757e33f-d17a-4b4a-9b83-378a1d686ead. The managed gateway is active, and UTCP manual writes remain disabled.
+
+### Cycle 177. Preserve private agent checkpoints on provider refusal
+
+- Rust rejects explicit Chat Completions refusals before the private responsibility runner saves reply content. The offline TypeScript runner replaced both the result and checkpoint in execution 2d19af32-9978-4544-b634-5a3126ae48e0. Separate reply-shape fixtures cover null, empty and omitted refusals.
+- Eight frozen binary cases passed in execution 39e64fae-af65-4a84-bbf9-ab96de238dc3. The private runner regression kept the previous result, checkpoint and revision and scheduled a retry. The run covered both private-event exclusions. The test-only mock correction removed a spurious inventory route. Review verification compared the production code and binary fixture to the frozen inputs.
+- The responsibility runner service earns one reviewed green square. The same binary run and the repeated TypeScript comparison in 0f790923 refresh the existing subscription cache-header square. The TypeScript runner source review stays partial. All four matrix policy tests and the fingerprint check passed in execution 157a8954-be63-4831-a496-3300ec5c1a84. Strict OpenSpec validation passed offline in execution 8c35ab3f-6ee4-4e21-9e3c-c64e0f5f4f8f.
+- All 13 focused Rust regressions passed before the test-only correction. The corrected refusal and reply-shape test passed in execution c73c067b-f8fa-4899-98e4-88a75aae0b00. The matrix regenerated and passed its freshness check at 25 of 1,297 green in execution 34576622-7fd8-4490-a9b6-7ee983d303d0.
+- Native preflight and inventory passed in execution 1453b0cf-ecea-4176-8da7-96b7b426e0bc. Separate strict contract coverage remains blocked on 3,728 requirements in execution 3d8bdf04-8031-444c-95ac-6fae2ea85a0b. The managed gateway is active, and UTCP manual writes remain disabled.
+
+### Cycle 178. Reject embedded NUL in private agent checkpoints
+
+- Rust rejects a result or checkpoint containing an embedded NUL before saving either field. The binary regression verifies that both rejection paths preserve the previous result, checkpoint and revision and schedule a retry. The runner then saves a valid reply with Unicode and a newline. The offline TypeScript fixture saved both NUL-containing values and SQLite text projection omitted the suffix in execution fb4c7851-4b9b-4b3a-9278-5c16e1c89550.
+- The focused frozen runner and subscription cases passed in execution dee730b7-3f91-499b-ab57-0dc45e57764a. The TypeScript refusal and subscription comparisons also reproduced in execution ba6e1908. The review fingerprints match the frozen sources. The existing runner service square covers both refusal and embedded NUL, and the subscription header review remains current.
+- All six protected frozen cases passed in execution 9d18b02e-b787-4472-9da1-7cf9b92bca44, including both private-event exclusions. Strict OpenSpec validation, native preflight, inventory and matrix policy passed in execution 384d7d1b-317d-4b36-a08e-3c2a2043025a. The separate strict contract coverage gate remains blocked on 3,728 requirements in execution c1c825fc-eb5f-4228-93d2-0fdf400d726f. The managed gateway is active, and UTCP manual writes remain disabled.
+
+### Cycle 179. Reject embedded NUL in responsibility webhook identifiers
+
+- Rust rejects an embedded NUL in either webhook identifier with HTTP 400 before storing an event. The offline TypeScript route stored both events, and SQLite length omitted both suffixes in execution e43afc51-708e-43f4-b4a8-7db1f3e822b9. The Rust binary test uses a valid token, verifies that both rejected requests leave the work list empty, and verifies that two valid deliveries with a Unicode revision produce one work item.
+- All eight frozen binary cases passed in execution 55dcd7f2-42b3-45de-9615-9a4719ee05f9, including both private-event exclusions. Live and frozen fingerprints match. The webhook route earns one green square. The existing runner and subscription reviews were refreshed using the repeated TypeScript comparisons in execution 04d3282c-1ba5-41df-b56e-28a58fed0c7c.
+- Native preflight, inventory and matrix policy passed in execution 97ceec7b-3d01-4fe0-a68a-3e1cb252f340. Separate strict contract coverage remains blocked on 3,728 requirements in execution ae57d72c-9408-4cd7-a8d5-24ef82e6e559. The bundled agent-work declaration still requires unbound team-room delivery evidence. The managed gateway is active, and UTCP manual writes remain disabled.
+
+### Cycle 180. Reject embedded NUL in projectless team replies
+
+- Rust fails projectless team delivery before saving an assistant activity or posting a room result when the provider reply includes an embedded NUL. The offline TypeScript route completed delivery and persisted that reply in execution c10bd85a-6074-483e-87a9-1b8e8cb7bfec. The existing TypeScript listener, webhook and team-delivery contract passed separately in execution b287ab86-618c-409b-b804-556bd49c4da6.
+- All nine frozen binary cases passed in execution 69a12bf1-5c91-4bce-ad93-54a982e7c644, including both private-event exclusions. The team fixture uses separate hierarchies and selects an explicit model for each recipient. Both replies reached the offline stub, and the valid Unicode reply appeared in the room and thread activity. The review fingerprints matched the frozen and live inputs. The team message route earns one green square, and execution c48e0dc9-d9e2-47f0-a525-95bd8df7d6ff supplies the repeated TypeScript evidence for the three refreshed reviews.
+- Native preflight passed in execution d526497f-6006-4496-aae8-3b8bdb618d15. Separate strict contract coverage remains blocked on 3,728 requirements in execution a52ece35-96db-4884-ae83-165e47c32e18. The bundled declaration remains pending in the contract harness. The managed gateway is active, and UTCP manual writes remain disabled.
+
+### Cycle 181. Cancel superseded projectless team replies
+
+- While a projectless provider request is in flight, Rust rechecks the saved assignment and handoff authority every 500 ms. A change cancels the request, and the same check still runs inside the final write transaction. The offline TypeScript comparison delivered a reply generated for the previous persona after the saved persona changed in execution 67d98468-70ae-43d3-8cae-34ac0e4af2b1.
+- All nine frozen binary cases passed in execution 4140a61c-a6df-4173-9ca4-d951b7deb6f9, including both private-event exclusions. The team fixture observed the stalled provider response disconnect without an assistant activity or room result, rejected an embedded NUL, and completed a current Unicode reply. Live and frozen fingerprints matched. All six TypeScript comparisons reproduced in execution 224b2f2e-6d1d-430b-899a-ac60e09ea7e0. The existing team route square and three related comparisons were refreshed.
+- Native preflight and matrix policy passed in execution dcfe06ca-9ad5-45d2-8827-9ffdaef61d30, and inventory passed in execution f9e5837c-f11e-4cf9-9b05-4f66ee907c4f. The separate strict contract coverage check remains blocked on 3,728 requirements in execution addbabbe-ac8e-4d7e-85ba-9e7af3d4a5b5. The managed gateway is active, and UTCP manual writes remain disabled.
+
+### Cycle 182. Reject embedded NUL in responsibility peer questions
+
+- Rust rejects the entire outcome before the write transaction if any peer question contains an embedded NUL. The offline TypeScript fixture confirmed that it stored the malformed question in a child work row in execution 75c3ab36-896e-4958-a9ab-d3d35221c756. That run also reproduced the six earlier TypeScript comparisons.
+- The focused Rust contract passed in execution dfb75708-d00c-43bc-8fad-2b2ec1d12bdb. All nine frozen binary cases passed in execution 42eb7892-5fa3-40a2-8e21-a7af3e3de935, including both private-event exclusions. The responsibility fixture confirmed that the mixed batch leaves the previous result and checkpoint intact and stores no child work. The valid batch updates the parent and queues one Unicode question for an authorized peer. The runner and three related comparisons were refreshed, and the TypeScript agent-work source received partial review credit. The four existing green squares already cover these comparisons.
+- Native preflight, inventory and matrix policy passed in execution 7f13ee63-818b-4bb5-82a6-b3f9fa180572. Separate strict contract coverage remains blocked on 3,728 requirements in execution 784fe00b-5bf6-402f-8423-83326722cc70. The managed gateway is active, and UTCP manual writes remain disabled.
+
+### Cycle 183. Reject malformed saved node connection settings
+
+- The Rust node command rejects malformed JSON or invalid saved settings before selecting a gateway or using a credential. It reports a fixed diagnostic and leaves the saved file intact. The offline JavaScript helper returned the same result for a missing file and one with malformed JSON, and decoded valid settings in execution ea4dc83d-c780-4b98-8ba1-53ff07f9668c.
+- All eight frozen cases passed in execution a3a2b820-a9f3-4364-a4b1-aed0ffd8e4d8, including both private-event exclusions. The node cases verified that malformed state leaves the file untouched and creates no node ID, while valid saved state reconnects without a bootstrap token. The unchanged terminal case passed separately with Bash and its library mounted read-only inside the offline container in execution e9d7205c-1ce8-4706-996e-4af75837bcd7. The terminal-state source received partial review credit. The all-green counter remains 27 of 1,297.
+- Native preflight, inventory and matrix policy passed in execution e67a7daa-3956-4e3b-8cbf-e897f0293faa. The separate strict contract coverage check remains blocked on 3,728 requirements in execution e6acab18-9ed8-4a72-9cf7-ea2212c1b574. The managed gateway is active, and UTCP manual writes remain disabled.
+
+### Cycle 184. Reject ambiguous node sign-in tokens
+
+- Rust rejects a sign-in response with repeated access-token fields using the existing invalid-token diagnostic. The offline JavaScript terminal sign-in selected the last token in execution bd29519d-a4ec-4f9f-a04d-792863a67b22. The focused Rust test rejected ordinary, identical and escaped duplicate fields and accepted one valid token alongside unrelated metadata in execution 3b90cb91-7937-401f-a970-b4be7e923c07.
+- All eight frozen regressions passed with unchanged inputs in execution c2462d4f-5c20-4057-9e53-c7518bf3a3b7, including both private-event exclusions and the existing node credential and reconnect checks. The terminal authentication source is partially reviewed. The all-green counter remains 27 of 1,297.
+- Native preflight passed in execution 4a464ddc-10ab-478f-9a9f-ed53722d3757. The separate strict contract coverage gate remains blocked on 3,728 requirements in execution 2d5960f8-8b00-4318-84a0-ed5cc9bc9eac. The managed gateway is active, and UTCP manual writes remain disabled.
+
+### Cycle 185. Require a clear authority in node gateway URLs
+
+- Rust checks the authority portion of an explicit gateway URL before normalization can discard an empty user-info marker or reinterpret a path as the host. It rejects both ambiguous forms before preparing node state and still accepts a valid path containing an at sign. The offline JavaScript terminal setup passed both ambiguous forms to the stubbed node runner in execution 3b5a9790-b941-4f03-a4ca-80b3e22af22e.
+- The focused Rust test passed in execution 79f8c5ae-84d3-43ce-9b09-9c0d1f7d4af7. All eight isolated binary cases passed in execution 4628e79c-5069-4815-8f0e-824088a50fbb, including node admission, saved-state reconnect and both private-event exclusions. The Rust and JavaScript fingerprints matched. The terminal setup source received a partial review.
+- Native preflight passed in execution 6aabd68c-aa1d-4d51-bc8c-555d854ec9e7. Separate strict contract coverage remains blocked on 3,728 requirements in execution 32c98241-88d8-4b0b-929f-bab6f8ebc012.
+
+### Cycle 186. Require a JSON response for node sign-in
+
+- Rust checks for one application/json content type before reading a successful sign-in response. The JavaScript terminal helper accepted the same valid token from both plain text and JSON in the offline comparison, execution e51e758b-396b-4160-9c01-f6364e9c10ed.
+- Both focused Rust tests passed in execution e3610d0f-fe5a-433a-9d19-229dfb3e7569. The content-type check accepts JSON with optional parameters and rejects missing, non-JSON, and repeated headers. The token decoder still rejects duplicate access-token fields. All eight isolated binary cases passed with matching inputs in execution a448142e-b658-448b-b267-2c9718488bc0, including both private-event exclusions. The terminal authentication source review remains partial.
+- Native preflight passed in execution d09b2928-dd5e-4b76-b5aa-8c3bec71032a. The separate strict contract coverage audit remains blocked on 3,728 requirements in execution c33d922f-ef48-4885-81c7-8d99cfd67c22.
+
+### Cycle 187. Reject repeated login credential fields
+
+- Rust rejects repeated top-level username and password fields on password login before verifying credentials. In the offline TypeScript route, the last username or password was used and a session was issued in execution e2c5150a-e767-4d10-8150-eae11b345aa9.
+- All 12 isolated Rust cases passed with matching inputs in execution 7b39ca5b-7d04-4e70-9978-640f47d26ec4. The login fixture confirmed HTTP 400 without a session cookie or access token for repeated fields, and verified that ordinary valid and invalid logins still return their expected responses. Both private-event exclusions passed without broadcast credit. The three Floorplan regressions that share the parser passed, and their TypeScript comparisons reproduced in execution 14f62c8c-f694-477b-b72c-798faa98c1f2. The login route earns one green square and the three Floorplan reviews were refreshed.
+- Native preflight passed independently in execution ac74ba58-6829-4ca0-b31d-ad7288af9545. The separate strict contract coverage audit remains blocked on 3,728 requirements in execution 21504689-96b0-4f28-acdb-a77650c309ef. The managed gateway is active.
+
+### Cycle 188. Validate the event at a sealed chat boundary
+
+- Rust requires the native event at the stored handoff boundary to have a JSON object payload before it imports or replays history. The offline JavaScript switch supervisor sealed object, malformed and array payloads in execution 7b1e7a61-4d8f-4947-85f1-f7b67986a854. Its existing boundary and index test passed independently in execution a861239e-53c2-4685-a296-4a2f357fe814.
+- All seven isolated binary cases passed with matching inputs in execution 32bfb02f-968a-47b5-a213-e3675232ce6f. Check and apply both rejected invalid envelopes without registering history, and a valid object allowed the original message to be imported intact. Both private-event exclusions passed. The switch supervisor received a partial source review for this handoff. The live proxy, backend lifecycle, backup and rollback still need verification.
+- Native preflight passed independently in execution e50b2a09-7cff-44db-b2b3-0d5b816c16ce. The separate strict contract coverage audit remains blocked on 3,728 requirements in execution 0487a29e-8fe0-4006-a11f-2e0ac6d359a9. The managed gateway is active.
+
+### Cycle 189. Add opt-in browser approval to the Rust node command
+
+- The Rust node command can request browser approval explicitly. It uses the authenticated owner decision and saves the node credential only after registration is acknowledged. It requires a JSON response and rejects the application/jsonp media type that the offline JavaScript helper accepted in execution 6811ed3c-68ae-468f-b3ad-15f0469ebf65.
+- All 11 isolated binary cases passed with matching inputs in execution b4ea6ef7-871a-4d7f-8efb-12c4d4668eff. Approval and reconnect succeeded. Denial and local cancellation left no saved credentials. Both private-event exclusions and the existing node admission regressions passed. The nine JavaScript browser-approval tests and the public inventory check passed in execution 921039e9-f37d-4b1f-a5b3-2a4564a1f9ef. The helper received a partial source review. Saved terminal-chat approval checks, terminal-chat setup and legacy probe fallback still need Rust verification.
+- Strict OpenSpec validation passed in execution 6811ed3c-68ae-468f-b3ad-15f0469ebf65. Native preflight and the matrix policy tests passed independently in execution a0db849d-4443-4427-ab18-b52d435c7041. The separate strict contract coverage audit remains blocked on 3,728 requirements in execution dd23be6c-4faa-4f86-8a52-b2878fedf44f.
+
+### Cycle 190. Require a current paired owner for resource-worker discovery
+
+- Rust's read-only worker list requires one-time consent and checks the current saved pairing for the signed-in owner. The offline TypeScript fixture listed an unpaired worker in execution 16f3eef5-cd8d-4938-9f02-06c86e253720.
+- All ten offline binary regressions passed with stable inputs in execution 54c9424d-61e8-47a2-8218-ecb4e3deb4e0. A paired owner could list their worker after approval. An unpaired socket and a different user saw no worker, and deleting the stored credential hid the worker while its socket remained connected. Both private-event exclusions passed.
+- Seven earlier TypeScript comparisons reproduced offline in execution 864ccc15-9d15-49b1-9066-7a51661394af. The existing private question snapshot regression was checked separately against the same frozen source in execution b5e7c498-2149-4a3f-a3fd-f8d594f3bbe8. The partial resource-worker source review covers listing. Status, job dispatch, result collection and background tracking still need native review.
+- Strict OpenSpec, native preflight, inventory and matrix policy checks passed in execution 9625560d-9041-4ce0-8b8c-faa3d621b198. Separate strict contract coverage remains blocked on 3,728 requirements in execution 697c1664-e4bf-4664-a987-3a02fa2e2f9f.
+
+### Cycle 191. Require a recognized event at the sealed chat boundary
+
+- Rust's offline history importer accepts the existing message, stream, and terminal receipt kinds at the saved boundary. It rejects an unrecognized event kind with a JSON object payload before registering imported messages. The isolated JavaScript supervisor sealed all four kinds in execution d0346d12-ca19-4b2d-9ecd-176d68aa36b9.
+- All nine isolated Rust cases passed in execution 3fd4249c-c11e-4b3c-b230-c9a7ff866f9d. The batch checked rejected event kinds and malformed and array payloads in both check and apply modes. It checked the three recognized event kinds and a successful apply. Both private-event exclusions were included. The supervisor source review remains partial.
+- Strict OpenSpec validation and formatting passed. Native preflight, inventory and the four matrix policy tests passed in execution fb761043-8751-4ec0-b016-b327367bec7e. Separate strict contract coverage remains blocked on 3,728 requirements in execution 840f5edb-4d82-464c-8250-f275e6e30cb2. The managed gateway is active.
+
+### Cycle 192. Reject ambiguous project and node choices before creating a session
+
+- Rust rejects repeated top-level `projectId`, `projectPath` and `nodeId` fields on `POST /api/sessions` before writing either a project or a session. The isolated TypeScript route created a session using the last value for each repeated field in execution 303a22f5-4ee8-4f98-8221-6c1f33371ecc.
+- All 13 frozen binary cases passed in execution d757e345-af5c-44b4-bcb6-c7fbeedea71d. Rust returned HTTP 400 even for equal values and an escaped key. Row counts stayed unchanged. A valid request created one session and one project. Ownership checks and both private-event exclusions passed. The five earlier comparisons affected by shared parser and route changes were repeated offline in execution 4ea79604-8a72-4430-abc5-4c6bdc32bd5a.
+- Native preflight, inventory and the four matrix policy tests passed in execution 104774f0-b16c-45b6-832c-7c3742489d61. The separate strict contract check still blocks migration on 3,728 requirements in execution b8368c61-2a4a-46b8-8137-650959d85145.
+
+### Cycle 193. Reject ambiguous project destinations when moving a chat
+
+- The isolated TypeScript route used the last projectId, even with an escaped key, in execution d187cb78-7a96-4b2d-8e5f-90a7b99621bf. Rust checks the raw JSON before moving a chat. The regression reads the saved project after each request.
+- The build queue timed out in execution c2528dc0-a176-4371-83a0-8957c638742d. The refreshed batch in 6b5d77f4-4ef2-49ff-aa50-45295b44b429 failed verification because the team delivery code changed after the snapshot. Neither run supports new credit. The offline TypeScript team fixtures still saved an embedded null character and delivered a reply after a persona change in execution 4db28a29-5dbb-48b6-aed5-bdded75d6b7f.
+- Execution fd90cfd9-8a49-451b-9135-38a3a1d4e7ae regenerated and checked the inventory. Only ten chat.ts line references moved. All 22 inventory and matrix policy tests passed with 754 public mappings and both private exclusions. Native preflight flagged four changed skill selection references in ba7dce38-0f08-495d-b150-bde890571540. Separate strict contract coverage reported stale inputs and 3,728 pending requirements in c4273317-2cb4-4fff-be88-0b27b4bb3fcf.
+- Execution c45dc275-2a65-4234-b23e-329e4ef6b136 failed the final comparison because the application, team routing and migration inputs changed. Execution 42cb4c9b-3992-4ff3-bda1-efc17daf2730 then timed out before compilation. An isolated mail build held the queue with four other commands waiting when inspected in d8432280-00f4-4680-81e3-d5ecec3f48cc.
+- The twelve offline reference comparisons in ebf97126-cadf-49c5-bb9c-a05f58b36b94 and three in 3085866d-985c-4314-8506-39b7a5546cb0 reproduced the earlier behavior. Execution 5518b935-14c0-4040-a3c8-44a76b7a9edd passed both session OpenSpec validations but detected a stale matrix. Eleven reviews still need matching Rust evidence.
+- The frozen move test rejected duplicate destinations, including an escaped key paired with null. Reading the chat confirmed the original project was intact. The single destination control succeeded. The fresh TypeScript comparison used the final value in execution 0efaad48-28db-42a5-bc19-8703159e199c. After the joint verification below, the checked matrix reached 30 of 1,298.
+
+### Cycle 194. Reject repeated sharing decisions before changing member access
+
+- In the offline TypeScript fixture, repeated sharing keys exposed a private chat to a project member. Reversing the choices with an escaped key revoked access. The single boolean control also succeeded in execution ebf97126-cadf-49c5-bb9c-a05f58b36b94.
+- The Rust check is scoped to the session sharing route. The regression checks the stored choice and the member's access after each request. The sharing and move cases will use the same frozen build. Neither change earns credit before verification.
+- The frozen Rust test rejected repeated choices in both directions and left member access unchanged. A single top-level choice still worked alongside nested metadata. The TypeScript replay in 0efaad48-28db-42a5-bc19-8703159e199c granted and revoked access according to the final field. Rechecking the matrix after this review gave 31 of 1,298.
+
+### Cycle 195. Require the replacement desktop to register before listing it
+
+- Each Rust list request required fresh owner consent. The original socket could update sharing. A replacement socket stayed hidden until it registered for file access, and terminal access stayed denied. The other account and the owner after credential removal saw no worker. In the isolated TypeScript comparison a3d06511-f250-40a3-927b-5f7020a840ad, the list used the old registration before the new socket registered.
+- In execution 00b8469b-d4a2-41ac-bd96-6e8041b5ff7c, all 17 isolated cases and the private question snapshot passed. The wrapper failed its last check against two older hashes. Review found a terminal authentication probe and a notification snapshot change. Both were already in the tested build. Execution d09351b9-88b8-4bd4-9f58-dbd0045699e3 verified all 18 exact logs, executables, frozen inputs and live comparison files. It also ran the authenticated one-time approval regression and confirmed that the manual writer remains disabled. The offline consent, cancellation and ownership comparisons ran in 523a60fc-9ea1-4994-9c0b-699685642237.
+- Execution 6e0cd562-813a-42a0-a46e-de47919c9450 checked 14 earlier comparisons and three new ones against the tested snapshot. Execution 2cb8924d-007b-4156-b800-96cf906226d1 regenerated and checked each cycle in order. All 32 of 1,298 green squares have current review inputs. The inventory check e303e763-9de1-47cd-8f77-b8b561bdfd04 preserved 754 public mappings. The two private checks keep chat.shutdown and resource.worker-changed off the socket and earn no broadcast credit.
+- Native preflight in 3e6788b7-4008-442a-8e69-9699b6c55a9d identified three changed skill selection references. The separate strict contract audit in 50f8eb0a-9f08-472b-96be-85f389dd7493 reported 3,757 pending requirements after the inventory refresh. Migration remains blocked.
+
+### Public and private test mappings · 2026-12-29
+
+The matrix counts 754 public behaviors and two private WebSocket checks. The API inventory retains the original statuses. The recovery checkpoint and desktop notification must stay off the wire. The frozen batch `matrix-batch-vpum20qy` passed both exclusions and verified the current blueprint, health and export assets in the generated viewer. The matrix rejects conflicting evidence, and the inventory checks for new senders.
+
+The reference inventory includes the worker skill module and its tests. The TypeScript suite and native run `cargo-runs/run-PcdF3A` cover the ranking fallback when a relevance score is required. The initial Rust test attempts for the new cases timed out before build admission. The gateway compiled with tests enabled, and the refreshed coverage audit accepted the inventory. Test execution and the separate replacement gates remain necessary.
+
+### Cycle 196. Reject repeated fields in session updates
+
+The offline TypeScript route used the last name, node, provider, model or reasoning effort. One request changed the title as a side effect. Rust checks the decoded fields before updating a session. The regression checks saved state and allows nested metadata. Execution 2e4d1f9b-2795-4ce2-9a7b-471002e2b21d timed out during admission. A separate node credential build held the queue. No Rust test ran in that attempt.
+
+The address bar no longer makes a preview session request. Execution ba69076f-5758-4fbc-b94a-dbd16fd80d94 regenerated the inventory and verified that only that caller changed. The matrix check retained 23 of 1,298 green squares.
+
+### Cycle 197. Validate legacy Git branch markers
+
+Git marks current and linked branches with an asterisk and a plus sign. Rust now requires a recognized marker and lowercase hexadecimal revision, accepts the reference whitespace rules and skips empty worktree paths. The isolated TypeScript parser accepted an invented marker in execution 8195a8d7-58f7-4b71-a0e6-56722d548ecf. The paired-device regression includes both valid markers and the malformed row. The matrix stayed at 23 green pending the binary run.
+
+### Cycle 198. Keep paired provider selection scoped to the owner
+
+A move checks the signed-in user, destination and active device capabilities separately from local process availability. A foreign private account cannot become selectable when a device advertises its ID as a generic capability. The isolated TypeScript helper accepted that ID in e005ac94-fffd-47f0-81ce-e82f21c4023c. The new tests cover disposal, denied local launch, owner selection and a foreign account. Changes to the shared application made three more comparisons stale. The matrix showed 20 green.
+
+### Cycle 199. Isolate offline command fixtures
+
+The offline runner mounts checked, read-only command fixtures only for the exact cases that need them. Git stays separate from the Rust executables. Writable mounts still prohibit execution and containers have no network. The reconnect case uses a private home and one gateway. The streaming case waits for subscription and uses an advertised read-only tool in Ask mode. The terminal test measures the actual terminal dimensions.
+
+Execution 0db366fd-02b3-49cc-99e5-ffce24e3e6be passed 24 runner and review tests. The review check reported 15 stale comparisons. The archived streaming probe in 8cc8c605-98c9-4a05-8372-4609fb559ace delivered deletion to the owner and no private frames to the other account. The fresh TypeScript replays in a974feca-7a82-484c-8ea7-0bd08afe2121 and 4fd55104-c43a-4f10-b90b-1ce1ee6cf2ba confirmed the reference results. Fresh Rust evidence is still required.
+
+Execution cf550ca8-1885-42f6-bdc1-0b8c320039df regenerated and checked the matrix after each change. It preserved all 910 links, 754 public mappings and both private exclusions. The latest result was 17 of 1,298 green. Neither private event earns broadcast credit. Native preflight 44e60146-492e-4670-8ab6-72491d864fba reported three changed skill selection references. The separate strict contract check b59979b9-4d0e-44c7-bffb-022c7467617f found 3,758 pending requirements. Migration stays blocked and manual writes stay disabled.
+
+The combined run 15bcc1c3-62da-438c-a73f-2c409282c9de timed out before compilation. A separate Cargo test held the shared build lock throughout admission. No case ran and none of the 15 stale comparisons received credit.
+
+### Cycle 200. Give offline tests their expected private directories
+
+Eight suites use directory names that differ from their binary names. The runner replaces each unused mount with the exact fixture path. It keeps the same mount count, private mode, size limit and execution restriction. The regression in 58cb1ae9-7dd6-4972-9b0f-41998f70d241 reproduced all eight failures. Execution 673793f3-62dc-46cb-ba58-b44f08e33e38 confirmed the directories accept data and refuse script execution.
+
+### Cycle 201. Scope Git to local repository cases
+
+Nine additional repository tests receive the verified read-only Git executable. The two existing worktree tests keep their original checks. In 583c27b6-3ab8-49a4-9413-943ff7c2dc86 all nine containers created local commits and worktrees. Four wrapper tests and a similar name had no Git. The archived plan binary passed ten isolated cases in fd042262-521e-471f-bcc2-c52d3e801ab6. This diagnostic uses an older gateway.
+
+### Cycle 202. Keep the route test commands read-only
+
+The graph index, simulated SSH and maintenance tests use the same script bytes as before. Each isolated test checks its exact path and compiled content. Execution 0881659e-5cf5-464b-8a0c-e55d37a5a547 verified graph extraction, simulated deployment output, maintenance failures and rejection of an unexpected secret or incorrect environment. The containers stayed offline and writable mounts still blocked execution.
+
+### Cycle 203. Limit test trust to the credential check
+
+Only the Ollama cloud verification case receives its read-only test certificate. Execution dcff7917-c4c4-48f5-90d5-3a403b29bacc confirmed the digest, denied access in a neighboring case and verified that the runner mounts no server identity or global trust override. All 27 runner and review regressions passed in the temporary copy. These fixture changes earn no comparison credit. Fresh binary verification remains pending.
+
+Execution 83479039-0c5d-4403-b63a-4dc3d45647f6 regenerated and checked the matrix after each change. All four checks retained 17 of 1,298 green squares. The live runner passed 27 tests and the matrix passed five tests. Execution 2e1caad8-dc35-42db-a810-46821d5a298a verified the inventory. All 910 links, 754 public mappings and two private exclusions remain intact. Private events receive no broadcast credit.
+
+Native preflight 57e8e371-5a49-4da2-99d8-52cb88679e47 flagged three changed routing and skill references. The separate strict contract check 21c2b624-8720-41f9-9f1a-f817fb38f8d9 reported 3,758 pending requirements. Migration stays blocked. Manual writes remain disabled.
+
+Execution 2dd4ad7d-0fd7-4da4-ac3f-56e0d7bfce6c passed all ten focused tests. The UTCP checks covered the original owner's individual decision, expiry, cancellation and another stored-owner and snapshot check after acquiring the lock. The provider checks covered remote capability matching and denial of a local launch. Manual writes remain disabled.
+
+### Cycle 204. Separate the registry check from node updates
+
+In the isolated copy, the two commands named npm have different read-only paths. Execution c203104a-4be5-467a-9b7a-c4de7e87b824 matched the original byte order mark and version 0.2.20 and rejected six incorrect calls. The TypeScript route returned 401 to a guest and the current version to the owner in 2a2f96bc-8465-44ed-b314-ff19d6096f08. The Rust binary check is pending.
+
+### Cycle 205. Reject conflicting reset requests before provider launch
+
+The offline TypeScript route passed the last operation key and credit identifier to the simulated service in e03ae3dd-07f5-4c53-8477-ef4fc1e2c214. All four requests succeeded, including escaped duplicates after null values. The same execution confirmed the reference update inspector still accepts a linked runtime file.
+
+The staged Rust change checks both decoded fields and tests that the simulated provider never starts on a duplicate. The nested control checks the actual parameters delivered to the provider. Execution 5f4c1942-f4b2-40d1-b977-751a443de500 verified the simulated provider command and isolation from the update test. Both gateway comparisons still require fresh binary evidence because they share a test file.
+
+### Cycle 206. Separate installation from periodic version checks
+
+The offline copy gives the installation test its own command pair. The periodic version case receives only the version probe. The first repeated preparation tried to overwrite a read-only command. The revised runner checks the source, staged bytes and permissions before reuse. Execution ad1c48f5-6a7b-4a4b-ade6-c1fcda4a9184 passed 28 checks and both disconnected command probes.
+
+The patches remain separate from the running binary batch. Rehearsal 3f8e4b2c-af7c-4800-99c8-b2b301f28f3a regenerated and checked the matrix after each patch, passed the inventory and five matrix tests and preserved all 910 links, 754 public mappings and both private exclusions. The rehearsal counted 17, 16 and 16 green squares respectively. The shared update comparison lost freshness in the copy. No comparison credit was granted.
+
+Native preflight 429d763c-ce94-44f8-8d2f-7f72f7ced3c4 still reports three changed routing and skill references. Separate strict coverage dcdbb971-7c36-4613-9fbf-0bfffd250154 reports 3,758 pending requirements. Migration stays blocked.
+
+The live changes for cycles 204 through 206 landed after the prior run finished. Execution 870f328b-f87d-4716-817d-972453e44aa1 passed 87 of 90 cases. Node credentials, provider usage and secret requests failed. Three Rust files also changed during the run, so the results are diagnostic only. The first owner reference intercepted two background version checks. Execution a8bf7826-d3e5-46fa-8308-3cdeca530121 reran the owner and reset references in test mode with the network guard active. Both made zero fetch attempts. All four duplicate reset requests still reached the simulated provider.
+
+### Cycle 207. Reject repeated installation choices
+
+The offline TypeScript route invoked the simulated installer for both plain and escaped duplicates in 578360c1-8afb-47f5-8199-6486fe2c5645. Rust checks the decoded installId before launch. The regression checks for an absent command marker on rejection and verifies that a nested control still installs. Execution 80358b16-fdf1-450d-802c-507f193cf0f4 tested the read-only installation command and the restriction on executing writable files.
+
+### Cycle 208. Reject repeated skill switches
+
+The TypeScript route disabled the skill on both ambiguous requests in 822760ff-15a9-4a80-a8af-85308840ee60. Rust rejects repeated enabled fields, including an escaped name after null. The regression reads the saved record after rejection and still checks valid updates.
+
+### Cycle 209. Create the GitHub App test identity offline
+
+The test uses the isolated image's built-in Node crypto support. Execution 87765465-ed2b-4fa1-b6d5-0a5a5453102f generated two different ephemeral identities, verified a signature with the matching key and rejected it with the other key.
+
+Execution 9949de69-8177-4bf8-b82d-957c7b7fa74f regenerated and checked the matrix after each of the six live changes. All 910 links, 754 public mappings and both private exclusions remained intact. The runner and review tests passed 28 checks and the matrix passed five. Inventory ba861bc5-3b3c-4958-92a0-d969de94355c passed. The tool mount and shared update test changed, leaving 15 of 1,298 green and 17 reviews needing new evidence. No private event receives broadcast credit.
+
+Native preflight c7bdcf39-0cab-484e-9639-2887201ede23 found three changed routing and skill references. Separate strict coverage 6fa89458-586f-40bf-bb71-950543c63b66 found 3,758 pending requirements. Migration stays blocked and manual writes stay disabled.
+
+### Cycle 210. Isolate Git consent commands
+
+In a separate copy, the forge and fetch tests use read-only commands and store receipts in a private writable directory. Execution 1a2e79ee-d68e-435d-a515-728de26c72dc exercised both commands offline and checked the simulated owner token, destination and local fast-forward behavior.
+
+### Cycle 211. Check both owners after node revocation
+
+The staged regression checks exactly one account per user initially and both of each user's own accounts after creation and revocation. Each profile must use the fallback node name. The guarded TypeScript reference returned the same private account sets.
+
+### Cycle 212. Verify the saved session before an empty refresh
+
+The staged test checks the second user's single Ollama profile, clears that user's session through the authenticated route and verifies the API key remains. It retains the empty forced refresh check. The reference returned one profile before clearing and none afterward.
+
+### Cycle 213. Check secret ownership before validating the answer
+
+The reference returned 404 for both a missing request and another user's pending request. It returned 400 for an empty answer from the owner of a pending request. The staged tests check these exact responses and the outstanding request counts.
+
+Rehearsal c32710c3-ab5d-40f6-a2b4-c45632d1b6ba checked the matrix after each of cycles 210 through 213 in a separate copy. An independent reminder test edit changed no mappings. All 910 links stayed identical, including both private exclusions. Inventory, 29 runner and review tests and five matrix checks passed. Each rehearsal retained 15 green squares. Live integration and fresh isolated binary runs are still required.
+
+Execution 579f3aeb-397e-4612-9cd8-193fde639d82 tested floor plan status offline. TypeScript used the session folder when the path was absent and rejected a blank path. It made no fetch attempts. Execution 25c0cfc7-61ca-4c88-bb8d-f9d9e881e51a found a new SSH target check in the live tool route after the eight-case snapshot. That snapshot cannot establish fresh review evidence against the current files.
+
+The next combined plan retains all 249 mapped binary cases, two supplemental cases and seven separate tests. Execution f0b40aa5-b0bb-4a1b-8c0c-64289a91e3cc confirmed the focused selection covers the three prior failures, both Git consent commands, the floor plan comparison and both private events. Six cases still need offline fixtures.
+
+The eight-case run cbc76544-51c2-4f66-bde1-50ccf476738d exhausted the 900-second queue limit before compilation. The admission record in cycle-214 identifies the other build holding the lock. No test passed or failed in that run.
+
+Cycles 210 through 213 are now in the working tree. Execution 5791e639-79da-4336-99ff-ea392ce3fc40 regenerated and checked each matrix, then stopped on a changed reminder test. Comparison 227685ae-be24-41a4-b1aa-bc88dfc4c781 found additional ownership checks there. The integration check retained that edit and verified the other test files and all 910 links against rehearsal.
+
+### Cycle 214. Keep provider authentication commands out of writable storage
+
+The two Agent Client Protocol tests now use separate, read-only commands for status and login. The login test records its results under the isolated gateway home. No command needs execute permission on writable storage.
+
+Offline comparison f1f96d93-3f57-46d8-8432-6c697a9dcfcb matched the original six agent replies and four provider commands, rejected leaked gateway settings and confirmed that the private directory rejects execution. The runner and review suites passed 29 tests and the matrix passed five checks both before and after the provider change in 34fcb0ef-1a97-4d3c-8d49-13204f96e642. That execution stopped at its final checksum because paired tool tests changed concurrently. The live route retained its SSH check. Execution fb4963db-99c1-49b7-85e5-66e86fc91cb9 repeated the floor plan reference against the new inputs and reproduced the blank-root rejection with zero fetch attempts.
+
+Inventory e2f59425-7d6b-4315-857d-08f7d96084ee passed with 754 public mappings and both private exclusions. The guarded 34-case selection includes both exclusions, the three prior failures and both provider cases. Execution 90aad0e7-9f15-4b1a-a4b7-fd8493611c35 checked the offline command plan for the seven separate tests and the private question snapshot. Four mapped tests still need fixtures for Git and browser operations.
+
+Native preflight 252e42d1-5088-430a-8d3c-c8007eca0e82 passed for all 540 source paths after three concurrent ledger downgrades to partial. Only 317 have verified entries. Strict coverage 1131da19-d458-4de6-9f6b-4af51d208683 still reports 3,758 pending requirements. Review check a30a2303-5f0c-4485-bd75-238589a70d7c found 17 stale comparisons. The matrix remains at 15 of 1,298 green. The binary batch and review are outstanding. Private events receive no broadcast credit. Manual writes remain disabled and migration is blocked.
+
+### Cycle 215. Bound the runtime for offline browser tests
+
+The profile and preview cases use Python scripts to simulate a container engine. The staged runner gives each case only its own original script and read-only copies of the interpreter and selected libraries. Preview sockets use private, non-executable storage. The test container has no engine socket or external network access.
+
+Execution 8e130711-9093-4740-8c00-6578aed2c1a8 reproduced the original profile status, full-capacity response and preview creation, inspection and removal. The scripts rejected leaked settings and port publishing. The runner rejected changes to the interpreter and two libraries. A separate rehearsal in 6c0ca36f-702e-46d0-bb59-20d858bb633a passed 30 runner and review tests and five matrix checks. It regenerated and checked the matrix with 754 public mappings, two private exclusions and 15 of 1,298 green squares. This verifies the fixture behavior only. The two exact browser binaries still need to run.
+
+Execution fe4775bc-5f1f-4ed2-b2b6-0bbd0e763055 retained all 910 links. A concurrent reminder test edit adds rollback and privacy checks. The snapshot also predates work in reminder and plan services. None of the 17 stale comparisons refers to those edits. Execution f46314dc-1296-4042-a442-badaaf15252c checked the separate test selection against the frozen and live inputs. It does not certify the changed code.
+
+Native preflight dfae2afd-3aec-4379-b15b-0124b3ab0464 passed for 540 paths. Strict coverage 99212c42-cd76-4558-8b57-8b3d630c9e30 still blocks migration with 3,758 pending requirements. Review check 38868f44-4ad6-4008-b8ae-1285b0aff4d3 still needs 17 fresh comparisons. No new credit was awarded. Manual writes remain disabled.
+
+Inventory 2ff17ef2-867b-4a30-99ac-7df0bd0add64 and live regeneration and check 95c1910b-5ccf-428c-a44e-19c128b11205 passed. The 34-case job 895ed1d9-0693-4903-ac17-210d37dfc84f timed out before compilation. Execution 9f7af040-14ac-451b-aedd-90d0e305a85d recorded the competing Cargo holder and four waiters. Automatic approval review rejected the shared runner update. Execution ff3154cc-b6f7-476d-b3fe-5584903c7e12 confirmed the files remain unchanged. The browser patch and rehearsal evidence are in the cycle-215 artifact directory. Neither browser case receives execution credit.
+
+For the next two pull request cases, d0b4b309-99b0-4ea1-8e86-6e87508efb1d checked that read-only copies of system Git can perform local push and fetch in the disconnected fixture. The stored branch contained the expected data. The test did not use a remote forge or change the project repository.

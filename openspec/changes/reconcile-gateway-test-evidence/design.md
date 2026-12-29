@@ -1,0 +1,83 @@
+## Decisions
+
+Retain the public native mapping count independently. Include each governed private check exactly once in the broader count of entries with a mapped test. Keep its original inventory status and evidence and never infer a broadcast. Fail closed on missing, conflicting or unknown evidence. Keep the separate improvement score unchanged by mapping classification.
+
+Compare TypeScript behavior with the corresponding Rust implementation and run relevant tests before updating a verified fingerprint. Preserve unresolved limitations, even where individual routes already have passing tests. Keep source review independent of the interface count.
+
+## Source corrections
+
+Use shared skill routing rules and compare results with the live TypeScript helpers. Keep bundled identity across plugin collisions. Test provider task and email normalization at the native boundaries. Validate occupancy counters as safe JavaScript integers before invoking provider compaction. Preserve optional agent identity fields through attention delivery. Separate configured realtime microphone hints from the default transcription hint and preserve explicit context-window overrides.
+
+## Differential review
+
+Compare production functions on the same fixtures, using local services and in-memory databases. Match JavaScript regular expression boundaries for transcription, and treat provider compaction as retryable only when the input describes that specific condition. Keep systemd process scope selection separate from private account sandbox setup. For monthly usage, test both sides of the warning and overage thresholds. Do not send live requests to providers or modify account settings to validate these contracts.
+
+The source review covers the behavior of each named reference. Attach checks that actually exercise it in native code. Where a reference delegates behavior, record the corresponding runtime caller, including injected transports. Keep unresolved device, host and integration work visible in the affected entries.
+
+A recovery notice must distinguish an oversized item from an unavailable evidence store. Build boundary cases locally in the two test drivers to keep the request transport small. Confirm failed writes do not leave a recoverable record in memory.
+
+## Provider usage
+
+Use the existing usage transport and per-service refresh cache. Keep OpenRouter usage transient and scoped to the current account and credential fingerprint. Report only the usage and remaining limit. No backend URL may redirect a usage request or receive a different provider's credentials. Use synthetic responses to verify error handling, caching, profile filtering and model eligibility offline. Keep credentials out of decisions, logs and errors.
+
+## Provider session context
+
+Keep only recognized compaction commands and safe occupancy counters on the reusable ACP transport, bound to both session identities. Use the same supervised request loop, owner controls, approval checks and notification drain as a normal prompt. Finish compaction before accepting steering for the user prompt. Reuse the reference cooldown and failure backoff. On success, wait for a new occupancy observation. Keep measured token usage separate from occupancy. A settled provider failure may continue to the user request. On cancellation, quota denial or an unsettled timeout, discard the transport and prevent automatic resubmission. Use scripted peers and synthetic usage. Never issue real provider requests from the tests.
+
+## Plan state and dispatch
+
+Factor the task transition rules and status precedence out of the store. Guard state changes with the expected task state and attempt identity in the transaction. Record verification before a successful settlement and roll both writes back if settlement loses ownership. Apply dependency changes in the saved topological order, including recovery from a blocked prerequisite. Compare the Rust rules to the original TypeScript functions on every pair of states and every subset of task states. Exercise the real SQLite dispatch queue with simultaneous running, verifying and winding-down executors, conflicts, priority, worker limits and owner halts.
+
+## MCP tool names
+
+Keep the set of names permitted for the current caller together with that caller's disabled tool settings. Resolve the name within that scoped set before enforcing disabled settings. Prefer the exact registered name for dotted requests and the legacy dotted form for underscore requests. Only list an alias that resolves to its own tool, never a conflicting alias. Keep disabled descriptors out of Code Mode and dispatch. Check the listing, execution log and tool card label against the TypeScript registry using local fake tools.
+
+## Canonical paths and storage
+
+Separate an already trusted root with no aliases from the ordinary project policy that permits some internal links. Check the trusted root, each existing component and the final existing ancestor before a write. Retain the descriptor-based filesystem boundary on every operation. Use temporary project fixtures for changed roots, dangling links and valid new paths. Compare the current migration sequence using disposable databases without enabling any implicit production database path.
+
+## Automatic loop progress
+
+Compare the live file reader with the TypeScript observer using the same scoped files. Test the dispatcher tracker on a real in-memory session with a local notification recorder. Keep file size, link, project and node checks in place. Detect atomic replacements by file identity. Ignore unchanged measurements, preserve the last good value on failure and notify only the session owner. Use JavaScript whitespace semantics for unit validation.
+
+## Internal chat requests
+
+Direct, queued, question, loop and terminal dispatch all use the same Rust turn owner. Compare its provider transport with the reference internal request headers. Check both catalogs, preserving the bound port, mapping unspecified listener addresses to the corresponding loopback, and using the turn token. Keep the token local to the test process and deny reuse after release. Use no external requests.
+
+## Settings grants
+
+Use the trusted runtime mode from the provider turn to sign and verify settings access. Default missing modes to supervised. Preserve the existing request restrictions, explicit session checks, owner checks, single-header requirement, deferred-only listing and consent checks. A caller cannot select its own proof mode. A changed scope requires a matching signature. Disarm access on restricted turns and while parked. Compare with the TypeScript implementation using only generated test data and the existing cryptography library.
+
+## Private terminal state
+
+Compare saved JSON in both directions across the Node helper and the Rust node command using disposable files. Check owner, permissions, regular file type and the 16 KiB limit. Preserve Rust's stricter rejection of hard links, untrusted parents and malformed settings. Reject a saved connection too large to reopen before replacing its predecessor. Use the existing atomic writer and check cleanup when the rename fails. Keep the separate terminal login workflow and noninteractive primary link compatibility in their own reviews.
+
+## Audit inputs
+
+Compare key classification and nested audit values with the reference using synthetic strings. Check normal fields and header fields separately, including identifier exceptions and the depth limit. Preserve the stronger compact proxy authorization protection on the Rust side. Apply the same restrictions to stored templates and discovery without enabling any network or vault traffic. Keep execution data intact.
+
+## Messenger bundling
+
+Run the reference wrapper and the native build plan against copies of the real adapter with the real local Bun executable. Compare emitted bytes from the same package root and keep the SDK's native dependency external. Exercise empty and explicit build command overrides and nonzero exits with local executables. Leave the production package entrypoint unchanged.
+
+## GitHub App connection checks
+
+Use the existing authenticated GitHub port and its per-owner operation lease. Add the verification action to the same current-agent resolution flow as status and test. Keep the legacy tool as a high-risk, consent-gated connection test. It cannot resolve the agent environment. Use the existing bounded effect and the configured API origin for every request. On verification, check the App identity first and then validate the stored installation when present. Search only for a missing installation or after its lookup returns 404. Accept a single active installation for the same App. Keep a failed lookup's diagnostic if discovery cannot resolve it. Compare the stored revision before applying each response and before using a verified connection. Invalidate stale tokens on a changed installation or rejection. Test with synthetic identities, temporary stores and deterministic response scripts.
+
+## Catalog ownership
+
+Use one UTCP owner predicate for registry discovery and catalog rendering. Carry the trusted caller from the turn into a second check at the catalog boundary. Test intentionally overbroad registries on both local and MCP entrypoints. A query, direct name, page or schema selector must never bring back an excluded descriptor.
+
+## Explicit terminal targets
+
+Match the reference's distinction between an absent SSH field and a present field. Preserve project move destinations. Reject conflicting device and SSH selections before touching a device. Clear inherited device selection when handing an SSH request to the gateway terminal policy. A gateway terminal implementation without SSH support must reject the request before starting a process. Do not grant new execution authority or connect to a remote host during verification.
+
+## Pull request response parity
+
+Run the TypeScript service with a fake command runner. Feed the same records into Rust summary and detail conversion and compare the entire visible result. Check whitespace, missing values, numeric coercion and empty arrays. Keep strict repository, PR number, output size and revision checks at the transport boundary. Capture write requests at the authority boundary without issuing any live changes. Exercise the conflict engine only with disposable local repositories.
+
+Keep saved worker resolution on the existing database and provider registry. Live profile edits invalidate a frozen selection before work can resume. Compare report validation on the same JSON inputs before applying additional native workspace and credential checks. Reject positional arrays wherever a report or artifact object is expected. Keep credentials masked before trimming excerpts and never allow a model to set verification state.
+
+Resolve script aliases only for MCP sessions. Use the complete registered and scoped names to find collisions before filtering disabled names. Search and lookup still expose only the current session’s permitted catalog. Direct provider scripts retain canonical names. The isolated worker has no access to the registry or the execution identity.
+
+Use local Node protocol fixtures for the question and workflow agents and insulated fake Docker commands. Continue to verify every input using the frozen manifest. Only the exact voice cases use a bundled copy of the TypeScript service to drive their loopback comparison. No network, Docker control socket or real provider credentials enter the test containers.

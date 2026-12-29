@@ -62,6 +62,7 @@ pub(in super::super) fn redact_response(value: &mut Value, key: &str) -> bool {
             Value::String(text) => {
                 if text.contains(key) {
                     *text = text.replace(key, marker);
+                    return !text.contains(key);
                 }
                 true
             }
@@ -81,6 +82,22 @@ pub(in super::super) fn redact_response(value: &mut Value, key: &str) -> bool {
         "[redacted]"
     };
     !key.is_empty() && redact(value, key, marker, 0)
+}
+
+#[test]
+fn utcp_response_redaction_rejects_reformed_credentials() {
+    use serde_json::json;
+
+    let mut ordinary = json!({"values": ["prefix synthetic-key suffix", 5]});
+    assert!(redact_response(&mut ordinary, "synthetic-key"));
+    assert_eq!(ordinary, json!({"values": ["prefix [redacted] suffix", 5]}));
+
+    let mut credential_in_name = json!({"nested": [{"synthetic-key": "unchanged"}]});
+    assert!(!redact_response(&mut credential_in_name, "synthetic-key"));
+
+    // Removing the original match must not create another across the join.
+    let mut joined = json!({"nested": ["[[rr"]});
+    assert!(!redact_response(&mut joined, "[r"));
 }
 
 #[test]

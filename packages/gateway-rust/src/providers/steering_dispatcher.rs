@@ -7,19 +7,42 @@ use serde_json::{Map, Value};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
-/// A queued steer remains retractable until a receiver takes it for delivery.
-/// The turn holds weak references only, so closing the channel drops pending work.
+/// Keep delivery state through turn settlement without keeping queue messages alive.
 #[derive(Default)]
-pub(crate) struct PendingSteers(Vec<(String, std::sync::Weak<SteeringTicket>)>);
+pub(crate) struct PendingSteers(Vec<PendingSteer>);
+
+struct PendingSteer {
+    id: String,
+    ticket: std::sync::Weak<SteeringTicket>,
+    delivery: Arc<Mutex<SteeringDelivery>>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum SteeringDelivery {
+    #[default]
+    Queued,
+    Attempted,
+    Withdrawn,
+}
 
 #[derive(Default)]
 pub(crate) struct SteeringTicket {
-    withdrawn: Mutex<bool>,
+    delivery: Arc<Mutex<SteeringDelivery>>,
 }
 
 impl SteeringTicket {
+    #[cfg(test)]
     pub(crate) fn withdrawn(&self) -> bool {
-        *self.withdrawn.lock().unwrap()
+        *self.delivery.lock().unwrap() == SteeringDelivery::Withdrawn
+    }
+
+    pub(crate) fn begin_delivery(&self) -> bool {
+        let mut delivery = self.delivery.lock().unwrap();
+        if *delivery == SteeringDelivery::Withdrawn {
+            return false;
+        }
+        *delivery = SteeringDelivery::Attempted;
+        true
     }
 
     /// Block the receiver across the queue commit. A failed write must leave
@@ -28,26 +51,39 @@ impl SteeringTicket {
         &self,
         commit: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, E> {
-        let mut withdrawn = self.withdrawn.lock().unwrap();
+        let mut delivery = self.delivery.lock().unwrap();
         let result = commit()?;
-        *withdrawn = true;
+        *delivery = SteeringDelivery::Withdrawn;
         Ok(result)
     }
 }
 
 impl PendingSteers {
-    pub(crate) fn register(&mut self, id: &str) -> Arc<SteeringTicket> {
-        self.0.retain(|(_, ticket)| ticket.strong_count() > 0);
-        let ticket = Arc::new(SteeringTicket::default());
-        self.0.push((id.to_owned(), Arc::downgrade(&ticket)));
-        ticket
+    pub(crate) fn track(&mut self, id: &str, ticket: &Arc<SteeringTicket>) {
+        self.0.retain(|entry| {
+            entry.ticket.strong_count() > 0
+                || *entry.delivery.lock().unwrap() == SteeringDelivery::Queued
+        });
+        self.0.push(PendingSteer {
+            id: id.to_owned(),
+            ticket: Arc::downgrade(ticket),
+            delivery: ticket.delivery.clone(),
+        });
     }
 
     pub(crate) fn find(&self, id: &str) -> Option<Arc<SteeringTicket>> {
         self.0
             .iter()
-            .filter(|(key, _)| key == id)
-            .find_map(|(_, ticket)| ticket.upgrade())
+            .filter(|entry| entry.id == id)
+            .find_map(|entry| entry.ticket.upgrade())
+    }
+
+    pub(crate) fn take_undelivered(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.0)
+            .into_iter()
+            .filter(|entry| *entry.delivery.lock().unwrap() == SteeringDelivery::Queued)
+            .map(|entry| entry.id)
+            .collect()
     }
 }
 

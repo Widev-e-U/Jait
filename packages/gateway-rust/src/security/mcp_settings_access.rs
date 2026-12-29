@@ -1,6 +1,7 @@
-//! Node-compatible proof for a supervised CLI's deferred settings tools.
+//! Node-compatible proof for a CLI turn's deferred settings tools.
 //! This is an additional binding on a short-lived authenticated turn. A
 //! standalone signature is never an authentication token.
+use crate::providers::contracts::RuntimeMode;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use jsonwebtoken::{Algorithm, EncodingKey, crypto};
 use subtle::ConstantTimeEq;
@@ -26,8 +27,14 @@ fn mac(secret: &str, owner: &str, session: &str, root: &str, mode: &str) -> Opti
     URL_SAFE_NO_PAD.decode(encoded).ok()?.try_into().ok()
 }
 
-pub(crate) fn sign(secret: &str, owner: &str, session: &str, root: &str) -> Option<String> {
-    mac(secret, owner, session, root, MODE).map(hex::encode)
+pub(crate) fn sign(
+    secret: &str,
+    owner: &str,
+    session: &str,
+    root: &str,
+    mode: RuntimeMode,
+) -> Option<String> {
+    mac(secret, owner, session, root, mode.as_str()).map(hex::encode)
 }
 
 pub(crate) fn verify(
@@ -36,6 +43,7 @@ pub(crate) fn verify(
     owner: &str,
     session: &str,
     root: &str,
+    mode: RuntimeMode,
 ) -> bool {
     let mut values = headers.get_all(HEADER).iter();
     let Some(value) = values.next().map(|v| v.as_bytes()) else {
@@ -51,7 +59,7 @@ pub(crate) fn verify(
     if hex::decode_to_slice(value, &mut actual).is_err() {
         return false;
     }
-    mac(secret, owner, session, root, MODE)
+    mac(secret, owner, session, root, mode.as_str())
         .is_some_and(|expected| bool::from(expected.ct_eq(&actual)))
 }
 
@@ -61,6 +69,42 @@ mod tests {
     use axum::http::HeaderMap;
 
     #[test]
+    fn both_trusted_turn_modes_match_the_typescript_settings_contract() {
+        let reference = std::process::Command::new("bun").current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["-e", r#"
+                import {signMcpSettingsAccess,verifyMcpSettingsAccess} from '../gateway/src/security/mcp-settings-access.ts';
+                const fixture=['settings-interoperability-fixture','owner-α','session-1','/workspace/文'];
+                const modes=['supervised','full-access'];
+                console.log(JSON.stringify(modes.map(mode=>{
+                    const signature=signMcpSettingsAccess(...fixture,mode);
+                    return [signature,modes.map(candidate=>verifyMcpSettingsAccess(signature,...fixture,candidate))];
+                })));
+            "#]).output().unwrap();
+        assert!(
+            reference.status.success(),
+            "{}",
+            String::from_utf8_lossy(&reference.stderr)
+        );
+        let expected: serde_json::Value = serde_json::from_slice(&reference.stdout).unwrap();
+        let key = "settings-interoperability-fixture";
+        let owner = "owner-α";
+        let session = "session-1";
+        let root = "/workspace/文";
+        let modes = [RuntimeMode::Supervised, RuntimeMode::FullAccess];
+        for (i, mode) in modes.into_iter().enumerate() {
+            let signature = sign(key, owner, session, root, mode).unwrap();
+            assert_eq!(signature, expected[i][0]);
+            let mut headers = HeaderMap::new();
+            headers.insert(HEADER, signature.parse().unwrap());
+            for (j, candidate) in modes.into_iter().enumerate() {
+                let allowed = verify(&headers, key, owner, session, root, candidate);
+                assert_eq!(allowed, i == j);
+                assert_eq!(allowed, expected[i][1][j]);
+            }
+        }
+    }
+
+    #[test]
     fn settings_access_requires_the_unique_exact_node_proof_for_this_supervised_session() {
         let key = "fixture-key-for-scoped-settings-only";
         let owner = "owner-α";
@@ -68,17 +112,69 @@ mod tests {
         let session = "chat-1";
         // createHmac("sha256", key).update(JSON.stringify([...])).digest("hex")
         let fixture = "4ed8e2e9d60ad6dd4c1fd3f753eeed8fc0de32516daf5d60a91618a36a9692b1";
-        assert_eq!(sign(key, owner, session, root).as_deref(), Some(fixture));
+        assert_eq!(
+            sign(key, owner, session, root, RuntimeMode::Supervised).as_deref(),
+            Some(fixture)
+        );
         let mut headers = HeaderMap::new();
-        assert!(!verify(&headers, key, owner, session, root));
+        assert!(!verify(
+            &headers,
+            key,
+            owner,
+            session,
+            root,
+            RuntimeMode::Supervised
+        ));
         headers.insert(HEADER, fixture.parse().unwrap());
-        assert!(verify(&headers, key, owner, session, root));
-        assert!(!verify(&headers, key, "other", session, root));
-        assert!(!verify(&headers, key, owner, "chat-2", root));
-        assert!(!verify(&headers, key, owner, session, "/project"));
-        assert!(!verify(&headers, "other", owner, session, root));
+        assert!(verify(
+            &headers,
+            key,
+            owner,
+            session,
+            root,
+            RuntimeMode::Supervised
+        ));
+        assert!(!verify(
+            &headers,
+            key,
+            "other",
+            session,
+            root,
+            RuntimeMode::Supervised
+        ));
+        assert!(!verify(
+            &headers,
+            key,
+            owner,
+            "chat-2",
+            root,
+            RuntimeMode::Supervised
+        ));
+        assert!(!verify(
+            &headers,
+            key,
+            owner,
+            session,
+            "/project",
+            RuntimeMode::Supervised
+        ));
+        assert!(!verify(
+            &headers,
+            "other",
+            owner,
+            session,
+            root,
+            RuntimeMode::Supervised
+        ));
         headers.append(HEADER, fixture.parse().unwrap());
-        assert!(!verify(&headers, key, owner, session, root));
+        assert!(!verify(
+            &headers,
+            key,
+            owner,
+            session,
+            root,
+            RuntimeMode::Supervised
+        ));
         for value in [
             fixture.to_uppercase(),
             fixture[1..].into(),
@@ -86,7 +182,14 @@ mod tests {
             hex::encode(mac(key, owner, session, root, "full-access").unwrap()),
         ] {
             headers.insert(HEADER, value.parse().unwrap());
-            assert!(!verify(&headers, key, owner, session, root));
+            assert!(!verify(
+                &headers,
+                key,
+                owner,
+                session,
+                root,
+                RuntimeMode::Supervised
+            ));
         }
     }
 }

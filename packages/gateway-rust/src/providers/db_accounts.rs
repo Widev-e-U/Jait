@@ -153,6 +153,16 @@ impl ProviderAdapter for PrivateAccountAdapter {
             None => Box::pin(async { Err("The provider account cannot run locally".into()) }),
         }
     }
+    fn paired_account_for_move(&self, user: &str, node: Option<&str>) -> Option<bool> {
+        let device = self.execution_node_id()?;
+        Some(
+            !device.is_empty()
+                && node == Some(device)
+                && !user.is_empty()
+                && user == self.owner_user_id
+                && !self.fenced.load(Ordering::SeqCst),
+        )
+    }
     fn auth_login(&self, user: &str) -> Option<ProviderFuture<'_, AuthResult>> {
         if user != self.owner_user_id {
             return None;
@@ -753,6 +763,7 @@ impl UsageStore for DbUsageStore {
             let keys: HashMap<_, _> = settings.api_keys.into_iter().collect();
             let force = mode == RefreshMode::Force;
             // Accounts and configured backends perform their independent checks concurrently.
+            let router_transport = transport.clone();
             let account_refresh = async {
                 if mode == RefreshMode::Cached
                     || !rows
@@ -809,9 +820,17 @@ impl UsageStore for DbUsageStore {
                 futures_util::future::join_all(backends.iter().map(|(id, backend)| {
                     let refresh = &backend_usage;
                     let keys = &keys;
+                    let router_transport = &router_transport;
                     async move {
                         if mode == RefreshMode::Cached {
                             return BackendUsageResult::default();
+                        }
+                        if backend.backend == JaitBackend::OpenRouter {
+                            let key = backend
+                                .api_key
+                                .as_deref()
+                                .or_else(|| keys.get("OPENROUTER_API_KEY").map(String::as_str));
+                            return refresh.open_router(id, key, force, router_transport).await;
                         }
                         if backend.backend == JaitBackend::Ollama {
                             refresh
@@ -845,7 +864,12 @@ impl UsageStore for DbUsageStore {
             let ids = rows
                 .iter()
                 .filter_map(|row| row["id"].as_str().map(str::to_owned))
-                .chain(backends.iter().map(|(id, _)| id.clone()))
+                .chain(
+                    backends
+                        .iter()
+                        .filter(|(_, b)| b.backend != JaitBackend::OpenRouter)
+                        .map(|(id, _)| id.clone()),
+                )
                 .collect();
             let node_ids = rows
                 .iter()
@@ -855,9 +879,17 @@ impl UsageStore for DbUsageStore {
                 .collect();
             let node_names = nodes.owned_node_names(user.clone(), node_ids).await?;
             let quotas = usage.list_for_user(user, ids).await?;
+            let mut router_usage = HashMap::new();
             let backend_profiles: Vec<_> = backends.iter().zip(backend_results).map(|((id, backend), result)| {
                 if let Some(error) = result.error {
                     refreshed.errors.insert(id.clone(), error);
+                }
+                if backend.backend == JaitBackend::OpenRouter {
+                    if let Some(usage) = result.open_router_key_usage {
+                        router_usage.insert(id.as_str(), usage);
+                    }
+                    return json!({"id":id, "quotaAccountId":id, "providerType":"openrouter",
+                        "providerLabel":"OpenRouter", "profileLabel":backend.name});
                 }
                 let cached = quotas.iter().find(|quota| {
                     quota["accountId"].as_str() == Some(id.as_str())
@@ -896,7 +928,7 @@ impl UsageStore for DbUsageStore {
                     provider_type_icons.insert(provider_type.to_owned(), icon.to_owned());
                 }
             }
-            Ok(crate::services::usage_summary::summarize_provider_usage(
+            let mut summary = crate::services::usage_summary::summarize_provider_usage(
                 &rows,
                 &quotas,
                 &json!({
@@ -908,7 +940,15 @@ impl UsageStore for DbUsageStore {
                     "usageSupportedTypes": REFRESHABLE_USAGE_PROVIDERS,
                 }),
                 &refreshed.generated_at,
-            ))
+            );
+            for profile in summary["profiles"].as_array_mut().into_iter().flatten() {
+                if profile["providerType"] == "openrouter"
+                    && let Some(usage) = profile["id"].as_str().and_then(|id| router_usage.get(id))
+                {
+                    profile["openRouterKeyUsage"] = json!(usage);
+                }
+            }
+            Ok(summary)
         })
     }
 }
@@ -917,10 +957,27 @@ fn backend_usage_profiles(settings: &UserSettings) -> Vec<JaitBackendInstanceCon
     let keys = &settings.api_keys;
     let mut backends =
         parse_jait_backend_instances(keys.get("JAIT_BACKEND_INSTANCES").map(String::as_str));
+    // A standalone key supplies a legacy profile only without explicit instances.
+    if backends.is_empty()
+        && let Some(key) = keys
+            .get("OPENROUTER_API_KEY")
+            .map(|k| js_trim(k))
+            .filter(|k| !k.is_empty())
+    {
+        backends.push(JaitBackendInstanceConfig {
+            id: "openrouter".into(),
+            backend: JaitBackend::OpenRouter,
+            name: "OpenRouter".into(),
+            base_url: JaitBackend::OpenRouter.default_base_url().into(),
+            api_key: Some(key.to_owned()),
+            model: None,
+            num_ctx: None,
+        });
+    }
     backends.retain(|instance| {
         matches!(
             instance.backend,
-            JaitBackend::Ollama | JaitBackend::OpenCodeGo
+            JaitBackend::Ollama | JaitBackend::OpenCodeGo | JaitBackend::OpenRouter
         )
     });
     let legacy_ollama_url = keys
@@ -969,7 +1026,11 @@ fn backend_usage_profiles(settings: &UserSettings) -> Vec<JaitBackendInstanceCon
             });
         }
     }
-    backends.sort_by_key(|backend| backend.backend == JaitBackend::Ollama);
+    backends.sort_by_key(|instance| match instance.backend {
+        JaitBackend::OpenRouter => 0,
+        JaitBackend::OpenCodeGo => 1,
+        _ => 2,
+    });
     backends
 }
 
@@ -983,6 +1044,43 @@ mod tests {
     use axum::{Router, http::StatusCode, routing::post};
     use std::{sync::atomic::AtomicUsize, time::Duration};
     use tokio::{net::TcpListener, sync::Barrier};
+
+    #[tokio::test]
+    async fn paired_selection_never_authorizes_launch_and_stops_on_disposal() {
+        let adapter = PrivateAccountAdapter::new(
+            AccountLaunch {
+                account: ProviderAccountRecord {
+                    id: "paired-id".into(),
+                    user_id: "owner".into(),
+                    provider_type: "codex".into(),
+                    node_id: "desktop".into(),
+                    label: "Paired".into(),
+                    created_at: "now".into(),
+                    updated_at: "now".into(),
+                },
+                modes: vec!["supervised".into()],
+                name: "Paired".into(),
+                command: String::new(),
+                args: Vec::new(),
+                env: HashMap::new(),
+                auth: true,
+                execution_node_id: Some("desktop".into()),
+            },
+            None,
+            &AuthCommandPool::new(NonZeroU16::new(1).unwrap(), Vec::new(), PathBuf::new()),
+        );
+        let selected = |owner, node| adapter.paired_account_for_move(owner, node);
+        assert_eq!(selected("owner", Some("desktop")), Some(true));
+        for destination in [None, Some("gateway"), Some("other")] {
+            assert_eq!(selected("owner", destination), Some(false));
+        }
+        assert_eq!(selected("foreign", Some("desktop")), Some(false));
+        assert!(adapter.check_availability().await.is_err());
+        assert!(adapter.acp_launch().is_none());
+        adapter.dispose().await.unwrap();
+        assert_eq!(selected("owner", Some("desktop")), Some(false));
+        assert!(adapter.check_availability().await.is_err());
+    }
 
     struct CodexProbe {
         both_started: Arc<Barrier>,
@@ -1029,6 +1127,145 @@ mod tests {
             .iter()
             .find(|profile| profile["id"] == id)
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn open_router_usage_is_owner_scoped_transient_and_uses_only_the_fixed_origin() {
+        use crate::services::subscription_usage_fetchers::UsageResponse;
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        db::migrate_database(&connection).unwrap();
+        connection.execute("INSERT INTO users(id,username,password_hash,created_at,updated_at) VALUES('owner','owner','unused','now','now')", []).unwrap();
+        let users = UserService::new(&connection);
+        users
+            .update_settings(
+                "owner",
+                UserSettingsPatch {
+                    api_keys: Some(BTreeMap::from([(
+                        "OPENROUTER_API_KEY".into(),
+                        "fixture-key".into(),
+                    )])),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut settings = users.get_settings("owner").unwrap();
+        let legacy = backend_usage_profiles(&settings);
+        assert!(
+            legacy
+                .iter()
+                .any(|b| b.id == "openrouter" && b.backend == JaitBackend::OpenRouter)
+        );
+        settings.api_keys.insert(
+            "JAIT_BACKEND_INSTANCES".into(),
+            json!([
+                {"id":"custom","type":"openai","name":"Other","baseUrl":"https://test.invalid"}
+            ])
+            .to_string(),
+        );
+        assert!(
+            !backend_usage_profiles(&settings)
+                .iter()
+                .any(|b| b.backend == JaitBackend::OpenRouter)
+        );
+        settings.api_keys.insert("JAIT_BACKEND_INSTANCES".into(), json!([
+            {"id":"router","type":"openrouter","name":"My profile","baseUrl":"https://test.invalid","apiKey":"instance-key"}
+        ]).to_string());
+        users
+            .update_settings(
+                "owner",
+                UserSettingsPatch {
+                    api_keys: Some(settings.api_keys),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let auth =
+            AuthState::new(connection, "fixture-auth-key-with-enough-characters".into()).unwrap();
+        let worker = auth.worker();
+        let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.jait/artifacts");
+        let accounts = ProviderAccountService::new(
+            worker.clone(),
+            ProviderRegistry::default(),
+            vec![],
+            artifacts.join("provider-accounts"),
+            artifacts,
+            None,
+            BlockingLane::new(NonZeroU16::new(1).unwrap()),
+            Arc::new(CodexProbe {
+                both_started: Arc::new(Barrier::new(1)),
+                calls: AtomicUsize::new(0),
+            }),
+        )
+        .unwrap();
+        let nodes = Arc::new(ComposedNodes::new(
+            worker.clone(),
+            tokio::runtime::Handle::current(),
+            "fixture",
+            NodePlatform::Linux,
+        ));
+        let mut store = DbUsageStore::new(&auth, accounts, nodes).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        store.transport = Arc::new(move |request| {
+            count.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(request.url, "https://openrouter.ai/api/v1/key");
+            assert_eq!(request.headers[0].1, "Bearer instance-key");
+            Box::pin(async {
+                Ok(UsageResponse::with_chunks(
+                    200,
+                    vec![
+                        br#"{"data":{"usage":4.25,"limit_remaining":0,"private":"hide-me"}}"#
+                            .to_vec(),
+                    ],
+                ))
+            })
+        });
+        let id = "jait-backend:owner:router";
+        let cached = store
+            .summary("owner", RefreshMode::Cached, None)
+            .await
+            .unwrap();
+        assert_eq!(find_profile(&cached, id)["profileLabel"], "My profile");
+        assert!(
+            find_profile(&cached, id)
+                .get("openRouterKeyUsage")
+                .is_none()
+        );
+        let other = store
+            .summary(
+                "owner",
+                RefreshMode::Force,
+                Some("jait-backend:other:router".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(other["profiles"], json!([]));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let fresh = store
+            .summary("owner", RefreshMode::Force, Some(id.into()))
+            .await
+            .unwrap();
+        let profile = find_profile(&fresh, id);
+        assert_eq!(
+            profile["openRouterKeyUsage"],
+            json!({"usage":4.25, "limitRemaining":0.0})
+        );
+        assert_eq!(profile["quotas"], json!([]));
+        assert!(profile["error"].is_null());
+        for omitted in ["fixture-key", "instance-key", "hide-me"] {
+            assert!(!fresh.to_string().contains(omitted));
+        }
+        let cached = store
+            .summary("owner", RefreshMode::Cached, Some(id.into()))
+            .await
+            .unwrap();
+        assert!(
+            find_profile(&cached, id)
+                .get("openRouterKeyUsage")
+                .is_none()
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        worker.shutdown().await.unwrap();
     }
 
     #[tokio::test]

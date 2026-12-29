@@ -3,7 +3,7 @@ mod outlook;
 use super::{
     contracts::*,
     gmail::GmailClient,
-    imap::{ImapMailboxClient, MailProtocolHost},
+    imap::{ImapMailboxClient, MailProtocolHost, SmtpMessage},
     oauth::{self, EmailOAuthClient, OAuthClientCredentials},
     outlook::OutlookClient,
     remote_images::ImageResolver,
@@ -22,12 +22,38 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
+    ops::Deref,
     sync::{Arc, Mutex},
 };
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type CredentialsSource =
     Arc<dyn Fn(OAuthEmailProvider) -> Option<OAuthClientCredentials> + Send + Sync>;
 type Client = Arc<dyn MailboxClient<Error = String> + Send + Sync>;
+
+enum PreparedMailbox {
+    Imap(Box<ImapMailboxClient>),
+    OAuth(Client),
+}
+
+impl Deref for PreparedMailbox {
+    type Target = dyn MailboxClient<Error = String> + Send + Sync;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Imap(client) => client.as_ref(),
+            Self::OAuth(client) => client.as_ref(),
+        }
+    }
+}
+
+impl PreparedMailbox {
+    fn imap(&self) -> Result<&ImapMailboxClient, Error> {
+        match self {
+            Self::Imap(client) => Ok(client),
+            Self::OAuth(_) => Err(fail("The reviewed mailbox is no longer an IMAP account.")),
+        }
+    }
+}
 const COLUMNS: &str = "id,user_id,provider,email,display_name,status,error,created_at,updated_at";
 const TOKENS: &str = "email-account";
 const SETTINGS: &str = "email-account-settings";
@@ -218,7 +244,7 @@ struct InboxEntry {
 pub(crate) struct MailboxWrite<'a> {
     service: &'a EmailService,
     account: EmailAccount,
-    client: Client,
+    client: PreparedMailbox,
     token: String,
     _permit: tokio::sync::OwnedSemaphorePermit,
 }
@@ -227,6 +253,28 @@ impl MailboxWrite<'_> {
     pub(crate) async fn send(self, input: SendMessageInput) -> Result<SentMessage, Error> {
         let input = EmailService::with_signature(&self.account, input);
         Ok(self.client.send_message(&self.token, input).await?)
+    }
+    pub(crate) async fn prepare_imap_reply(
+        &self,
+        input: SendMessageInput,
+    ) -> Result<SmtpMessage, Error> {
+        let input = EmailService::with_signature(&self.account, input);
+        Ok(self.client.imap()?.prepare_reply(input).await?)
+    }
+    pub(crate) async fn send_prepared_imap_reply(
+        self,
+        reply: SmtpMessage,
+    ) -> Result<SentMessage, Error> {
+        let current = self
+            .service
+            .get_account(self.account.user_id.as_deref(), &self.account.id)
+            .await?;
+        if current.as_ref() != Some(&self.account) {
+            return Err(fail(
+                "The mailbox changed during approval. Review the current account and try again.",
+            ));
+        }
+        Ok(self.client.imap()?.send_prepared_reply(reply).await?)
     }
     pub(crate) async fn draft(self, input: SendMessageInput) -> Result<Value, Error> {
         let input = EmailService::with_signature(&self.account, input);
@@ -653,7 +701,7 @@ impl EmailService {
         })
         .await
     }
-    async fn mailbox(&self, a: &EmailAccount) -> Result<(Client, String), Error> {
+    async fn mailbox(&self, a: &EmailAccount) -> Result<(PreparedMailbox, String), Error> {
         let _refresh_guard = if a.provider != EmailProvider::Imap {
             Some(self.refresh_gate.lock().await)
         } else {
@@ -669,10 +717,10 @@ impl EmailService {
             let mut config = super::connection::connect_mailbox(serde_json::from_str(&raw)?)?;
             config.display_name = Some(a.display_name.clone());
             return Ok((
-                Arc::new(
+                PreparedMailbox::Imap(Box::new(
                     ImapMailboxClient::new(config, self.host.clone(), self.resolver.clone())?
                         .with_loopback_test_host(self.loopback_test_host.clone()),
-                ),
+                )),
                 String::new(),
             ));
         }
@@ -723,11 +771,11 @@ impl EmailService {
             token
         };
         Ok((
-            if a.provider == EmailProvider::Gmail {
+            PreparedMailbox::OAuth(if a.provider == EmailProvider::Gmail {
                 self.gmail.clone()
             } else {
                 self.outlook.clone()
-            },
+            }),
             token,
         ))
     }
@@ -738,7 +786,7 @@ impl EmailService {
     ) -> Result<
         (
             EmailAccount,
-            Client,
+            PreparedMailbox,
             String,
             tokio::sync::OwnedSemaphorePermit,
         ),
@@ -754,7 +802,7 @@ impl EmailService {
         &self,
         user: Option<&str>,
         account: &EmailAccount,
-    ) -> Result<(Client, String), Error> {
+    ) -> Result<(PreparedMailbox, String), Error> {
         let (client, token) = self.mailbox(account).await?;
         // Recheck ownership after asynchronous token/protocol preparation, at the effect boundary.
         let current = self

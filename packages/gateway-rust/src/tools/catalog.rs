@@ -115,6 +115,11 @@ fn is_page_tool(tool: &Value, id: &str) -> bool {
     page_for(tool) == Some(id) || feature_ref(&source_data()["pages"][id], name(tool))
 }
 pub trait CatalogRegistry {
+    /// Only the execution context may supply an identity. A native registry
+    /// already bound to a principal keeps that principal for every listing.
+    fn caller<'a>(&'a self, context: &'a Value) -> Option<&'a str> {
+        context["userId"].as_str()
+    }
     fn list(&self, mcp: bool) -> Vec<Value>;
     fn search(&self, query: &str, candidates: Vec<Value>, limit: usize) -> Vec<Value>;
 }
@@ -125,6 +130,9 @@ pub(crate) struct NativeCatalog<'a, C> {
 }
 
 impl<C: Clone> CatalogRegistry for NativeCatalog<'_, C> {
+    fn caller<'a>(&'a self, _context: &'a Value) -> Option<&'a str> {
+        self.user_id
+    }
     fn list(&self, mcp: bool) -> Vec<Value> {
         self.registry
             .discovery_candidates(self.disabled, mcp, self.user_id)
@@ -162,7 +170,12 @@ impl<R: CatalogRegistry> CatalogTool<R> {
     }
     pub fn execute(&self, input: &Value, context: &Value) -> Value {
         let mcp = context["requestedBy"] == "mcp-client";
-        let registered = self.registry.list(mcp);
+        let owner = self.registry.caller(context);
+        let mut registered = self.registry.list(mcp);
+        // Apply the owner boundary before computing page counts, schema or
+        // search candidates, including when a registry returns a broad list.
+        registered
+            .retain(|d| d["source"] != "utcp" || super::registry::matches_utcp_owner(d, owner));
         let registered_names: HashSet<String> =
             registered.iter().map(|t| name(t).to_string()).collect();
         let handoff_scope: Option<HashSet<String>> =

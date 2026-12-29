@@ -43,6 +43,28 @@ export async function dispatch(call:any) {
     static now(){return new RealDate(now).getTime();}
   } as DateConstructor;
   try {
+    if (call.op === 'nativefeedback.openRouter') {
+      const { backendUsageRefresher } = await import('../../../packages/gateway/src/services/backend-usage.ts');
+      const refresh = backendUsageRefresher();
+      const original = globalThis.fetch;
+      const trace: unknown[] = [];
+      const results: unknown[] = [];
+      try {
+        for (const [index, item] of call.cases.entries()) {
+          globalThis.fetch = (async (url: string, init?: RequestInit) => {
+            trace.push([url, init?.redirect, new Headers(init?.headers).get("Authorization") === "Bearer fixture", !!init?.signal]);
+            return Response.json(item.body, { status: item.status ?? 200 });
+          }) as typeof fetch;
+          const { openRouterKeyUsage, error } = await refresh.openRouter(
+            "fixture-" + index, item.missing ? undefined : "fixture",
+          );
+          results.push(openRouterKeyUsage ?? error?.message);
+        }
+        return { trace, results };
+      } finally {
+        globalThis.fetch = original;
+      }
+    }
     if (call.op === 'nativefeedback.summary') {
       const { nodeNames, providerTypeLabels, providerTypeIcons, usageSupportedTypes, ...options } = call.options;
       return summarizeProviderUsage(call.accounts, call.quotas, {

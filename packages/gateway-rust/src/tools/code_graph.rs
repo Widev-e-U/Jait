@@ -145,7 +145,10 @@ impl<C: Send + Sync> CodeGraphTools<C> {
             )
             .into(),
             _ => {
-                if result["status"] == "ready" {
+                if let Some(freshness) = result["freshness"].as_str() {
+                    format!("Code graph freshness: {freshness}. Verify results against source.")
+                        .into()
+                } else if result["status"] == "ready" {
                     "Code graph is ready.".into()
                 } else {
                     format!("Code graph status: {}.", js_text(&result["status"])).into()

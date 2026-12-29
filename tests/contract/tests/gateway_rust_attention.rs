@@ -239,6 +239,23 @@ async fn notification_tracking_suppresses_duplicate_delivery_and_clear_marks_rea
 }
 
 #[tokio::test]
+async fn attention_agent_identity_survives_delivery_and_resets_on_replacement() {
+    let identity = json!({
+        "userId":"owner", "agentId":"reviewer", "agentName":"Ana",
+        "agentRole":"Reviewer", "agentAvatar":"owl"
+    });
+    compare(vec![call(vec![
+        json!({"op":"add","id":"sink"}),
+        json!({"op":"raise","input":input("question","q",identity)}),
+        json!({"op":"list","user":"owner"}),
+        json!({"op":"list","user":"other"}),
+        json!({"op":"raise","input":input("question","q",json!({"userId":"owner"}))}),
+        json!({"op":"get","key":"question:q"}),
+    ])])
+    .await;
+}
+
+#[tokio::test]
 async fn stable_replacement_order_and_kind_identity() {
     compare(vec![call(vec![json!({"op":"raise","input":input("consent","same",json!({"userId":"owner"}))}),json!({"op":"raise","input":input("question","same",json!({}))}),json!({"op":"raise","input":input("consent","same",json!({"title":"Replacement","createdAt":"","detail":{"questions":[{"id":"x"}]}}))}),json!({"op":"get","key":"consent:same"}),json!({"op":"list"}),json!({"op":"get","key":"missing"})])]).await;
 }

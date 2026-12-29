@@ -116,6 +116,13 @@ pub(crate) struct Lease {
     revoked: Mutex<ProcessCancellation>,
 }
 
+pub(super) fn settings_mode(scope: &QuestionResume) -> crate::providers::contracts::RuntimeMode {
+    scope
+        .selection
+        .runtime_mode
+        .unwrap_or(crate::providers::contracts::RuntimeMode::Supervised)
+}
+
 impl Grants {
     pub(crate) fn with_settings_key(key: Arc<String>) -> Self {
         Self(Arc::new(GrantState {
@@ -156,6 +163,7 @@ impl Grants {
                     &owner,
                     &session,
                     &scope.project_root,
+                    settings_mode(&scope),
                 )
             });
         self.0.active.lock().unwrap().insert(
@@ -229,6 +237,9 @@ impl Lease {
         if let Some(grant) = self.grants.0.active.lock().unwrap().get_mut(&self.token) {
             grant.attachments =
                 !question_branch && !scope.selection.ask_mode && scope.selection.handoff.is_none();
+            // The original proof is scoped to one owner, root and mode.
+            // A restricted turn cannot inherit its settings permission.
+            grant.settings = self.settings_signature.is_some() && grant.attachments;
             grant.terminal = terminal_allowed(question_branch, &scope);
             grant.scope = scope;
             grant.revoked = next;
@@ -275,6 +286,129 @@ impl Drop for Lease {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_follow_the_issued_mode_and_stay_revoked_during_restricted_turns() {
+        use crate::providers::contracts::RuntimeMode;
+        use crate::security::mcp_settings_access::{HEADER, verify};
+        let key = "turn-mode-fixture";
+        let grants = Grants::with_settings_key(Arc::new(key.into()));
+        grants.set_endpoint("127.0.0.1:1234".parse().unwrap());
+        let mut scope = QuestionResume {
+            project_id: Some("local".into()),
+            project_root: "/fixture".into(),
+            selection: Default::default(),
+        };
+        scope.selection.runtime_mode = Some(RuntimeMode::FullAccess);
+        let lease = grants
+            .issue("owner".into(), "chat".into(), scope.clone(), false)
+            .unwrap();
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            HEADER,
+            lease
+                .settings_signature
+                .as_deref()
+                .unwrap()
+                .parse()
+                .unwrap(),
+        );
+        let permitted = || {
+            grants.lookup(&lease.token).is_some_and(|grant| {
+                grant.settings
+                    && verify(
+                        &headers,
+                        key,
+                        &grant.owner,
+                        &grant.session,
+                        &grant.scope.project_root,
+                        settings_mode(&grant.scope),
+                    )
+            })
+        };
+        assert!(permitted());
+        grants.set_session_runtime_mode("chat", RuntimeMode::Supervised);
+        assert!(!permitted());
+        lease.pause_turn();
+        assert!(!permitted());
+        lease.resume_turn(scope.clone(), true);
+        assert!(!permitted());
+        scope.selection.ask_mode = true;
+        lease.resume_turn(scope.clone(), false);
+        assert!(!permitted());
+        scope.selection.ask_mode = false;
+        scope.project_root = "/another-project".into();
+        lease.resume_turn(scope.clone(), false);
+        assert!(!permitted());
+        scope.project_root = "/fixture".into();
+        lease.resume_turn(scope, false);
+        assert!(permitted());
+    }
+
+    #[test]
+    fn internal_chat_servers_match_listener_headers_and_revoke_the_turn_token() {
+        let cases = [
+            ("0.0.0.0", 3051),
+            ("::", 3052),
+            ("127.0.0.1", 4100),
+            ("::1", 4101),
+            ("192.0.2.9", 4123),
+            ("2001:db8::1", 4444),
+        ];
+        let observed = std::process::Command::new("bun").current_dir(env!("CARGO_MANIFEST_DIR"))
+            .env("INTERNAL_LISTENERS",json!(cases).to_string())
+            .args(["-e", r#"
+                import {getInternalChatRequestHeaders} from '../gateway/src/services/internal-chat-request.ts';
+                const inputs=JSON.parse(process.env.INTERNAL_LISTENERS);
+                console.log(JSON.stringify(inputs.map(([host,port]) =>
+                    getInternalChatRequestHeaders({host,port},'fixture'))));
+            "#]).output().unwrap();
+        assert!(
+            observed.status.success(),
+            "{}",
+            String::from_utf8_lossy(&observed.stderr)
+        );
+        let headers: Vec<Value> = serde_json::from_slice(&observed.stdout).unwrap();
+        assert_eq!(headers.len(), cases.len());
+        for ((host, port), reference) in cases.into_iter().zip(headers) {
+            let grants = Grants::default();
+            let scope = QuestionResume {
+                project_id: Some("local".into()),
+                project_root: "/project".into(),
+                selection: Default::default(),
+            };
+            assert!(
+                grants
+                    .issue("owner".into(), "chat".into(), scope.clone(), false)
+                    .is_none()
+            );
+            grants.set_endpoint(SocketAddr::new(host.parse().unwrap(), port));
+            let lease = grants
+                .issue("owner".into(), "chat".into(), scope, false)
+                .unwrap();
+            let token = lease.token.clone();
+            let servers = lease.servers();
+            assert_eq!(servers.len(), 2);
+            for (server, set) in servers.iter().zip(["core", "deferred"]) {
+                let authority = reference["host"].as_str().unwrap();
+                assert_eq!(
+                    server["url"],
+                    format!("http://{authority}/mcp?toolSet={set}")
+                );
+                let auth = server["headers"][0]["value"].as_str().unwrap();
+                assert_eq!(server["headers"][0]["name"], "Authorization");
+                assert!(auth.ends_with(token.as_str()));
+                assert_eq!(auth.replace(&token, "fixture"), reference["authorization"]);
+                let grant = grants
+                    .lookup(auth.strip_prefix("Bearer ").unwrap())
+                    .unwrap();
+                assert_eq!(grant.owner, "owner");
+                assert_eq!(grant.session, "chat");
+            }
+            drop(lease);
+            assert!(grants.lookup(&token).is_none());
+        }
+    }
 
     #[test]
     fn acp_attachment_grants_do_not_expose_other_interactive_tools() {

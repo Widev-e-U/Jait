@@ -390,10 +390,15 @@ impl<'a> ReminderService<'a> {
         } else {
             ""
         };
-        self.0.db.execute(
+        let removed = self.0.db.execute(
             &format!("DELETE FROM reminders WHERE id=?{suffix}"),
             params_from_iter(args),
         )?;
+        // A matched but skipped delete must never fall through to a memory
+        // with the same ID. Only a genuine lookup miss returns false.
+        if removed != 1 {
+            return Err(rusqlite::Error::StatementChangedRows(removed).into());
+        }
         Ok(true)
     }
     pub fn mark_retrieved(&self, ids: &[String], user: Option<&str>) -> Result<usize> {

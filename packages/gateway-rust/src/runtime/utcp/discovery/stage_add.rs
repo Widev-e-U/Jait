@@ -1,6 +1,7 @@
-//! Stage an owner-reviewed UTCP manual. The writer must repeat the storage
-//! check under its commit lock and supervise cancellation before mounting.
-use super::super::{plain_get, read, valid_loader};
+//! Stage an owner-reviewed UTCP manual and guard the scoped commit candidate.
+#[cfg(test)]
+use super::super::read;
+use super::super::{plain_get, read_scoped, valid_loader};
 use crate::{
     security::{
         consent_executor::{ExecutionOrigin, RuntimeMode, ToolExecutionContext},
@@ -9,6 +10,7 @@ use crate::{
             DecisionVia, RequestConsent,
         },
         contracts::Risk,
+        scoped_file::ScopedFileRoot,
         tool_permissions::{ConsentLevel, PolicySource},
     },
     services::{sessions::SessionService, users::UserService},
@@ -17,18 +19,49 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 #[cfg(all(test, unix))]
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::{Arc, Mutex as StdMutex, Weak},
+};
+use tokio::sync::{Mutex, OwnedMutexGuard};
 #[cfg(test)]
 use uuid::Uuid;
 
 const ADD_MANUAL: &str = "utcp.add_manual";
 
+struct CommitDocument {
+    scope: ScopedFileRoot,
+    lock: Arc<Mutex<()>>,
+}
+
+impl CommitDocument {
+    fn open(dir: &Path) -> Option<Arc<Self>> {
+        static DOCUMENTS: StdMutex<Vec<Weak<CommitDocument>>> = StdMutex::new(Vec::new());
+        let scope = ScopedFileRoot::open(dir).ok()?;
+        let mut documents = DOCUMENTS.lock().ok()?;
+        documents.retain(|document| document.strong_count() > 0);
+        for document in documents.iter().filter_map(Weak::upgrade) {
+            if scope.same_directory(&document.scope).ok()? {
+                return Some(document);
+            }
+        }
+        let document = Arc::new(Self {
+            scope,
+            lock: Arc::new(Mutex::new(())),
+        });
+        documents.push(Arc::downgrade(&document));
+        Some(document)
+    }
+}
+
 pub(super) struct PendingAdd<'a> {
     dir: &'a Path,
+    document: Arc<CommitDocument>,
     caller: &'a ToolExecutionContext,
     proposal: Value,
     before: Value,
     consent: ConsentHandle,
+    manager: ConsentManager,
 }
 
 pub(super) fn begin_add<'a>(
@@ -43,7 +76,8 @@ pub(super) fn begin_add<'a>(
         return None;
     }
     let proposal = proposed_row(&caller.user_id, id, url)?;
-    let before = snapshot(dir, id, &caller.user_id)?;
+    let document = CommitDocument::open(dir)?;
+    let before = snapshot(&document.scope, id, &caller.user_id)?;
     let consent = manager
         .request_owner_consent_once(
             RequestConsent {
@@ -71,27 +105,90 @@ pub(super) fn begin_add<'a>(
         .ok()?;
     Some(PendingAdd {
         dir,
+        document,
         caller,
         proposal,
         before,
         consent,
+        manager: manager.clone(),
     })
 }
 
-impl PendingAdd<'_> {
-    fn finish(self, db: &Connection) -> Option<Value> {
+impl<'a> PendingAdd<'a> {
+    async fn wait(mut self) -> Option<Self> {
+        let decision = tokio::select! {
+            biased;
+            _ = self.caller.cancellation.wait_cancelled() => return None,
+            decision = self.consent.wait() => decision,
+        };
+        decision.ok()?;
+        Some(self)
+    }
+
+    async fn lock_for_commit(self) -> Option<LockedAdd<'a>> {
         let answer = self.consent.outcome()?.ok()?;
-        if !approved_once(&answer, &self.consent.id, &self.caller.action_id)
-            || !authorized_owner(db, self.caller)
+        if !approved_once(&answer, &self.consent.id, &self.caller.action_id) {
+            return None;
+        }
+        let guard = tokio::select! {
+            biased;
+            _ = self.caller.cancellation.wait_cancelled() => return None,
+            guard = self.document.lock.clone().lock_owned() => guard,
+        };
+        Some(LockedAdd { stage: self, guard })
+    }
+
+    #[cfg(test)]
+    async fn finish(self, db: &Connection) -> Option<Value> {
+        let candidate = self.lock_for_commit().await?.validate(db)?;
+        Some(candidate.stage.proposal.clone())
+    }
+}
+
+struct LockedAdd<'a> {
+    stage: PendingAdd<'a>,
+    guard: OwnedMutexGuard<()>,
+}
+
+struct CommitCandidate<'a> {
+    stage: PendingAdd<'a>,
+    _guard: OwnedMutexGuard<()>,
+}
+
+impl<'a> LockedAdd<'a> {
+    fn validate(self, db: &Connection) -> Option<CommitCandidate<'a>> {
+        let stage = &self.stage;
+        if !authorized_owner(db, stage.caller)
+            || !stage
+                .document
+                .scope
+                .same_directory(&ScopedFileRoot::open(stage.dir).ok()?)
+                .ok()?
             || snapshot(
-                self.dir,
-                self.proposal["id"].as_str()?,
-                &self.caller.user_id,
-            )? != self.before
+                &stage.document.scope,
+                stage.proposal["id"].as_str()?,
+                &stage.caller.user_id,
+            )? != stage.before
+            || stage.caller.cancellation.is_cancelled()
         {
             return None;
         }
-        Some(self.proposal)
+        Some(CommitCandidate {
+            stage: self.stage,
+            _guard: self.guard,
+        })
+    }
+}
+
+impl Drop for PendingAdd<'_> {
+    fn drop(&mut self) {
+        let Some(claim) = self.manager.claim_cancelled(&self.consent.id) else {
+            return;
+        };
+        let manager = self.manager.clone();
+        tokio::task::spawn_blocking(move || {
+            let _ = manager.finalize_cancelled(claim);
+        });
     }
 }
 
@@ -149,8 +246,10 @@ struct Caller<'a> {
     origin: &'a str,
 }
 
-fn snapshot(dir: &Path, id: &str, owner: &str) -> Option<Value> {
-    let doc = read(dir).ok()?.unwrap_or_else(|| json!({"manuals":[]}));
+fn snapshot(scope: &ScopedFileRoot, id: &str, owner: &str) -> Option<Value> {
+    let doc = read_scoped(scope)
+        .ok()?
+        .unwrap_or_else(|| json!({"manuals":[]}));
     let mut target = Value::Null;
     for row in doc["manuals"].as_array()? {
         if row["id"].as_str()? == id {
@@ -175,14 +274,15 @@ fn stage(
         return None;
     }
     let proposal = proposed_row(caller.user, id, url)?;
-    let before = snapshot(dir, id, caller.user)?;
+    let scope = ScopedFileRoot::open(dir).ok()?;
+    let before = snapshot(&scope, id, caller.user)?;
     let request = Uuid::new_v4().to_string();
     let action = Uuid::new_v4().to_string();
     let answer = prompt(
         &json!({"requestId":request,"actionId":action,"sessionId":caller.session,
         "toolName":"utcp.add_manual","replace":!before.is_null(),"manual":proposal}),
     );
-    if !approved_once(&answer, &request, &action) || snapshot(dir, id, caller.user)? != before {
+    if !approved_once(&answer, &request, &action) || snapshot(&scope, id, caller.user)? != before {
         return None;
     }
     Some(proposal)
@@ -498,7 +598,10 @@ mod owner_consent {
 
         change_chat_owner(&caller.user_id);
         assert!(decide(&db, &manager, &caller.user_id, &id, true, once));
-        assert_eq!(pending.finish(&db), Some(request.preview["manual"].clone()));
+        assert_eq!(
+            pending.finish(&db).await,
+            Some(request.preview["manual"].clone())
+        );
 
         let next = begin_add(&db, &manager, &dir, &caller, "manual_1", URL).unwrap();
         assert_ne!(next.consent.id, id);
@@ -512,7 +615,7 @@ mod owner_consent {
             false,
             None
         ));
-        assert_eq!(next.finish(&db), None);
+        assert_eq!(next.finish(&db).await, None);
         assert_eq!(manager.pending_count(), 0);
         assert!(!dir.join("utcp-manuals.json").exists());
     }
@@ -568,7 +671,7 @@ mod owner_consent {
             [&caller.session_id],
         )
         .unwrap();
-        assert_eq!(pending.finish(&db), None);
+        assert_eq!(pending.finish(&db).await, None);
         assert!(!dir.join("utcp-manuals.json").exists());
         db.execute(
             "UPDATE sessions SET status='active' WHERE id=?1",
@@ -593,8 +696,135 @@ mod owner_consent {
         let file = options.open(&path).unwrap();
         let saved = json!({"manuals": [proposed_row(&other, "manual_0", URL).unwrap()]});
         serde_json::to_writer(file, &saved).unwrap();
-        assert_eq!(pending.finish(&db), None);
+        assert_eq!(pending.finish(&db).await, None);
         assert_eq!(read(&dir).unwrap(), Some(saved));
+    }
+
+    #[tokio::test]
+    async fn utcp_add_cancellation_clears_the_stage_without_saving() {
+        use crate::security::consent_manager::{ConsentQueueEvent, ReconciledConsent};
+
+        let dir = fixture();
+        let db = database();
+        let (caller, _) = owner_chat(&db, &dir);
+        let manager = ConsentManager::default();
+        let context = |action_id: &str| ToolExecutionContext {
+            action_id: action_id.into(),
+            cancellation: Default::default(),
+            ..caller.clone()
+        };
+        let path = dir.join("utcp-manuals.json");
+        let saved = json!({"manuals": [proposed_row(&caller.user_id, "existing", URL).unwrap()]});
+        let original = serde_json::to_vec_pretty(&saved).unwrap();
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        std::io::Write::write_all(&mut options.open(&path).unwrap(), &original).unwrap();
+
+        let before = context("cancel-before");
+        before.cancellation.cancel();
+        assert!(begin_add(&db, &manager, &dir, &before, "manual_0", URL).is_none());
+        assert_eq!(manager.pending_count(), 0);
+
+        let during = context("cancel-during");
+        let active = context("keep-active");
+        let pending = begin_add(&db, &manager, &dir, &during, "manual_0", URL).unwrap();
+        let control = begin_add(&db, &manager, &dir, &active, "manual_1", URL).unwrap();
+        let pending_id = pending.consent.id.clone();
+        let (_, mut changes) = manager.try_subscribe_pending_changes().unwrap();
+        let mut waiting = std::pin::pin!(pending.wait());
+        // Poll the wait once while the request is still open, without a timing dependency.
+        tokio::select! {
+            biased;
+            _ = &mut waiting => panic!("a pending request settled before cancellation"),
+            _ = std::future::ready(()) => {}
+        }
+        during.cancellation.cancel();
+        let deadline = Duration::from_secs(3);
+        assert!(
+            tokio::time::timeout(deadline, waiting)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(manager.pending_count(), 1);
+        assert!(manager.get_request(&control.consent.id).is_some());
+        let once = Some(ApprovalScope::Once);
+        assert!(!decide(
+            &db,
+            &manager,
+            &caller.user_id,
+            &pending_id,
+            true,
+            once
+        ));
+
+        let ConsentQueueEvent::Resolved {
+            session_id,
+            decision,
+        } = tokio::time::timeout(deadline, changes.recv())
+            .await
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("cancellation did not resolve the waiting request");
+        };
+        assert_eq!(session_id, caller.session_id);
+        assert_eq!(decision.request_id, pending_id);
+        assert_eq!(decision.action_id, during.action_id);
+        assert!(!decision.approved);
+        assert_eq!(decision.reason.as_deref(), Some("Cancelled"));
+        assert!(matches!(
+            tokio::time::timeout(deadline, changes.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            ConsentQueueEvent::FinalizationComplete
+        ));
+
+        let after = context("cancel-after");
+        let approved = begin_add(&db, &manager, &dir, &after, "manual_0", URL).unwrap();
+        let approved_id = approved.consent.id.clone();
+        assert!(decide(
+            &db,
+            &manager,
+            &caller.user_id,
+            &approved_id,
+            true,
+            once
+        ));
+        let settled = tokio::time::timeout(deadline, approved.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        after.cancellation.cancel();
+        assert_eq!(settled.finish(&db).await, None);
+        let decisions = manager.reconcile_observed(&[approved_id]).unwrap();
+        assert!(matches!(
+            decisions.as_slice(),
+            [ReconciledConsent::Resolved { decision, .. }] if decision.approved
+        ));
+
+        assert!(decide(
+            &db,
+            &manager,
+            &caller.user_id,
+            &control.consent.id,
+            true,
+            once
+        ));
+        assert_eq!(
+            tokio::time::timeout(deadline, control.wait())
+                .await
+                .unwrap()
+                .unwrap()
+                .finish(&db)
+                .await,
+            proposed_row(&caller.user_id, "manual_1", URL)
+        );
+        assert_eq!(manager.pending_count(), 0);
+        assert_eq!(std::fs::read(path).unwrap(), original);
     }
 
     #[tokio::test]
@@ -621,8 +851,152 @@ mod owner_consent {
             true,
             Some(ApprovalScope::Once)
         ));
-        assert_eq!(pending.finish(&db), None);
+        assert_eq!(pending.finish(&db).await, None);
         assert_eq!(manager.pending_count(), 0);
         assert!(!dir.join("utcp-manuals.json").exists());
+    }
+
+    fn save_fixture(dir: &Path, rows: Vec<Value>) -> Vec<u8> {
+        let bytes = serde_json::to_vec_pretty(&json!({"manuals": rows})).unwrap();
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.open(dir.join("utcp-manuals.json")).unwrap();
+        std::io::Write::write_all(&mut file, &bytes).unwrap();
+        bytes
+    }
+
+    #[tokio::test]
+    async fn utcp_add_revalidates_current_owner_and_snapshot_after_lock_wait() {
+        let dir = fixture();
+        let db = database();
+        let (caller, other) = owner_chat(&db, &dir);
+        let manager = ConsentManager::default();
+        let original = proposed_row(&caller.user_id, "target", URL).unwrap();
+        let unrelated = proposed_row(&other, "other_manual", URL).unwrap();
+        let mut edited = original.clone();
+        edited["name"] = json!("Edited while waiting");
+        let transferred = proposed_row(&other, "target", URL).unwrap();
+
+        for (initial, current, active_chat, eligible) in [
+            (Some(&original), vec![&transferred], true, false),
+            (Some(&original), vec![&edited], true, false),
+            (None, vec![&transferred], true, false),
+            (Some(&original), vec![&original, &transferred], true, false),
+            (Some(&original), vec![&transferred, &original], true, false),
+            (Some(&original), vec![&original], false, false),
+            (Some(&original), vec![&original], true, true),
+        ] {
+            save_fixture(&dir, initial.into_iter().cloned().collect());
+            let pending = begin_add(&db, &manager, &dir, &caller, "target", URL).unwrap();
+            assert!(decide(
+                &db,
+                &manager,
+                &caller.user_id,
+                &pending.consent.id,
+                true,
+                Some(ApprovalScope::Once)
+            ));
+            let lock = CommitDocument::open(&dir.join(".")).unwrap().lock.clone();
+            let held = lock.clone().lock_owned().await;
+            let mut waiting = std::pin::pin!(pending.lock_for_commit());
+            tokio::select! {
+                biased;
+                _ = &mut waiting => panic!("candidate bypassed the state document lock"),
+                _ = std::future::ready(()) => {}
+            }
+            db.execute(
+                "UPDATE sessions SET user_id=?1 WHERE id=?2",
+                [
+                    if active_chat { &caller.user_id } else { &other },
+                    &caller.session_id,
+                ],
+            )
+            .unwrap();
+            let saved = save_fixture(
+                &dir,
+                current
+                    .into_iter()
+                    .cloned()
+                    .chain([unrelated.clone()])
+                    .collect(),
+            );
+            drop(held);
+
+            let locked = tokio::time::timeout(Duration::from_secs(3), waiting)
+                .await
+                .unwrap()
+                .unwrap();
+            let candidate = locked.validate(&db);
+            assert_eq!(candidate.is_some(), eligible);
+            if let Some(candidate) = candidate {
+                assert_eq!(candidate.stage.proposal, original);
+                assert!(lock.try_lock().is_err());
+                drop(candidate);
+            }
+            assert!(lock.try_lock().is_ok());
+            assert_eq!(std::fs::read(dir.join("utcp-manuals.json")).unwrap(), saved);
+            db.execute(
+                "UPDATE sessions SET user_id=?1 WHERE id=?2",
+                [&caller.user_id, &caller.session_id],
+            )
+            .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn utcp_add_cancels_during_lock_wait_and_checks_again_after_admission() {
+        let dir = fixture();
+        let db = database();
+        let (caller, _) = owner_chat(&db, &dir);
+        let manager = ConsentManager::default();
+        let saved = save_fixture(&dir, vec![]);
+        let lock = CommitDocument::open(&dir).unwrap();
+        let held = lock.lock.clone().lock_owned().await;
+        let pending = begin_add(&db, &manager, &dir, &caller, "target", URL).unwrap();
+        assert!(decide(
+            &db,
+            &manager,
+            &caller.user_id,
+            &pending.consent.id,
+            true,
+            Some(ApprovalScope::Once)
+        ));
+        let mut waiting = std::pin::pin!(pending.lock_for_commit());
+        tokio::select! {
+            biased;
+            _ = &mut waiting => panic!("candidate settled while the lock was held"),
+            _ = std::future::ready(()) => {}
+        }
+        caller.cancellation.cancel();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(3), waiting)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(lock.lock.try_lock().is_err());
+        drop(held);
+
+        let caller = ToolExecutionContext {
+            cancellation: Default::default(),
+            ..caller.clone()
+        };
+        let pending = begin_add(&db, &manager, &dir, &caller, "target", URL).unwrap();
+        assert!(decide(
+            &db,
+            &manager,
+            &caller.user_id,
+            &pending.consent.id,
+            true,
+            Some(ApprovalScope::Once)
+        ));
+        let locked = pending.lock_for_commit().await.unwrap();
+        caller.cancellation.cancel();
+        assert!(locked.validate(&db).is_none());
+        assert!(lock.lock.try_lock().is_ok());
+        assert_eq!(std::fs::read(dir.join("utcp-manuals.json")).unwrap(), saved);
+        assert_eq!(manager.pending_count(), 0);
     }
 }

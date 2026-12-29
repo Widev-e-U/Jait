@@ -1,8 +1,10 @@
 //! Fit one ephemeral OpenAI request without rewriting durable chat events.
 //! Keep complete tool exchanges, trusted instructions and the user's request.
 //! Tokens use the shared UTF-16 estimator, including the tool-schema overhead.
-use crate::tools::token_estimator::{
-    estimate_message_tokens, estimate_tokens, schema_cost, schema_total,
+use super::RequestPromptPositions;
+use crate::tools::{
+    request_context::{ToolExcerptReferences, shorten_evidence_text},
+    token_estimator::{estimate_message_tokens, estimate_tokens, schema_cost, schema_total},
 };
 use serde_json::Value;
 use std::collections::HashSet;
@@ -48,7 +50,12 @@ fn checkpoint(message: &Value) -> bool {
             s.starts_with("[conversation-summary]") || s.starts_with("[active-turn-summary]")
         })
 }
-fn shorten(messages: &mut [Value], limit: usize, include_summaries: bool) {
+fn shorten(
+    messages: &mut [Value],
+    limit: usize,
+    include_summaries: bool,
+    excerpts: Option<ToolExcerptReferences<'_>>,
+) {
     for message in messages {
         let summary = include_summaries && checkpoint(message);
         if message["role"] != "tool" && !summary {
@@ -73,27 +80,9 @@ fn shorten(messages: &mut [Value], limit: usize, include_summaries: bool) {
         } else {
             "\n[Tool output shortened for the model's context window.]\n".to_owned()
         };
-        let half = limit.saturating_sub(marker.encode_utf16().count()) / 2;
-        let mut left = 0;
-        let mut right = text.len();
-        let mut units = 0;
-        for c in text.chars() {
-            units += c.len_utf16();
-            if units > half {
-                break;
-            }
-            left += c.len_utf8();
-        }
-        units = 0;
-        for c in text.chars().rev() {
-            units += c.len_utf16();
-            if units > half {
-                break;
-            }
-            right -= c.len_utf8();
-        }
-        message["content"] =
-            Value::String(format!("{}{}{}", &text[..left], marker, &text[right..]));
+        message["content"] = Value::String(shorten_evidence_text(
+            message, text, limit, &marker, excerpts,
+        ));
     }
 }
 
@@ -145,23 +134,24 @@ fn choose(
     messages: &mut Vec<Value>,
     tools: &[Value],
     budget: usize,
-    prompt: &mut usize,
+    prompts: &mut RequestPromptPositions,
     synthetic: bool,
+    excerpts: Option<ToolExcerptReferences<'_>>,
 ) -> Option<(Schemas, usize)> {
     // Steering also has role=user on the wire. Only search up to the admitted
     // prompt, including when a synthetic turn resumes an earlier task.
-    let synthetic_index = synthetic.then_some(*prompt);
+    let synthetic_index = synthetic.then_some(prompts.current);
     let ordinary = |i: usize, m: &Value| {
         m["role"] == "user" && Some(i) != synthetic_index && m["synthetic"] != true
     };
-    let current = messages[..=*prompt]
+    let current = messages[..=prompts.current]
         .iter()
         .enumerate()
         .rfind(|(i, m)| ordinary(*i, m))
         .map_or(0, |(i, _)| i);
     let schemas = Schemas::new(tools, messages, current);
     let minimum = usize::from(!tools.is_empty());
-    shorten(messages, 2048, false);
+    shorten(messages, 2048, false, excerpts);
     if let Some(count) = schemas.count(messages, budget, minimum) {
         return Some((schemas, count));
     }
@@ -174,9 +164,11 @@ fn choose(
             .enumerate()
             .rfind(|(i, m)| ordinary(*i, m) && substantive_text(&conversation_text(&m["content"])))
             .map(|(i, _)| i);
-        retain(messages, prompt, |i, m| {
+        let prior = prompts.prior;
+        retain(messages, prompts, |i, m| {
             i >= current
                 || Some(i) == task
+                || Some(i) == prior
                 || matches!(m["role"].as_str(), Some("system" | "developer"))
                 || (m["role"] == "user" && !ordinary(i, m) && m["content"].is_string())
         });
@@ -184,31 +176,43 @@ fn choose(
             return Some((schemas, count));
         }
     }
-    shorten(messages, 1024, true);
+    shorten(messages, 1024, true, excerpts);
     if let Some(count) = schemas.count(messages, budget, minimum) {
         return Some((schemas, count));
     }
     if let Some(last) = messages.iter().rposition(|m| {
         m["role"] == "assistant" && m["tool_calls"].as_array().is_some_and(|a| !a.is_empty())
     }) {
-        retain(messages, prompt, |index, m| {
+        retain(messages, prompts, |index, m| {
             index >= last || matches!(m["role"].as_str(), Some("system" | "developer" | "user"))
         });
     }
-    shorten(messages, 256, true);
+    shorten(messages, 256, true, excerpts);
     schemas
         .count(messages, budget, 0)
         .map(|count| (schemas, count))
 }
 
 // Keep the provider's second budget pass aligned with the projected history.
-fn retain(messages: &mut Vec<Value>, prompt: &mut usize, keep: impl Fn(usize, &Value) -> bool) {
-    let original = *prompt;
+fn retain(
+    messages: &mut Vec<Value>,
+    prompts: &mut RequestPromptPositions,
+    keep: impl Fn(usize, &Value) -> bool,
+) {
+    let original = *prompts;
     let mut index = 0;
     messages.retain(|message| {
         let retained = keep(index, message);
-        if !retained && index < original {
-            *prompt -= 1;
+        if !retained {
+            if index < original.current {
+                prompts.current -= 1;
+            }
+            if let Some(prior) = original.prior
+                && index < prior
+                && let Some(projected) = &mut prompts.prior
+            {
+                *projected -= 1;
+            }
         }
         index += 1;
         retained
@@ -218,12 +222,19 @@ fn retain(messages: &mut Vec<Value>, prompt: &mut usize, keep: impl Fn(usize, &V
 pub(super) fn fit(
     body: &mut Value,
     budget: usize,
-    mut prompt: usize,
+    mut prompts: RequestPromptPositions,
     synthetic: bool,
-) -> Option<usize> {
-    body["messages"].as_array()?.get(prompt)?;
+    excerpts: Option<ToolExcerptReferences<'_>>,
+) -> Option<RequestPromptPositions> {
+    let messages = body["messages"].as_array()?;
+    messages.get(prompts.current)?;
+    if let Some(prior) = prompts.prior
+        && (prior >= prompts.current || messages[prior]["role"] != "user")
+    {
+        return None;
+    }
     if estimate(body) <= budget {
-        return Some(prompt);
+        return Some(prompts);
     }
     let fields = body.as_object_mut()?;
     let tools = fields
@@ -234,7 +245,7 @@ pub(super) fn fit(
         })
         .unwrap_or_default();
     let messages = fields.get_mut("messages")?.as_array_mut()?;
-    let (schemas, count) = choose(messages, &tools, budget, &mut prompt, synthetic)?;
+    let (schemas, count) = choose(messages, &tools, budget, &mut prompts, synthetic, excerpts)?;
     if count != 0 {
         let mut keep = vec![false; tools.len()];
         for (i, _) in schemas.ranked.into_iter().rev().take(count) {
@@ -251,5 +262,5 @@ pub(super) fn fit(
             ),
         );
     }
-    Some(prompt)
+    Some(prompts)
 }

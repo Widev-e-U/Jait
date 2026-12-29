@@ -14,8 +14,8 @@ fn root() -> PathBuf {
 }
 fn work() -> PathBuf {
     let p = root()
-        .join(".jait/artifacts/gateway-rust/diagrams")
-        .join(uuid::Uuid::new_v4().to_string());
+        .join(".jait/artifacts/disposable")
+        .join(format!("gateway-diagrams-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&p).unwrap();
     p
 }
@@ -31,7 +31,7 @@ fn paths(dir: &Path, project: &Path, steps: Value, denied: Vec<String>, symlinks
     let guard = PathGuard::new(project, &denied, symlinks).unwrap();
     let results:Vec<_>=steps.as_array().unwrap().iter().map(|s|{
         let target=s["target"].as_str().unwrap();
-        let value=if s["symlink"]==true{guard.validate_with_symlink_check(target)}else{guard.validate(target)};
+        let value=if s["canonical"]==true{guard.validate_canonical_path(target,s["allowMissing"]==true)}else if s["symlink"]==true{guard.validate_with_symlink_check(target)}else{guard.validate(target)};
         match value {
             Ok(path)=>json!({"path":path,"allowed":guard.is_allowed(target),"root":guard.project_root()}),
             Err(e)=>if let Some(e)=e.downcast_ref::<PathTraversalError>() {
@@ -125,6 +125,46 @@ fn final_symlink_checks_internal_external_dangling_loops_and_disabled_checks() {
     let steps = json!([{"target":"internal","symlink":true},{"target":"external","symlink":true},{"target":"external"},{"target":"dangling","symlink":true},{"target":"loop","symlink":true},{"target":"missing","symlink":true},{"target":"parent/file","symlink":true}]);
     paths(&dir, &project, steps.clone(), vec![], true);
     paths(&dir, &project, steps, vec![], false);
+}
+
+#[cfg(unix)]
+#[test]
+fn canonical_paths_require_existing_trusted_roots_and_unaliased_ancestors() {
+    use std::os::unix::fs::symlink;
+    let dir = work();
+    let project = dir.join("root");
+    fs::create_dir_all(project.join("inside")).unwrap();
+    fs::write(project.join("inside/file"), "data").unwrap();
+    symlink("inside", project.join("alias")).unwrap();
+    symlink("missing", project.join("dangling")).unwrap();
+    symlink("../other", project.join("escape")).unwrap();
+    fs::create_dir_all(dir.join("other")).unwrap();
+    let steps = json!([
+        {"canonical":true,"target":"."},
+        {"canonical":true,"target":"inside/file"},
+        {"canonical":true,"target":"inside/new/deep/file","allowMissing":true},
+        {"canonical":true,"target":"inside/new/deep/file"},
+        {"canonical":true,"target":"inside/file/child","allowMissing":true},
+        {"canonical":true,"target":"alias/file"},
+        {"canonical":true,"target":"alias/new","allowMissing":true},
+        {"canonical":true,"target":"dangling","allowMissing":true},
+        {"canonical":true,"target":"escape/new","allowMissing":true},
+        {"canonical":true,"target":"../other"},
+        {"canonical":true,"target":".ssh/new","allowMissing":true}
+    ]);
+    for check in [true, false] {
+        paths(&dir, &project, steps.clone(), vec![], check);
+    }
+    assert!(!project.join("inside/new").exists());
+    fs::rename(&project, dir.join("moved")).unwrap();
+    symlink("moved", &project).unwrap();
+    paths(
+        &dir,
+        &project,
+        json!([{"canonical":true,"target":"."},{"canonical":true,"target":"inside/new","allowMissing":true}]),
+        vec![],
+        true,
+    );
 }
 
 #[test]

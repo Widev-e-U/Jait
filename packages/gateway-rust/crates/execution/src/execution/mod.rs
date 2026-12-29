@@ -1,3 +1,4 @@
+pub mod background_command_monitor;
 pub mod command_syntax;
 pub mod command_timeout;
 pub mod command_wait;

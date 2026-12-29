@@ -1,7 +1,7 @@
 # Native subscription usage fetchers
 
 Reference: `packages/gateway/src/services/subscription-usage-fetchers.ts`.
-Native: `packages/gateway-rust/src/services/subscription_usage_fetchers.rs`.
+Native: `packages/gateway-rust/crates/providers/src/services/subscription_usage_fetchers.rs`.
 Contracts: `tests/contract/tests/gateway_rust_subscription_usage.rs` and the real-export
 `tests/contract/drivers/nativesubscriptionusage.ts` bridge. Native HTTP is reqwest;
 production startup remains unchanged and no provider credentials are read by tests.

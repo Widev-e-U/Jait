@@ -163,57 +163,81 @@ impl VoiceService {
     }
 }
 use crate::text::js_trim;
-/// Correct speech-to-text mishearings of "Jait" (spelled J-A-I-T): "Jade"/
-/// "Jate", a spoken "J-A-I-T" heard as "C-H-A-I-T", the dropped-I "J.A.T.",
-/// and a truncated address "J.". Ambiguous short forms are only rewritten at
-/// the start or after a greeting. Mirrors `VoiceService.normalizeTranscript`
-/// in the TypeScript gateway.
+/// Match the reference's spelling, address-only and whole-word passes in
+/// order. Lookarounds leave the separator for the next match, and ECMAScript
+/// whitespace (including BOM, excluding NEL) is significant in an address.
 pub fn normalize_transcript(text: &str) -> String {
-    let preserve_case = |matched: &str| {
-        if matched == matched.to_uppercase() {
-            "JAIT"
-        } else {
-            "Jait"
+    use regress::Regex;
+    use std::{borrow::Cow, sync::LazyLock};
+
+    fn pattern(source: &str, flags: &str) -> Regex {
+        Regex::with_flags(source, flags).expect("static voice normalization pattern")
+    }
+
+    static SPELLED: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"\b(?:j\.a\.i\.t\.?|c\.h\.a\.i\.t\.?|j\.a\.t\.?|j[\s-]+a[\s-]+i[\s-]+t|c[\s-]+h[\s-]+a[\s-]+i[\s-]+t|j[\s-]+a[\s-]+t)(?![\p{L}\p{N}])",
+            "iu",
+        )
+    });
+    static ADDRESS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
+        [
+            pattern(
+                r"^(\s*(?:(?:hey|hi|hallo|hello|hej|okay|ok)[\s,]+)?)[Jj]\.(?=\s|$)",
+                "iu",
+            ),
+            pattern(
+                r"^(\s*(?:(?:hey|hi|hallo|hello|hej|okay|ok)[\s,]+)+)[Jj](?=[\s,]|$)",
+                "iu",
+            ),
+            pattern(
+                r"^(\s*(?:(?:hey|hi|hallo|hello|hej|okay|ok)[\s,]+)+)jit\b",
+                "iu",
+            ),
+        ]
+    });
+    static MISHEARD: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"\b(?:jade|jaid|jate|jayd|jayit|jayt|jayed|jayett|jeid|jäit|dschaid|tscheit|dscheit|tschait|tschäd|jäd|chait)\b",
+            "i",
+        )
+    });
+
+    fn names<'a>(input: &'a str, regex: &Regex, keep_uppercase: bool) -> Cow<'a, str> {
+        let mut out = String::new();
+        let mut end = 0;
+        for m in regex.find_iter(input) {
+            out.push_str(&input[end..m.start()]);
+            let word = &input[m.start()..m.end()];
+            out.push_str(if keep_uppercase && word == word.to_uppercase() {
+                "JAIT"
+            } else {
+                "Jait"
+            });
+            end = m.end();
         }
-    };
-    // The regex crate has no look-around, so the character after a spelled
-    // form is captured and preserved instead of asserted. Dotted forms run
-    // first so their trailing dot is consumed like in the TS version.
-    let dotted_with_dot = regex::Regex::new(
-        r"(?i)(?-u:\b)(?:j\.a\.i\.t\.|c\.h\.a\.i\.t\.|j\.a\.t\.)([^\p{L}\p{N}]|$)",
-    )
-    .expect("static regex")
-    .replace_all(text, "Jait$1")
-    .into_owned();
-    let spelled = regex::Regex::new(
-        r"(?i)(?-u:\b)(?:j\.a\.i\.t|c\.h\.a\.i\.t|j\.a\.t|j[\s-]+a[\s-]+i[\s-]+t|c[\s-]+h[\s-]+a[\s-]+i[\s-]+t|j[\s-]+a[\s-]+t)([^\p{L}\p{N}]|$)",
-    )
-    .expect("static regex")
-    .replace_all(&dotted_with_dot, "Jait$1")
-    .into_owned();
-    let lone_j = regex::Regex::new(r"(?i)^\s*j\s*$").expect("static regex");
-    let lone_j = lone_j.replace(&spelled, "Jait").into_owned();
-    let greeting_j_dot =
-        regex::Regex::new(r"(?i)^(\s*(?:(?:hey|hi|hallo|hello|hej|okay|ok)[\s,]+)?)[Jj]\.(\s|$)")
-            .expect("static regex");
-    let greeting_j_dot = greeting_j_dot.replace(&lone_j, "${1}Jait$2").into_owned();
-    let greeting_j = regex::Regex::new(
-        r"(?i)^(\s*(?:(?:hey|hi|hallo|hello|hej|okay|ok)[\s,]+)+)[Jj]([^\p{L}\p{N}]|$)",
-    )
-    .expect("static regex");
-    let greeting_j = greeting_j
-        .replace(&greeting_j_dot, "${1}Jait$2")
-        .into_owned();
-    let greeting_jit =
-        regex::Regex::new(r"(?i)^(\s*(?:(?:hey|hi|hallo|hello|hej|okay|ok)[\s,]+)+)jit(?-u:\b)")
-            .expect("static regex");
-    let greeting_jit = greeting_jit.replace(&greeting_j, "${1}Jait").into_owned();
-    regex::Regex::new(
-        r"(?i)(?-u:\b)(jade|jaid|jate|jayd|jayit|jayt|jayed|jayett|jeid|jäit|dschaid|tscheit|dscheit|tschait|tschäd|jäd|chait)(?-u:\b)",
-    )
-    .expect("static regex")
-    .replace_all(&greeting_jit, |c: &regex::Captures<'_>| preserve_case(&c[0]))
-    .into_owned()
+        if end == 0 {
+            return Cow::Borrowed(input);
+        }
+        out.push_str(&input[end..]);
+        Cow::Owned(out)
+    }
+
+    let mut out = names(text, &SPELLED, false);
+    if js_trim(&out).eq_ignore_ascii_case("j") {
+        return "Jait".to_owned();
+    }
+    for regex in ADDRESS.iter() {
+        if let Some(m) = regex.find(&out) {
+            let prefix = m.group(1).expect("address prefix");
+            out.to_mut().replace_range(prefix.end..m.end(), "Jait");
+            break;
+        }
+    }
+    match names(&out, &MISHEARD, true) {
+        Cow::Borrowed(_) => out.into_owned(),
+        Cow::Owned(normalized) => normalized,
+    }
 }
 /// Node Buffer.from(base64) accepts URL alphabet, whitespace and missing padding.
 pub fn decode_node_base64(raw: &str) -> Result<Vec<u8>, String> {
@@ -499,6 +523,17 @@ mod tests {
             "jaded view, der Chat ist offen"
         );
     }
+    #[test]
+    fn short_addresses_require_reference_separators() {
+        for input in ["Hey J!", "hi J:", "Hey J/next", "J\u{85}", "hello J._"] {
+            assert_eq!(normalize_transcript(input), input);
+        }
+        assert_eq!(normalize_transcript("\u{feff}J"), "Jait");
+        assert_eq!(normalize_transcript("Hey J, help"), "Hey Jait, help");
+        assert_eq!(normalize_transcript("J.A.I.T.ß"), "Jait.ß");
+        assert_eq!(normalize_transcript("OK\u{feff}J."), "OK\u{feff}Jait");
+    }
+
     #[test]
     fn transcription_prompt_uses_javascript_whitespace_rules() {
         let whisper = |prompt| {

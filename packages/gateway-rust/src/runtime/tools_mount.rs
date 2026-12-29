@@ -65,7 +65,11 @@ pub(crate) struct InteractiveTools {
 }
 
 impl InteractiveTools {
-    pub(super) fn options(&self, auth: &AuthState) -> chat_tools::ProjectToolOptions<'static> {
+    pub(super) fn options(
+        &self,
+        auth: &AuthState,
+        memory: super::chat_memory::Binding,
+    ) -> chat_tools::ProjectToolOptions<'static> {
         chat_tools::ProjectToolOptions {
             file_backups: Some(auth.file_backups.clone()),
             decision_db: Some(auth.worker()),
@@ -80,7 +84,7 @@ impl InteractiveTools {
             team_tools: Some(self.team_tools.clone()),
             thread_read_db: Some(auth.worker()),
             thread_control: Some(self.thread_control.clone()),
-            memory_db: Some(auth.worker()),
+            memory_db: Some((auth.worker(), memory)),
             conversation_db: Some(auth.worker()),
             terminals: self.chat_terminals.clone(),
             ..Default::default()
@@ -505,7 +509,7 @@ fn paired_repository_root(
 }
 
 /// Revalidate the paired provider's original binding using persisted authority.
-fn paired_mcp_scope_is_current(
+pub(super) fn paired_mcp_scope_is_current(
     db: &rusqlite::Connection,
     scope: &crate::providers::paired_mcp::Scope,
 ) -> rusqlite::Result<bool> {
@@ -842,6 +846,7 @@ async fn execute_tool(State(state): State<Arc<ToolsState>>, request: Request) ->
             .cloned()
             .unwrap_or_else(|| json!({}));
         if !args.is_object()
+            || crate::tools::remote_executor::has_ssh_target(&args)
             || args
                 .get("sessionId")
                 .is_some_and(|id| id != &session_id && id != "default")
@@ -957,7 +962,9 @@ async fn execute_tool(State(state): State<Arc<ToolsState>>, request: Request) ->
             chat_reviewer: state.services.team_tools.chat_reviewer(),
             personal_tools: Some(state.services.personal_tools.clone()),
             external: state.services.external_mcp.tools(&user.id).await,
-            ..state.services.options(&state.auth)
+            ..state
+                .services
+                .options(&state.auth, super::chat_memory::Binding::local(&session))
         },
         &tool,
     ) {
@@ -1075,13 +1082,32 @@ mod paired_authority_tests {
         assert!(!paired_mcp_scope_is_current(&db, &scope).unwrap());
         let bound = resolve().unwrap();
         assert!(paired_mcp_scope_is_current(&db, &bound).unwrap());
-        for profile in [r#"{"paused":true}"#, r#"{"allowedTools":["file.read"]}"#] {
-            db.execute("UPDATE persona_agents SET data=?1", [profile])
-                .unwrap();
-            assert!(!paired_mcp_scope_is_current(&db, &bound).unwrap());
-            assert!(resolve().is_none());
+        db.execute("UPDATE persona_agents SET data=?1", [r#"{"paused":true}"#])
+            .unwrap();
+        assert!(!paired_mcp_scope_is_current(&db, &bound).unwrap());
+        assert!(resolve().is_none());
+
+        // The old scope is stale. An active profile can still obtain a new
+        // scope limited by both the profile and paired gateway policy.
+        db.execute(
+            "UPDATE persona_agents SET data=?1",
+            [r#"{"allowedTools":["file.read"]}"#],
+        )
+        .unwrap();
+        assert!(!paired_mcp_scope_is_current(&db, &bound).unwrap());
+        let restricted = resolve().unwrap();
+        assert!(paired_mcp_scope_is_current(&db, &restricted).unwrap());
+        let handoff = restricted.handoff.as_ref().unwrap();
+        assert!(handoff.requires_supervision());
+        assert_eq!(handoff.consent_session_id, "chat");
+        let allows =
+            |tool| crate::providers::paired_mcp::paired_mcp_tool_allowed(tool, Some(handoff));
+        assert!(allows("todo"));
+        for tool in ["memory.search", "memory.save", "memory.forget", "file.read"] {
+            assert!(!allows(tool), "{tool}");
         }
         db.execute("DELETE FROM persona_agents", []).unwrap();
+        assert!(!paired_mcp_scope_is_current(&db, &restricted).unwrap());
         assert!(resolve().is_none());
         db.execute("UPDATE agent_threads SET persona_agent_id=NULL", [])
             .unwrap();

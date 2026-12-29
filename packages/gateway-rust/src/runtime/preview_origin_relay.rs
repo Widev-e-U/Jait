@@ -1,4 +1,8 @@
-//! Unix socket transport for a single admitted local preview origin.
+//! Private per-browser transport. A socket serves either a single local origin
+//! or a public-only SOCKS5 proxy, selected by the trusted launcher at startup.
+#[path = "public_browser_relay.rs"]
+mod public;
+pub(crate) use public::public_browser_url;
 #[path = "preview_origin_http.rs"]
 mod http;
 
@@ -44,6 +48,11 @@ pub(super) fn loopback_destinations(url: &Url, port: u16) -> Result<Vec<SocketAd
     })
 }
 
+enum Transport {
+    Local(http::Origin),
+    Public,
+}
+
 struct RelaySocket {
     directory: PathBuf,
     path: PathBuf,
@@ -83,6 +92,21 @@ impl PreviewOriginRelay {
             ));
         }
         let origin = http::Origin::new(url, destination)?;
+        Self::bind(state_dir, Transport::Local(origin), authority).await
+    }
+
+    pub(crate) async fn start_public(
+        state_dir: &Path,
+        authority: Arc<dyn PreviewBrowserAuthority>,
+    ) -> io::Result<Self> {
+        Self::bind(state_dir, Transport::Public, authority).await
+    }
+
+    async fn bind(
+        state_dir: &Path,
+        transport: Transport,
+        authority: Arc<dyn PreviewBrowserAuthority>,
+    ) -> io::Result<Self> {
         if !is_authorized(authority.as_ref()).await {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -105,7 +129,7 @@ impl PreviewOriginRelay {
         let socket_path = socket.path.clone();
         let task = tokio::spawn(async move {
             let _socket = socket;
-            serve(listener, &origin, authority.as_ref()).await;
+            serve(listener, &transport, authority.as_ref()).await;
         });
         Ok(Self { socket_path, task })
     }
@@ -149,9 +173,15 @@ async fn wait_for_revocation(authority: &dyn PreviewBrowserAuthority) {
 
 async fn serve(
     listener: UnixListener,
-    origin: &http::Origin,
+    transport: &Transport,
     authority: &dyn PreviewBrowserAuthority,
 ) {
+    // Browsers pool connections per origin. Public pages may use several
+    // origins at once, while a project browser has a single approved peer.
+    let limit = match transport {
+        Transport::Local(_) => CONNECTION_LIMIT,
+        Transport::Public => 48,
+    };
     let mut connections = FuturesUnordered::new();
     let revoked = wait_for_revocation(authority);
     tokio::pin!(revoked);
@@ -160,9 +190,14 @@ async fn serve(
             biased;
             () = &mut revoked => break,
             _ = connections.next(), if !connections.is_empty() => {},
-            accepted = listener.accept(), if connections.len() < CONNECTION_LIMIT => {
+            accepted = listener.accept(), if connections.len() < limit => {
                 let Ok((stream, _)) = accepted else { break };
-                connections.push(origin.serve(stream, authority));
+                connections.push(async move {
+                    match transport {
+                        Transport::Local(origin) => origin.serve(stream, authority).await,
+                        Transport::Public => public::serve(stream, authority).await,
+                    }
+                });
             }
         }
     }
@@ -234,6 +269,36 @@ mod tests {
         ] {
             assert!(addresses(url).is_err(), "{url}");
         }
+    }
+
+    #[tokio::test]
+    async fn public_relay_revocation_closes_socket_and_pending_connections() {
+        let authority = Arc::new(Authority(AtomicBool::new(false)));
+        let state = socket_test_dir();
+        assert!(
+            PreviewOriginRelay::start_public(&state, authority.clone())
+                .await
+                .is_err()
+        );
+        authority.0.store(true, Ordering::Release);
+        let mut relay = PreviewOriginRelay::start_public(&state, authority.clone())
+            .await
+            .unwrap();
+        let path = relay.socket_path().to_owned();
+        let mut browser = UnixStream::connect(&path).await.unwrap();
+        browser.write_all(&[5, 1, 0]).await.unwrap();
+        let mut response = [0; 2];
+        timeout(CONNECT_DEADLINE, browser.read_exact(&mut response))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(response, [5, 0]);
+        authority.0.store(false, Ordering::Release);
+        timeout(Duration::from_secs(3), relay.closed())
+            .await
+            .unwrap();
+        assert!(!path.parent().unwrap().exists());
+        assert_eq!(browser.read(&mut response).await.unwrap(), 0);
     }
 
     #[tokio::test]

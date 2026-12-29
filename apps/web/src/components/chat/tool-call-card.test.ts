@@ -1162,6 +1162,73 @@ describe('ToolCallGroup', () => {
     )).toBe(false)
   })
 
+  it('shows browser activity or expandable details for successful and declined actions', () => {
+    const activity = new Set([
+      'open', 'navigate', 'snapshot', 'click', 'type', 'select', 'wait', 'scroll', 'screenshot', 'restart',
+    ])
+    const actions = [
+      ...activity, 'eval', 'check', 'observe', 'extract', 'task', 'handoff', 'network', 'logs', 'record', 'close', 'profiles',
+      'workflow.save', 'workflow.list', 'workflow.get', 'workflow.run', 'workflow.runs', 'workflow.cancel',
+    ]
+    for (const action of actions) {
+      for (const tool of ['browser.' + action, 'mcp__jait__browser_' + action.replaceAll('.', '_')]) {
+        for (const ok of [true, false]) {
+          const message = ok ? 'Sample result' : 'Request declined'
+          const html = renderToStaticMarkup(createElement(ToolCallCard, { call: {
+            callId: action, tool, args: {}, status: ok ? 'success' : 'error', startedAt: 1, completedAt: 2,
+            result: { ok, message },
+          } }))
+          expect(html, tool).toContain(action === 'record' ? 'lucide-video' : 'lucide-globe')
+          expect(html, tool).not.toContain('lucide-terminal')
+          expect(html, tool).toContain(activity.has(action) ? 'aria-label="Browser activity"' : 'aria-expanded="false"')
+          if (activity.has(action)) expect(html, tool).toContain(message)
+          if (!ok) expect(html, tool).toContain(action === 'open' ? 'Could not open browser' : ' failed')
+        }
+      }
+    }
+  })
+
+  it('does not announce success or show a requested file for a failed browser action', () => {
+    const failed = (tool: string) => renderToStaticMarkup(createElement(ToolCallCard, { call: {
+      callId: 'denied', tool, args: { path: '.jait/shots/unavailable.png' }, status: 'error',
+      startedAt: 1, completedAt: 2, result: { ok: false, message: 'No shared browser' },
+    } }))
+    expect(failed('browser.open')).toContain('Could not open browser')
+    expect(failed('browser.open')).not.toContain('Opened browser')
+    expect(failed('browser.screenshot')).not.toMatch(/Took screenshot|Captured page/)
+    expect(failed('browser.record')).not.toMatch(/Captured page|Play GIF/)
+    const rejected = renderToStaticMarkup(createElement(ToolCallCard, { call: {
+      callId: 'invalid', tool: 'browser.open', args: { url: 'https://sample:private-value@example.test/page' },
+      status: 'error', startedAt: 1, completedAt: 2, result: { ok: false, message: 'Invalid URL' },
+    } }))
+    expect(rejected).not.toContain('private-value')
+    expect(rejected).toContain('example.test')
+  })
+
+  it('keeps private browser frames, page hosts and streamed text out of chat', () => {
+    const call: ToolCallInfo = {
+      callId: 'private', tool: 'browser.record', args: { path: '.jait/artifacts/private.gif' },
+      status: 'success', startedAt: 1, completedAt: 2, streamingOutput: 'private text',
+      result: { ok: true, message: 'private text', data: { captureSuppressed: true, path: '.jait/artifacts/private.gif' } },
+    }
+    expect(isInlineToolCall(call)).toBe(false)
+    for (const tool of ['browser.navigate', 'browser.record', 'browser.screenshot', 'browser.eval']) {
+      const html = renderToStaticMarkup(createElement(ToolCallCard, { call: {
+        ...call, tool, args: { ...call.args, url: 'https://private.test/' },
+      } }))
+      expect(html, tool).not.toMatch(/private\.test|private\.gif|private text|Captured page/)
+    }
+    expect(isInlineToolCall({ ...call, result: { ok: true, message: 'Saved', data: { path: call.args.path } } })).toBe(true)
+  })
+
+  it('keeps page details and typed values out of private browser headers', () => {
+    const data = { browserSession: { secretSafe: true } }
+    expect(getCallSummary('browser.open', { url: 'https://private.test/' }, data)).toBe('')
+    expect(getCallSummary('mcp__jait__browser_type', { selector: '#name', text: 'private value' }, data)).toBe('')
+    expect(getCallSummary('browser.type', { selector: '#name', text: 'private value' })).toBe('#name')
+    expect(formatOutput({ ok: true, message: 'Private page', data: { captureSuppressed: true, title: 'private title' } }, 'browser.eval')).not.toContain('private title')
+  })
+
   it('keeps screenshot tool groups expanded so the image stays visible', () => {
     expect(shouldInitiallyCollapseToolCallGroup(
       [
@@ -1300,12 +1367,21 @@ describe('AgentToolCallWrapper', () => {
     expect(header).not.toContain('tool-stack-enter')
   })
 
-  it('keeps completed browser actions visible inside either group wrapper', () => {
+  it('keeps the compact header on an open finished wrapper', async () => {
+    const { AgentToolCallWrapper } = await import('./tool-call-card')
     const calls: ToolCallInfo[] = ['browser.navigate', 'browser.click', 'browser.snapshot'].map((tool, index) => ({
       callId: String(index), tool, args: {}, status: 'success', startedAt: 1, completedAt: 2,
     }))
     expect(shouldInitiallyCollapseAgentToolCallWrapper(calls, false)).toBe(false)
     expect(shouldInitiallyCollapseToolCallGroup(calls, true)).toBe(false)
+    const header = renderToStaticMarkup(createElement(AgentToolCallWrapper, {
+      calls, provider: 'codex',
+    })).split('</button>')[0]
+    expect(header).toContain('aria-expanded="true"')
+    expect(header.match(/ring-2 ring-background/g)).toHaveLength(3)
+    expect(header).toContain('<span aria-hidden="true">3 tool calls</span>')
+    expect(header).toContain(`<span class="sr-only">${summarizeCollapsedToolCalls(calls)}</span>`)
+    expect(header).not.toContain('tool-stack-enter')
   })
 
   it('starts collapsed when the first render already contains only completed calls', () => {
@@ -1336,6 +1412,42 @@ describe('AgentToolCallWrapper', () => {
 
     expect(nested.parentSet.has('read-1')).toBe(false)
     expect(nested.childMap.get('wait')?.map(call => call.callId)).toEqual(['read-2'])
+  })
+
+  it('shows nested browser actions beside scripts and workflows without duplicating them', () => {
+    for (const tool of ['tools.execute', 'mcp__jait_core__tools_execute', 'browser.task', 'browser.workflow.run']) {
+      const parent: ToolCallInfo = { callId: 'flow', tool, args: {}, status: 'success', startedAt: 1, completedAt: 6 }
+      const child: ToolCallInfo = { callId: 'open', parentCallId: 'flow', tool: 'mcp__jait_core__browser_open', args: {}, status: 'success', startedAt: 2, completedAt: 3 }
+      const inspect = { ...child, callId: 'inspect', tool: 'mcp-tool', args: { server: 'jait', tool: 'browser_snapshot', arguments: {} } }
+      const calls = [parent, child, inspect]
+      expect(getTopLevelToolCalls(calls)).toEqual(calls)
+      expect(computeAgentNesting(calls).childMap.has(parent.callId)).toBe(false)
+      expect(child.parentCallId).toBe('flow')
+    }
+  })
+
+  it('keeps browser actions in their explicit agent even when a script and a second agent overlap', () => {
+    const calls: ToolCallInfo[] = [
+      { callId: 'other', tool: 'agent', args: {}, status: 'running', startedAt: 1 },
+      { callId: 'owner', tool: 'agent', args: {}, status: 'running', startedAt: 2 },
+      { callId: 'flow', parentCallId: 'owner', tool: 'tools.execute', args: {}, status: 'success', startedAt: 3, completedAt: 6 },
+      { callId: 'open', parentCallId: 'flow', tool: 'browser.open', args: {}, status: 'success', startedAt: 4, completedAt: 5 },
+    ]
+    const { childMap } = computeAgentNesting(calls)
+    expect(childMap.get('owner')?.map(call => call.callId)).toEqual(['flow', 'open'])
+    expect(childMap.has('other')).toBe(false)
+    expect(getTopLevelToolCalls(calls.slice(2))).toEqual(calls.slice(2))
+  })
+
+  it('does not reassign an explicitly chained browser action to an unrelated active agent', () => {
+    const calls: ToolCallInfo[] = [
+      { callId: 'flow', tool: 'tools.execute', args: {}, status: 'running', startedAt: 1 },
+      { callId: 'other', tool: 'agent', args: {}, status: 'running', startedAt: 2 },
+      { callId: 'open', parentCallId: 'flow', tool: 'browser.open', args: {}, status: 'success', startedAt: 3, completedAt: 4 },
+    ]
+    expect(getTopLevelToolCalls(calls)).toEqual(calls)
+    const malformed = { ...calls[2], parentCallId: 'open' }
+    expect(getTopLevelToolCalls([malformed])).toEqual([malformed])
   })
 
   it('prefers explicit parent call ancestry when present', () => {
@@ -1636,7 +1748,7 @@ describe('tool-card auto-collapse scroll contract', () => {
   // scroll-to-bottom button pops up with no click anywhere. The conversation's
   // sizer observer already absorbs programmatic height changes (chases the
   // bottom while stuck, restores the scroll anchor while detached), so the
-  // auto-collapse effects must close with plain `setOpen(false)` only.
+  // auto-collapse effects must update only their local expansion state.
   const source = readFileSync(
     fileURLToPath(new URL('./tool-call-card.tsx', import.meta.url)),
     'utf8',
@@ -1669,7 +1781,7 @@ describe('tool-card auto-collapse scroll contract', () => {
       'Same as the single-card completion effect: the wrapper collapses itself',
       '[hasInlineSecretPrompt, hasInlineActivity, isActive, calls.length])',
     ))
-    expect(effect.join('\n')).toContain('setOpen(false)')
+    expect(effect.join('\n')).toContain("setExpansion(current => current === 'closed' ? current : 'finished')")
     expect(effect.join('\n')).not.toContain('anchorToggle()')
   })
 

@@ -3,12 +3,13 @@
 //! Provider availability is checked by the caller before [`save`]; this module owns
 //! reporting-line integrity, schedule reconciliation, detachment on delete and the
 //! single SQL transaction boundaries so both entry points observe identical state.
+use super::plan_runs::ProfilePause;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
-pub enum SaveOutcome {
-    Saved(Value),
+pub(crate) enum SaveOutcome {
+    Saved { profile: Value, pause: ProfilePause },
     NotFound,
     InvalidReportingLine,
 }
@@ -74,8 +75,8 @@ pub fn valid_reporting_line(
 }
 
 /// Save an already schema-validated profile. The owner check, schedule
-/// reconciliation, reporting-line validation and upsert are one transaction.
-pub fn save(
+/// reconciliation, reporting-line validation, upsert and Plan Run pause are one transaction.
+pub(crate) fn save(
     conn: &Connection,
     user_id: &str,
     id: &str,
@@ -110,8 +111,13 @@ pub fn save(
          WHERE persona_agents.user_id = excluded.user_id",
         params![id, user_id, profile.to_string(), now],
     )?;
+    let pause = if profile["paused"] == true {
+        ProfilePause::record(&tx, user_id, id, &now)?
+    } else {
+        ProfilePause::default()
+    };
     tx.commit()?;
-    Ok(SaveOutcome::Saved(profile))
+    Ok(SaveOutcome::Saved { profile, pause })
 }
 
 /// Delete one owner-scoped profile and detach reports and thread references in

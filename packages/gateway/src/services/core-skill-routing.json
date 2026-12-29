@@ -1,0 +1,106 @@
+{
+  "request": "(?:^|[.!?]\\s+)\\s*(?:(?:please|bitte)\\s+)?(?:(?:can|could|would) you |(?:kannst|könntest) du )?(?:(?:please|bitte)\\s+)?(?:(?:use|run|invoke|nutze?|benutze?|verwende|starte)\\s+(?:bitte\\s+)?|(?:read|check|search|send|list|open|show|lies|prüfe?|suche?|sende|öffne|zeige?)\\s+(?![^.!?\\n]{0,100}\\b(?:not|nicht|never|nie)\\b)(?:[^.!?\\n]{0,89}?\\s)?(?:using|via|with|mit|über)\\s+)(?:(?:the|den|dem|das|die)\\s+)?([a-z0-9][a-z0-9-]*?)(?:[-\\s]skill\\b)?(?![a-z0-9_/\\\\-]|\\.\\w|\\s+(?:skill\\s+)?(?:nicht|nie|never|not)\\b|\\s+(?:in\\s+(?:the\\s+)?(?:subject(?:\\s+line)?|(?:message\\s+)?body|message\\s+text)|im\\s+(?:betreff|(?:nachrichten|mail)?text)|in\\s+der\\s+betreffzeile)\\b)",
+  "domains": [
+    {
+      "id": "email",
+      "topic": "\\b(?:(?:e-?)?mails?(?!\\s+(?:parser|validation|validator|regex|component|template|field|input)\\b)|mailboxes|mailbox|inbox|outbox|gmail|outlook[ -](?:threads?|drafts?|entw[üu]rfe?|replies|folders?|ordner|rules?|regeln|attachments?|anh[äa]nge)|imap|smtp|postfach|posteingang|postausgang|mailentw[uü]rfe?|mailboxen|eingangspost)\\b",
+      "ignore": "\\b(?:(?:messenger|(?:microsoft )?teams|matrix|whatsapp|signal|telegram)[ -](?:inbox|posteingang)|(?:inbox|posteingang) (?:in|on|bei|auf|im) (?:messenger|(?:microsoft )?teams|matrix|whatsapp|signal|telegram))\\b",
+      "action": "(?:^|\\W)(?:my|meine?[mnrs]?|our|unsere?[mnrs]?|read|list|check|find|search|drafts?|update|edit|bearbeite|reply|forward|send|compose|write|summari[sz]e|unread|unanswered|archive|delete|show|open|connect|lesen?|beantworten|suchen|abrufen|prüfen|lies|zeig[et]?|such[et]?|finde|öffne|prüfe?|checke|beantworte|antworte|verfasse|schreibe?|senden?|versenden|schicke?|entwurf|entwirf|ungelesen\\w*|neue[nr]?|archiviere|lösche|verbinde|fasse)\\b",
+      "alternatives": ["himalaya", "gmail", "imap-smtp-email", "apple-mail", "outlook-mail", "mail-cli", "email-cli", "protonmail"],
+      "shared": ["gog", "gws", "google-workspace", "outlook", "microsoft-365"],
+      "ignoreWhen": {"selected": "messenger", "pattern": "\\b(?:inbox|posteingang)\\b"}
+    },
+    {
+      "id": "calendar",
+      "topic": "\\b(?:calendars?|appointments?|meetings?|availability(?! (?:zone|test|check|monitor))|free time|time slots?|kalender|termin(?:en?)?|besprechung(?:en)?|verf[üu]gbarkeit|freie[nr]? (?:zeiten?|slots?))\\b",
+      "ignore": "\\b(?:(?:meeting|besprechungs?)[ -]?(?:notes?|notizen|protokoll\\w*|transcripts?|transkript\\w*|recordings?|aufzeichnungen?|summar(?:y|ies))|(?:notes?|transcript|recording|summary|notizen|protokoll|transkript|aufzeichnung) (?:from|of|for|der|vom|aus) (?:[\\w’\\x27-]+ ){0,3}(?:meeting|besprechung)|(?:record|transcribe) (?:the |a |my )?meeting|(?:meeting|besprechung) (?:aufnehmen|transkribieren)|(?:nimm|zeichne) (?:die |das |eine? )?(?:meeting|besprechung) auf)\\b",
+      "action": "(?:^|\\W)(?:my|our|meine?[mnrs]?|unsere?[mnrs]?|schedule|reschedule|book|create|add|block|cancel|plan|move|show|list|check|find|today|tomorrow|what|when|invite|open|connect|plane|buche|erstelle|lege|trage?|prüfen|verschiebe|heute|morgen|wann|vereinbare|sage?|blocke|prüfe?|zeige?|finde|suche?|lade|öffne|verbinde|lösche)\\b",
+      "alternatives": ["apple-calendar", "google-calendar", "outlook-calendar", "caldav-calendar", "gcalcli", "icalbuddy", "khal"],
+      "shared": ["gog", "gws", "google-workspace", "outlook", "microsoft-365"],
+      "ignoreWhen": {"selected": "meetings", "pattern": "\\b(?:meetings?|besprechung(?:en)?)\\b"}
+    },
+    {
+      "id": "browser",
+      "topic": "\\b(?:browser|screenshots?|web ?pages?|websites?|webseiten?|vorschau|live preview|bildschirmfotos?|screencast|gif recording|gif-aufnahme)\\b",
+      "action": "(?:^|\\W)(?:run|save|replay|starte|speichere?|open|visit|browse|click|navigate|record|capture|take|show|fill|inspect|verify|check|test|render|make|play|öffnen?|besuche|klicke?|navigiere|zeichne|nimm|erstelle|zeige?|fülle|mach[et]?|prüfe?|teste|aufnehmen|fotografiere)\\b",
+      "alternatives": ["agent-browser", "browser-use", "browser-automation", "browser-control", "playwright-cli", "chrome-devtools", "web-browser"],
+      "shared": ["playwright", "puppeteer"]
+    },
+    {
+      "id": "agents",
+      "topic": "\\b(?:agents?(?!-browser)|agenten|agentin(?:nen)?|agent profiles?|agentenprofile?|teams?(?! (?:meeting|calendar|availability|call))|teamchat|team chat|mitarbeiter(?:in)?|teammitglieder?|personas?)\\b",
+      "ignore": "\\b(?:(?:execution|worker|background|agent)[ -]threads?|(?:microsoft )?teams[ -](?:inbox|posteingang|chats?|messages?|nachrichten)|team availability)\\b",
+      "action": "(?:^|\\W)(?:my|our|meine?[mnrs]?|unsere?[mnrs]?|create|add|assign|delegate|start|launch|spawn|list|show|ask|send|message|contact|rename|configure|manage|stop|read|relay|handoff|erstellen?|anlegen|lege|füge|weise|delegiere|starte|zeige?|frage?|sende|schreibe?|übergebe|übergib|benenne|konfiguriere|verwalte|stoppe|lies|leite)\\b",
+      "alternatives": ["agent-manager", "team-manager", "agent-orchestrator", "agent-team-orchestration"],
+      "shared": ["coding-agent", "multi-agent", "subagents"]
+    },
+    {
+      "id": "memory",
+      "topic": "\\b(?:remember|recall|memories|memory(?![ -](?:usage|consumption|limit|allocation|leaks?|pressure|management|profiling|footprint|address|size|cache|safety|corruption)\\b)|forget|(?:agent|saved) reminders?|merke?|vergiss|gedächtnis|gespeicherte[nmrs]? erinnerung(?:en)?)\\b",
+      "ignore": "\\b(?:in|from|under) memory\\b(?=.{0,40}\\b(?:meeting|transcript))|\\b(?:meeting (?:notes?|transcript|recording)|besprechungsnotizen) (?:in|from|under) memory\\b",
+      "action": "(?:^|\\W)(?:remember|recall|forget|what|when|which|search|find|look up|save|show|store|list|read|check|merke?|vergiss|was|wann|welche[nrs]?|suche?|finde|speichere?|zeige?|lies|prüfe?|durchsuche|erstelle)\\b",
+      "alternatives": ["memory-manager", "memory-search", "memory-cli", "mem0", "long-term-memory"],
+      "shared": ["obsidian", "notion"]
+    },
+    {
+      "id": "messenger",
+      "topic": "\\b(?:messenger|(?:microsoft )?teams[ -](?:inbox|posteingang|chats?|messages?|nachrichten)|whatsapp|telegram|matrix (?:room|chat|messages?|inbox)|matrix[ -]?(?:raum|nachrichten)|signal (?:chats?|messages?|inbox)|(?:on|via|auf|über) (?:signal|matrix)|personal (?:messages?|chats?)|private nachrichten)\\b",
+      "action": "(?:^|\\W)(?:my|our|meine?[mnrs]?|unsere?[mnrs]?|show|list|check|find|search|open|read|zeige?|liste|prüfe?|finde|suche?|öffne|lies|reply|send|write|message|connect|download|antworte|schicke?|sende|schreibe?|verbinde|lade)\\b",
+      "alternatives": ["matrix-chat", "whatsapp-cli", "wacli", "signal-cli"],
+      "shared": ["telegram", "whatsapp", "matrix"]
+    },
+    {
+      "id": "threads",
+      "topic": "\\b(?:threads?(?![ -](?:safety|safe|pool|count|sanitizer|deadlock|local))|(?:execution|background|jait) workers?|worker[ -]threads?|ausführungsthreads?|hintergrundworker|(?:worker|thread) (?:resume|status))\\b",
+      "ignore": "\\b(?:(?:e-?mail|mail|message|chat|inbox|outlook|gmail|messenger|matrix|whatsapp|slack|comment|diskussions|nachrichten)[ -]?threads?|threads? (?:in|on|im) (?:outlook|gmail|messenger|matrix|slack)|(?:rust|cpu|os|java|python) threads?|(?:post|reply) (?:to |in |on )?(?:a |the )?(?:forum )?thread)\\b",
+      "action": "(?:^|\\W)(?:my|our|meine?[mnrs]?|unsere?[mnrs]?|show|list|check|find|search|open|read|zeige?|liste|prüfe?|finde|suche?|öffne|lies|create|add|remove|delete|update|edit|change|set|erstelle|lege|füge|entferne|lösche|ändere|bearbeite|setze|resume|continue|start|launch|spawn|run|stop|interrupt|delegate|assign|restart|pause|send|starte|pausiere|unterbrich|stoppe|fortsetzen|delegiere|sende)\\b",
+      "alternatives": ["thread-manager"],
+      "shared": ["coding-agent", "multi-agent", "subagents"]
+    },
+    {
+      "id": "meetings",
+      "topic": "\\b(?:(?:meeting|besprechungs?)[ -]?(?:notes?|notizen|protokoll\\w*|transcripts?|transkript\\w*|recordings?|aufzeichnungen?|summar(?:y|ies))|(?:notes?|transcript|recording|summary|notizen|protokoll|transkript|aufzeichnung) (?:from|of|for|der|vom|aus) (?:[\\w’\\x27-]+ ){0,3}(?:meeting|besprechung)|(?:record|transcribe) (?:the |a |my )?meeting|(?:meeting|besprechung) (?:aufnehmen|transkribieren)|(?:nimm|zeichne) (?:die |das |eine? )?(?:meeting|besprechung) auf)\\b",
+      "action": "(?:^|\\W)(?:my|our|meine?[mnrs]?|unsere?[mnrs]?|show|list|check|find|search|open|read|zeige?|liste|prüfe?|finde|suche?|öffne|lies|create|add|remove|delete|update|edit|change|set|erstelle|lege|füge|entferne|lösche|ändere|bearbeite|setze|summari[sz]e|record|transcribe|save|fasse|nimm|speichere?|transkribiere|aufnehmen|transkribieren)\\b",
+      "alternatives": ["meeting-notes", "meeting-transcriber"],
+      "shared": ["obsidian", "notion"]
+    },
+    {
+      "id": "tasks",
+      "topic": "\\b(?:to-?do(?:s|[ -]?(?:lists?|listen?))?|(?:saved|personal|jait|follow-up|open|pending|my) tasks?|(?:(?:create|add|save) (?:a |an? new )?|(?:list|show) (?:all )?)tasks?(?! (?:queue|scheduler|runner|manager|component|handler|class|in code))|(?:erstelle|füge|speichere) (?:eine )?(?:neue )?aufgabe|task list|aufgabenliste[n]?|(?:gespeicherte[nr]?|offene[nr]?|meine|jait) aufgaben?)\\b",
+      "ignore": "\\b(?:(?:scheduled|recurring) tasks?|(?:geplante[nr]?|wiederkehrende[nr]?) aufgaben?|todo (?:tool|comments?|annotations?)|todo[ -]?(?:app|component|widget)|(?:build|test|deploy|background) tasks?)\\b",
+      "action": "(?:^|\\W)(?:my|our|meine?[mnrs]?|unsere?[mnrs]?|show|list|check|find|search|open|read|zeige?|liste|prüfe?|finde|suche?|öffne|lies|create|add|remove|delete|update|edit|change|set|erstelle|lege|füge|entferne|lösche|ändere|bearbeite|setze|save|mark|complete|finish|close|track|put|speichere?|markiere|erledige|schließe|nimm|trage)\\b",
+      "alternatives": ["todoist", "things-mac", "apple-reminders"],
+      "shared": ["trello", "notion"]
+    },
+    {
+      "id": "jobs",
+      "topic": "\\b(?:(?:scheduled|recurring) (?:jobs?|tasks?)|(?:cron|jait|my|meine|list|show|zeige?) jobs?|(?:reminder|erinnerung) (?:for|at|in|on|tomorrow|today|um|am|morgen|heute|für)|cronjobs?|(?:geplante[nr]?|wiederkehrende[nr]?) (?:jobs?|aufgaben?)|jobs? (?:schedule|planen)|(?:every|each) (?:day|morning|evening|week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\\d+ (?:minutes?|hours?|days?))|(?:jeden|jede|alle) (?:tag|woche|monat|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|\\d+ (?:minuten|stunden|tage))|(?:run|send|repeat|schedule) .{0,55}\\b(?:daily|weekly)|(?:sende|starte|wiederhole|schicke?) .{0,55}\\b(?:täglich|wöchentlich)|remind me (?:to |about )?(?:.{0,65} )?(?:at|on|in|tomorrow|today|tonight|next|every)|erinnere mich (?:.{0,65} )?(?:um|am|morgen|heute|in|nächste\\w*|jeden))\\b",
+      "action": "(?:^|\\W)(?:my|our|meine?[mnrs]?|unsere?[mnrs]?|show|list|check|find|search|open|read|zeige?|liste|prüfe?|finde|suche?|öffne|lies|create|add|remove|delete|update|edit|change|set|erstelle|lege|füge|entferne|lösche|ändere|bearbeite|setze|run|send|email|schedule|cancel|pause|enable|disable|remind|notify|repeat|execute|starte|plane|sende|schicke?|erinnere|wiederhole|deaktiviere|pausiere|führe|lass)\\b",
+      "alternatives": ["cron-manager", "job-scheduler"],
+      "shared": []
+    },
+    {
+      "id": "history",
+      "topic": "\\b(?:(?:previous|earlier|last|prior|past|old|older) (?:messages?|chats?|sessions?(?!\\s+logs?\\b)|conversations?)|chat (?:history|traces?|id)|session (?:id|history)|chatverlauf|chat-id|sitzungs-id|(?:vorige[nmrs]?|frühere[nmrs]?|letzte[nmrs]?|alte[nmrs]?) (?:nachrichten|chats?|sitzung(?:en)?|unterhaltung(?:en)?|gespräch(?:e|en)?))\\b",
+      "action": "(?:^|\\W)(?:my|our|meine?[mnrs]?|unsere?[mnrs]?|show|list|check|find|search|open|read|zeige?|liste|prüfe?|finde|suche?|öffne|lies|what|when|which|look up|recall|remember|trace|inspect|recover|was|wann|welche[nrs]?|erinnere|durchsuche|prüfen)\\b",
+      "alternatives": ["chat-history"],
+      "shared": ["session-logs"],
+      "ignore": "\\b(?:team chat|teamchat|messenger|matrix|telegram|whatsapp) (?:history|verlauf)|(?:previous|earlier|last|old) messages? (?:from|on|in) (?:messenger|matrix|telegram|whatsapp)\\b"
+    },
+    {
+      "id": "homeassistant",
+      "topic": "\\b(?:home[ -]?assistant|smart[ -]?home|(?:my|the|our) (?:kitchen|hall|garden|living room|bedroom) lights?|(?:küchen|wohnzimmer|schlafzimmer|garten)licht)\\b",
+      "action": "(?:^|\\W)(?:my|our|meine?[mnrs]?|unsere?[mnrs]?|show|list|check|find|search|open|read|zeige?|liste|prüfe?|finde|suche?|öffne|lies|create|add|remove|delete|update|edit|change|set|erstelle|lege|füge|entferne|lösche|ändere|bearbeite|setze|turn|switch|toggle|dim|control|schalte|schalt|mach[et]?|dimme?|steuere)\\b",
+      "alternatives": ["home-assistant", "hass-cli", "homeassistant-cli"],
+      "shared": ["openhue"]
+    },
+    {
+      "id": "settings",
+      "topic": "\\b(?:jait(?:[’\\x27]s)?[ -](?:settings|preferences|configuration|providers?|models?|integrations?|plugins?|einstellungen|konfiguration|anbieter|modelle?|verbindungen)|(?:provider|model|integration|plugin|channel|skill|anbieter|modell|kanal)[ -]?(?:settings|configuration|einstellungen|konfiguration)|(?:provider|model|plugin|channel|integration|anbieter|modell|kanal) (?:in|for|für|bei) jait|(?:configure|konfiguriere) jait|(?:provider|model) (?:is|does) jait|(?:modell|anbieter) (?:verwendet|nutzt) jait)\\b",
+      "action": "(?:^|\\W)(?:my|our|meine?[mnrs]?|unsere?[mnrs]?|show|list|check|find|search|open|read|zeige?|liste|prüfe?|finde|suche?|öffne|lies|create|add|remove|delete|update|edit|change|set|erstelle|lege|füge|entferne|lösche|ändere|bearbeite|setze|which|what|welche[srn]?|configure|manage|enable|disable|switch|connect|install|setup|konfiguriere|aktiviere|deaktiviere|wechsle|verbinde|verwalte|installiere|richte)\\b",
+      "ignore": "\\bomniroute(?:[ -](?:setup|backend))? (?:in|under|via|in den|über die) jait[ -](?:settings|einstellungen)\\b",
+      "alternatives": ["jait-config"],
+      "shared": ["omniroute-setup"]
+    }
+  ]
+}

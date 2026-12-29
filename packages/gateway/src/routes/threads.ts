@@ -24,7 +24,7 @@ import { personaAgentProfileSchema, providerTypeFromId } from "@jait/shared";
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AppConfig } from "../config.js";
-import { parseThreadActivityCursor, type ThreadService, type ThreadActivity } from "../services/threads.js";
+import { parseThreadActivityCursor, type ThreadService, type ThreadRow, type ThreadActivity } from "../services/threads.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { WsControlPlane } from "../ws.js";
 import { requireAuth, signAuthToken } from "../security/http-auth.js";
@@ -40,9 +40,8 @@ import type { RepositoryService } from "../services/repositories.js";
 import { assertOwnership } from "../security/ownership.js";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import type { Skill, SkillRegistry } from "../skills/index.js";
-import { formatSkillsForPrompt } from "../skills/index.js";
-import { matchSkills } from "../services/thread-router.js";
+import type { SkillRegistry } from "../skills/index.js";
+import { loadWorkerSkills } from "../services/worker-skills.js";
 import { buildThreadHistoryReplayPrompt } from "../services/thread-history.js";
 import { nameThreadSession } from "../services/session-title.js";
 import type { WsEventType, ThreadInfo, ThreadRegistrySnapshot } from "@jait/shared/types";
@@ -54,21 +53,6 @@ function parseSkillIds(value: unknown): string[] | null | undefined {
   if (!Array.isArray(value)) return undefined;
   const skillIds = [...new Set(value.filter((id): id is string => typeof id === "string").map((id) => id.trim()).filter(Boolean))];
   return skillIds;
-}
-
-
-
-function resolveThreadSkills(
-  skillRegistry: SkillRegistry | undefined,
-  threadSkillIds: string[] | null | undefined,
-) {
-  if (!skillRegistry) return [];
-  if (threadSkillIds === undefined || threadSkillIds === null) {
-    return skillRegistry.listEnabled();
-  }
-  return threadSkillIds
-    .map((id) => skillRegistry.get(id))
-    .filter((skill): skill is NonNullable<typeof skill> => Boolean(skill && skill.enabled));
 }
 
 function resolveThreadProviderId(
@@ -703,6 +687,26 @@ export function registerThreadRoutes(
     threadResumeUnsubs.set(threadId, interventionRunResumeRegistry.registerThread(threadId, handler));
   }
 
+  async function workerTurn(thread: ThreadRow, message: string, replay?: string | null) {
+    const { block, loaded, discoverable } = await loadWorkerSkills(deps.skillRegistry, thread, threadService, message);
+    // Reading instructions can yield while the worker is stopped or replaced.
+    const current = threadService.getById(thread.id);
+    if (!current || current.status !== "running" || current.providerSessionId !== thread.providerSessionId
+      || current.personaAgentId !== thread.personaAgentId || JSON.stringify(current.skillIds) !== JSON.stringify(thread.skillIds)) {
+      throw new Error("Thread session or skill selection changed before dispatch.");
+    }
+    const selected = [...loaded, ...discoverable];
+    if (selected.length > 0) {
+      const names = selected.map(skill => skill.name);
+      const activity = threadService.addActivity(thread.id, "skill.active", `Using skills: ${names.join(", ")}`, {
+        names,
+        skills: selected.map(({ id, name, description }) => ({ id, name, description })),
+      });
+      broadcastThreadEvent(thread.id, "activity", { activity });
+    }
+    return [block, replay, message].filter(Boolean).join("\n\n");
+  }
+
   async function flushPendingInterventionMessage(
     threadId: string,
     providerSessionId: string,
@@ -735,7 +739,7 @@ export function registerThreadRoutes(
     broadcastThreadEvent(threadId, "activity", { activity: userActivity });
     // The thread stays running across the handoff. Some providers finish
     // the whole turn before sendTurn resolves, so its events own settlement.
-    await provider.sendTurn(providerSessionId, nextMessage);
+    await provider.sendTurn(providerSessionId, await workerTurn(thread, nextMessage));
     return true;
   }
 
@@ -1897,42 +1901,7 @@ export function registerThreadRoutes(
               return;
             }
 
-            const fullMessage = message;
-
-            let turnMessage = fullMessage;
-            if (historyReplayPrompt) {
-              turnMessage = `${historyReplayPrompt}\n\n${turnMessage}`;
-            }
-
-            // Load skills the same way chat turns do: pinned on the thread,
-            // plus explicit skill invocations and keyword matches over the
-            // enabled skills available to the thread. No routing plan is
-            // injected; the user message is sent as written.
-            const availableSkills = deps.skillRegistry
-              ? resolveThreadSkills(deps.skillRegistry, activeThread.skillIds)
-              : [];
-            const pinnedSkillIds = new Set(activeThread.skillIds ?? []);
-            const suggestedSkillIds = [
-              ...pinnedSkillIds,
-              ...matchSkills(message, availableSkills).filter((id) => !pinnedSkillIds.has(id)),
-            ];
-            const effectiveSkills: Skill[] = deps.skillRegistry
-              ? suggestedSkillIds
-                  .map((sid: string) => deps.skillRegistry!.get(sid))
-                  .filter((skill): skill is Skill => Boolean(skill))
-              : [];
-            if (effectiveSkills.length > 0) {
-              // Log skill activation as a visible activity
-              const skillNames = effectiveSkills.map((s) => s.name);
-              const skillActivity = threadService.addActivity(id, "skill.active", `Using skills: ${skillNames.join(", ")}`, {
-                names: skillNames,
-                skills: effectiveSkills.map((s) => ({ id: s.id, name: s.name, description: s.description })),
-              });
-              broadcastThreadEvent(id, "activity", { activity: skillActivity });
-
-              const skillsBlock = formatSkillsForPrompt(effectiveSkills);
-              if (skillsBlock) turnMessage = `${skillsBlock}\n\n${turnMessage}`;
-            }
+            const turnMessage = await workerTurn(activeThread, message, historyReplayPrompt);
 
             // Synthesize context_flow for CLI providers (they don't emit it natively)
             if (providerId !== "jait") {
@@ -2155,10 +2124,8 @@ export function registerThreadRoutes(
     threadService.update(id, { status: "running", error: null, completedAt: null });
     broadcastThreadStatus(id, "running");
 
-    const fullMessage = message;
-
     try {
-      await provider.sendTurn(thread.providerSessionId, fullMessage, attachments);
+      await provider.sendTurn(thread.providerSessionId, await workerTurn(thread, message), attachments);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       const current = threadService.getById(id);

@@ -172,14 +172,17 @@ async fn secrets_routes_through_the_binary() {
     // Secret input requests.
     let (st, b) = call(M::GET, "/api/secrets/requests".into(), o.clone(), None).await;
     assert!(st == 200 && b["requests"] == json!([]), "{b}");
-    let (st, _) = call(
+    // An absent prompt is hidden even for a missing answer. The matching
+    // owner-only 400 case uses a real pending prompt in secret_input_requests.
+    let (st, missing) = call(
         M::POST,
         "/api/secrets/requests/nope/submit".into(),
         o.clone(),
         Some(json!({})),
     )
     .await;
-    assert_eq!(st, 400);
+    assert_eq!(st, 404);
+    assert_eq!(missing, json!({"error":"Secret request not found"}));
     let (st, _) = call(
         M::POST,
         "/api/secrets/requests/nope/submit".into(),

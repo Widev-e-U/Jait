@@ -59,6 +59,38 @@ describe("terminal chat", () => {
     });
   });
 
+  test("keeps pairing proof on scoped requests and out of partial and final output", async () => {
+    const credential = "jait-node-" + "a".repeat(43);
+    const model = "jait://opencode-go/instance/deepseek-v4.1-flash";
+    const fetch = vi.fn().mockResolvedValueOnce(stream([
+      event({ type: "token", content: "Hi " + credential.slice(0, 15) }),
+      event({ type: "token", content: credential.slice(15) }),
+      event({ type: "done" }),
+    ].join("")));
+    vi.stubGlobal("fetch", fetch);
+    expect(() => new ChatGateway(chatGatewayUrl(origin), token, undefined, false, credential)).toThrow();
+    const gateway = new ChatGateway(chatGatewayUrl(origin), token, { projectPath: "/trusted", nodeId: "devbox" }, true, credential);
+    const hooks = { ...options(), onContent: vi.fn(), provider: "jait", model };
+    await expect(gateway.send(sessionId, "hi", hooks)).resolves.toMatchObject({ content: "Hi [redacted]" });
+    expect(hooks.onContent.mock.calls).toEqual([["Hi "], ["Hi [redacted]"]]);
+    const [url, init] = fetch.mock.calls[0]!;
+    assertRequest(url, init, "/api/terminal-chat/chat", {
+      sessionId, content: "hi", model, provider: "jait", mode: "agent", runtimeMode: "supervised",
+    });
+    expect(new Headers(init.headers).get("x-jait-node-credential")).toBe(credential);
+  });
+
+  test("reports a remote admission failure without replaying the turn or displaying arbitrary server text", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ error: "REMOTE_NODE_UNAVAILABLE" }, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ error: token }, { status: 503 }));
+    vi.stubGlobal("fetch", fetch);
+    const gateway = new ChatGateway(chatGatewayUrl(origin), token);
+    await expect(gateway.send(sessionId, "hi", options())).rejects.toThrow("Update the gateway");
+    await expect(gateway.send(sessionId, "hi", options())).rejects.toThrow("Jait gateway returned HTTP 503");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   test("caps live previews and incorporates new tokens after rollback", async () => {
     const cap = 128 * 1024;
     const initial = "a".repeat(cap + 20);

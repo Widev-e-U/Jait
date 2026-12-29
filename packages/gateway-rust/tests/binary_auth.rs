@@ -118,6 +118,29 @@ async fn binary_authentication_and_invitation_enforce_ownership() {
         .await
         .unwrap();
     assert_eq!(response.status(), 403);
+    for body in [
+        r#"{"username":"other","username":"owner","password":"owner-pass-123"}"#,
+        r#"{"username":"owner","password":null,"password":"owner-pass-123"}"#,
+        r#"{"username":"owner","password":"owner-pass-123","pa\u0073sword":"owner-pass-123"}"#,
+    ] {
+        let response = client
+            .post(url("/api/auth/login"))
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 400);
+        assert!(
+            response
+                .headers()
+                .get(reqwest::header::SET_COOKIE)
+                .is_none()
+        );
+        let reply: Value = response.json().await.unwrap();
+        assert_eq!(reply["code"], "FST_ERR_CTP_INVALID_JSON_BODY");
+        assert!(reply.get("access_token").is_none());
+    }
     let response = client
         .post(url("/api/auth/login"))
         .json(&json!({"username":"owner", "password":"wrong-password"}))

@@ -4,7 +4,7 @@
 use super::{BlockingLane, PrimaryLink};
 use crate::{
     runtime::chat_tools::relative,
-    security::scoped_file::ScopedFileRoot,
+    security::{path_guard::PathGuard, scoped_file::ScopedFileRoot},
     services::{
         plan_runs::workflow_path,
         primary_link::{ResponseKind, error_response, result_response},
@@ -84,7 +84,7 @@ impl Project {
         Ok(Self { base, state, root })
     }
 
-    fn path(&self, requested: &str) -> Result<PathBuf, &'static str> {
+    fn path(&self, requested: &str, allow_missing: bool) -> Result<PathBuf, &'static str> {
         if requested.is_empty()
             || requested.len() > 4096
             || requested.trim() != requested
@@ -99,6 +99,18 @@ impl Project {
         if !allowed(&self.base, &self.base.join(&path), &self.state) {
             return Err(DENIED);
         }
+        // The root and individual paths retain their existing allowlist and
+        // directory handles. Also reject an alias introduced before dispatch.
+        PathGuard::new(&self.base, &[], true)
+            .map_err(|_| DENIED)?
+            .validate_canonical_path(requested, allow_missing)
+            .map_err(|error| {
+                if error.is::<io::Error>() {
+                    UNAVAILABLE
+                } else {
+                    DENIED
+                }
+            })?;
         Ok(path)
     }
 
@@ -263,7 +275,7 @@ fn perform(
         None if matches!(op, "readdir" | "list" | "search-project") => ".",
         _ => return Err(DENIED),
     };
-    let path = project.path(requested)?;
+    let path = project.path(requested, matches!(op, "write" | "mkdir"))?;
     if op == "search-project" {
         let root = project.search(&path)?;
         let call = if tool {
@@ -302,7 +314,7 @@ pub(super) fn working_directory(
     cwd: &str,
 ) -> Result<ScopedFileRoot, &'static str> {
     let project = Project::open(PathBuf::from(root), state)?;
-    let relative = project.path(cwd)?;
+    let relative = project.path(cwd, false)?;
     if relative.as_os_str().is_empty() {
         Ok(project.root)
     } else {
@@ -356,5 +368,45 @@ async fn run(
         .run(call)
         .await
         .map_err(|_| "Project search failed"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn device_paths_recheck_aliases_and_keep_descriptor_protections() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/disposable")
+            .join(format!("device-paths-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(dir.join("root/inside")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let root = dir.join("root");
+        let project = Project::open(root.clone(), dir.join("state")).unwrap();
+        let requested = "inside/test.txt";
+        assert!(project.path(requested, false).is_err());
+        let target = project.path(requested, true).unwrap();
+        assert!(!root.join(&target).exists());
+        let mut args = Map::new();
+        args.insert("content".into(), json!("scoped"));
+        project.operation("write", &target, &args).unwrap();
+        assert_eq!(project.path(requested, false).unwrap(), target);
+        assert_eq!(
+            project.operation("read", &target, &Map::new()).unwrap()["content"],
+            "scoped"
+        );
+        symlink("inside", root.join("alias")).unwrap();
+        assert!(project.path("alias/test.txt", false).is_err());
+        assert!(project.path("alias/new.txt", true).is_err());
+        assert!(project.path("../other", true).is_err());
+        fs::hard_link(root.join(&target), dir.join("linked")).unwrap();
+        assert!(project.operation("stat", &target, &Map::new()).is_err());
+        fs::rename(&root, dir.join("moved")).unwrap();
+        symlink("moved", &root).unwrap();
+        assert!(project.path(requested, false).is_err());
+        assert!(project.path("fresh.txt", true).is_err());
+        assert_eq!(fs::read_to_string(dir.join("linked")).unwrap(), "scoped");
     }
 }

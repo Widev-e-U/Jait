@@ -1,0 +1,7 @@
+# Retained prior instruction review verification
+
+Strict OpenSpec validation passed before the runtime edit in executions `9d65e74c-4447-4d2f-b3c1-f2359adc22a7` and `015730f8-3d51-409e-bdc6-4a9b28ce656b`. Formatting and whitespace checks passed in execution `a581b26d-314e-4646-b8a9-98064f69a805`.
+
+Direct inspection found that the native coordinator takes the identity and position from the same owner-bound history entry. Both coordinator paths send the source separately from the request body. The provider reads the estimate at the projected prior position and records it only after successful local sizing. The provider fitter keeps that user message intact on a successful fit, including a bounded excerpt from legacy history where applicable. Saved review uses the existing snapshot check for a retained, same-chat user message and exposes no prompt text. A rejected local fit does not send a new request or record another source.
+
+All 10 focused Rust tests passed in execution `edaf9175-6663-4aa1-a95e-55fecdf98772` on terminal `term-01a2be2e-6881-7265-ae1b-cfb7989c62b0`. The native checkpoint review test distinguished saved prompts by message ID across live and replayed requests. The resize test covered retained and absent provenance and rejection when the prior prompt could not fit. The mounted review covered current and removed originals, wrong-chat and invalid references, and owner-only disclosure. Related shared-stream, checkpoint replay, tool source and project-first search checks also passed.

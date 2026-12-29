@@ -138,6 +138,34 @@ function suiteTimings(path, manifest, target) {
 }
 
 /** Discover every executable for the requested targets from Cargo's --no-run stream. */
+export async function compileContractSuites({ cargo, manifest, root, env, testTargets, directory, signal }) {
+  const suites = [];
+  console.error('[contracts] Compiling ' + (testTargets.length ? 'selected' : 'all') + ' test targets once; log: ' + join(directory, 'build.log'));
+  let discoveryError;
+  const build = await execute(cargo, [
+    'test', '--locked', '--manifest-path', manifest,
+    ...testTargets.flatMap(name => ['--test', name]), '--no-run', '--message-format=json',
+  ], {
+    cwd: root, env, log: join(directory, 'build.log'),
+    signal, onLine: line => {
+      try { testArtifacts(line, suites); } catch (error) { discoveryError ??= error.message; }
+    },
+  });
+  if (build.code !== 0 || build.cancelled) throw new Error('Contract compilation failed; see ' + join(directory, 'build.log'));
+  if (discoveryError) throw new Error('Malformed Cargo artifact stream: ' + discoveryError);
+  if (!suites.length) throw new Error('Cargo emitted no test executables; refusing an empty passing run');
+  if (testTargets.length) {
+    const requested = new Set(testTargets);
+    for (const suite of suites) {
+      if (!Array.isArray(suite.kind) || !suite.kind.includes('test') || !requested.delete(suite.name)) {
+        throw new Error('Unexpected or duplicate contract test executable: ' + suite.name);
+      }
+    }
+    if (requested.size) throw new Error('Missing contract test executables: ' + [...requested].join(', '));
+  }
+  return suites;
+}
+
 export async function parallelContracts({
   cargo, manifest, target, root, env = process.env, workers = 3, testThreads = 4, testTargets = [], testArguments = [],
   signal, reportRoot = join(root, '.jait/artifacts/contract-parallel'),
@@ -159,24 +187,12 @@ export async function parallelContracts({
   signal?.addEventListener('abort', interrupted, { once: true });
   if (signal?.aborted) interrupted();
   const childEnv = { ...env, CARGO_TARGET_DIR: target, CARGO_BUILD_JOBS: env.CARGO_BUILD_JOBS ?? env.JAIT_BUILD_JOBS ?? '2', RUST_TEST_THREADS: String(testThreads) };
-  const suites = [], results = [];
+  let suites = [];
+  const results = [];
   let passed = false;
   const started = Date.now();
   try {
-    console.error('[contracts] Compiling ' + (testTargets.length ? 'selected' : 'all') + ' test targets once; log: ' + join(directory, 'build.log'));
-    let discoveryError;
-    const build = await execute(cargo, [
-      'test', '--locked', '--manifest-path', manifest,
-      ...testTargets.flatMap(name => ['--test', name]), '--no-run', '--message-format=json',
-    ], {
-      cwd: root, env: childEnv, log: join(directory, 'build.log'),
-      signal: controller.signal, onLine: line => {
-        try { testArtifacts(line, suites); } catch (error) { discoveryError ??= error.message; }
-      },
-    });
-    if (build.code !== 0 || build.cancelled) throw new Error('Contract compilation failed; see ' + join(directory, 'build.log'));
-    if (discoveryError) throw new Error('Malformed Cargo artifact stream: ' + discoveryError);
-    if (!suites.length) throw new Error('Cargo emitted no test executables; refusing an empty passing run');
+    suites = await compileContractSuites({ cargo, manifest, root, env: childEnv, testTargets, directory, signal: controller.signal });
     const timings = suiteTimings(join(reportRoot, 'suite-timings.json'), manifest, target);
     // Start the expensive translated/source-review targets early to shorten the critical path.
     const priority = suite => ['tail_static', 'source_review'].indexOf(suite.name);

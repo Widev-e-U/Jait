@@ -43,6 +43,8 @@ pub enum PreviewOperation {
     #[cfg(unix)]
     ToolSession,
     #[cfg(unix)]
+    ToolStop,
+    #[cfg(unix)]
     ToolInspect {
         screenshot: bool,
     },

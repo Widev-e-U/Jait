@@ -13,8 +13,8 @@
     "wsWithoutDirectionalRustReference": 1,
     "clientPathCandidates": 301,
     "clientOnlyRoutes": 14,
-    "rustOnlyRoutes": 63,
-    "clientRequestCalls": 470,
+    "rustOnlyRoutes": 65,
+    "clientRequestCalls": 469,
     "clientNonLiteralRequestCalls": 139,
     "clientReviewedRequestSites": 105,
     "backgroundServices": 41,
@@ -1703,6 +1703,10 @@
         {
           "file": "tests/binary_floorplan.rs",
           "name": "floorplan_status_uses_recorded_graph_build_time"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_status_accepts_one_utf8_byte_order_mark"
         }
       ],
       "rustStatus": "native-tested"
@@ -1822,6 +1826,10 @@
         {
           "file": "tests/binary_floorplan.rs",
           "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_viewer_opens_only_the_scoped_built_page"
         }
       ],
       "rustStatus": "native-tested"
@@ -2827,6 +2835,10 @@
         {
           "file": "tests/binary_sessions_projects.rs",
           "name": "sessions_and_projects_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_project_membership.rs",
+          "name": "project_membership_is_owner_managed_and_revocable"
         }
       ],
       "rustStatus": "native-tested"
@@ -4289,6 +4301,10 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "misc_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/user_question_requests.rs",
+          "name": "pending_questions_are_answered_and_cancelled_by_their_owner_only"
         }
       ],
       "rustStatus": "native-tested"
@@ -5701,6 +5717,10 @@
         {
           "file": "tests/binary_floorplan.rs",
           "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_export_refreshes_health_dismissals_without_private_reasons"
         }
       ],
       "rustStatus": "native-tested"
@@ -5773,6 +5793,54 @@
         {
           "file": "tests/binary_floorplan.rs",
           "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_respect_claude_note_opt_out"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_honor_configured_agent_modes"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_preserve_dotted_file_labels"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_preserve_nested_index_screens"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_confirmed_supabase_routes"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_inline_bun_route_tables"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_recheck_csharp_comment_guards"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_literal_fetch_bodies"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_direct_serverless_handlers"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_nuxt_literal_links"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_resolve_typed_module_imports"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_link_explicit_express_all_calls"
         }
       ],
       "rustStatus": "native-tested"
@@ -5784,7 +5852,7 @@
         "routes/floorplan.ts"
       ],
       "status": "native-tested",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/floorplan.rs",
       "binaryTests": [
         {
@@ -5794,6 +5862,70 @@
         {
           "file": "tests/binary_floorplan.rs",
           "name": "floorplan_refresh_build_excludes_same_project_scan"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_blueprint_refresh_validates_plan_before_replacing_artifacts"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_blueprint_refresh_holds_script_lock_through_build"
+        },
+        {
+          "file": "tests/binary_floorplan_blueprint_aliases.rs",
+          "name": "floorplan_blueprint_refresh_rejects_duplicate_file_identities"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_respect_claude_note_opt_out"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_note_opt_out_preserves_other_builder_mode_reports"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_honor_configured_agent_modes"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_preserve_dotted_file_labels"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_preserve_nested_index_screens"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_confirmed_supabase_routes"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_inline_bun_route_tables"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_recheck_csharp_comment_guards"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_literal_fetch_bodies"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_direct_serverless_handlers"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_scope_nuxt_literal_links"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_resolve_typed_module_imports"
+        },
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_build_and_refresh_link_explicit_express_all_calls"
         }
       ],
       "rustStatus": "native-tested"
@@ -5811,6 +5943,10 @@
         {
           "file": "tests/binary_floorplan.rs",
           "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        },
+        {
+          "file": "tests/binary_desktop_host.rs",
+          "name": "desktop_floorplan_node_cache_uses_the_exact_private_state_directory"
         }
       ],
       "rustStatus": "native-tested"
@@ -8525,6 +8661,10 @@
         {
           "file": "tests/binary_tool_policy.rs",
           "name": "direct_execution_tracks_live_disabled_tool_settings"
+        },
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "session_creation_rejects_repeated_routing_fields"
         }
       ],
       "rustStatus": "native-tested"
@@ -8830,6 +8970,10 @@
         {
           "file": "tests/binary_thread_routes.rs",
           "name": "team_room_delivery_waits_for_resume_and_runs_once_in_its_own_worktree"
+        },
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "unbound_team_delivery_validates_private_replies_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -9084,6 +9228,10 @@
         {
           "file": "tests/binary_utcp_approval.rs",
           "name": "utcp_listing_requires_canonical_saved_approval"
+        },
+        {
+          "file": "tests/binary_utcp_approval.rs",
+          "name": "utcp_manual_write_remains_unmounted_after_owner_consent"
         }
       ],
       "rustStatus": "native-tested"
@@ -12259,7 +12407,7 @@
       "name": "chatLoopRecovery",
       "kind": "service",
       "nodeSites": [
-        "routes/chat.ts:3314 wakeLoop"
+        "routes/chat.ts:3294 wakeLoop"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -12784,7 +12932,7 @@
       "name": "threadRestartRecovery",
       "kind": "boot-task",
       "nodeSites": [
-        "routes/threads.ts:284 threadService.queueRestartRecovery"
+        "routes/threads.ts:268 threadService.queueRestartRecovery"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12858,14 +13006,14 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5157 setInterval",
-        "routes/chat.ts:7533 setInterval",
-        "routes/chat.ts:7648 setInterval",
-        "routes/chat.ts:7656 setInterval",
-        "routes/chat.ts:7744 setInterval",
-        "routes/chat.ts:7778 setInterval",
-        "routes/chat.ts:7856 setInterval",
-        "routes/chat.ts:7872 setInterval"
+        "routes/chat.ts:5137 setInterval",
+        "routes/chat.ts:7513 setInterval",
+        "routes/chat.ts:7628 setInterval",
+        "routes/chat.ts:7636 setInterval",
+        "routes/chat.ts:7724 setInterval",
+        "routes/chat.ts:7758 setInterval",
+        "routes/chat.ts:7836 setInterval",
+        "routes/chat.ts:7852 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
@@ -12908,7 +13056,7 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:6040 while (!streamAbort.signal.aborted && !sessionError)"
+        "routes/chat.ts:6020 while (!streamAbort.signal.aborted && !sessionError)"
       ],
       "reason": "bridge for one SSE response, cancelled on disconnect"
     },
@@ -12923,7 +13071,7 @@
     {
       "key": "tools/thread-tools.ts|createThreadControlTool.waitForThreadCompletion",
       "sites": [
-        "tools/thread-tools.ts:486 while (!context.signal?.aborted)"
+        "tools/thread-tools.ts:487 while (!context.signal?.aborted)"
       ],
       "reason": "waits for one thread tool call, bounded by deadline and cancellation"
     },
@@ -12937,7 +13085,7 @@
     {
       "key": "routes/threads.ts|registerThreadRoutes.drainQueuedThreadMessages",
       "sites": [
-        "routes/threads.ts:563 while (true)"
+        "routes/threads.ts:547 while (true)"
       ],
       "reason": "drains one session queue until it is empty"
     },
@@ -14673,8 +14821,7 @@
     {
       "path": "/api/preview/session/{}",
       "files": [
-        "apps/web/src/components/chat/chat-browser-view.tsx",
-        "apps/web/src/components/remote/browser-address-bar.tsx"
+        "apps/web/src/components/chat/chat-browser-view.tsx"
       ],
       "serverPathReference": true,
       "serverRoutes": [
@@ -16970,6 +17117,7 @@
     "GET /api/consent/pending/approve",
     "GET /api/consent/pending/approve-all",
     "GET /api/consent/pending/reject",
+    "GET /api/consent/reviewed-batch",
     "GET /api/meeting-recordings/summary-models",
     "GET /api/nodes/pairing/{}",
     "GET /api/plugins/scan",
@@ -16994,6 +17142,7 @@
     "POST /api/consent/pending/approve",
     "POST /api/consent/pending/approve-all",
     "POST /api/consent/pending/reject",
+    "POST /api/consent/reviewed-batch",
     "POST /api/jait-todos/{}/start",
     "POST /api/jait-todos/{}/work",
     "POST /api/me",

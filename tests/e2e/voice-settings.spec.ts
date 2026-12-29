@@ -13,6 +13,9 @@ test('Voice settings edits the Realtime model, wake word and dictation', async (
 
   const model = page.getByRole('combobox', { name: 'Voice model' })
   await expect(model).toHaveText('GPT-Realtime-2.1 mini (default)')
+  await expect(page.getByRole('combobox', { name: 'Speaking voice' })).toBeVisible()
+  await expect(page.getByText('End of turn', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('Response timing', { exact: true })).toHaveCount(0)
   await expect(page.getByLabel('Faster Whisper URL')).toBeVisible()
   await expect(page.getByRole('switch', { name: 'Wake word' })).not.toBeChecked()
   const wakePhrase = page.getByRole('combobox', { name: 'Wake phrase' })

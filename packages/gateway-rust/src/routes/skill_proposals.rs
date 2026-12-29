@@ -3,10 +3,17 @@
 use std::io::ErrorKind;
 
 use axum::{extract::Request, http::Method, response::Response};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::auth::{self, AuthState, response};
 use crate::services::project_skill_proposals::{self as proposals, ProposalError};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RevertInput {
+    source_session_id: String,
+}
 
 pub(crate) async fn dispatch(
     auth: &AuthState,
@@ -20,6 +27,7 @@ pub(crate) async fn dispatch(
         Skill(String),
         Get(String),
         Create(proposals::CreateProposal),
+        Revert(String, RevertInput),
         Decide(String, bool),
     }
     let operation = match (request.method(), rest) {
@@ -37,12 +45,23 @@ pub(crate) async fn dispatch(
                 Err(_) => return response(400, json!({"error":"Invalid skill proposal"})),
             }
         }
+        (&Method::POST, [id, action]) if action == "revert" => {
+            let headers = request.headers().clone();
+            let body = match auth::parse_body(request.into_body(), &headers).await {
+                Ok(body) => body,
+                Err(error) => return *error,
+            };
+            match serde_json::from_value(body) {
+                Ok(input) => Operation::Revert(id.clone(), input),
+                Err(_) => return response(400, json!({"error":"Invalid skill reversal"})),
+            }
+        }
         (&Method::POST, [id, decision]) if matches!(decision.as_str(), "apply" | "reject") => {
             Operation::Decide(id.clone(), decision == "apply")
         }
         _ => return response(404, json!({"error":"Skill proposal route not found"})),
     };
-    let status = if matches!(&operation, Operation::Create(_)) {
+    let status = if matches!(&operation, Operation::Create(_) | Operation::Revert(_, _)) {
         201
     } else {
         200
@@ -54,6 +73,9 @@ pub(crate) async fn dispatch(
                 Operation::Skill(skill) => proposals::load_skill(db, &project, &owner, &skill),
                 Operation::Get(id) => proposals::get(db, &project, &owner, &id),
                 Operation::Create(input) => proposals::create(db, &project, &owner, input),
+                Operation::Revert(id, input) => {
+                    proposals::prepare_revert(db, &project, &owner, &id, input.source_session_id)
+                }
                 Operation::Decide(id, apply) => proposals::decide(db, &project, &owner, &id, apply),
             })
         })
@@ -345,13 +367,304 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(&skill).unwrap(), PROPOSED);
 
+        let revert_path = format!("{accepted_path}/revert");
+        let revert_input = json!({"sourceSessionId":session.id});
+        let prepare_revert = || {
+            request(
+                &router,
+                &owner_token,
+                Method::POST,
+                &revert_path,
+                revert_input.clone(),
+            )
+        };
+        assert_eq!(
+            request(
+                &router,
+                &other_token,
+                Method::POST,
+                &revert_path,
+                revert_input.clone()
+            )
+            .await
+            .0,
+            404
+        );
+        assert_eq!(
+            request(
+                &router,
+                &owner_token,
+                Method::POST,
+                &revert_path,
+                json!({"sourceSessionId":"missing"}),
+            )
+            .await
+            .0,
+            400
+        );
+        assert_eq!(
+            request(
+                &router,
+                &owner_token,
+                Method::POST,
+                &format!("{rejected_path}/revert"),
+                revert_input.clone(),
+            )
+            .await
+            .0,
+            409
+        );
+        let external_edit = format!("{PROPOSED}An independent edit\n");
+        fs::write(&skill, &external_edit).unwrap();
+        assert_eq!(prepare_revert().await.0, 409);
+        assert_eq!(fs::read_to_string(&skill).unwrap(), external_edit);
+        fs::write(&skill, PROPOSED).unwrap();
+
+        // A proposal applied by a pre-upgrade gateway has only resolved_at.
+        let legacy_id = accepted["id"].as_str().unwrap().to_owned();
+        auth.with_database(move |db| {
+            assert_eq!(
+                db.execute(
+                    "DELETE FROM project_skill_proposal_revisions WHERE proposal_id=?",
+                    [&legacy_id],
+                )?,
+                1
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let (status, reversal) = prepare_revert().await;
+        assert_eq!(status, 201);
+        assert_eq!(reversal["status"], "pending");
+        assert_eq!(reversal["beforeContent"], PROPOSED);
+        assert_eq!(reversal["afterContent"], ORIGINAL);
+        assert_eq!(reversal["revertsProposalId"], accepted["id"]);
+        assert_eq!(prepare_revert().await.1["id"], reversal["id"]);
+        let project_id = project.id.clone();
+        let fallback_owner = session.user_id.clone();
+        let second_source = auth
+            .with_database(move |db| {
+                Ok(SessionService::new(db)
+                    .create(CreateSession {
+                        user_id: fallback_owner,
+                        project_id: Some(project_id),
+                        ..Default::default()
+                    })?
+                    .id)
+            })
+            .await
+            .unwrap();
+        let (status, stale_reversal) = request(
+            &router,
+            &owner_token,
+            Method::POST,
+            &revert_path,
+            json!({"sourceSessionId":second_source}),
+        )
+        .await;
+        assert_eq!(status, 201);
+        assert_ne!(stale_reversal["id"], reversal["id"]);
+        assert_eq!(fs::read_to_string(&skill).unwrap(), PROPOSED);
+        let reversal_id = reversal["id"].as_str().unwrap();
+        let reversal_path = format!("{base}/{reversal_id}");
+        let reversal_apply = format!("{reversal_path}/apply");
+        assert_eq!(
+            request(
+                &router,
+                &other_token,
+                Method::POST,
+                &reversal_apply,
+                Value::Null
+            )
+            .await
+            .0,
+            404
+        );
+        let session_id = session.id.clone();
+        let other_project = second.id.clone();
+        auth.with_database(move |db| {
+            db.execute(
+                "UPDATE sessions SET project_id=? WHERE id=?",
+                [other_project, session_id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            request(
+                &router,
+                &owner_token,
+                Method::POST,
+                &reversal_apply,
+                Value::Null
+            )
+            .await
+            .0,
+            400
+        );
+        assert_eq!(fs::read_to_string(&skill).unwrap(), PROPOSED);
+        let session_id = session.id.clone();
+        let own_project = project.id.clone();
+        auth.with_database(move |db| {
+            db.execute(
+                "UPDATE sessions SET project_id=? WHERE id=?",
+                [own_project, session_id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        fs::write(&skill, &external_edit).unwrap();
+        assert_eq!(
+            request(
+                &router,
+                &owner_token,
+                Method::POST,
+                &reversal_apply,
+                Value::Null
+            )
+            .await
+            .0,
+            409
+        );
+        assert_eq!(fs::read_to_string(&skill).unwrap(), external_edit);
+        fs::write(&skill, PROPOSED).unwrap();
+
+        // Simulate interrupted publication after the owner approved the reversal.
+        let interrupted_id = reversal_id.to_owned();
+        auth.with_database(move |db| {
+            db.execute(
+                "UPDATE project_skill_proposals SET status='applying' WHERE id=?",
+                [interrupted_id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let unrelated = skill.with_file_name("notes.txt");
+        fs::write(&unrelated, "keep independent work").unwrap();
         fs::write(&skill, ORIGINAL).unwrap();
+        let (status, restored) = request(
+            &router,
+            &owner_token,
+            Method::POST,
+            &reversal_apply,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(restored["status"], "applied");
+        assert_eq!(restored["revertsProposalId"], accepted["id"]);
+        assert_eq!(
+            request(
+                &router,
+                &owner_token,
+                Method::GET,
+                &reversal_path,
+                Value::Null
+            )
+            .await
+            .1,
+            restored
+        );
+        assert_eq!(
+            request(
+                &router,
+                &owner_token,
+                Method::POST,
+                &reversal_apply,
+                Value::Null
+            )
+            .await
+            .1,
+            restored
+        );
+        assert_eq!(fs::read_to_string(&skill).unwrap(), ORIGINAL);
+        assert_eq!(
+            fs::read_to_string(&unrelated).unwrap(),
+            "keep independent work"
+        );
+        fs::remove_file(unrelated).unwrap();
+
         let (_, accepted) = propose().await;
         let apply_url = format!("{base}/{}/apply", accepted["id"].as_str().unwrap());
         let (_, outcome) =
             request(&router, &owner_token, Method::POST, &apply_url, Value::Null).await;
         assert_eq!(outcome["status"], "applied");
         assert_eq!(fs::read_to_string(&skill).unwrap(), PROPOSED);
+        assert_eq!(prepare_revert().await.0, 409);
+        let stale_reversal_apply =
+            format!("{base}/{}/apply", stale_reversal["id"].as_str().unwrap());
+        assert_eq!(
+            request(
+                &router,
+                &owner_token,
+                Method::POST,
+                &stale_reversal_apply,
+                Value::Null
+            )
+            .await
+            .0,
+            409
+        );
+        assert_eq!(fs::read_to_string(&skill).unwrap(), PROPOSED);
+        let newer_revert = format!("{base}/{}/revert", accepted["id"].as_str().unwrap());
+        let (status, next_reversal) = request(
+            &router,
+            &owner_token,
+            Method::POST,
+            &newer_revert,
+            revert_input.clone(),
+        )
+        .await;
+        assert_eq!(status, 201);
+        let newer_reversal_path = format!("{base}/{}", next_reversal["id"].as_str().unwrap());
+        let (_, rejected) = request(
+            &router,
+            &owner_token,
+            Method::POST,
+            &format!("{newer_reversal_path}/reject"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(rejected["status"], "rejected");
+        assert_eq!(
+            request(
+                &router,
+                &owner_token,
+                Method::POST,
+                &format!("{newer_reversal_path}/apply"),
+                Value::Null,
+            )
+            .await
+            .0,
+            409
+        );
+        assert_eq!(fs::read_to_string(&skill).unwrap(), PROPOSED);
+        let (status, next_reversal) = request(
+            &router,
+            &owner_token,
+            Method::POST,
+            &newer_revert,
+            revert_input.clone(),
+        )
+        .await;
+        assert_eq!(status, 201);
+        let (status, applied) = request(
+            &router,
+            &owner_token,
+            Method::POST,
+            &format!("{base}/{}/apply", next_reversal["id"].as_str().unwrap()),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(applied["status"], "applied");
+        assert_eq!(applied["revertsProposalId"], accepted["id"]);
+        assert_eq!(fs::read_to_string(&skill).unwrap(), ORIGINAL);
         assert_eq!(fs::read_dir(skill.parent().unwrap()).unwrap().count(), 1);
         assert_eq!(
             fs::metadata(&skill).unwrap().permissions().mode() & 0o777,

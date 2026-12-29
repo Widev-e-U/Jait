@@ -1,0 +1,114 @@
+#!/bin/sh
+# The isolated image has Node in /usr/local/bin and the launcher clears PATH.
+# Do not use any inherited Docker configuration, engine, or socket.
+set -eu
+node=node
+if [ -x /usr/local/bin/node ]; then node=/usr/local/bin/node; fi
+exec "$node" - "$@" <<'JS'
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const [config, directory, host, endpoint, verb, ...args] = process.argv.slice(2);
+assert.equal(config, "--config");
+assert.equal(directory, process.cwd());
+assert.equal(host, "--host");
+assert.equal(endpoint, "unix:///run/jait-profiles-fixture.sock");
+for (const name of ["DOCKER_CONTEXT", "DOCKER_CONFIG", "HOME", "HTTP_PROXY", "JWT_SECRET", "JAIT_SIGN_IN_URL"]) {
+    assert(!(name in process.env), "unexpected " + name);
+}
+if (verb !== "create") assert(!("JAIT_VIEWER_TOKEN" in process.env));
+
+const root = path.dirname(process.cwd());
+const read = file => fs.readFileSync(path.join(root, file), "utf8");
+const leasePath = path.join(root, "lease");
+const load = () => JSON.parse(read("lease"));
+const save = lease => fs.writeFileSync(leasePath, JSON.stringify(lease));
+const mode = read("scenario");
+const identity = "a".repeat(64);
+fs.appendFileSync(path.join(root, "operations"), verb + "\n");
+
+switch (verb) {
+case "info":
+    assert.deepEqual(args, ["--format", "{{.ServerVersion}}"]);
+    console.log("27.0");
+    break;
+case "ps":
+    if (args[0] === "--all") {
+        assert.deepEqual(args, ["--all", "--no-trunc", "--quiet", "--filter", "id=" + identity]);
+        if (mode === "daemon-unavailable") process.exit(1);
+        if (load().id === identity) console.log(identity);
+    } else {
+        assert.deepEqual(args, ["--filter", "name=jait-browser-sb-", "--format", "{{.Names}}"]);
+        if (mode === "full") console.log("jait-browser-sb-already-in-use");
+    }
+    break;
+case "image":
+    assert.deepEqual(args, ["inspect", "--format", "{{.Id}}", "jait/sandbox-browser:stagehand-v4"]);
+    console.log("sha256:" + "f".repeat(64));
+    break;
+case "create": {
+    assert.deepEqual(args.slice(0, 3), ["--rm", "--pull=never", "--name"]);
+    const name = args[3];
+    assert.match(name, /^jait-browser-sb-[a-f0-9]{64}$/);
+    const key = name.slice("jait-browser-sb-".length);
+    assert.deepEqual(args.slice(4, 7), ["--label", "jait.kind=browser-sandbox", "--label"]);
+    assert.match(args[7], /^jait\.createdAt=\d+$/);
+    assert.equal(args[8], "--label");
+    assert.match(args[9], /^dev\.jait\.preview-attempt=[a-f0-9]{32}$/);
+    const attempt = args[9].split("=")[1];
+    const setup = mode === "store" ? "store" : "settings";
+    assert.deepEqual(args.slice(10, -1), [
+        "--mount", "type=volume,source=jait-browser-" + key + ",target=/profile",
+        "--env", "JAIT_BROWSER_MODE=" + setup, "--env", "JAIT_VIEWER_TOKEN",
+        "--env", "JAIT_SIGN_IN_URL", "--publish", "127.0.0.1::6080/tcp",
+        "jait/sandbox-browser:stagehand-v4", "bash", "-c",
+    ]);
+    const token = process.env.JAIT_VIEWER_TOKEN;
+    assert(/^[a-f0-9]{64}$/.test(token));
+    assert(args.every(arg => !arg.includes(token)));
+    const script = args.at(-1);
+    assert(!script.includes("--remote-debugging"));
+    for (const flag of ["--token-plugin TokenFile", "-localhost", "--user-data-dir=/profile",
+                         "RestoreOnStartupURLs", "chrome://extensions/"]) assert(script.includes(flag));
+    save({name: "/" + name, id: identity, running: false, ports: null,
+          attempt: mode === "collision" ? "foreign" : attempt});
+    if (mode === "collision" || mode === "lost") process.exit(1);
+    console.log(identity);
+    break;
+}
+case "inspect": {
+    const lease = load();
+    assert.deepEqual(args.slice(0, 3), ["--type", "container", "--format"]);
+    assert(args[3].includes("dev.jait.preview-attempt"));
+    assert.equal(args[4], lease.name.slice(1));
+    console.log(JSON.stringify(lease));
+    break;
+}
+case "start": {
+    assert.deepEqual(args, [identity]);
+    const address = mode === "public" ? "0.0.0.0" : "127.0.0.1";
+    const binding = [{HostIp: address, HostPort: read("port")}];
+    const ports = {"6080/tcp": binding, "5900/tcp": null, "9223/tcp": mode === "debugger" ? binding : null};
+    save({...load(), running: true, ports});
+    console.log(identity);
+    break;
+}
+case "stop":
+    assert.deepEqual(args, ["--time", "8", identity]);
+    if (["stop-failed", "daemon-unavailable", "reused-name"].includes(mode)) {
+        if (mode === "reused-name") save({...load(), id: "b".repeat(64), attempt: "replacement"});
+        console.error("No such container: " + identity);
+        process.exit(1);
+    }
+    fs.unlinkSync(leasePath);
+    break;
+case "rm":
+    assert.deepEqual(args, ["-f", identity]);
+    assert(["public", "debugger", "lost"].includes(mode));
+    fs.unlinkSync(leasePath);
+    break;
+default:
+    assert.fail("unexpected engine operation");
+}
+JS

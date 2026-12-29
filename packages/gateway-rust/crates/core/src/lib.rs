@@ -7,7 +7,6 @@ pub mod coordination;
 pub mod health;
 pub mod nodes;
 pub mod observability;
-pub mod prompts;
 pub mod sessions;
 pub mod state_directory;
 pub mod text;

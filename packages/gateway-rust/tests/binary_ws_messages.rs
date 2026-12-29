@@ -61,7 +61,11 @@ impl Gateway {
             command.env("CORS_ORIGIN", "https://jait.example.test");
         }
         if use_test_path(&directory) {
-            command.env("PATH", &directory);
+            let path = std::env::var_os("JAIT_TEST_NODE_UPDATE_NPM")
+                .map(PathBuf::from)
+                .and_then(|path| path.parent().map(Path::to_owned))
+                .unwrap_or_else(|| directory.clone());
+            command.env("PATH", path);
         }
         let mut child = command.spawn().unwrap();
         let stdout = child.stdout.take().unwrap();
@@ -735,16 +739,19 @@ async fn node_update_apply_checks_authority_and_correlates_replies_through_the_b
     use std::os::unix::fs::PermissionsExt;
 
     let gateway = Gateway::start_with_setup(false, |directory| {
-        let npm = directory.join("npm");
-        std::fs::write(
-            &npm,
-            r#"#!/bin/sh
-[ "$*" = 'view @jait/gateway version' ] || exit 1
-printf '2.0.0\n'
-"#,
-        )
-        .unwrap();
-        std::fs::set_permissions(npm, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let script = include_bytes!("fixtures/offline-commands/npm");
+        if let Some(path) = std::env::var_os("JAIT_TEST_NODE_UPDATE_NPM") {
+            let path = PathBuf::from(path);
+            assert_eq!(
+                path,
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/offline-commands/npm")
+            );
+            assert_eq!(std::fs::read(path).unwrap(), script.as_slice());
+        } else {
+            let npm = directory.join("npm");
+            std::fs::write(&npm, script).unwrap();
+            std::fs::set_permissions(npm, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
         true
     });
     let client = http_client();
@@ -1776,7 +1783,7 @@ async fn terminal_controls_are_owner_scoped_through_the_binary() {
         .send(json!({
             "type": "terminal.input",
             "terminalId": terminal_id,
-            "data": "echo ws-$((40+2)) dim-$(stty size | tr ' ' x)\n",
+            "data": "echo ws-$((40+2)) dim-$(unset COLUMNS LINES; stty size | tr ' ' x)\n",
         }))
         .await;
     let frames = owner_ws

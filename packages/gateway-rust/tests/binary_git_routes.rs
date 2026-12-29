@@ -476,28 +476,26 @@ async fn git_routes_operate_on_owned_repositories_through_the_binary() {
 
 /// A stand-in `gh`: it logs its argv and the token it was given, answers the version
 /// probe, accepts only `good-token`, and reports one pull request with one check.
-const FAKE_GH: &str = r#"#!/bin/sh
-printf '%s|%s\n' "${GH_TOKEN:-}" "$*" >> "${0%/*}/gh-calls.log"
-case "$1" in
-  --version) echo "gh version 2.99.0 (fixture)"; exit 0 ;;
-esac
-[ "${GH_TOKEN:-}" = good-token ] || { echo "HTTP 401: Bad credentials" >&2; exit 1; }
-case "$1 $2" in
-  "api --hostname") printf '%s' '{"login":"octo-owner"}' ;;
-  "pr list") printf '%s' '[{"number":7,"url":"https://github.com/acme/widget/pull/7","title":"Feature","state":"OPEN","baseRefName":"main","headRefName":"feature"}]' ;;
-  "pr view")
-    case "$*" in
-      *"--json statusCheckRollup") printf '%s' '{"statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-01-01T00:00:00Z","completedAt":"2026-01-01T00:01:00Z"}]}' ;;
-      *) printf '%s' '{"number":7,"url":"https://github.com/acme/widget/pull/7","title":"Feature","body":"Feature notes","state":"OPEN","baseRefName":"main","headRefName":"feature"}' ;;
-    esac ;;
-  "pr diff") printf '%s' 'diff --git a/example.txt b/example.txt' ;;
-  "pr comment"|"pr review"|"pr edit"|"pr close"|"pr merge")
-    case "$*" in
-      *"--body-file -") cat > "${0%/*}/$2-body" ;;
-    esac ;;
-  *) exit 2 ;;
-esac
-"#;
+const FAKE_GH: &str = include_str!("fixtures/offline-commands/forge/gh");
+
+fn consent_command(bin: PathBuf, relative: &str, script: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(path) = std::env::var_os("JAIT_TEST_GIT_CONSENT_COMMAND") {
+        let path = PathBuf::from(path);
+        assert_eq!(
+            path,
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/offline-commands")
+                .join(relative)
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), script.as_bytes());
+        return path.parent().unwrap().to_path_buf();
+    }
+    let file = bin.join(Path::new(relative).file_name().unwrap());
+    std::fs::write(&file, script).unwrap();
+    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o700)).unwrap();
+    bin
+}
 
 /// Approves the caller's next pending consent request, checking that it names `tool`.
 async fn approve_next_consent(api: &Api, tool: &str) {
@@ -547,13 +545,9 @@ async fn decide_next_consent(api: &Api, tool: &str, decision: &str, repository: 
 #[tokio::test]
 async fn github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary() {
     let gateway = Gateway::start_with_tools(|directory| {
-        use std::os::unix::fs::PermissionsExt;
         let bin = directory.join("fake-bin");
         std::fs::create_dir(&bin).unwrap();
-        let gh = bin.join("gh");
-        std::fs::write(&gh, FAKE_GH).unwrap();
-        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
-        Some(bin)
+        Some(consent_command(bin, "forge/gh", FAKE_GH))
     });
     let log = gateway.directory.join("fake-bin/gh-calls.log");
     let client = reqwest::Client::builder()
@@ -997,7 +991,7 @@ async fn github_forge_routes_use_the_owner_token_after_network_consent_through_t
 #[tokio::test]
 async fn git_fetch_and_pull_require_destination_consent_through_the_binary() {
     let gateway = Gateway::start_with_tools(|directory| {
-        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::os::unix::fs::symlink;
         let bin = directory.join("fake-bin");
         std::fs::create_dir(&bin).unwrap();
         let executable = std::env::split_paths(&std::env::var_os("PATH").unwrap())
@@ -1005,27 +999,11 @@ async fn git_fetch_and_pull_require_destination_consent_through_the_binary() {
             .find(|path| path.is_file())
             .unwrap();
         symlink(executable, bin.join("real-git")).unwrap();
-        let wrapper = bin.join("git");
-        std::fs::write(
-            &wrapper,
-            r#"#!/bin/sh
-case "$1" in
-  fetch|pull)
-    [ "$GIT_ALLOW_PROTOCOL" = https ] || exit 3
-    printf '%s\n' "$*" >> "${0%/*}/network.log"
-    ;;
-esac
-case "$1 $2 $3" in
-  'fetch --prune origin') printf '%s\n' 'fixture fetched'; exit 0 ;;
-  'pull --ff-only origin') exec "${0%/*}/real-git" merge --ff-only refs/remotes/origin/feature ;;
-esac
-case "$1" in fetch|pull|push) exit 2 ;; esac
-exec "${0%/*}/real-git" "$@"
-"#,
-        )
-        .unwrap();
-        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
-        Some(bin)
+        Some(consent_command(
+            bin,
+            "network/git",
+            include_str!("fixtures/offline-commands/network/git"),
+        ))
     });
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))

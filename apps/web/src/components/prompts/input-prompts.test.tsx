@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import {
   BackgroundSecretPrompt,
+  BrowserHandoffPrompt,
   getActiveUserQuestion,
   shouldNotifyForUserQuestion,
   shouldPresentNativeUserQuestion,
@@ -21,6 +22,19 @@ function backgroundRequest(overrides: Partial<SecretInputRequest> = {}): SecretI
     ...overrides,
   }
 }
+
+describe('BrowserHandoffPrompt', () => {
+  it('disables all three choices while a reply is being submitted', () => {
+    const prompt = (submitting: boolean) => renderToStaticMarkup(
+      <BrowserHandoffPrompt message="Check the example" submitting={submitting} onRespond={async () => {}} />,
+    )
+    const pending = prompt(true)
+    expect(pending).toContain('Check the example')
+    expect(pending).toContain('Enter passwords directly in the browser')
+    expect(pending.match(/<button[^>]*\sdisabled=""/g)).toHaveLength(3)
+    expect(prompt(false)).not.toMatch(/<button[^>]*\sdisabled=""/)
+  })
+})
 
 describe('BackgroundSecretPrompt', () => {
   it('shows command context, a masked input, and a chat navigation action', () => {

@@ -9,8 +9,8 @@ use crate::{
         sandbox_background_process::RunnerResult,
         sandbox_manager::{
             BrowserImageAuthority, BrowserImageBuild, ContainerRuntime, PreviewBrowserAuthority,
-            PreviewDockerHost, PreviewInteraction, PreviewPageMetrics, PreviewPipeControl,
-            SandboxKind, docker_socket_endpoint, is_full_container_id,
+            PreviewDockerHost, PreviewInteraction, PreviewNetworkGrant, PreviewPageMetrics,
+            PreviewPipeControl, SandboxKind, docker_socket_endpoint, is_full_container_id,
         },
     },
     tools::core_io::HostError,
@@ -19,7 +19,7 @@ use ferridriver_cdp_proto::{self as cdp, page, runtime, target};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     fs,
     num::NonZeroU16,
     os::unix::fs::DirBuilderExt,
@@ -452,9 +452,13 @@ struct PreviewEventCapture {
     authority: Arc<dyn PreviewBrowserAuthority>,
     requests: VecDeque<(String, PreviewRequest)>,
     network: NetworkHistory,
+    public: bool,
+    event_grant: Option<Arc<PreviewNetworkGrant>>,
     events: VecDeque<Value>,
     next_id: u64,
-    contexts: HashSet<u64>,
+    // Older CDP events without a unique document ID still qualify for
+    // console attribution, but can never authorize JavaScript evaluation.
+    contexts: HashMap<u64, Option<(String, String)>>,
     runtime_ready: bool,
     console: ConsoleCaptureGuard,
 }
@@ -585,6 +589,32 @@ impl PreviewEventCapture {
         self.console.paused_until = None;
     }
 
+    // A public log belongs to one uninterrupted sharing interval. Check
+    // both when ingesting events and when reading an otherwise idle pipe.
+    fn events_allowed(&mut self, timestamp: Option<f64>) -> bool {
+        if !self.public {
+            return true;
+        }
+        let current = self
+            .authority
+            .network_grant()
+            .filter(|g| !g.revoked.is_cancelled());
+        let Some(grant) = current else {
+            self.event_grant = None;
+            self.clear();
+            return false;
+        };
+        if !self
+            .event_grant
+            .as_ref()
+            .is_some_and(|old| Arc::ptr_eq(old, &grant))
+        {
+            self.clear();
+            self.event_grant = Some(grant.clone());
+        }
+        timestamp.is_none_or(|t| t >= preview_network::epoch(grant.started_at))
+    }
+
     async fn observe(&mut self, message: &Value) {
         let Some(method) = message["method"].as_str() else {
             return;
@@ -600,6 +630,13 @@ impl PreviewEventCapture {
         else {
             return;
         };
+        // A request buffered during private control may arrive after sharing
+        // resumes. Only requests started within the new grant may enter logs.
+        let started = (method == "Network.requestWillBeSent")
+            .then(|| params["wallTime"].as_f64().unwrap_or_default());
+        if !self.events_allowed(started) {
+            return;
+        }
         let index = self.requests.iter().position(|(key, _)| key == id);
         if !matches!(
             method,
@@ -677,7 +714,17 @@ impl PreviewEventCapture {
                             .as_str()
                             .is_some_and(|origin| self.admits_url(origin))
                     {
-                        self.contexts.insert(id);
+                        let binding = context["auxData"]["frameId"]
+                            .as_str()
+                            .zip(context["uniqueId"].as_str())
+                            .filter(|(frame, unique)| {
+                                !frame.is_empty()
+                                    && !unique.is_empty()
+                                    && frame.len() <= 256
+                                    && unique.len() <= 256
+                            })
+                            .map(|(frame, unique)| (frame.to_owned(), unique.to_owned()));
+                        self.contexts.insert(id, binding);
                     }
                 }
             }
@@ -688,6 +735,12 @@ impl PreviewEventCapture {
             }
             "Runtime.executionContextsCleared" => self.contexts.clear(),
             "Runtime.consoleAPICalled" | "Runtime.exceptionThrown" if self.runtime_ready => {
+                // Runtime timestamps are milliseconds since the Unix epoch.
+                if !self.events_allowed(Some(
+                    params["timestamp"].as_f64().unwrap_or_default() / 1000.0,
+                )) {
+                    return;
+                }
                 let details = if method == "Runtime.exceptionThrown" {
                     &params["exceptionDetails"]
                 } else {
@@ -695,7 +748,7 @@ impl PreviewEventCapture {
                 };
                 if !details["executionContextId"]
                     .as_u64()
-                    .is_some_and(|id| self.contexts.contains(&id))
+                    .is_some_and(|id| self.contexts.contains_key(&id))
                 {
                     return;
                 }
@@ -811,6 +864,14 @@ impl PreviewEventCapture {
     }
 
     fn push(&mut self, mut event: Value) {
+        if self.public
+            && let Some(raw) = event["url"].as_str()
+        {
+            let Some(safe) = preview_network::local_url(raw, &self.origin) else {
+                return;
+            };
+            event["url"] = json!(safe);
+        }
         if self.events.len() == MAX_BROWSER_EVENTS {
             self.events.pop_front();
         }
@@ -836,6 +897,15 @@ fn browser_command<C: cdp::Command>(session: Option<&str>, command: C) -> Value 
         request["sessionId"] = json!(session);
     }
     request
+}
+
+fn click_snapshot_delays(review: &Value) -> impl Iterator<Item = Duration> {
+    // A control's default action stays on the page. Read it immediately,
+    // keeping the entire retry window if a script replaces the document.
+    (review["kind"] == "control")
+        .then_some(Duration::ZERO)
+        .into_iter()
+        .chain(std::iter::repeat_n(Duration::from_millis(80), 5))
 }
 
 fn full_page_clip(metrics: &Value) -> Option<page::Viewport> {
@@ -1147,6 +1217,108 @@ impl PreviewCdpPipe {
         }
     }
 
+    // Chromium's unique context ID survives neither reload nor renderer
+    // replacement. Never substitute the numeric ID or the current default.
+    fn evaluation_document(&self, frame: &Value, origin: &url::Origin) -> Option<Value> {
+        let capture = self.io.as_ref()?.capture.as_ref()?;
+        let frame_id = frame["id"].as_str()?;
+        let loader = frame["loaderId"].as_str().filter(|s| !s.is_empty())?;
+        let raw = format!(
+            "{}{}",
+            frame["url"].as_str()?,
+            frame["urlFragment"].as_str().unwrap_or_default()
+        );
+        let url = super::preview_origin_relay::public_browser_url(&raw)?;
+        if url.origin() != *origin || capture.origin != *origin {
+            return None;
+        }
+        let mut matches = capture
+            .contexts
+            .values()
+            .flatten()
+            .filter(|(frame, _)| frame == frame_id);
+        let (_, unique) = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        Some(json!({"url":raw,"frame":frame_id,"loader":loader,"context":unique}))
+    }
+
+    async fn evaluate_public(
+        &mut self,
+        origin: &url::Origin,
+        action: &PreviewInteraction,
+        authority: &dyn PreviewBrowserAuthority,
+        session: &str,
+    ) -> Result<Option<Value>, HostError> {
+        let frame = self.main_frame(session).await?;
+        let Some(document) = self.evaluation_document(&frame, origin) else {
+            return Ok(None);
+        };
+        let operation = &action.operation;
+        authority.authorize_capture().await?;
+        if action.cancelled() {
+            return Ok(None);
+        }
+        if operation["kind"] == "reviewEvaluation" {
+            return Ok(Some(json!({"document":document})));
+        }
+        if operation["kind"] != "evaluate" || operation["document"] != document {
+            return Ok(None);
+        }
+        let Some(ms) = operation["timeoutMs"]
+            .as_u64()
+            .filter(|ms| (1..=300_000).contains(ms))
+        else {
+            return Ok(None);
+        };
+        let request = json!({
+            "sessionId":session, "method":"Runtime.evaluate",
+            "params":{
+                "uniqueContextId": document["context"],
+                "expression":operation["expression"],
+                "timeout":ms, "awaitPromise":true, "returnByValue":true,
+                "userGesture":true, "allowUnsafeEvalBlockedByCSP":false,
+            },
+        });
+        // A cancelled or timed-out exchange invalidates the pipe. Keeping an
+        // unread reply around could apply it to a new controller's request.
+        let mut io = self.take_io()?;
+        self.id += 1;
+        let mut response = tokio::select! {
+            biased;
+            () = action.cancel.wait_cancelled() => return Ok(None),
+            () = action.revoked.wait_cancelled() => return Ok(None),
+            result = timeout(Duration::from_millis(ms) + CDP_TIMEOUT, io.exchange(self.id, request, |_| {})) =>
+                result.map_err(|_| cdp_error("evaluation timed out"))??,
+        };
+        self.io = Some(io);
+        let after = self.main_frame(session).await?;
+        authority.authorize_capture().await?;
+        if action.cancelled()
+            || self.evaluation_document(&after, origin).as_ref() != Some(&document)
+        {
+            return Ok(None);
+        }
+        let result = if let Some(error) = response.get("exceptionDetails") {
+            json!({"ok":false, "error":error["text"], "lineNumber":error["lineNumber"],"columnNumber":error["columnNumber"]})
+        } else {
+            let mut value = response["result"].take();
+            let Some(fields) = value.as_object_mut() else {
+                return Ok(None);
+            };
+            fields.retain(|name, _| {
+                matches!(
+                    name.as_str(),
+                    "type" | "subtype" | "value" | "unserializableValue" | "description"
+                )
+            });
+            fields.insert("ok".into(), Value::Bool(true));
+            value
+        };
+        Ok(Some(json!({"result":result})))
+    }
+
     async fn inspect(
         &mut self,
         origin: &url::Origin,
@@ -1155,6 +1327,16 @@ impl PreviewCdpPipe {
         authority: &dyn PreviewBrowserAuthority,
     ) -> Result<Option<Value>, HostError> {
         let session = self.attach_page().await?;
+        if let Some(action) = interaction
+            && matches!(
+                action.operation["kind"].as_str(),
+                Some("reviewEvaluation" | "evaluate")
+            )
+        {
+            return self
+                .evaluate_public(origin, action, authority, &session)
+                .await;
+        }
         let inspection = self
             .inspect_page(origin, selector, interaction, authority, &session)
             .await?;
@@ -1169,8 +1351,10 @@ impl PreviewCdpPipe {
             }
             // Never replay the action. A same-origin navigation may replace
             // the loader between dispatch and the first read-only snapshot.
-            for _ in 0..5 {
-                tokio::time::sleep(Duration::from_millis(80)).await;
+            for delay in click_snapshot_delays(&action.operation["review"]) {
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
                 if action.cancelled() {
                     return Ok(None);
                 }
@@ -2025,13 +2209,18 @@ impl PreviewPipeControl for PreviewCdpPipe {
     ) {
         if let Some(io) = &mut self.io {
             io.capture = Some(PreviewEventCapture {
+                public: super::preview_origin_relay::public_browser_url(
+                    &origin.ascii_serialization(),
+                )
+                .is_some(),
+                event_grant: authority.network_grant(),
                 origin,
                 authority,
                 requests: VecDeque::new(),
                 network: NetworkHistory::default(),
                 events: VecDeque::new(),
                 next_id: 0,
-                contexts: HashSet::new(),
+                contexts: HashMap::new(),
                 runtime_ready: false,
                 console: ConsoleCaptureGuard::default(),
             });
@@ -2052,7 +2241,8 @@ impl PreviewPipeControl for PreviewCdpPipe {
             let Some(capture) = self.io.as_mut().and_then(|io| io.capture.as_mut()) else {
                 return Vec::new();
             };
-            if capture.authority.authorize_capture().await.is_err() {
+            if capture.authority.authorize_capture().await.is_err() || !capture.events_allowed(None)
+            {
                 capture.clear();
             }
             capture.events.iter().cloned().collect()
@@ -2124,6 +2314,22 @@ impl PreviewDockerHost for LocalPreviewDockerHost {
 mod tests {
     use super::*;
     use std::{os::unix::fs::PermissionsExt, task::Poll};
+
+    #[test]
+    fn click_snapshot_reads_controls_immediately_but_preserves_navigation_settling() {
+        let retries = [Duration::from_millis(80); 5];
+        let review = json!({"kind": "control"});
+        let mut control = click_snapshot_delays(&review);
+        assert_eq!(control.next(), Some(Duration::ZERO));
+        assert!(control.eq(retries));
+        for review in [
+            json!({"kind": "link"}),
+            json!({"kind": "submit"}),
+            Value::Null,
+        ] {
+            assert!(click_snapshot_delays(&review).eq(retries));
+        }
+    }
 
     #[test]
     fn full_page_clip_uses_css_content_size() {

@@ -962,7 +962,17 @@ async fn handle(State(state): State<AuthState>, request: Request) -> Response {
     let path = request.uri().path().to_string();
     let method = request.method().clone();
     let headers = request.headers().clone();
-    let body = match parse_body_for_method(&method, request.into_body(), &headers).await {
+    let json_object_check =
+        (path == "/api/auth/login").then_some(unique_login_fields as fn(&str) -> bool);
+    let body = match parse_body_with_limit_inner(
+        Some(&method),
+        request.into_body(),
+        &headers,
+        BODY_LIMIT,
+        json_object_check,
+    )
+    .await
+    {
         Ok(body) => body,
         Err(result) => {
             if !is_public && let Some(user) = &user {
@@ -1226,7 +1236,7 @@ pub(crate) async fn parse_body_with_limit(
     headers: &HeaderMap,
     limit: usize,
 ) -> Result<Value, Box<Response>> {
-    parse_body_with_limit_inner(None, body, headers, limit).await
+    parse_body_with_limit_inner(None, body, headers, limit, None).await
 }
 
 pub(crate) async fn parse_body_with_limit_for_method(
@@ -1235,7 +1245,16 @@ pub(crate) async fn parse_body_with_limit_for_method(
     headers: &HeaderMap,
     limit: usize,
 ) -> Result<Value, Box<Response>> {
-    parse_body_with_limit_inner(Some(method), body, headers, limit).await
+    parse_body_with_limit_inner(Some(method), body, headers, limit, None).await
+}
+
+pub(crate) async fn parse_body_for_method_with_json_object_check(
+    method: &Method,
+    body: axum::body::Body,
+    headers: &HeaderMap,
+    check: Option<fn(&str) -> bool>,
+) -> Result<Value, Box<Response>> {
+    parse_body_with_limit_inner(Some(method), body, headers, BODY_LIMIT, check).await
 }
 
 async fn parse_body_with_limit_inner(
@@ -1243,16 +1262,40 @@ async fn parse_body_with_limit_inner(
     body: axum::body::Body,
     headers: &HeaderMap,
     limit: usize,
+    json_object_check: Option<fn(&str) -> bool>,
 ) -> Result<Value, Box<Response>> {
     let error = |status, body| Box::new(response(status, body));
     let bytes = to_bytes(body, limit).await.map_err(|_| error(413, json!({"statusCode":413,"code":"FST_ERR_CTP_BODY_TOO_LARGE","error":"Payload Too Large","message":"Request body is too large"})))?;
-    parse_body_bytes(method, &bytes, headers)
+    parse_body_bytes_with_json_object_check(method, &bytes, headers, json_object_check)
 }
 
 pub(crate) fn parse_body_bytes(
     method: Option<&Method>,
     bytes: &[u8],
     headers: &HeaderMap,
+) -> Result<Value, Box<Response>> {
+    parse_body_bytes_with_json_object_check(method, bytes, headers, None)
+}
+
+// Deserialize only to check top-level field multiplicity. Values are still
+// handled by the shared body parser and credential validation.
+#[derive(Deserialize)]
+struct UniqueLoginFields {
+    #[serde(rename = "username")]
+    _username: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "password")]
+    _password: Option<serde::de::IgnoredAny>,
+}
+
+fn unique_login_fields(text: &str) -> bool {
+    serde_json::from_str::<UniqueLoginFields>(text).is_ok()
+}
+
+fn parse_body_bytes_with_json_object_check(
+    method: Option<&Method>,
+    bytes: &[u8],
+    headers: &HeaderMap,
+    json_object_check: Option<fn(&str) -> bool>,
 ) -> Result<Value, Box<Response>> {
     let error = |status, body| Box::new(response(status, body));
     let content_type = headers
@@ -1289,7 +1332,9 @@ pub(crate) fn parse_body_bytes(
         let text = String::from_utf8_lossy(bytes);
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let value: Value = serde_json::from_str(text).map_err(|_| invalid())?;
-        if forbidden_json_property(&value) {
+        if forbidden_json_property(&value)
+            || (value.is_object() && json_object_check.is_some_and(|check| !check(text)))
+        {
             return Err(invalid());
         }
         return Ok(value);

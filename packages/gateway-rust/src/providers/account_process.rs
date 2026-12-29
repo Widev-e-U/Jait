@@ -50,6 +50,25 @@ impl AccountScope {
         }
         home.as_ref().ok_or(FENCED)?.verify()
     }
+    #[cfg(target_os = "linux")]
+    pub(crate) fn with_home<T>(
+        &self,
+        read: impl FnOnce(crate::security::scoped_file::ScopedFileRoot) -> Option<T>,
+    ) -> Option<T> {
+        let _permit = self.0.permits.try_acquire().ok()?;
+        let directory = {
+            let home = self.0.home.lock().ok()?;
+            if self.0.closing.is_cancelled() {
+                return None;
+            }
+            home.as_ref()?.directory().ok()?
+        };
+        let value =
+            read(crate::security::scoped_file::ScopedFileRoot::from_directory(directory).ok()?)?;
+        self.verify().ok()?;
+        Some(value)
+    }
+
     pub(crate) async fn quiesce(&self) -> Result<(), String> {
         self.0.closing.cancel();
         let _all = self

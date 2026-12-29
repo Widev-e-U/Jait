@@ -1,0 +1,4 @@
+**
+!security/obscura/bridge.py
+!security/obscura/viewer.py
+!runtime/preview_mount/obscura_click_guard.js

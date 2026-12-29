@@ -1,0 +1,13 @@
+# Reviewed project skill reversal verification
+
+Strict OpenSpec validation passed before implementation in execution `d68df4af-e890-425f-932b-7fe1029bcf43` on terminal `term-01a2bdbf-5381-7036-a18c-8910883041fc`.
+
+The mounted project collection already binds proposal lookup and publication to the authenticated owner, active local project, project root and exact base. The service stores the prior and applied skill contents and retains a retryable apply state across an interrupted publication. A reversal can reuse these protections and present its original proposal reference through the existing review detail.
+
+The amended design for publication order and legacy records passed strict validation before runtime edits in execution `a51e05dc-e609-4c7a-b919-a241c143f2cd` on terminal `term-01a2bdc1-e6dc-7bf2-9f80-edcff91cb0d7`.
+
+The focused Rust batch passed both mounted proposal review and scheduled skill review in execution `150953b5-8c60-497b-aa15-8a1e1dfd6615` on terminal `term-01a2bdc3-47ee-7663-9ffb-75554f8bd245`. The proposal route verified an explicit owner decision, exact stored prior bytes, review detail, repeated preparation and approval, rejection, legacy applied records, changed source project, foreign owner, an untouched neighboring file, changed base contents, superseded revision even when file bytes match again and recovery after an interruption between publication and recording success. Existing symlink denial and mode preservation passed in the same fixture. [Rust log](../../../.jait/artifacts/gateway-rust/bible-skill-revert-Xk18yr.log)
+
+Direct inspection confirmed that the gateway creates the ordinary pending change using the stored prior text and validates the file before writing. It rechecks the review's source and original publication in the apply transaction. The same directory guard, staged replacement and directory sync precede recording the ordered application. As with ordinary skill review, an external write outside the gateway transaction is checked against the file at publication. Third-party writers use their own synchronization. The migrated revision order prevents a later gateway publication from being treated as an earlier review even when the file bytes match.
+
+The shared schema migration ran through version 101 on both in-memory TypeScript migration fixtures. All five tests passed in execution `b3fc7103-9714-47d4-954d-4a510786826c` on terminal `term-01a2bdc6-b158-743e-b799-c31a5c031ecb`. The Rust matrix review check reported zero stale rows in execution `3fb8b298-8825-4444-9859-d75cbe422e3c`. [Migration log](../../../.jait/artifacts/gateway-rust/bible-skill-revert-schema-xzuGA3.log)

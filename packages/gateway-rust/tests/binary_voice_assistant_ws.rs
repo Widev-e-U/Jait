@@ -254,6 +254,32 @@ async fn open_session(
     (client, upstream, update)
 }
 
+#[tokio::test]
+async fn voice_assistant_transcription_prompt_requires_explicit_configuration() {
+    for (hint, expected) in [
+        (None, None),
+        (Some("  "), None),
+        (Some("  Server vocabulary  "), Some("Server vocabulary")),
+    ] {
+        let (realtime_url, _seen, mut upstreams) = mock_realtime().await;
+        let mut env = vec![("OPENAI_API_KEY", "fixture-key")];
+        if let Some(value) = hint {
+            env.push(("JAIT_STT_PROMPT", value));
+        }
+        let gateway = Gateway::start_with_env(&realtime_url, &env);
+        let http = reqwest::Client::new();
+        let owner = register(&http, &gateway.base, "owner", None).await;
+        let (_client, _upstream, update) =
+            open_session(&gateway.base, &owner, &mut upstreams).await;
+        let transcription = &update["session"]["audio"]["input"]["transcription"];
+        assert_eq!(transcription["model"], "gpt-4o-transcribe");
+        assert_eq!(
+            transcription.get("prompt"),
+            expected.map(Value::from).as_ref()
+        );
+    }
+}
+
 /// One owner's voice session is relayed both ways with the owner's own key and model,
 /// a second account without a key is refused with 4002, and a bad token with 4001.
 #[tokio::test]

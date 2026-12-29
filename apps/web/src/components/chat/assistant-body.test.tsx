@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { createMessageStream } from '@/lib/message-stream'
 import { AssistantBody } from './assistant-body'
 
 describe('AssistantBody message-part reveal', () => {
@@ -104,6 +106,28 @@ describe('AssistantBody provider retry notice', () => {
     expect(markup).toContain('attempt 3 of 5')
     expect(markup).toContain('Rate limit exceeded')
     expect(markup).toContain('data-provider-retry')
+  })
+})
+
+describe('chained browser actions', () => {
+  it.each([undefined, 'jait'])('renders each step once after a failed chain with provider %s', provider => {
+    const stream = createMessageStream()
+    stream.pushToolStart('chain', 'tools.execute', { code: 'return call("browser.open", #{});' })
+    stream.pushToolStart('open', 'browser.open', {}, 'chain')
+    stream.pushToolResult('open', true, 'Opened', { title: 'Sample page', documentUrl: 'https://example.test/guide' }, 'chain')
+    stream.pushToolStart('type', 'browser.type', { selector: '#field', text: '[provided text]' }, 'chain')
+    stream.pushToolResult('type', false, 'Browser action unavailable', undefined, 'chain')
+    stream.pushToolResult('chain', false, 'Stopped', undefined)
+
+    const { toolCalls, segments } = stream.snapshot()
+    const markup = renderToStaticMarkup(
+      <TooltipProvider><AssistantBody provider={provider} toolCalls={toolCalls} segments={segments} /></TooltipProvider>,
+    )
+    expect(markup.match(/aria-label="Browser activity"/g)).toHaveLength(2)
+    expect(markup).toContain('Sample page')
+    expect(markup).toContain('Browser action unavailable')
+    expect(markup).not.toContain('[provided text]')
+    expect(markup).not.toContain('animate-spin')
   })
 })
 

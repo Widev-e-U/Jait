@@ -11,6 +11,7 @@ import { GitService, cleanupWorktreeRemoteAware, type GitStackedAction, type Git
 import type { SessionStateService } from "../services/session-state.js";
 import { normalizeReasoningEffort, resolveThreadSelectionDefaults, sessionTurnSelectionDiffers, type SessionTurnSelection } from "../services/thread-defaults.js";
 import { buildThreadHistoryReplayPrompt } from "../services/thread-history.js";
+import { loadWorkerSkills } from "../services/worker-skills.js";
 import { nameThreadSession } from "../services/session-title.js";
 import type { ThreadRow, ThreadService } from "../services/threads.js";
 import type { UserService } from "../services/users.js";
@@ -585,6 +586,7 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
       return { ok: false, message: `Provider '${effectiveProviderId}' is not available: ${provider.info.unavailableReason ?? "unknown reason"}` };
     }
 
+    const { block: skillBlock } = await loadWorkerSkills(deps.skillRegistry, effectiveThread, deps.threadService, rawMessage);
     deps.threadService.agentControl.assertCanRun(effectiveThread.userId ?? context.userId ?? "", "start-thread");
 
     const mcpServers = deps.mcpConfig
@@ -804,11 +806,8 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
       });
       broadcastThreadEvent(effectiveThread.id, "activity", { activity: userActivity });
 
-      // Threads are sessions: send the user's message as written.
-      let turnMessage = message;
-      if (historyReplayPrompt) {
-        turnMessage = `${historyReplayPrompt}\n\n${turnMessage}`;
-      }
+      // Keep worker instructions out of stored messages, titles and future history replay.
+      const turnMessage = [skillBlock, historyReplayPrompt, message].filter(Boolean).join("\n\n");
 
       const sendTurn = async () => {
         try {
@@ -1415,10 +1414,18 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
                 : { ok: false, message: restarted.message, data: { threadId: thread.id } };
             }
 
+            const { block } = await loadWorkerSkills(deps.skillRegistry, thread, deps.threadService, prompt);
+            control.assertCanRun(userId, "send-thread");
+            const current = deps.threadService.getById(thread.id);
+            if (!current || current.providerSessionId !== thread.providerSessionId || current.status !== thread.status
+              || current.personaAgentId !== thread.personaAgentId || JSON.stringify(current.skillIds) !== JSON.stringify(thread.skillIds)) {
+              return { ok: false, message: "Thread session changed before dispatch.", data: { threadId: thread.id } };
+            }
             deps.threadService.update(thread.id, { status: "running", error: null, completedAt: null });
             broadcastThreadStatus(thread.id, "running");
             try {
-              await provider.sendTurn(thread.providerSessionId, prompt, input.attachments);
+              const turnMessage = block ? `${block}\n\n${prompt}` : prompt;
+              await provider.sendTurn(thread.providerSessionId, turnMessage, input.attachments);
             } catch (error) {
               // Never leave the thread spinning on a dispatch that already
               // failed: record the user turn, mark the failure, report it.

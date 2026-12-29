@@ -38,6 +38,11 @@ if [ "$2" = start ]; then touch "$JAIT_TEST_STARTED"; fi
 
   let validToken = "test-initial-token";
   let refreshCount = 0;
+  let browserPairing = false;
+  let pairedChat = false;
+  const scopedRequests: string[] = [];
+  let approvalRevoked = false;
+  let approvalRequests = 0;
   const authRequests: { path: string; credentials: unknown }[] = [];
   const chatPrompts: string[] = [];
   const chatPayloads: Record<string, unknown>[] = [];
@@ -47,7 +52,19 @@ if [ "$2" = start ]; then touch "$JAIT_TEST_STARTED"; fi
   const server = createServer(async (request, response) => {
     const json = (status: number, body: unknown) => response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
     if (!request.url?.startsWith(`${basePath}/`)) return json(404, {});
-    const path = request.url.slice(basePath.length);
+    let path = request.url.slice(basePath.length);
+    if (browserPairing && path === "/api/nodes/pairing" && request.method === "POST") {
+      approvalRequests += 1;
+      return json(200, {
+        requestId: "test-request",
+        pollToken: "jait-pair-fixture",
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+      });
+    }
+    if (browserPairing && path === "/api/nodes/pairing/test-request/poll") {
+      if (request.headers.authorization !== "Bearer jait-pair-fixture") return json(401, {});
+      return json(200, { status: "approved", credential: "jait-node-fixture", chatToken: "jait-terminal-chat-fixture" });
+    }
     if (path === "/health") {
       if (!existsSync(started)) return json(503, {});
       return json(200, { healthy: true, version: "0.2.17", hasUsers: authRequests.length > 0 });
@@ -64,7 +81,23 @@ if [ "$2" = start ]; then touch "$JAIT_TEST_STARTED"; fi
       validToken = `test-refreshed-token-${refreshCount}`;
       return json(200, { access_token: validToken, user: { id: "test-user", username } });
     }
-    if (request.headers.authorization !== `Bearer ${validToken}`) return json(401, {});
+    if (pairedChat && path.startsWith("/api/terminal-chat/")) {
+      if (request.headers.authorization !== `Bearer ${validToken}`) return json(401, {});
+      if (request.method === "HEAD" && !request.headers["x-jait-node-credential"]) {
+        response.setHeader("WWW-Authenticate", "Jait-Paired-Node");
+        return json(401, {});
+      }
+      if (request.headers["x-jait-node-credential"] !== "jait-node-" + "a".repeat(43)) return json(401, {});
+      scopedRequests.push(path);
+      path = path.replace("/api/terminal-chat/", "/api/");
+    } else if (pairedChat && path === "/api/chat") {
+      return json(503, { error: "REMOTE_NODE_UNAVAILABLE" });
+    } else if (browserPairing && path.startsWith("/api/terminal-chat/")) {
+      if (approvalRevoked || request.headers.authorization !== "Bearer jait-terminal-chat-fixture") return json(401, {});
+      path = path.replace("/api/terminal-chat/", "/api/");
+    } else if (request.headers.authorization !== `Bearer ${validToken}`) {
+      return json(401, {});
+    }
     if (path === "/api/auth/me") return json(200, { id: "test-user", username });
     if (path === "/api/auth/settings") {
       return json(200, {
@@ -216,6 +249,11 @@ if [ "$2" = start ]; then touch "$JAIT_TEST_STARTED"; fi
     nodeStatusDuringChat,
     run,
     getRefreshCount: () => refreshCount,
+    enableBrowserPairing() { browserPairing = true; },
+    enablePairedChat() { pairedChat = true; },
+    scopedRequests,
+    getApprovalRequests: () => approvalRequests,
+    revokeApproval() { approvalRevoked = true; },
     renewToken() { validToken = "test-renewed-token"; },
   };
 }
@@ -231,11 +269,13 @@ async function nodeFixture(basePath = "", options?: { supportRefresh?: boolean }
       const path = join(getStateDirectory(), "node-credential");
       const status = join(getStateDirectory(), "..", "node-status");
       let connection;
-      return { nodeId: "test-node", hasCredential: existsSync(path), start(token) {
-        if (!existsSync(path)) {
-          if (token !== "test-initial-token") throw new Error("Incorrect pairing token");
+      return { nodeId: "test-node", hasCredential: existsSync(path),
+      terminalChatCredential: () => existsSync(path) ? "jait-node-" + "a".repeat(43) : undefined,
+      setTerminalChatProjectRoot(root) { writeFileSync(status, root ? "trusted:" + root : "closed"); },
+      start(token) {
+        if (token === "jait-node-fixture" || (!existsSync(path) && token === "test-initial-token")) {
           writeFileSync(path, "paired");
-        } else if (token) {
+        } else if (!existsSync(path) || token) {
           throw new Error("Expected the saved node credential on reconnect");
         }
         writeFileSync(status, "connected");
@@ -330,9 +370,12 @@ describe.skipIf(process.platform !== "linux")("interactive installed CLI", () =>
     expect(await readFile(f.nodeStatusPath, "utf8")).toBe("stopped");
     expect(existsSync(join(f.root, "gateway-started"))).toBe(false);
 
-    // Returning run in the same trusted folder asks zero prompts.
+    // The gateway now supports browser pairing, but this device already connected.
+    f.enableBrowserPairing();
     const returning = await f.run([["you ›", "Hello again\r"], ["Hello from the test gateway", "/quit\r"]]);
     expect(returning.exitCode, returning.output).toBe(0);
+    expect(f.getApprovalRequests()).toBe(0);
+    expect(returning.output).not.toContain("/node-pairing");
     expect(returning.output).not.toContain("Selection [1]");
     expect(returning.output).not.toContain("Trust this folder?");
     expect(f.chatPrompts).toEqual(["Hello Jait", "Hello again"]);
@@ -350,6 +393,59 @@ describe.skipIf(process.platform !== "linux")("interactive installed CLI", () =>
     const cancelled = await f.run([["Selection [1]:", "\x03"]], ["setup"]);
     expect(cancelled.exitCode, cancelled.output).toBe(130);
     expect(JSON.parse(await readFile(f.statePath, "utf8"))).toMatchObject({ role: "node" });
+  });
+
+  it("opens a scoped chat with an existing account pairing on a supporting gateway", async () => {
+    const f = await nodeFixture("/workspace");
+    const first = await f.run([
+      ["Selection [1]:", "2\r"],
+      ["Gateway URL:", `${f.gatewayUrl}\r`],
+      ["Selection [1]:", "2\r"],
+      ["Jait access token (hidden):", "test-initial-token\r"],
+      trustFolder,
+      ["you ›", "/quit\r"],
+    ]);
+    expect(first.exitCode, first.output).toBe(0);
+    f.enableBrowserPairing();
+    f.enablePairedChat();
+    const returning = await f.run([["you ›", "hi\r"], ["Hello from the test gateway", "/quit\r"]]);
+    expect(returning.exitCode, returning.output).toBe(0);
+    expect(f.getApprovalRequests()).toBe(0);
+    expect(f.scopedRequests).toContain("/api/terminal-chat/sessions");
+    expect(f.scopedRequests).toContain("/api/terminal-chat/chat");
+    expect(f.chatPrompts).toEqual(["hi"]);
+    expect(f.nodeStatusDuringChat).toEqual(["trusted:" + f.root]);
+    expect(returning.output).not.toContain("jait-node-");
+    expect(await readFile(f.statePath, "utf8")).not.toContain("jait-node-");
+  });
+
+  it("reuses browser approval unless explicitly pairing again or the gateway rejects it", async () => {
+    const f = await nodeFixture("/workspace");
+    f.enableBrowserPairing();
+    const first = await f.run([
+      ["Selection [1]:", "2\r"],
+      ["Gateway URL:", `${f.gatewayUrl}\r`],
+      trustFolder,
+      ["you ›", "/quit\r"],
+    ]);
+    expect(first.exitCode, first.output).toBe(0);
+    expect(first.output).toContain(`${f.gatewayUrl}/node-pairing?requestId=test-request`);
+
+    const returning = await f.run([["you ›", "/quit\r"]]);
+    expect(returning.exitCode, returning.output).toBe(0);
+    expect(returning.output).not.toContain("/node-pairing");
+    expect(f.getApprovalRequests()).toBe(1);
+    expect(f.authRequests).toEqual([]);
+
+    const cancel: [string, string] = ["Waiting for approval.", "\x03"];
+    const forced = await f.run([cancel], ["node", "--pair"]);
+    expect(forced.exitCode, forced.output).toBe(0);
+    expect(f.getApprovalRequests()).toBe(2);
+
+    f.revokeApproval();
+    const revoked = await f.run([cancel]);
+    expect(revoked.exitCode, revoked.output).toBe(0);
+    expect(f.getApprovalRequests()).toBe(3);
   });
 
   it("waits for folder approval before creating or resuming a project chat", async () => {
@@ -399,6 +495,7 @@ describe.skipIf(process.platform !== "linux")("interactive installed CLI", () =>
     expect(standalone.output).not.toContain("you ›");
     await writeFile(f.statePath, '{"role":"node"}\n', { mode: 0o600 });
 
+    f.enableBrowserPairing();
     const migrated = await f.run([
       ["Selection [1]:", "\r"],
       ["Gateway username:", "Remote-User\r"],
@@ -407,6 +504,7 @@ describe.skipIf(process.platform !== "linux")("interactive installed CLI", () =>
       ["you ›", "/quit\r"],
     ]);
     expect(migrated.exitCode, migrated.output).toBe(0);
+    expect(f.getApprovalRequests()).toBe(0);
     expect(migrated.output).toContain("Gateway " + f.gatewayUrl);
     expect(migrated.output).not.toContain("How will you use this computer?");
     expect(JSON.parse(await readFile(f.statePath, "utf8"))).toMatchObject({ role: "node", username: "remote-user", authMethod: "password" });
@@ -457,7 +555,7 @@ describe.skipIf(process.platform !== "linux")("interactive installed CLI", () =>
     const run = await f.run([
       ["Press ctrl+o to show full startup help", "/providers\r"],
       ["Codex (codex)", "codex\r"],
-      ["gpt-5.4", "\r"],
+      ["GPT-5.4", "\r"],
       ["3. Reasoning mode", "\x1b[B\x1b[B\r"], // Default -> Low -> High
       ["Active selection: Codex / GPT-5.4 · high", "Hello fullscreen\r"],
       ["Hello from the test gateway", "/quit\r"],

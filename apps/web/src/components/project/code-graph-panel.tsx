@@ -16,6 +16,7 @@ import { LoadingState } from '@/components/ui/loading-state'
 import { Textarea } from '@/components/ui/textarea'
 import { apiFetch } from '@/lib/api-fetch'
 import { getApiUrl } from '@/lib/gateway-url'
+import { GraphActivity, shouldRefreshGraph } from './graph-activity'
 import type { ArchitectureViewControls } from './architecture-workspace'
 
 interface GraphNode extends CodeGraphNode {
@@ -85,6 +86,7 @@ export function CodeGraphPanel({ controls, fullscreen, onQuery, queryBack, proje
   const [query, setQuery] = useState('')
   const [queryMode, setQueryMode] = useState<CodeGraphQueryResult['mode']>('hybrid')
   const [queryResult, setQueryResult] = useState<CodeGraphQueryResult | null>(null)
+  const [autoRefresh, setAutoRefresh] = useState(false)
   const [loading, setLoading] = useState(false)
   const [checking, setChecking] = useState(Boolean(projectRoot))
   const [querying, setQuerying] = useState(false)
@@ -126,11 +128,12 @@ export function CodeGraphPanel({ controls, fullscreen, onQuery, queryBack, proje
     else filterInput.current?.focus()
   }, [mode])
 
-  const loadStatus = useCallback(async () => {
+  const loadStatus = useCallback(async (signal?: AbortSignal) => {
     if (!projectRoot) return
     const params = new URLSearchParams({ projectRoot })
-    const response = await apiFetch(`${getApiUrl()}/api/code-graph?${params}`)
+    const response = await apiFetch(`${getApiUrl()}/api/code-graph?${params}`, { signal })
     const data = await readJson<{ index: CodeGraphIndex }>(response)
+    if (signal?.aborted) return
     setIndex(data.index)
     return data.index
   }, [projectRoot])
@@ -141,7 +144,8 @@ export function CodeGraphPanel({ controls, fullscreen, onQuery, queryBack, proje
     const response = await apiFetch(`${getApiUrl()}/api/code-graph/snapshot?${params}`)
     const data = await readJson<{ snapshot: CodeGraphSnapshot }>(response)
     setSnapshot(data.snapshot)
-    setIndex(data.snapshot.index)
+    setQueryResult(null)
+    setSelectedNode(null)
   }, [projectRoot])
 
   useEffect(() => {
@@ -171,13 +175,47 @@ export function CodeGraphPanel({ controls, fullscreen, onQuery, queryBack, proje
       const data = await readJson<{ index: CodeGraphIndex }>(response)
       setIndex(data.index)
       await loadSnapshot()
+      await loadStatus()
     } catch (indexError) {
+      setAutoRefresh(false)
       setError(indexError instanceof Error ? indexError.message : 'Failed to index project')
       await loadStatus().catch(() => undefined)
     } finally {
       setLoading(false)
     }
   }, [loadSnapshot, loadStatus, projectRoot])
+
+  const canMonitor = Boolean(index?.toolUsage)
+  useEffect(() => {
+    if (!projectRoot || loading || checking || preparing || querying || !canMonitor) return
+    const controller = new AbortController()
+    let timer: number
+    const check = async () => {
+      try {
+        if (document.visibilityState === 'hidden') return
+        const next = await loadStatus(controller.signal)
+        if (!next || controller.signal.aborted) return
+        if (shouldRefreshGraph(next, autoRefresh)) {
+          await handleIndex()
+        } else if (next.status === 'ready' && next.graphVersion !== snapshot?.index.graphVersion) {
+          await loadSnapshot()
+        } else if (next.status === 'error') {
+          setAutoRefresh(false)
+        }
+      } catch (reason) {
+        if (controller.signal.aborted) return
+        setAutoRefresh(false)
+        setError(reason instanceof Error ? reason.message : 'Failed to check graph status')
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(check, 30_000)
+      }
+    }
+    timer = window.setTimeout(check, 30_000)
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
+  }, [autoRefresh, canMonitor, checking, handleIndex, loadSnapshot, loadStatus, loading, preparing, projectRoot, querying, snapshot?.index.graphVersion])
 
   const handlePrepareGraphRag = useCallback(async () => {
     if (!projectRoot) return
@@ -191,6 +229,7 @@ export function CodeGraphPanel({ controls, fullscreen, onQuery, queryBack, proje
       })
       const data = await readJson<{ index: CodeGraphIndex }>(response)
       setIndex(data.index)
+      await loadStatus()
     } catch (prepareError) {
       setError(prepareError instanceof Error ? prepareError.message : 'Failed to prepare GraphRAG data')
       await loadStatus().catch(() => undefined)
@@ -292,6 +331,14 @@ export function CodeGraphPanel({ controls, fullscreen, onQuery, queryBack, proje
     ),
     controls.actionsContainer,
   )
+  const activity = index && (
+    <GraphActivity index={index} enabled={autoRefresh} onChange={(enabled) => {
+      setAutoRefresh(enabled)
+      if (!checking && !graphBuilding && !preparing && !querying && shouldRefreshGraph(index, enabled)) {
+        void handleIndex()
+      }
+    }} />
+  )
   const errorMessage = error && (
     <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-3 text-xs text-destructive">
       <AlertCircle aria-hidden="true" className="size-icon-sm shrink-0" />
@@ -305,6 +352,7 @@ export function CodeGraphPanel({ controls, fullscreen, onQuery, queryBack, proje
       <div className="flex min-h-0 flex-1 flex-col">
         {actionMenu}
         {errorMessage}
+        {activity}
         <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
           <div className="mx-auto max-w-3xl">
             <h2 className="mb-3 text-sm font-medium">Query code graph</h2>
@@ -384,6 +432,7 @@ export function CodeGraphPanel({ controls, fullscreen, onQuery, queryBack, proje
     <div className="flex min-h-0 flex-1 flex-col">
       {actionMenu}
       {errorMessage}
+      {activity}
       {preparing && <LoadingState label="Preparing GraphRAG…" variant="inline" className="border-b px-3 py-1 text-xs" />}
       <div ref={containerRef} className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
         {snapshot && graphData.nodes.length > 0 && dimensions.width > 0 && dimensions.height > 0 ? (

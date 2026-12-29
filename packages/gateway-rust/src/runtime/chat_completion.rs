@@ -3,8 +3,8 @@
 //! The reference (`routes/chat.ts`, after the `done` event) publishes one notification per
 //! completed turn: it stores only the identity and read state (`ChatNotificationsService`),
 //! sends the full notification to every client of the user as `notification`, and pushes it
-//! to the user's phones. A cancelled or failed turn, a goal-loop turn and a chat with queued
-//! messages still waiting get none. The read state then backs the `root:/chat-notifications`
+//! to the user's phones. Ordinary failures get a fixed message. Cancellations and goal turns
+//! get no completion alert. Queued work suppresses successful replies. The read state backs the `root:/chat-notifications`
 //! snapshot and `notification.read` on the socket.
 //!
 //! A best-effort model summary supplies the body and its expanded Android version.
@@ -19,22 +19,35 @@ use crate::{
     db::worker::DatabaseWorker,
     execution::process_runner::ProcessCancellation,
     services::{
-        chat_loops::{ChatLoop, read_chat_loop},
+        chat_loops::{ChatLoop, LoopVerificationPause, read_chat_loop},
         chat_notification::{NotificationOptions, generate_chat_notification_detail},
+        chat_notifications::ChatNotificationsService,
         jait_llm::{ResolvedJaitLlmConfig, call_jait_llm_completion},
+        json_state::SessionStateService,
         mobile_push::MobilePushService,
+        sessions::{SessionRecord, SessionService},
     },
 };
 
-/// A chat turn that finished without error or cancellation.
 pub(crate) struct CompletedChatTurn {
     pub owner: String,
     pub session: String,
-    pub task: String,
-    pub content: String,
-    pub model: Option<ResolvedJaitLlmConfig>,
-    pub profile_selected: bool,
+    pub result: ChatResult,
+    pub turn_id: String,
+    pub project_id: Option<String>,
+    pub project_path: Option<String>,
     pub loop_at_start: Option<ChatLoop>,
+}
+
+/// A failed turn cannot supply private text or a model to the summarizer.
+pub(crate) enum ChatResult {
+    Reply {
+        task: String,
+        content: String,
+        model: Option<ResolvedJaitLlmConfig>,
+        profile_selected: bool,
+    },
+    Failed,
 }
 
 /// Called once per completed chat turn. The future settles once the notification decision
@@ -52,49 +65,167 @@ pub(crate) fn chat_notification_link(session: &str, project: Option<&str>) -> St
     format!("/chat?{}", params.finish())
 }
 
-/// Build the notification for a completed turn unless current chat state suppresses it.
-fn prepare(
+/// Check the same owner, goal and assignment rules for both outcomes.
+fn ordinary_chat(
     db: &Connection,
     owner: &str,
-    session_id: &str,
-    loop_at_start: Option<&ChatLoop>,
-) -> rusqlite::Result<Option<Value>> {
-    let Some(session) =
-        crate::services::sessions::SessionService::new(db).get(session_id, Some(owner))?
-    else {
+    session: &str,
+    start: Option<&ChatLoop>,
+) -> rusqlite::Result<Option<SessionRecord>> {
+    if owner.is_empty() || start.is_some_and(|goal| goal.status == "running") {
+        return Ok(None);
+    }
+    let Some(chat) = SessionService::new(db).get(session, Some(owner))? else {
         return Ok(None);
     };
-    if session.status.as_deref() == Some("deleted") {
+    if chat.status.as_deref() == Some("deleted") {
         return Ok(None);
     }
-    // A goal-loop turn reports through the loop, not as an ordinary completion.
-    if read_chat_loop(session.metadata.as_deref()).is_some_and(|current| {
-        loop_at_start
-            .is_none_or(|start| start.id != current.id || start.revision != current.revision)
-    }) {
+    let metadata = chat.metadata.as_deref();
+    let Ok(fields) = serde_json::from_str::<Value>(metadata.unwrap_or("{}")) else {
         return Ok(None);
-    }
-    let state = crate::services::json_state::SessionStateService::new(db);
-    let queue = state.get(
-        session_id,
-        Some(&[crate::routes::chat_queue::QUEUE_KEY.to_owned()]),
-    )?;
-    if !crate::routes::chat_queue::parse(queue.get(crate::routes::chat_queue::QUEUE_KEY)).is_empty()
+    };
+    let current = read_chat_loop(metadata);
+    // An unreadable assignment or goal is not evidence that the chat is ordinary.
+    if !fields.is_object()
+        || !fields["teamWork"].is_null()
+        || (!fields["loop"].is_null() && current.is_none())
+        || current
+            .as_ref()
+            .is_some_and(|goal| goal.status == "running")
+        || current.as_ref().map(|g| (&g.id, g.revision)) != start.map(|g| (&g.id, g.revision))
+        || super::team_chat_mount::has_team_delivery(db, owner, session)?
     {
         return Ok(None);
     }
-    let replace_id = format!("chat-complete:{session_id}");
-    let id = format!("{replace_id}:{}", uuid::Uuid::new_v4());
+    Ok(Some(chat))
+}
+
+/// Both goal settlement and reply summarization can outlast a subsequent turn.
+struct TurnGuard {
+    owner: String,
+    session: String,
+    turn_id: String,
+    project_id: Option<String>,
+    project_path: Option<String>,
+    loop_at_start: Option<ChatLoop>,
+}
+
+impl TurnGuard {
+    fn current_terminal(&self, db: &Connection) -> rusqlite::Result<Option<i64>> {
+        use rusqlite::OptionalExtension;
+        let Some(chat) =
+            ordinary_chat(db, &self.owner, &self.session, self.loop_at_start.as_ref())?
+        else {
+            return Ok(None);
+        };
+        if chat.project_id != self.project_id || chat.project_path != self.project_path {
+            return Ok(None);
+        }
+        // Use the durable request order, including interrupted and in-flight turns.
+        db.query_row(
+            "SELECT t.terminal_log_id FROM rust_chat_turns t
+                WHERE turn_id=?1 AND session_id=?2 AND owner_id=?3
+                  AND state='finished' AND terminal_log_id IS NOT NULL
+                  AND NOT EXISTS (
+                    SELECT 1 FROM rust_chat_turns newer
+                    WHERE newer.session_id=t.session_id AND newer.owner_id=t.owner_id
+                      AND newer.request_log_id >= t.request_log_id AND newer.turn_id != t.turn_id
+                  )
+            ",
+            rusqlite::params![self.turn_id, self.session, self.owner],
+            |row| row.get(0),
+        )
+        .optional()
+    }
+
+    fn eligible_reply(&self, db: &Connection) -> rusqlite::Result<bool> {
+        if self.current_terminal(db)?.is_none() {
+            return Ok(false);
+        }
+        use crate::routes::chat_queue::{QUEUE_KEY, is_parked_steer, parse};
+        let queue =
+            SessionStateService::new(db).get(&self.session, Some(&[QUEUE_KEY.to_owned()]))?;
+        Ok(parse(queue.get(QUEUE_KEY)).iter().all(is_parked_steer))
+    }
+
+    fn prepare(
+        &self,
+        db: &Connection,
+        profile_selected: bool,
+    ) -> rusqlite::Result<Option<(Value, bool)>> {
+        let tx = db.unchecked_transaction()?;
+        if !self.eligible_reply(&tx)? {
+            return Ok(None);
+        }
+        let summarize = profile_selected
+            && super::team_chat_mount::with_service(&tx, |service| {
+                service.is_direct_profile_chat(&self.owner, &self.session)
+            })?;
+        tx.commit()?;
+        let session_id = &self.session;
+        let replace_id = format!("chat-complete:{session_id}");
+        let id = format!("{replace_id}:{}", uuid::Uuid::new_v4());
+        let notification = json!({
+            "id": id,
+            "replaceId": replace_id,
+            "kind": "completion",
+            "sessionId": session_id,
+            "link": chat_notification_link(session_id, self.project_id.as_deref()),
+            "title": "Response ready",
+            "body": "",
+            "level": "success",
+            "includeToast": false,
+        });
+        Ok(Some((notification, summarize)))
+    }
+
+    fn record(&self, db: &Connection, id: &str) -> rusqlite::Result<bool> {
+        let tx =
+            rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+        if !self.eligible_reply(&tx)? {
+            return Ok(false);
+        }
+        let state = json!({
+            "id":id, "sessionId":self.session,
+            "replaceId":format!("chat-complete:{}",self.session), "read":false,
+        });
+        ChatNotificationsService::new(Some(SessionStateService::new(&tx)))
+            .set(&self.owner, &state)?;
+        tx.commit()?;
+        Ok(true)
+    }
+}
+
+fn record_failure(db: &Connection, turn: &TurnGuard) -> rusqlite::Result<Option<Value>> {
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+    let Some(terminal) = turn.current_terminal(&tx)? else {
+        return Ok(None);
+    };
+    let session = &turn.session;
+    // A queued follow-up alone does not supersede an error. Verify the persisted
+    // frame without returning its private diagnostic to the notification path.
+    let failed: bool = tx.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM session_events WHERE session_id=?1 AND log_id=?2 AND type=?3
+            AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.type')='error' ELSE 0 END
+        )",
+        rusqlite::params![session, terminal, super::chat_store::STREAM_EVENT_TYPE],
+        |row| row.get(0),
+    )?;
+    if !failed {
+        return Ok(None);
+    }
+    let id = format!("chat-error:{session}:{}", uuid::Uuid::new_v4());
+    let replace_id = format!("chat-complete:{session}");
+    let state = json!({"id":id,"sessionId":session,"replaceId":replace_id,"read":false});
+    ChatNotificationsService::new(Some(SessionStateService::new(&tx))).set(&turn.owner, &state)?;
+    tx.commit()?;
     Ok(Some(json!({
-        "id": id,
-        "replaceId": replace_id,
-        "kind": "completion",
-        "sessionId": session_id,
-        "link": chat_notification_link(session_id, session.project_id.as_deref()),
-        "title": "Response ready",
-        "body": "",
-        "level": "success",
-        "includeToast": false,
+        "id":id, "replaceId":replace_id, "sessionId":session,
+        "kind":"completion", "level":"error", "includeToast":true,
+        "title":"Chat failed", "body":"Open the chat to review the error.",
+        "link":chat_notification_link(session,turn.project_id.as_deref()),
     })))
 }
 
@@ -112,10 +243,10 @@ pub(crate) fn completion_sink(
             let CompletedChatTurn {
                 owner,
                 session,
-                task,
-                content,
-                model,
-                profile_selected,
+                result,
+                turn_id,
+                project_id,
+                project_path,
                 loop_at_start,
             } = turn;
             if loop_at_start
@@ -124,23 +255,36 @@ pub(crate) fn completion_sink(
             {
                 return;
             }
-            let lookup = (owner.clone(), session.clone());
-            let Ok(Ok(Some((mut notification, summarize)))) = tokio::time::timeout(
+            let guard = TurnGuard {
+                owner: owner.clone(),
+                session: session.clone(),
+                turn_id,
+                project_id,
+                project_path,
+                loop_at_start,
+            };
+            let ChatResult::Reply {
+                task,
+                content,
+                model,
+                profile_selected,
+            } = result
+            else {
+                if let Ok(Ok(Some(notification))) = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    database.run(move |db| Ok(record_failure(db, &guard)?)),
+                )
+                .await
+                {
+                    publish_chat(&hub, push, owner, session, notification);
+                }
+                return;
+            };
+            let Ok(Ok((guard, Some((mut notification, summarize))))) = tokio::time::timeout(
                 std::time::Duration::from_secs(5),
                 database.run(move |db| {
-                    let Some(notification) =
-                        prepare(db, &lookup.0, &lookup.1, loop_at_start.as_ref())?
-                    else {
-                        return Ok(None);
-                    };
-                    // As in the TypeScript gateway, only saved agents' direct
-                    // chats use a model to produce the completion summary.
-                    let summarize = profile_selected
-                        && super::team_chat_mount::with_service(db, |service| {
-                            service.is_direct_profile_chat(&lookup.0, &lookup.1)
-                        })
-                        .unwrap_or(false);
-                    Ok(Some((notification, summarize)))
+                    let prepared = guard.prepare(db, profile_selected)?;
+                    Ok((guard, prepared))
                 }),
             )
             .await
@@ -191,63 +335,52 @@ pub(crate) fn completion_sink(
                     notification["expandedBody"] = json!(detail.expanded_body);
                 }
             }
-            let store_owner = owner.clone();
-            let state = json!({
-                "id": notification["id"],
-                "sessionId": session,
-                "replaceId": notification["replaceId"],
-                "read": false,
-            });
+            let Some(id) = notification["id"].as_str().map(str::to_owned) else {
+                return;
+            };
             let Ok(Ok(true)) = tokio::time::timeout(
                 std::time::Duration::from_secs(5),
-                database.run(move |db| {
-                    let session_id = state["sessionId"].as_str().unwrap_or_default();
-                    let current = crate::services::sessions::SessionService::new(db)
-                        .get(session_id, Some(&store_owner))?;
-                    if current.is_none_or(|session| session.status.as_deref() == Some("deleted")) {
-                        return Ok(false);
-                    }
-                    let session_state = crate::services::json_state::SessionStateService::new(db);
-                    crate::services::chat_notifications::ChatNotificationsService::new(Some(
-                        session_state,
-                    ))
-                    .set(&store_owner, &state)?;
-                    Ok(true)
-                }),
+                database.run(move |db| Ok(guard.record(db, &id)?)),
             )
             .await
             else {
                 return;
             };
-            let hub = hub.lock().ok().and_then(|slot| slot.clone());
-            if let Some(hub) = hub {
-                hub.broadcast_to_user_session(
-                    &owner,
-                    &session,
-                    "notification",
-                    notification.clone(),
-                );
-            }
-            if let (Some(push), Value::Object(notification)) = (push, notification) {
-                // Best effort, as in the reference.
-                tokio::spawn(async move {
-                    let _ = push.send_chat_completed(&owner, &notification).await;
-                });
-            }
+            publish_chat(&hub, push, owner, session, notification);
         })
     })
+}
+
+fn publish_chat(
+    hub: &Mutex<Option<Arc<WsHub>>>,
+    push: Option<Arc<MobilePushService>>,
+    owner: String,
+    session: String,
+    notification: Value,
+) {
+    let hub = hub.lock().ok().and_then(|slot| slot.clone());
+    if let Some(hub) = hub {
+        hub.broadcast_to_user_session(&owner, &session, "notification", notification.clone());
+    }
+    if let (Some(push), Value::Object(notification)) = (push, notification) {
+        // Best effort, as in the reference.
+        tokio::spawn(async move {
+            let _ = push.send_saved_chat(&owner, &notification).await;
+        });
+    }
 }
 
 /// A goal-loop notification (`routes/chat.ts:3094` `notifyLoopAttention`).
 ///
 /// The reference sends no completion notification for a goal-loop turn; it sends one of these
-/// instead, so the owner learns that the loop stopped, paused on its budget or needs an answer.
+/// instead when the loop stops, pauses for verification or its budget, or needs an answer.
 /// It reuses the completion `replaceId`, so it replaces that session's last notification.
 pub(crate) struct LoopAttention {
     pub owner: String,
     pub session: String,
     pub title: String,
     pub body: String,
+    pub verification_pause: Option<LoopVerificationPause>,
 }
 
 pub(crate) type LoopAttentionSink = Arc<dyn Fn(LoopAttention) + Send + Sync>;
@@ -286,6 +419,32 @@ pub(crate) fn notification_preview(value: &str) -> String {
     preview
 }
 
+fn record_loop_attention(
+    db: &Connection,
+    owner: &str,
+    state: &Value,
+    verification_pause: Option<&LoopVerificationPause>,
+) -> rusqlite::Result<Option<Option<String>>> {
+    if owner.is_empty() {
+        return Ok(None);
+    }
+    let transaction =
+        rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+    let session_id = state["sessionId"].as_str().unwrap_or_default();
+    let Some(current) = SessionService::new(&transaction).get(session_id, Some(owner))? else {
+        return Ok(None);
+    };
+    if current.status.as_deref() == Some("deleted")
+        || verification_pause.is_some_and(|pause| !pause.matches(current.metadata.as_deref()))
+    {
+        return Ok(None);
+    }
+    ChatNotificationsService::new(Some(SessionStateService::new(&transaction)))
+        .set(owner, state)?;
+    transaction.commit()?;
+    Ok(Some(current.project_id))
+}
+
 /// Deliver a goal-loop notification the way `publishChatNotification` does: store the read
 /// state, publish it to the owner's clients and push it to their phones, all best effort.
 pub(crate) fn loop_attention_sink(
@@ -316,27 +475,16 @@ pub(crate) fn loop_attention_sink(
                 "read": false,
             });
             let store_owner = owner.clone();
-            // `notifyLoopAttention` resolves the session first: no live session, no
-            // notification. The read state is stored before the broadcast, as in
-            // `publishChatNotification`.
+            let verification_pause = attention.verification_pause;
             let project = tokio::time::timeout(
                 std::time::Duration::from_secs(5),
                 database.run(move |db| {
-                    let session_id = state["sessionId"].as_str().unwrap_or_default();
-                    let current = crate::services::sessions::SessionService::new(db)
-                        .get(session_id, Some(&store_owner))?;
-                    let Some(current) = current else {
-                        return Ok(None);
-                    };
-                    if current.status.as_deref() == Some("deleted") {
-                        return Ok(None);
-                    }
-                    let session_state = crate::services::json_state::SessionStateService::new(db);
-                    crate::services::chat_notifications::ChatNotificationsService::new(Some(
-                        session_state,
-                    ))
-                    .set(&store_owner, &state)?;
-                    Ok(Some(current.project_id))
+                    Ok(record_loop_attention(
+                        db,
+                        &store_owner,
+                        &state,
+                        verification_pause.as_ref(),
+                    )?)
                 }),
             )
             .await;
@@ -353,19 +501,7 @@ pub(crate) fn loop_attention_sink(
                 "body": body,
                 "link": chat_notification_link(&session, project.as_deref()),
             });
-            if let Some(hub) = hub.lock().ok().and_then(|slot| slot.clone()) {
-                hub.broadcast_to_user_session(
-                    &owner,
-                    &session,
-                    "notification",
-                    notification.clone(),
-                );
-            }
-            if let (Some(push), Value::Object(notification)) = (push, notification) {
-                tokio::spawn(async move {
-                    let _ = push.send_chat_completed(&owner, &notification).await;
-                });
-            }
+            publish_chat(&hub, push, owner, session, notification);
         });
     })
 }
@@ -392,7 +528,9 @@ pub(crate) fn user_notification_sink(
         if let (Some(push), Value::Object(notification)) = (push.clone(), notification) {
             let owner = owner.to_owned();
             tokio::spawn(async move {
-                let _ = push.send_chat_completed(&owner, &notification).await;
+                let _ = push
+                    .send_saved_user_notification(&owner, notification)
+                    .await;
             });
         }
     })
@@ -419,6 +557,375 @@ pub(crate) fn read_sink(push: Arc<MobilePushService>) -> Arc<dyn Fn(String, Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn chat_db() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO users(id,username,password_hash,created_at,updated_at) VALUES
+                ('owner','owner','unused','now','now'),('other','other','unused','now','now');
+             INSERT INTO sessions(id,user_id,name,project_path,created_at,last_active_at,status)
+                VALUES('chat','owner','test','/fixture','now','now','active');",
+        )
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn delayed_reply_rechecks_the_turn_and_authority_before_writing() {
+        let db = chat_db();
+        crate::runtime::chat_store::ensure_lifecycle_schema(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id,terminal_log_id) VALUES
+                ('earlier','chat','owner','finished',1,2),
+                ('selected','chat','owner','finished',3,4),
+                ('unrelated','different','owner','finished',5,6);",
+        ).unwrap();
+        let reply = TurnGuard {
+            owner: "owner".into(),
+            session: "chat".into(),
+            turn_id: "selected".into(),
+            project_id: None,
+            project_path: Some("/fixture".into()),
+            loop_at_start: None,
+        };
+        let queue = |entries| {
+            SessionStateService::new(&db)
+                .set(
+                    "chat",
+                    &serde_json::Map::from_iter([(
+                        crate::routes::chat_queue::QUEUE_KEY.to_owned(),
+                        entries,
+                    )]),
+                )
+                .unwrap();
+        };
+        let parked = json!({"id":"p","content":"guidance","pendingSteer":true});
+        queue(json!([parked]));
+        let (candidate, summarize) = reply.prepare(&db, false).unwrap().unwrap();
+        let id = candidate["id"].as_str().unwrap();
+        assert!(!summarize);
+        assert!(db.is_autocommit());
+        let mut notifications = ChatNotificationsService::new(Some(SessionStateService::new(&db)));
+        let read =
+            json!({"id":"newer","sessionId":"chat","replaceId":"chat-complete:chat","read":true});
+        notifications.set("owner", &read).unwrap();
+        let unchanged = || assert_eq!(notifications.get("chat").unwrap().unwrap()["state"], read);
+        let suppressed = || {
+            assert!(reply.prepare(&db, true).unwrap().is_none());
+            assert!(!reply.record(&db, id).unwrap());
+            unchanged();
+        };
+        for status in ["started", "interrupted", "finished"] {
+            db.execute("INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id,terminal_log_id)
+                VALUES ('newer','chat','owner',?1,5,CASE WHEN ?1='started' THEN NULL ELSE 6 END)", [status]).unwrap();
+            suppressed();
+            db.execute("DELETE FROM rust_chat_turns WHERE turn_id='newer'", [])
+                .unwrap();
+        }
+        for mutation in [
+            "UPDATE sessions SET user_id='other'",
+            "UPDATE sessions SET project_path='/changed'",
+            "UPDATE sessions SET status='deleted'",
+            "UPDATE sessions SET metadata='invalid'",
+            r#"UPDATE sessions SET metadata='{"teamWork":{"roomId":"r","agentId":"a","messageId":"m","deliveryId":"d"}}'"#,
+            "UPDATE rust_chat_turns SET terminal_log_id=NULL WHERE turn_id='selected'",
+            "UPDATE rust_chat_turns SET owner_id='other' WHERE turn_id='selected'",
+            "DELETE FROM rust_chat_turns WHERE turn_id='selected'",
+        ] {
+            db.execute(mutation, []).unwrap();
+            suppressed();
+            db.execute_batch("UPDATE sessions SET user_id='owner',project_path='/fixture',status='active',metadata='{}';
+                INSERT OR REPLACE INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id,terminal_log_id)
+                VALUES('selected','chat','owner','finished',3,4);").unwrap();
+        }
+        queue(json!([parked,{"content":"new request","id":"ordinary","held":true}]));
+        suppressed();
+        queue(json!([parked]));
+        let loops = crate::services::chat_loops::ChatLoopService::new(&db, Default::default());
+        loops
+            .goal(
+                "chat",
+                Some(&json!("Check changes")),
+                Some(&json!(["checks pass"])),
+                Some("owner"),
+            )
+            .unwrap();
+        suppressed();
+        loops.control("chat", "pause", Some("owner")).unwrap();
+        suppressed();
+        db.execute_batch(
+            "UPDATE sessions SET metadata='{}';
+            CREATE TEMP VIEW rust_chat_turns AS SELECT 1 AS invalid;",
+        )
+        .unwrap();
+        assert!(reply.prepare(&db, true).is_err());
+        assert!(reply.record(&db, id).is_err());
+        unchanged();
+        db.execute_batch("DROP VIEW temp.rust_chat_turns;").unwrap();
+        assert!(reply.record(&db, id).unwrap());
+        assert_eq!(
+            notifications.get("chat").unwrap().unwrap()["state"],
+            json!({"id":id,"sessionId":"chat","replaceId":"chat-complete:chat","read":false})
+        );
+    }
+
+    fn failed_turn(db: &Connection) -> TurnGuard {
+        crate::runtime::chat_store::ensure_lifecycle_schema(db).unwrap();
+        db.execute_batch(
+            r#"INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id,terminal_log_id)
+                VALUES ('selected','chat','owner','finished',3,4);
+               INSERT INTO session_events(session_id,log_id,type,payload,created_at)
+                VALUES ('chat',4,'rust.chat.stream','{"type":"error","message":"private diagnostic"}',0);"#,
+        ).unwrap();
+        TurnGuard {
+            owner: "owner".into(),
+            session: "chat".into(),
+            turn_id: "selected".into(),
+            project_id: None,
+            project_path: Some("/fixture".into()),
+            loop_at_start: None,
+        }
+    }
+
+    #[test]
+    fn delayed_failure_requires_the_current_turn_project_and_error_frame() {
+        let db = chat_db();
+        let mut turn = failed_turn(&db);
+        let mut notifications = ChatNotificationsService::new(Some(SessionStateService::new(&db)));
+        let read =
+            json!({"id":"newer","sessionId":"chat","replaceId":"chat-complete:chat","read":true});
+        notifications.set("owner", &read).unwrap();
+        let suppressed = |guard: &TurnGuard| {
+            assert!(record_failure(&db, guard).unwrap().is_none());
+            assert_eq!(notifications.get("chat").unwrap().unwrap()["state"], read);
+        };
+        for status in ["started", "interrupted", "finished"] {
+            db.execute("INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id,terminal_log_id)
+                VALUES ('later','chat','owner',?1,5,CASE WHEN ?1='started' THEN NULL ELSE 6 END)", [status]).unwrap();
+            suppressed(&turn);
+            db.execute("DELETE FROM rust_chat_turns WHERE turn_id='later'", [])
+                .unwrap();
+        }
+        turn.project_id = Some("old".into());
+        suppressed(&turn);
+        turn.project_id = None;
+        turn.project_path = Some("/old".into());
+        suppressed(&turn);
+        turn.project_path = Some("/fixture".into());
+        for mutation in [
+            "UPDATE rust_chat_turns SET terminal_log_id=NULL",
+            "UPDATE rust_chat_turns SET state='interrupted'",
+            "UPDATE rust_chat_turns SET owner_id='other'",
+            "DELETE FROM rust_chat_turns",
+            "DELETE FROM session_events",
+            "UPDATE session_events SET type='request'",
+            "UPDATE session_events SET payload='invalid'",
+            r#"UPDATE session_events SET payload='{"type":"done"}'"#,
+        ] {
+            let fixture = chat_db();
+            let guard = failed_turn(&fixture);
+            let mut receipts =
+                ChatNotificationsService::new(Some(SessionStateService::new(&fixture)));
+            receipts.set("owner", &read).unwrap();
+            fixture.execute(mutation, []).unwrap();
+            assert!(
+                record_failure(&fixture, &guard).unwrap().is_none(),
+                "{mutation}"
+            );
+            assert_eq!(
+                receipts.get("chat").unwrap().unwrap()["state"],
+                read,
+                "{mutation}"
+            );
+        }
+        // Persistence may have failed before writing a separate request frame.
+        db.execute(
+            "UPDATE rust_chat_turns SET request_log_id=terminal_log_id",
+            [],
+        )
+        .unwrap();
+        let saved = record_failure(&db, &turn).unwrap().unwrap();
+        assert_eq!(saved["title"], "Chat failed");
+        assert!(!saved.to_string().contains("private diagnostic"));
+        assert_eq!(
+            notifications.get("chat").unwrap().unwrap()["state"],
+            json!({"id":saved["id"],"sessionId":"chat","replaceId":"chat-complete:chat","read":false})
+        );
+    }
+
+    #[test]
+    fn failure_preserves_read_state_when_authority_or_assignment_changes() {
+        let db = chat_db();
+        let mut notifications = ChatNotificationsService::new(Some(SessionStateService::new(&db)));
+        let read = json!({"id":"previous","sessionId":"chat","replaceId":"chat-complete:chat","read":true});
+        notifications.set("owner", &read).unwrap();
+        let mut turn = failed_turn(&db);
+        let record = |owner: &str| {
+            let guard = TurnGuard {
+                owner: owner.to_owned(),
+                session: turn.session.clone(),
+                turn_id: turn.turn_id.clone(),
+                project_id: None,
+                project_path: turn.project_path.clone(),
+                loop_at_start: None,
+            };
+            record_failure(&db, &guard).unwrap()
+        };
+        assert!(record("").is_none());
+        assert!(record("other").is_none());
+        for mutation in [
+            "user_id='other'",
+            "status='deleted'",
+            "metadata='{\"teamWork\":{\"roomId\":\"r\",\"agentId\":\"a\",\"messageId\":\"m\",\"deliveryId\":\"d\"}}'",
+            "metadata='{\"teamWork\":{}}'",
+            "metadata='{\"loop\":{}}'",
+            "metadata='invalid'",
+        ] {
+            db.execute(
+                &format!("UPDATE sessions SET {mutation} WHERE id='chat'"),
+                [],
+            )
+            .unwrap();
+            assert!(record("owner").is_none(), "{mutation}");
+            assert_eq!(notifications.get("chat").unwrap().unwrap()["state"], read);
+            db.execute(
+                "UPDATE sessions SET user_id='owner',status='active',metadata='{}' WHERE id='chat'",
+                [],
+            )
+            .unwrap();
+        }
+        let loops = crate::services::chat_loops::ChatLoopService::new(&db, Default::default());
+        loops
+            .goal(
+                "chat",
+                Some(&json!("Check the change")),
+                Some(&json!(["checks pass"])),
+                Some("owner"),
+            )
+            .unwrap();
+        let running = loops.get("chat", Some("owner")).unwrap().unwrap();
+        assert!(record("owner").is_none());
+        loops.control("chat", "pause", Some("owner")).unwrap();
+        assert!(record("owner").is_none());
+        turn.loop_at_start = Some(running);
+        assert!(record_failure(&db, &turn).unwrap().is_none());
+        let paused = loops.get("chat", Some("owner")).unwrap().unwrap();
+        let mut stale = paused.clone();
+        stale.revision -= 1.0;
+        turn.loop_at_start = Some(stale);
+        assert!(record_failure(&db, &turn).unwrap().is_none());
+        turn.loop_at_start = Some(paused);
+        db.execute_batch("CREATE TEMP VIEW team_room_deliveries AS SELECT 1 AS invalid;")
+            .unwrap();
+        assert!(record_failure(&db, &turn).is_err());
+        assert_eq!(notifications.get("chat").unwrap().unwrap()["state"], read);
+        db.execute_batch("DROP VIEW temp.team_room_deliveries;")
+            .unwrap();
+        SessionStateService::new(&db)
+            .set(
+                "chat",
+                &serde_json::Map::from_iter([(
+                    crate::routes::chat_queue::QUEUE_KEY.to_owned(),
+                    json!([{"id":"q","content":"held","queuedAt":1}]),
+                )]),
+            )
+            .unwrap();
+        let saved = record_failure(&db, &turn).unwrap().unwrap();
+        assert_eq!(
+            notifications.get("chat").unwrap().unwrap()["state"]["id"],
+            saved["id"]
+        );
+        db.execute_batch("CREATE TEMP VIEW agent_threads AS SELECT 'chat' AS id,'owner' AS user_id;
+            CREATE TEMP VIEW team_rooms AS SELECT 'r' AS id,'owner' AS user_id;
+            CREATE TEMP VIEW team_room_deliveries AS SELECT 'chat' AS session_id,'r' AS room_id,'running' AS status,1 AS rowid;").unwrap();
+        assert!(record_failure(&db, &turn).unwrap().is_none());
+        assert_eq!(
+            notifications.get("chat").unwrap().unwrap()["state"]["id"],
+            saved["id"]
+        );
+    }
+
+    #[test]
+    fn verification_pause_rechecks_the_owner_and_goal_before_replacing_read_state() {
+        use crate::services::chat_loops::ChatLoopService;
+
+        let db = chat_db();
+        let loops = ChatLoopService::new(&db, Default::default());
+        loops
+            .goal(
+                "chat",
+                Some(&json!("Check the change")),
+                Some(&json!(["checks pass"])),
+                Some("owner"),
+            )
+            .unwrap();
+        loops.control("chat", "pause", Some("owner")).unwrap();
+        db.execute(
+            "UPDATE sessions SET metadata=json_set(metadata,
+                '$.loop.checkedIteration', 0, '$.loop.completionRetry.paused', json('true')) WHERE id='chat'",
+            [],
+        ).unwrap();
+        let state = loops
+            .finish_turn("chat", None, false, None, None, false)
+            .unwrap()
+            .unwrap();
+        let pause = loops
+            .verification_pause("chat", "owner", &state)
+            .unwrap()
+            .unwrap();
+        assert!(
+            loops
+                .verification_pause("chat", "other", &state)
+                .unwrap()
+                .is_none()
+        );
+
+        let saved = SessionService::new(&db)
+            .get("chat", Some("owner"))
+            .unwrap()
+            .unwrap()
+            .metadata
+            .unwrap();
+        let mut notifications = ChatNotificationsService::new(Some(SessionStateService::new(&db)));
+        let read = json!({"id":"previous","sessionId":"chat","replaceId":"chat-complete:chat","read":true});
+        let alert =
+            json!({"id":"alert","sessionId":"chat","replaceId":"chat-complete:chat","read":false});
+        notifications.set("owner", &read).unwrap();
+        let record = |owner: &str| record_loop_attention(&db, owner, &alert, Some(&pause)).unwrap();
+        assert!(record("").is_none());
+        assert!(record("other").is_none());
+        for mutation in [
+            "user_id='other'",
+            "status='deleted'",
+            "metadata=json_set(metadata,'$.loop.status','running')",
+            "metadata=json_set(metadata,'$.loop.id','replacement')",
+            "metadata=json_set(metadata,'$.loop.revision',999)",
+            "metadata=json_set(metadata,'$.loop.checkedIteration',-1)",
+            "metadata=json_remove(metadata,'$.loop.completionRetry')",
+            "metadata=json_set(metadata,'$.loop.completionRetry.paused',json('false'))",
+            "metadata=json_set(metadata,'$.loop.completionRetry.paused','true')",
+        ] {
+            db.execute(
+                &format!("UPDATE sessions SET {mutation} WHERE id='chat'"),
+                [],
+            )
+            .unwrap();
+            assert!(record("owner").is_none(), "{mutation}");
+            assert_eq!(
+                notifications.get("chat").unwrap().unwrap()["state"],
+                read,
+                "{mutation}"
+            );
+            db.execute(
+                "UPDATE sessions SET user_id='owner',status='active',metadata=?1 WHERE id='chat'",
+                [&saved],
+            )
+            .unwrap();
+        }
+        assert!(record("owner").is_some());
+        assert_eq!(notifications.get("chat").unwrap().unwrap()["state"], alert);
+    }
 
     #[test]
     fn link_encodes_like_url_search_params() {

@@ -536,7 +536,7 @@ export class ProviderModelFlowComponent extends Container implements Focusable {
         ? this.options.currentProvider === this.selectedProvider?.id && !this.options.currentModel
         : this.options.currentProvider === this.selectedProvider?.id && this.options.currentModel === item.id;
       const prefix = selected ? theme.cyan("→ ") : "  ";
-      const label = selected ? theme.bold(theme.accent(item.id === "__provider_default__" ? item.name : item.id)) : theme.text(item.id === "__provider_default__" ? item.name : item.id);
+      const label = selected ? theme.bold(theme.accent(item.name)) : theme.text(item.name);
       const groupBadge = item.group ? ` ${theme.dim(`[${item.group}]`)}` : "";
       const defaultTag = item.isDefault ? ` ${theme.muted("(default)")}` : "";
       const effortTag = item.supportsEffort ? ` ${theme.blue("· mode")}` : "";
@@ -546,13 +546,10 @@ export class ProviderModelFlowComponent extends Container implements Focusable {
     if (start > 0 || end < items.length) {
       this.listContainer.addChild(new Text(theme.dim(`  (${this.selectedIndex + 1}/${items.length})`), 1, 0));
     }
-    const active = items[this.selectedIndex];
-    if (active) {
-      const titleLine = active.name && active.name !== active.id ? `${active.name}${active.description ? ` — ${active.description}` : ""}` : active.description;
-      if (titleLine) {
-        this.listContainer.addChild(new Spacer(1));
-        this.listContainer.addChild(new Text(theme.muted(`  ${titleLine}`), 1, 0));
-      }
+    const description = items[this.selectedIndex]?.description;
+    if (description) {
+      this.listContainer.addChild(new Spacer(1));
+      this.listContainer.addChild(new Text(theme.muted(`  ${description}`), 1, 0));
     }
   }
 

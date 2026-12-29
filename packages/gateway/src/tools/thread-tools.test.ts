@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { openDatabase, migrateDatabase } from "../db/index.js";
 import type {
@@ -15,6 +16,7 @@ import { ProviderRegistry } from "../providers/registry.js";
 import { SessionStateService } from "../services/session-state.js";
 import { ThreadService } from "../services/threads.js";
 import { UserService } from "../services/users.js";
+import { SkillRegistry } from "../skills/index.js";
 import { SurfaceRegistry } from "../surfaces/registry.js";
 import { createToolRegistry } from "./index.js";
 import { createThreadControlTool } from "./thread-tools.js";
@@ -896,6 +898,40 @@ describe("thread.control tool", () => {
     } finally {
       sqlite.close();
     }
+  });
+
+  it("loads the requested built-in for each worker turn without persisting its instructions", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const { userService, sessionState, context } = createSelectedProviderContext(db, "codex");
+      const providerRegistry = new ProviderRegistry();
+      const provider = new MockThreadProvider("codex");
+      providerRegistry.register(provider);
+      const skillRegistry = new SkillRegistry();
+      await skillRegistry.discover([{ path: fileURLToPath(new URL("../../skills", import.meta.url)), source: "bundled" }]);
+      const threadService = new ThreadService(db);
+      const thread = threadService.create({
+        userId: context.userId, title: "Check records", providerId: "codex", model: "gpt-5-codex",
+      });
+      const tool = createThreadControlTool({ threadService, providerRegistry, userService, sessionState, skillRegistry });
+      const start = "Show my meeting notes";
+      const followUp = "/messenger find the latest message";
+      expect(await tool.execute({ action: "start", threadId: thread.id, prompt: start }, context)).toMatchObject({ ok: true });
+      expect(provider.sendTurn).toHaveBeenCalledWith("mock-session-1", expect.stringContaining("meeting.notes.read"), undefined);
+      provider.emit({ type: "turn.completed", sessionId: "mock-session-1" });
+
+      expect(await tool.execute({ action: "send", threadId: thread.id, prompt: followUp }, context)).toMatchObject({ ok: true });
+      expect(provider.sendTurn).toHaveBeenLastCalledWith("mock-session-1", expect.stringContaining("messenger.rooms"), undefined);
+      expect(provider.sendTurn).toHaveBeenLastCalledWith("mock-session-1", expect.not.stringContaining("meeting.notes.read"), undefined);
+      const messages = threadService.getActivities(thread.id).filter(activity => activity.kind === "message");
+      expect(messages).toHaveLength(2);
+      for (const prompt of [start, followUp]) {
+        expect(messages).toContainEqual(expect.objectContaining({
+          summary: prompt, payload: expect.objectContaining({ role: "user", content: prompt }),
+        }));
+      }
+    } finally { sqlite.close(); }
   });
 
   it("reuses a completed thread session for follow-up sends and clears completedAt", async () => {

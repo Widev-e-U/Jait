@@ -91,7 +91,11 @@ pub(super) fn read(path: &Path) -> io::Result<Option<String>> {
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let file = options.open(path)?;
-    check(&file.metadata()?, false)?;
+    let opened = file.metadata()?;
+    check(&opened, false)?;
+    if opened.len() > LIMIT {
+        return Err(unsafe_state());
+    }
     let mut data = String::new();
     file.take(LIMIT + 1).read_to_string(&mut data)?;
     if data.len() as u64 > LIMIT {
@@ -99,3 +103,26 @@ pub(super) fn read(path: &Path) -> io::Result<Option<String>> {
     }
     Ok(Some(data))
 }
+
+pub(super) fn connection(path: &Path) -> io::Result<Option<super::Connection>> {
+    read(path)?
+        .map(|raw| {
+            serde_json::from_str(&raw)
+                .map_err(|_| io::Error::other("Saved node connection settings are invalid."))
+        })
+        .transpose()
+}
+
+pub(super) fn encode(connection: &super::Connection) -> io::Result<String> {
+    let data = serde_json::to_string(connection)?;
+    if data.len() as u64 > LIMIT {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Saved node connection settings exceed 16 KiB.",
+        ));
+    }
+    Ok(data)
+}
+
+#[cfg(test)]
+mod tests;

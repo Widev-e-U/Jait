@@ -1,0 +1,27 @@
+[package]
+name = "jait-contract-audit"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+
+# Keep these targets in the main contract suite too, including --bins and clippy.
+[[bin]]
+name = "coverage"
+path = "../contract/src/bin/coverage.rs"
+
+[[bin]]
+name = "interfaces"
+path = "../contract/src/bin/interfaces.rs"
+
+[dependencies]
+anyhow = "=1.0.104"
+serde = { version = "=1.0.229", features = ["derive"] }
+# Match the features unified by the contract graph, including JSON key order.
+serde_json = { version = "=1.0.157", features = ["raw_value", "preserve_order", "float_roundtrip"] }
+
+[dev-dependencies]
+uuid = { version = "=1.28.0", features = ["v4"] }
+
+[profile.dev]
+debug = 0

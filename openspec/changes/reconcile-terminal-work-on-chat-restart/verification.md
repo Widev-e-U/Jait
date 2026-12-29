@@ -1,0 +1,11 @@
+# Restart terminal recovery verification
+
+Strict OpenSpec validation passed before the Rust implementation in terminal execution `a4388519-a242-40a1-903d-0c41294764be`. Rust formatting and whitespace checks passed in `73888f36-755e-4cf4-97a9-503c9e847064`.
+
+The restart claim checks the active session owner and current retry row in the same writer transaction that checks the interrupted turn's terminal work. The settlement query selects status and exit code and requires the owner, active session, terminal and execution IDs and a receipt after the matching tool start. Its result exposes no terminal output. The claim does not increment attempts while the outcome is unresolved. The imported TypeScript checkpoint path keeps its existing behavior when it has no native stream boundary.
+
+Focused Rust execution `84f5f961-1152-49b9-b8f9-d0264e54ec5b` passed three tests. The route fixture verified a matching settlement, a missing result, an expired receipt, a foreign session, an unrelated execution, an owner stop, and repeated checks of a blocked turn. It confirmed the settlement summary reached the provider without the fixture's command output or receipt message, and that blocked candidates did not increment attempts or start a provider. The companion checks passed for an atomic, idempotent recovery and a queued or claimed stop.
+
+The native journal lookup is confined to the interrupted turn's request and interruption markers. It accepts at most 256 matching events with payloads up to 1 MiB and restricts references to bounded identifier characters. A watcher closure is inconclusive. The gateway resumes independent chat candidates through the existing per-session admission path. The legacy `node:` checkpoint is the only supported path without a native interruption marker. These properties were inspected in the restart transaction, receipt lookup and startup recovery route.
+
+Strict validation of both restart changes passed after implementation in `e5fbe07b-738b-4696-ac49-ab9c3565bd37`. Isolated gateway execution `701317a2-89e8-4019-9605-c59e45c27882` on terminal `term-01a2bd4e-eba3-77d5-9824-b4528034c7fc` passed reconnect replay, abrupt restart and graceful redeploy. The restart tests verified continued progress in separate active chats and preserved the owner's stop. The focused route fixture exercises the terminal-specific receipt cases.

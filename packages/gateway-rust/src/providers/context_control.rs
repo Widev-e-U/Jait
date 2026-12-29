@@ -1,5 +1,6 @@
 //! Native provider compaction contract: only advertised commands are invoked.
 //! Local transcript shortening is deliberately not a provider-context operation.
+use crate::services::context_budget::counter;
 use serde_json::{Value, json};
 pub fn native_compaction_command(commands: &[String]) -> Option<String> {
     ["compact", "compress"]
@@ -17,8 +18,8 @@ pub fn begin_compaction(state: &mut Value, now: u64) -> Option<String> {
         .collect();
     let command = native_compaction_command(&commands)?;
     if state["compacting"] == true
-        || state["usedTokens"].as_u64().is_none()
-        || state["contextWindow"].as_u64().is_none()
+        || !counter(&state["usedTokens"])
+        || !counter(&state["contextWindow"])
     {
         return None;
     }

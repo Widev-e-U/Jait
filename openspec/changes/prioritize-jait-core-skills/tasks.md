@@ -1,0 +1,19 @@
+- [x] Bundle and validate the initial five native workflows.
+- [x] Apply native priority and explicit overrides to both gateway selection paths.
+- [x] Test conflicts, absent workflows, explicit commands and unrelated matches.
+- [x] Verify native priority in discovery and protect the bundled identities.
+- [x] Validate the change and run focused gateway tests.
+- [x] Use short names in the bundled skills and both gateways.
+- [x] Verify short commands, name collisions, and native priority in both gateways.
+- [x] Check that arguments cannot reselect a same-name plugin.
+- [x] Expand the initial workflows and add messenger, threads, meetings, tasks, jobs, history, homeassistant and settings.
+- [x] Distinguish overlapping requests and verify shared bilingual cases.
+- [x] Test worker instruction delivery, scope and discovery in the TypeScript routes and thread tool.
+- [x] Verify local Rust worker delivery and scope tests in isolation.
+- [x] Validate the expanded change and run focused TypeScript tests and type checking.
+- [x] Keep general settings requests separate from OmniRoute setup and verify the installed definitions.
+- [x] Check the final routing rules, shared examples and TypeScript comparison in the isolated Rust tests.
+- [x] Verify in isolation that ranking timeouts reject unscored matches and preserve sort-only input.
+- [x] Check that email subject and body searches in both languages keep integration names as search terms.
+- [x] Run all 29 focused Rust library tests in the gateway build.
+- [x] Compare the gateway build with TypeScript using the thread routing contract.

@@ -42,6 +42,7 @@ describe("VoiceAssistantService", () => {
     expect(instructions).toContain("homeassistant_assist");
     expect(instructions).toContain("Which light or room?");
     expect(instructions).toContain("Turn on the bedroom lights");
+    expect(instructions).toContain("Begin with the user's request");
     expect(instructions).not.toContain("When the user first speaks");
   });
 
@@ -66,7 +67,7 @@ describe("VoiceAssistantService", () => {
     expect(update.session.audio.input.format).toEqual({ type: "audio/pcm", rate: 24000 });
     expect(update.session.audio.input.turn_detection).toEqual({
       type: "semantic_vad",
-      eagerness: "auto",
+      eagerness: "high",
       create_response: true,
       interrupt_response: true,
     });
@@ -83,7 +84,7 @@ describe("VoiceAssistantService", () => {
     }).session.audio.input.transcription.prompt).toBe("Custom vocabulary");
   });
 
-  it("allows semantic VAD through env for slower but smarter turn timing", () => {
+  it("preserves explicit semantic timing and falls back to prompt replies for invalid settings", () => {
     process.env["OPENAI_REALTIME_TURN_DETECTION"] = "semantic_vad";
     process.env["OPENAI_REALTIME_SEMANTIC_EAGERNESS"] = "low";
     const service = new VoiceAssistantService({
@@ -99,6 +100,10 @@ describe("VoiceAssistantService", () => {
       create_response: true,
       interrupt_response: true,
     });
+    for (const [saved, expected] of [["auto", "auto"], ["medium", "medium"], ["high", "high"], ["invalid", "high"]]) {
+      const session = (service as any).buildSessionUpdate("Alice", { OPENAI_REALTIME_SEMANTIC_EAGERNESS: saved });
+      expect(session.session.audio.input.turn_detection.eagerness).toBe(expected);
+    }
   });
 
   it("can disable automatic Realtime turn detection", () => {

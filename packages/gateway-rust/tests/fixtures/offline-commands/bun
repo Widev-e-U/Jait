@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+[ -z "${JWT_SECRET:-}" ] || exit 8
+[ "${CI:-}" = true ] || exit 9
+[ "${FORCE_COLOR:-}" = 0 ] || exit 10
+if [ "$1" = run ] && [ "$2" = test ] && [ -f ./fail-tests ]; then
+  echo "test suite failed" >&2
+  exit 1
+fi
+echo "ok $*"

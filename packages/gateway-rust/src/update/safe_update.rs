@@ -92,25 +92,94 @@ mod tests {
         assert!(valid_dependency_name("@jait/shared"));
         assert!(!valid_dependency_name("@jait/../../secret"));
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn staged_update_requires_regular_files_inside_the_candidate() {
+        use std::{fs, os::unix::fs::symlink};
+
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/disposable")
+            .join(format!("staged-update-{}", uuid::Uuid::new_v4()));
+        let root = fixture.join("candidate");
+        let dependency = root.join("node_modules/@jait/shared");
+        for dir in [
+            root.join("bin"),
+            root.join("dist"),
+            root.join("web-dist"),
+            dependency.clone(),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"@jait/gateway","version":"1.2.3","dependencies":{"@jait/shared":"1.2.3"}}"#,
+        )
+        .unwrap();
+        let dependency_manifest = dependency.join("package.json");
+        fs::write(&dependency_manifest, r#"{"name":"@jait/shared"}"#).unwrap();
+        for entry in ["bin/jait.mjs", "dist/index.js", "web-dist/index.html"] {
+            fs::write(root.join(entry), "").unwrap();
+        }
+        let candidate = root.canonicalize().unwrap();
+        let ordinary = inspect_staged_package(&candidate);
+
+        let outside = fixture.join("shared-manifest.json");
+        fs::rename(&dependency_manifest, &outside).unwrap();
+        symlink(&outside, &dependency_manifest).unwrap();
+        let linked_manifest = inspect_staged_package(&candidate);
+        fs::remove_file(&dependency_manifest).unwrap();
+        fs::rename(&outside, &dependency_manifest).unwrap();
+
+        let entry = root.join("dist/index.js");
+        fs::remove_file(&entry).unwrap();
+        symlink("../bin/jait.mjs", &entry).unwrap();
+        let linked_entry = inspect_staged_package(&candidate);
+        fs::remove_file(&entry).unwrap();
+        fs::create_dir(&entry).unwrap();
+        let directory_entry = inspect_staged_package(&candidate);
+        fs::remove_dir_all(&fixture).unwrap();
+
+        assert_eq!(ordinary.as_deref(), Ok("1.2.3"));
+        assert!(
+            linked_manifest
+                .unwrap_err()
+                .contains("node_modules/@jait/shared/package.json")
+        );
+        assert!(linked_entry.unwrap_err().starts_with("dist/index.js:"));
+        assert!(directory_entry.unwrap_err().starts_with("dist/index.js:"));
+    }
 }
 
 /// Inspect the staged package and its installed dependency manifests. The host
 /// must also execute Node's syntax, CLI version, and module graph checks before
 /// considering the candidate validated, as in the JavaScript updater.
 pub fn inspect_staged_package(root: &Path) -> Result<String, String> {
-    fn read_json(path: &Path) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "linux")]
+    let candidate = {
+        let path = std::path::absolute(root).map_err(|error| error.to_string())?;
+        crate::security::scoped_file::ScopedFileRoot::open_canonical(&path)
+            .map_err(|error| format!("{}: {error}", root.display()))?
+    };
+    #[cfg(target_os = "linux")]
+    let open = |path: &Path| candidate.open_regular(path);
+    #[cfg(not(target_os = "linux"))]
+    let open = |path: &Path| std::fs::File::open(root.join(path));
+
+    let read_json = |path: &Path| -> Result<serde_json::Value, String> {
         use std::io::Read;
-        let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let file = open(path).map_err(|error| format!("{}: {error}", root.join(path).display()))?;
         let mut bytes = Vec::new();
         file.take(2 * 1024 * 1024 + 1)
             .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
+            .map_err(|error| error.to_string())?;
         if bytes.len() > 2 * 1024 * 1024 {
             return Err("Staged manifest too large".into());
         }
-        serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))
-    }
-    let manifest = read_json(&root.join("package.json"))?;
+        serde_json::from_slice(&bytes)
+            .map_err(|error| format!("{}: {error}", root.join(path).display()))
+    };
+    let manifest = read_json(Path::new("package.json"))?;
     let version = manifest
         .get("version")
         .and_then(|v| v.as_str())
@@ -122,7 +191,10 @@ pub fn inspect_staged_package(root: &Path) -> Result<String, String> {
         return Err("Invalid staged gateway package".into());
     }
     for entry in ["bin/jait.mjs", "dist/index.js", "web-dist/index.html"] {
-        std::fs::metadata(root.join(entry)).map_err(|e| format!("{entry}: {e}"))?;
+        #[cfg(target_os = "linux")]
+        open(Path::new(entry)).map_err(|error| format!("{entry}: {error}"))?;
+        #[cfg(not(target_os = "linux"))]
+        std::fs::metadata(root.join(entry)).map_err(|error| format!("{entry}: {error}"))?;
     }
     if let Some(dependencies) = manifest.get("dependencies").and_then(|v| v.as_object()) {
         for dependency in dependencies.keys() {
@@ -130,8 +202,7 @@ pub fn inspect_staged_package(root: &Path) -> Result<String, String> {
                 return Err(format!("Invalid installed dependency: {dependency}"));
             }
             let installed = read_json(
-                &root
-                    .join("node_modules")
+                &Path::new("node_modules")
                     .join(dependency)
                     .join("package.json"),
             )?;

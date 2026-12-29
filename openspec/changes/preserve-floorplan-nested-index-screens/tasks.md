@@ -1,0 +1,5 @@
+- [x] Record the bundled scan/build collision and the adjacent repository path-extraction behavior.
+- [x] Correct eligible same-app Next Pages Router collisions in the private managed build input.
+- [x] Verify authenticated build and source-backed refresh, the original IDs, the added screens and unchanged canonical inputs.
+- [x] Update the improvement log and verify the regenerated matrix, interface mappings and private-event exclusions.
+- [x] Run native preflight and the separate strict contract coverage gate.

@@ -1,4 +1,15 @@
-import { normalizeToolName } from './tool-call-body'
+import { decodeLegacyJaitMcpToolName, unwrapJaitMcpToolResult } from '@jait/shared'
+import { getJaitMcpToolArgs, getStoredJaitMcpWrapper, normalizeToolName } from './tool-call-body'
+
+// Profile settings, saved workflow metadata and web search have no live page.
+const viewerTools = new Set([
+  'browser.open', 'browser.navigate', 'browser.snapshot', 'browser.inspect', 'browser.check',
+  'browser.click', 'browser.type', 'browser.select', 'browser.scroll', 'browser.wait',
+  'browser.screenshot', 'browser.record', 'browser.network', 'browser.eval', 'browser.logs',
+  'browser.observe', 'browser.extract', 'browser.task', 'browser.handoff', 'browser.workflow.run',
+  'browser.status', 'browser.restart', 'browser.sandbox.start',
+  'preview.open', 'preview.status', 'preview.restart', 'preview.inspect',
+])
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
@@ -20,14 +31,33 @@ export function findConversationBrowser(
       const call = record(value)
       if (!call || typeof call.tool !== 'string') continue
       const result = record(call.result)
-      if (result?.ok === false) continue
-      const data = record(result?.data)
+      if (call.status === 'error' || call.ok === false || result?.ok === false) continue
+      const args = record(call.args)
+      const wrapper = getStoredJaitMcpWrapper(args)
+      const tool = wrapper ? decodeLegacyJaitMcpToolName(wrapper.name) : normalizeToolName(call.tool)
+      if (tool === 'browser.record' && args) {
+        // Status and stop can report a past recording even after its viewer closed.
+        const { action } = getJaitMcpToolArgs(args)
+        if (action === 'status' || action === 'stop') continue
+      }
+      const closing = tool === 'browser.close' || tool === 'preview.stop'
+      if (!closing && !viewerTools.has(tool) && !(tool === 'surfaces.start' && args?.type === 'browser')
+        && !record(record(result?.data)?.browserSession)) continue
+      // Match the envelope handling in the transcript's tool card before
+      // inspecting session ownership or acting on a reported success.
+      const nested = unwrapJaitMcpToolResult(result?.data) ?? unwrapJaitMcpToolResult(result?.message)
+      if (nested?.ok === false) continue
+      const data = record(nested ? nested.data : result?.data)
       const browserSession = record(data?.browserSession)
       // Tool results from another chat must never select that chat's browser.
       if (sessionId && [browserSession?.sessionId, data?.sessionId].some(id => typeof id === 'string' && id !== sessionId)) continue
-      const tool = normalizeToolName(call.tool)
-      if (!browserSession && !tool.startsWith('browser.') && !['preview.open', 'preview.status', 'preview.restart', 'preview.inspect'].includes(tool)
-        && !(tool === 'surfaces.start' && record(call.args)?.type === 'browser')) continue
+      if (closing) {
+        if (call.status === 'success' || result?.ok === true) {
+          used = false
+          latestData = undefined
+        }
+        continue
+      }
       // Later actions often have no session metadata. Keep the last useful hint;
       // the authenticated session endpoint is the source of current state.
       used = true

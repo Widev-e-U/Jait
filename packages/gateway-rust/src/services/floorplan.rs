@@ -10,7 +10,7 @@
 
 use std::{
     collections::HashMap,
-    io::{BufReader, Read, Seek},
+    io::{self, BufReader, Read, Seek},
     path::{Component, Path, PathBuf},
     process::Stdio,
     sync::{Arc, Weak},
@@ -18,7 +18,7 @@ use std::{
 };
 
 use crate::security::scoped_file::ScopedFileRoot;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
@@ -26,10 +26,20 @@ use tokio::{
     sync::{Mutex, OnceCell},
 };
 
+mod blueprint;
+mod cached_changes;
+mod export_health;
 mod export_scripts;
+#[cfg(target_os = "linux")]
+mod file_labels;
+#[cfg(target_os = "linux")]
+mod next_pages_screens;
 mod overview;
 #[cfg(test)]
 mod overview_tests;
+#[cfg(target_os = "linux")]
+mod supabase_routes;
+mod worksheets;
 
 /// Map directory name inside a project, matching upstream's convention.
 pub const FLOORPLAN_DIR: &str = "floorplan";
@@ -90,6 +100,8 @@ pub struct FloorplanService {
     running: Mutex<HashMap<String, Arc<OnceCell<FloorplanScriptRun>>>>,
     project_script_locks: Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>,
     ws_hub: Option<WsHubSlot>,
+    #[cfg(target_os = "linux")]
+    desktop_compile_cache: Option<ScopedFileRoot>,
 }
 
 impl FloorplanService {
@@ -105,6 +117,8 @@ impl FloorplanService {
             running: Mutex::new(HashMap::new()),
             project_script_locks: Mutex::new(HashMap::new()),
             ws_hub: None,
+            #[cfg(target_os = "linux")]
+            desktop_compile_cache: None,
         }
     }
 
@@ -126,6 +140,12 @@ impl FloorplanService {
             .map(PathBuf::from)
             .unwrap_or_else(|| fallback_skill_dir.into());
         Self::new(skill_dir)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn with_desktop_compile_cache(mut self, state_dir: &Path) -> Self {
+        self.desktop_compile_cache = crate::update::compile_cache::scoped_desktop_cache(state_dir);
+        self
     }
 
     pub fn with_node_bin(mut self, node_bin: impl Into<PathBuf>) -> Self {
@@ -174,17 +194,7 @@ impl FloorplanService {
                     .ok()
             };
             let read = |path: &Path| {
-                const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
-
-                let mut reader = BufReader::new(open(path)?);
-                let mut prefix = Vec::with_capacity(UTF8_BOM.len());
-                reader
-                    .by_ref()
-                    .take(UTF8_BOM.len() as u64)
-                    .read_to_end(&mut prefix)
-                    .ok()?;
-                let prefix = prefix.strip_prefix(UTF8_BOM).unwrap_or(&prefix);
-                serde_json::from_reader::<_, Value>(Read::chain(prefix, reader)).ok()
+                read_json_with_optional_bom::<Value>(BufReader::new(open(path)?)).ok()
             };
             let index = open(&artifacts.index_file)
                 .and_then(|file| file.metadata().ok())
@@ -283,30 +293,90 @@ impl FloorplanService {
     pub async fn build(&self, project_root: &Path, claude_md: bool) -> FloorplanScriptRun {
         let paths = self.paths(project_root);
         let _ = tokio::fs::create_dir_all(&paths.map_dir).await;
-        let args: Vec<String> = if claude_md {
-            vec!["--claude-md".into()]
-        } else {
-            Vec::new()
-        };
-        self.run_script("build.mjs", &args, &paths.root, self.build_timeout)
-            .await
+        self.run_script(
+            "build.mjs",
+            &build_args(claude_md),
+            &paths.root,
+            self.build_timeout,
+        )
+        .await
     }
 
-    /// Scan then build. Used by the "refresh map" action.
+    /// Refresh a saved blueprint or scan and build a map of the current code.
     pub async fn refresh(&self, project_root: &Path, claude_md: bool) -> FloorplanScriptRun {
         let started = std::time::Instant::now();
-        let scan = self.scan(project_root).await;
-        if !scan.ok {
-            return FloorplanScriptRun {
-                duration_ms: started.elapsed().as_millis() as u64,
-                ..scan
-            };
-        }
-        let build = self.build(project_root, claude_md).await;
+        let root = resolve_project_root(project_root);
+        let run = self.refresh_project(&root, claude_md).await;
         FloorplanScriptRun {
             duration_ms: started.elapsed().as_millis() as u64,
-            ..build
+            ..run
         }
+    }
+
+    async fn refresh_project(&self, root: &Path, claude_md: bool) -> FloorplanScriptRun {
+        let guard = self.project_script_lock(root).await.lock_owned().await;
+        let candidate_root = root.to_path_buf();
+        let blueprint =
+            tokio::task::spawn_blocking(move || blueprint::Blueprint::read(&candidate_root))
+                .await
+                .map_err(io::Error::other)
+                .and_then(|result| result);
+        match blueprint {
+            Ok(Some(blueprint)) => {
+                let _guard = match blueprint
+                    .write_scan(
+                        &self.node_bin,
+                        &self.skill_dir,
+                        root,
+                        self.scan_timeout.min(QUERY_TIMEOUT),
+                        self.max_output_chars,
+                        guard,
+                    )
+                    .await
+                {
+                    Ok(guard) => guard,
+                    Err(error) => return self.blueprint_failure(error),
+                };
+                self.run_project_script(
+                    "build.mjs",
+                    &build_args(claude_md),
+                    root,
+                    self.build_timeout,
+                )
+                .await
+            }
+            Ok(None) => {
+                drop(guard);
+                let scan = self.scan(root).await;
+                if scan.ok {
+                    self.build(root, claude_md).await
+                } else {
+                    scan
+                }
+            }
+            Err(error) => self.blueprint_failure(error),
+        }
+    }
+
+    fn blueprint_failure(&self, error: io::Error) -> FloorplanScriptRun {
+        FloorplanScriptRun {
+            ok: false,
+            duration_ms: 0,
+            output: truncate_chars(error.to_string(), self.max_output_chars),
+            exit_code: None,
+            timed_out: error.kind() == io::ErrorKind::TimedOut,
+        }
+    }
+
+    async fn project_script_lock(&self, root: &Path) -> Arc<Mutex<()>> {
+        let mut locks = self.project_script_locks.lock().await;
+        if let Some(lock) = locks.get(root).and_then(Weak::upgrade) {
+            return lock;
+        }
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        let lock = Arc::new(Mutex::new(()));
+        locks.insert(root.to_path_buf(), Arc::downgrade(&lock));
+        lock
     }
 
     /// Share the result of overlapping requests for the same project and script.
@@ -326,26 +396,12 @@ impl FloorplanService {
                 .or_insert_with(|| Arc::new(OnceCell::new()))
                 .clone()
         };
-        let script_path = self.skill_dir.join("scripts").join(script);
-        let mut argv = vec![root.to_string_lossy().to_string()];
-        argv.extend(args.iter().cloned());
         let run = cell
             .get_or_init(|| async {
-                let lock = {
-                    let mut locks = self.project_script_locks.lock().await;
-                    if let Some(lock) = locks.get(&root).and_then(Weak::upgrade) {
-                        lock
-                    } else {
-                        locks.retain(|_, lock| lock.strong_count() > 0);
-                        let lock = Arc::new(Mutex::new(()));
-                        locks.insert(root.clone(), Arc::downgrade(&lock));
-                        lock
-                    }
-                };
                 // A build reads the cache that a scan rewrites. Hold the lock
                 // inside the initializer so duplicate requests still share the run.
-                let _guard = lock.lock().await;
-                self.run_node(&script_path, &argv, &root, timeout).await
+                let _guard = self.project_script_lock(&root).await.lock_owned().await;
+                self.run_project_script(script, args, &root, timeout).await
             })
             .await
             .clone();
@@ -360,20 +416,72 @@ impl FloorplanService {
         run
     }
 
-    async fn run_node(
+    async fn run_project_script(
         &self,
-        script: &Path,
+        script: &str,
         args: &[String],
-        cwd: &Path,
+        root: &Path,
         timeout: Duration,
     ) -> FloorplanScriptRun {
+        let script_path = self.skill_dir.join("scripts").join(script);
         let mut command = Command::new(&self.node_bin);
         command
-            .arg(script)
+            .arg(script_path)
+            .arg(root.to_string_lossy().to_string())
             .args(args)
-            .current_dir(cwd)
+            .current_dir(root)
             .stdin(Stdio::null());
-        self.run_node_command(command, timeout).await
+        #[cfg(target_os = "linux")]
+        if script == "scan.mjs" {
+            let skill_dir = self.skill_dir.clone();
+            let project = root.to_path_buf();
+            if tokio::task::spawn_blocking(move || {
+                file_labels::serverless_scanner_supports_origin(&project, &skill_dir)
+            })
+            .await
+            .unwrap_or(false)
+            {
+                command.arg("--jait-serverless-origin");
+            }
+        }
+        let note_policy = if script == "build.mjs" {
+            let agent = std::env::var("FLOORPLAN_AGENT").unwrap_or_default();
+            let agent = agent.trim().to_ascii_lowercase();
+            if matches!(agent.as_str(), "claude" | "codex" | "none") {
+                command.env("FLOORPLAN_AGENT", agent);
+            }
+            // Callers hold the project script lock through this inspection and the build.
+            let root = root.to_path_buf();
+            #[cfg(target_os = "linux")]
+            let skill_dir = self.skill_dir.clone();
+            let (policy, scan) = tokio::task::spawn_blocking(move || {
+                let policy = claude_note_policy(&root);
+                #[cfg(target_os = "linux")]
+                let scan = file_labels::private_scan(&root, &skill_dir);
+                #[cfg(not(target_os = "linux"))]
+                let scan: Option<std::fs::File> = None;
+                (policy, scan)
+            })
+            .await
+            .unwrap_or((ClaudeNotePolicy::Unreadable, None));
+            if let Some(scan) = scan {
+                command
+                    .arg("--scan=/proc/self/fd/0")
+                    .stdin(Stdio::from(scan));
+            }
+            policy
+        } else {
+            ClaudeNotePolicy::Allow
+        };
+        if note_policy != ClaudeNotePolicy::Allow {
+            // The builder can migrate legacy notes even without an explicit opt-in.
+            command.arg("--no-claude-md");
+        }
+        let mut run = self.run_node_command(command, timeout).await;
+        if run.ok && note_policy == ClaudeNotePolicy::OptedOut {
+            restore_claude_opt_out_report(&mut run.output, self.max_output_chars);
+        }
+        run
     }
 
     async fn run_node_command(
@@ -382,6 +490,13 @@ impl FloorplanService {
         timeout: Duration,
     ) -> FloorplanScriptRun {
         let started = std::time::Instant::now();
+        #[cfg(target_os = "linux")]
+        if let Some(cache) = &self.desktop_compile_cache {
+            command.env(
+                crate::update::compile_cache::COMPILE_CACHE_VARIABLE,
+                cache.child_working_directory(),
+            );
+        }
         let spawned = command
             .env("FORCE_COLOR", "0")
             .env("NO_COLOR", "1")
@@ -464,7 +579,17 @@ impl FloorplanService {
         theme: Option<&str>,
     ) -> Option<String> {
         let paths = self.paths(project_root);
-        let html = tokio::fs::read_to_string(&paths.index_file).await.ok()?;
+        let root = paths.root.clone();
+        let html = tokio::task::spawn_blocking(move || -> io::Result<String> {
+            let scope = ScopedFileRoot::open_canonical(&root)?;
+            let mut page = scope.open_regular(&Path::new(FLOORPLAN_DIR).join("index.html"))?;
+            let mut html = String::new();
+            page.read_to_string(&mut html)?;
+            Ok(html)
+        })
+        .await
+        .ok()?
+        .ok()?;
         let base = api_base.trim_end_matches('/');
         let shim = page_shim(base, token, model, &paths.root.to_string_lossy(), theme);
         let embed_style = format!(
@@ -491,8 +616,7 @@ impl FloorplanService {
         let native_overview = command == "overview" && overview::supports_options(args);
         let max_output_chars = self.max_output_chars;
         let opened = tokio::task::spawn_blocking(move || -> std::io::Result<_> {
-            let mut graph = ScopedFileRoot::open(&root)?
-                .open_regular(&Path::new(FLOORPLAN_DIR).join("graph.json"))?;
+            let mut graph = open_query_graph(&root)?;
             let overview = if native_overview {
                 let output = overview::read(&mut graph, max_output_chars);
                 if output.is_none() {
@@ -526,6 +650,30 @@ impl FloorplanService {
             .env_remove("NODE_PATH")
             .stdin(Stdio::from(graph));
         self.run_node_command(process, QUERY_TIMEOUT).await.output
+    }
+
+    /// Run a bounded native Floorplan query using scoped project files.
+    pub(crate) async fn native_file_query(
+        &self,
+        project_root: &Path,
+        command: String,
+        args: Vec<String>,
+        max_message_bytes: usize,
+    ) -> Result<String, &'static str> {
+        let root = resolve_project_root(project_root);
+        let max_output_bytes = self.max_output_chars.min(max_message_bytes);
+        tokio::task::spawn_blocking(move || match command.as_str() {
+            "worksheets" => {
+                let graph = open_query_graph(&root).map_err(
+                    |_| "This project has no built map yet. Run floorplan.scan and floorplan.build.",
+                )?;
+                worksheets::preview(graph, &args, max_output_bytes)
+            }
+            "cached-changes" if args.is_empty() => cached_changes::read(&root, max_output_bytes),
+            _ => Err("Invalid floor plan arguments"),
+        })
+        .await
+        .map_err(|_| "Could not read the built map.")?
     }
 
     /// Restore the architecture file a plan replaced, if the skill kept one.
@@ -620,7 +768,20 @@ impl FloorplanService {
         if !keep.contains(&"recent") {
             data.remove("recent");
         }
-        if !keep.contains(&"health") {
+        if keep.contains(&"health") {
+            if let Some(health) = data.get_mut("health").and_then(Value::as_object_mut) {
+                let root = paths.root.clone();
+                let file = paths.dismissed_file.clone();
+                let dismissals = tokio::task::spawn_blocking(move || {
+                    export_health::read_dismissals(&root, &file)
+                })
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default();
+                export_health::apply_dismissals(health, dismissals);
+            }
+        } else {
             data.remove("health");
         }
 
@@ -663,6 +824,10 @@ impl FloorplanService {
             file_name: format!("{name}-map.html"),
         })
     }
+}
+
+fn open_query_graph(root: &Path) -> io::Result<std::fs::File> {
+    ScopedFileRoot::open(root)?.open_regular(&Path::new(FLOORPLAN_DIR).join("graph.json"))
 }
 
 /// `path.resolve`: relative roots come from the process's working directory.
@@ -913,6 +1078,65 @@ fn pretty_json(value: &Value) -> String {
         "{}\n",
         serde_json::to_string_pretty(value).unwrap_or_else(|_| "null".to_string())
     )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClaudeNotePolicy {
+    Allow,
+    OptedOut,
+    Unreadable,
+}
+
+fn claude_note_policy(root: &Path) -> ClaudeNotePolicy {
+    const OPT_OUT: &[u8] = b"<!-- floorplan:off -->";
+    let Ok(root) = ScopedFileRoot::open_canonical(root) else {
+        return ClaudeNotePolicy::Unreadable;
+    };
+    match root.read(Path::new("CLAUDE.local.md")) {
+        Ok(note) if note.windows(OPT_OUT.len()).any(|part| part == OPT_OUT) => {
+            ClaudeNotePolicy::OptedOut
+        }
+        Ok(_) => ClaudeNotePolicy::Allow,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => ClaudeNotePolicy::Allow,
+        Err(_) => ClaudeNotePolicy::Unreadable,
+    }
+}
+
+fn restore_claude_opt_out_report(output: &mut String, max_chars: usize) {
+    // The builder reports its agent, blueprint and unattended decisions just
+    // above the Git line. Preserve those reports and any truncated output.
+    let Some((before_git, after_git)) = output.rsplit_once("\nGIT  ") else {
+        return;
+    };
+    let last_line = before_git.lines().next_back().unwrap_or_default();
+    if !after_git.contains("\n\n✓ wrote ")
+        || ["AGENT  ", "BLUEPRINT  ", "CLAUDE.LOCAL.MD  "]
+            .iter()
+            .any(|prefix| last_line.starts_with(prefix))
+    {
+        return;
+    }
+    output.insert_str(before_git.len(), "\nCLAUDE.LOCAL.MD  skipped (opted out)");
+    *output = truncate_chars(std::mem::take(output), max_chars);
+}
+
+fn build_args(claude_md: bool) -> Vec<String> {
+    if claude_md {
+        vec!["--claude-md".into()]
+    } else {
+        Vec::new()
+    }
+}
+
+fn read_json_with_optional_bom<T: DeserializeOwned>(mut reader: impl Read) -> io::Result<T> {
+    const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
+    let mut prefix = Vec::with_capacity(UTF8_BOM.len());
+    reader
+        .by_ref()
+        .take(UTF8_BOM.len() as u64)
+        .read_to_end(&mut prefix)?;
+    let prefix = prefix.strip_prefix(UTF8_BOM).unwrap_or(&prefix);
+    Ok(serde_json::from_reader(Read::chain(prefix, reader))?)
 }
 
 fn truncate_chars(value: String, max: usize) -> String {

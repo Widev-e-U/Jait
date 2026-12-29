@@ -2,6 +2,10 @@
 ### Requirement: Collapsed tool icons
 Chat SHALL display up to three original square row icons for completed groups and preserve the call count and result information.
 
+#### Scenario: Finished group opens
+- **WHEN** a reader opens a finished agent wrapper or regular tool group
+- **THEN** the header SHALL keep the stationary icon stack and compact count with the full breakdown available on hover and to screen readers
+
 #### Scenario: Group closes
 - **WHEN** an expanded group of completed calls collapses
 - **THEN** its icons enter from the right without vertical travel and expanding reveals the original rows

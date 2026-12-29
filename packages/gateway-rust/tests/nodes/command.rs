@@ -1,6 +1,8 @@
 //! Launch the actual node subcommand and never touch the operator's state.
 #[path = "admission.rs"]
 mod admission;
+#[path = "browser_approval.rs"]
+mod browser_approval;
 #[cfg(target_os = "linux")]
 #[path = "files.rs"]
 mod files;
@@ -9,7 +11,8 @@ use jait_gateway::services::primary_link::credential_path;
 use serde_json::{Value, json};
 use std::{
     fs,
-    os::unix::fs::{MetadataExt, symlink},
+    io::Write,
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, symlink},
     process::Stdio,
     time::Duration,
 };
@@ -158,10 +161,17 @@ async fn node_command_pairs_runs_scoped_pty_and_reconnects_without_bootstrap_tok
     };
     let root = primary.directory.join("device-project");
     fs::create_dir(&root).unwrap();
+    // Alpine has a POSIX shell and no Bash. The PTY and revocation
+    // assertions apply to both, including the interactive shell's process id.
+    let shell = if std::path::Path::new("/bin/bash").is_file() {
+        "/bin/bash"
+    } else {
+        "/bin/sh"
+    };
     let create = || {
         post(
             "",
-            json!({"nodeId":id,"projectRoot":root,"shell":"/bin/bash","cols":111,"rows":31}),
+            json!({"nodeId":id,"projectRoot":root,"shell":shell,"cols":111,"rows":31}),
         )
     };
     assert_eq!(create().await.unwrap().status(), 403);
@@ -176,7 +186,7 @@ async fn node_command_pairs_runs_scoped_pty_and_reconnects_without_bootstrap_tok
         .unwrap();
     assert_eq!(terminal["metadata"]["remote"], true);
     assert_eq!(terminal["metadata"]["nodeId"], id);
-    assert_eq!(terminal["metadata"]["shell"], "/bin/bash");
+    assert_eq!(terminal["metadata"]["shell"], shell);
     let tid = terminal["id"].as_str().unwrap();
     let resize = post(&format!("/{tid}/resize"), json!({"cols":132,"rows":44}))
         .await
@@ -214,7 +224,7 @@ async fn node_command_pairs_runs_scoped_pty_and_reconnects_without_bootstrap_tok
     let tid = idle["id"].as_str().unwrap();
     let write = post(
         &format!("/{tid}/write"),
-        json!({"data":"printf '%s\\n' \"$BASHPID\" > .shell-id\n"}),
+        json!({"data":"printf '%s\\n' \"$$\" > .shell-id\n"}),
     )
     .await
     .unwrap();
@@ -317,6 +327,8 @@ async fn node_command_rejects_unsafe_destinations_and_state_before_disclosure() 
         "http://192.0.2.1",
         "ws://localhost.invalid",
         "https://hidden-key@example.invalid",
+        "https://@example.invalid",
+        "https:///example.invalid",
         "http://127.0.0.1/?token=hidden-key",
         "http://localhost\\bad",
         "file:///ignored",
@@ -367,4 +379,38 @@ async fn node_command_rejects_unsafe_destinations_and_state_before_disclosure() 
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("private"));
     assert_eq!(fs::read_to_string(other).unwrap(), "unchanged");
+    for (index, malformed) in [r#"{"gateway":"private-canary""#, r#"{"gateway":42}"#]
+        .into_iter()
+        .enumerate()
+    {
+        let state = primary.directory.join(format!("invalid-state-{index}"));
+        fs::DirBuilder::new().mode(0o700).create(&state).unwrap();
+        let path = state.join("node-connection.json");
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap();
+        file.write_all(malformed.as_bytes()).unwrap();
+        drop(file);
+        let result = timeout(
+            LIMIT,
+            command(&primary)
+                .env("JAIT_STATE_DIR", &state)
+                .arg(&primary.base)
+                .env("JAIT_PRIMARY_TOKEN", "hidden-key")
+                .output(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(!result.status.success());
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(stderr.contains("Saved node connection settings are invalid."));
+        assert!(!stderr.contains("private-canary"));
+        assert!(!stderr.contains("hidden-key"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), malformed);
+        assert!(!state.join("node-id").exists());
+    }
 }

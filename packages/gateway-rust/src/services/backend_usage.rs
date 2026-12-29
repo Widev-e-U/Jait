@@ -1,6 +1,6 @@
 //! Port of `packages/gateway/src/services/backend-usage.ts`.
 //!
-//! Shared Ollama Cloud / daemon and OpenCode Go usage refreshers. Settings and
+//! Shared Ollama, OpenCode Go and OpenRouter usage refreshers. Settings and
 //! Auto share one refresh and backoff per configured account, keyed by a
 //! SHA-256 digest of the relevant credentials.
 
@@ -15,7 +15,8 @@ use super::provider_quota_fetchers::{
 };
 use super::provider_usage::ProviderUsageService;
 use super::subscription_usage_fetchers::{
-    fetch_ollama_settings_usage_for_refresh, fetch_open_code_go_usage_for_refresh, native_transport,
+    OpenRouterKeyUsage, UsageTransport, fetch_ollama_settings_usage_for_refresh,
+    fetch_open_code_go_usage_for_refresh, fetch_open_router_key_usage, native_transport,
 };
 use super::usage_refresh_cache::{RefreshError, RefreshOptions, UsageRefreshCache};
 use serde_json::{Value, json};
@@ -43,6 +44,7 @@ pub fn is_ollama_cloud_url(raw: &str) -> bool {
 
 #[derive(Clone, Default)]
 pub struct BackendUsageResult {
+    pub open_router_key_usage: Option<OpenRouterKeyUsage>,
     pub account: Option<OllamaCloudAccount>,
     pub error: Option<String>,
     pub retry_at_ms: Option<i64>,
@@ -57,7 +59,7 @@ impl BackendUsageResult {
         Self {
             account,
             error: Some(message.into()),
-            retry_at_ms: None,
+            ..Self::default()
         }
     }
 }
@@ -65,9 +67,9 @@ impl BackendUsageResult {
 impl From<RefreshError> for BackendUsageResult {
     fn from(error: RefreshError) -> Self {
         Self {
-            account: None,
             error: Some(error.as_str().to_owned()),
             retry_at_ms: error.retry_at_ms(),
+            ..Self::default()
         }
     }
 }
@@ -75,9 +77,9 @@ impl From<RefreshError> for BackendUsageResult {
 impl From<Arc<RefreshError>> for BackendUsageResult {
     fn from(error: Arc<RefreshError>) -> Self {
         Self {
-            account: None,
             error: Some(error.as_str().to_owned()),
             retry_at_ms: error.retry_at_ms(),
+            ..Self::default()
         }
     }
 }
@@ -311,6 +313,43 @@ impl BackendUsageRefresher {
         future.await.unwrap_or_else(BackendUsageResult::from)
     }
 
+    /// Share only observations for the same owner, connection and key. The
+    /// configured inference URL is never an input to this request.
+    pub async fn open_router(
+        &self,
+        id: &str,
+        key: Option<&str>,
+        force: bool,
+        transport: &UsageTransport,
+    ) -> BackendUsageResult {
+        let Some(key) = key.map(crate::text::js_trim).filter(|key| !key.is_empty()) else {
+            return BackendUsageResult::with_error(
+                None,
+                "Connect an OpenRouter API key to load key usage.",
+            );
+        };
+        let cache_key = Self::configuration_key(id, &[Some("openrouter"), Some(key)]);
+        let transport = transport.clone();
+        let key = key.to_owned();
+        self.cache
+            .run(
+                &cache_key,
+                move || async move {
+                    let observation = fetch_open_router_key_usage(&transport, &key).await?;
+                    Ok(BackendUsageResult {
+                        open_router_key_usage: Some(observation),
+                        ..Default::default()
+                    })
+                },
+                RefreshOptions {
+                    force,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_or_else(BackendUsageResult::from)
+    }
+
     /// Refresh OpenCode Go subscription usage for the configured key.
     pub async fn open_code_go(
         &self,
@@ -344,11 +383,7 @@ impl BackendUsageRefresher {
                         }
                         Ok(BackendUsageResult::default())
                     }
-                    Err(error) => Ok(BackendUsageResult {
-                        account: None,
-                        error: Some(error.as_str().to_owned()),
-                        retry_at_ms: error.retry_at_ms(),
-                    }),
+                    Err(error) => Ok(BackendUsageResult::from(error)),
                 }
             },
             RefreshOptions {
@@ -463,6 +498,45 @@ mod tests {
             )
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn open_router_caches_per_owner_and_key_and_respects_forced_reads() {
+        use crate::services::subscription_usage_fetchers::UsageResponse;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = Arc::new(AtomicUsize::new(0));
+        let transport: UsageTransport = {
+            let count = calls.clone();
+            Arc::new(move |_| {
+                let n = 1 + count.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async move {
+                    let body = json!({"data":{"usage":n,"limit_remaining":null}});
+                    Ok(UsageResponse::with_chunks(
+                        200,
+                        vec![body.to_string().into_bytes()],
+                    ))
+                })
+            })
+        };
+        let refresh = BackendUsageRefresher::new(None);
+        assert!(
+            refresh
+                .open_router("a", Some("  "), false, &transport)
+                .await
+                .error
+                .is_some()
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        for (id, key, force, expected) in [
+            ("a", "key", false, 1.),
+            ("a", " key ", false, 1.),
+            ("b", "key", false, 2.),
+            ("a", "changed", false, 3.),
+            ("a", "changed", true, 4.),
+        ] {
+            let usage = refresh.open_router(id, Some(key), force, &transport).await;
+            assert_eq!(usage.open_router_key_usage.unwrap().usage, expected);
+        }
     }
 
     #[tokio::test]

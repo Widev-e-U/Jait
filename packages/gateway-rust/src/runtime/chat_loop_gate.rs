@@ -49,6 +49,12 @@ fn check_did_not_finish(result: &ToolResult) -> bool {
     })
 }
 
+pub(crate) struct CompletionSource {
+    requested: PathBuf,
+    workspace: PinnedLocalWorkspace,
+    fingerprint: [u8; 32],
+}
+
 pub(crate) struct LoopGateRunner {
     database: DatabaseWorker,
     consent: ConsentManager,
@@ -67,6 +73,82 @@ impl LoopGateRunner {
             scope,
             processes: ProcessPool::new(NonZeroU16::new(2).unwrap()),
         }
+    }
+
+    pub(crate) async fn capture_completion_source(
+        &self,
+        prepared: &PreparedLoopCheck,
+        context_root: Option<&std::path::Path>,
+        context_node: Option<&str>,
+    ) -> Option<CompletionSource> {
+        let requested = prepared.completion_workspace(context_root, context_node)?;
+        let workspace = self
+            .pin_completion_workspace(prepared, requested.clone())
+            .await?;
+        let fingerprint = self
+            .guards
+            .completion_source(&workspace.path, workspace.directory.clone())
+            .await?;
+        Some(CompletionSource {
+            requested,
+            workspace,
+            fingerprint,
+        })
+    }
+
+    pub(crate) async fn confirm_completion_source(
+        &self,
+        prepared: &mut PreparedLoopCheck,
+        source: CompletionSource,
+    ) {
+        let stable = if prepared.may_need_completion_retry() {
+            self.unchanged_completion_source(prepared, &source).await
+        } else {
+            None
+        };
+        prepared.attach_completion_source(source.workspace.binding, stable);
+    }
+
+    async fn pin_completion_workspace(
+        &self,
+        prepared: &PreparedLoopCheck,
+        requested: PathBuf,
+    ) -> Option<PinnedLocalWorkspace> {
+        self.scope
+            .pin(
+                prepared.owner()?.to_owned(),
+                prepared.session_id().to_owned(),
+                requested,
+            )
+            .await
+            .ok()
+    }
+
+    async fn unchanged_completion_source(
+        &self,
+        prepared: &PreparedLoopCheck,
+        source: &CompletionSource,
+    ) -> Option<[u8; 32]> {
+        let current = self
+            .pin_completion_workspace(prepared, source.requested.clone())
+            .await?;
+        if current.binding != source.workspace.binding
+            || !source.workspace.matches(&current).ok()?
+        {
+            return None;
+        }
+        let fingerprint = self
+            .guards
+            .completion_source(&current.path, current.directory.clone())
+            .await?;
+        if fingerprint != source.fingerprint {
+            return None;
+        }
+        let current = self
+            .pin_completion_workspace(prepared, source.requested.clone())
+            .await?;
+        (current.binding == source.workspace.binding && source.workspace.matches(&current).ok()?)
+            .then_some(fingerprint)
     }
 
     pub(crate) async fn run_gate(
@@ -456,6 +538,9 @@ fn gate_environment() -> HashMap<String, String> {
     }
     environment
 }
+
+#[cfg(test)]
+mod completion_retry_tests;
 
 #[cfg(test)]
 mod tests {

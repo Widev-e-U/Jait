@@ -100,9 +100,24 @@ pub fn attention_actions_for_question(questions: &[AttentionQuestion]) -> Vec<At
 pub fn should_notify_natively(surface: &str, live_surfaces: &[String]) -> bool {
     surface != "web" || !live_surfaces.iter().any(|s| s == "desktop")
 }
+/// Only the four optional identity fields from the shared notification context.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttentionAgent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_avatar: Option<String>,
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttentionData {
+    #[serde(flatten)]
+    pub agent: AttentionAgent,
     pub kind: AttentionKind,
     pub request_id: String,
     pub session_id: String,
@@ -354,6 +369,7 @@ mod tests {
     fn input(kind: AttentionKind, id: &str) -> RaiseInput {
         RaiseInput {
             data: AttentionData {
+                agent: Default::default(),
                 kind,
                 request_id: id.into(),
                 session_id: "session".into(),

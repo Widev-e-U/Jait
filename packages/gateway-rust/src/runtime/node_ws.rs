@@ -119,6 +119,42 @@ impl ComposedNodes {
             .await
     }
 
+    pub(crate) async fn resource_workers(
+        &self,
+        owner: String,
+    ) -> Result<Vec<Value>, DatabaseError> {
+        let registry = self.registry.clone();
+        self.worker
+            .run(move |db| {
+                let registry = registry.lock().map_err(|_| "node registry lock poisoned")?;
+                let credentials = NodeCredentialsService::new(Some(db));
+                let permissions = NodePermissionsService::new(Some(db));
+                let mut workers = Vec::new();
+                for node in registry.list_nodes().into_iter().filter(|node| {
+                    node.role == NodeRole::Desktop
+                        && node.platform == NodePlatform::Windows
+                        && node.lifecycle == NodeLifecycle::Ready
+                        && node.capabilities.tools.iter().any(|tool| tool == "resource.worker")
+                }) {
+                    let Some((_, hash)) = registry.filesystem_socket(&node.id, &owner) else {
+                        continue;
+                    };
+                    if credentials.resolve_active_hash(hash)?.is_some_and(|identity| {
+                        identity.node_id == node.id && identity.user_id == owner
+                    }) {
+                        workers.push(json!({
+                            "id": node.id,
+                            "name": node.name,
+                            "sharing": node.capabilities.tools.iter().any(|tool| tool == "resource.worker.sharing"),
+                            "terminalGranted": permissions.is_granted(&node.id, NodeCapability::Terminal),
+                        }));
+                    }
+                }
+                Ok(workers)
+            })
+            .await
+    }
+
     pub(crate) async fn owned_node_names(
         &self,
         owner: String,

@@ -3,7 +3,7 @@
     "name": "agent.github",
     "displayName": "Agent GitHub App",
     "page": "agents",
-    "description": "Inspect and test the GitHub App connected to a persistent Jait agent. Each agent authorises as its own App bot identity instead of the user's personal account. Actions: status (list connections or one agent's connection), instructions (how to connect an App and the webhook URL to paste into GitHub), test (check the bot identity and repository access). Use test for GitHub connection checks.",
+    "description": "Inspect, verify and test the GitHub App connected to a persistent Jait agent. Each agent authorises as its own App bot identity instead of the user's personal account. Actions: status (list connections or one agent's connection), instructions (how to connect an App and the webhook URL to paste into GitHub), verify (re-check live App credentials and auto-attach an active installation on GitHub), test (check the bot identity and repository access). Use test for GitHub connection checks. Agent GitHub operations use the connected App identity automatically.",
     "tier": "standard",
     "category": "agent",
     "source": "builtin",
@@ -31,6 +31,7 @@
           "enum": [
             "status",
             "instructions",
+            "verify",
             "test"
           ]
         },

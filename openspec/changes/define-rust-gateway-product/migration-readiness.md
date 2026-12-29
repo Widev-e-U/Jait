@@ -28,3 +28,7 @@ For each distinct issue record build, affected workflow, impact, fallback use, e
 | Resource pressure | Protect active conversations, defer heavy checks and reassess on capacity recovery. | Pending check, reason and next trigger |
 
 The repository defines [migration contracts](../../../.github/workflows/gateway-migration-contracts.yml), [Rust baseline checks](../../../.github/workflows/rust-component-baseline.yml) and [contract checks](../../../.github/workflows/contract.yml) for code changes or manual runs. These files do not declare a recurring schedule. The [Rust scheduler](../../../packages/gateway-rust/src/scheduler/service.rs) provides scheduling infrastructure. A running stabilization job and live diagnostic coverage remain unverified. Owner approval for retirement is pending.
+
+## Native inventory preflight
+
+The updated native coverage preflight passed with 539 reference, recorded and live entries and zero issues in execution `8f9e81fb-eb9f-4e3d-85c8-4f4c77e9b487` on terminal `term-01a2be79-2ade-7f21-923e-b9f2129437bc`. The candidate runtime and live release gates still require their own evidence.

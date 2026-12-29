@@ -77,6 +77,74 @@ async fn plan_check_only_reviews_follow_deterministic_checks_and_obey_their_read
         "allowedTools":["file.read"],"schedule":{"kind":"adaptive","rules":""},
         "notificationChannels":[],"notificationEvents":[]
     })).send().await.unwrap().error_for_status().unwrap();
+    // A check-only task may still call a model. A blocked required review
+    // must not consume an attempt, and an optional one cannot hold up local work.
+    let usage = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    usage.busy_timeout(Duration::from_secs(3)).unwrap();
+    usage.execute_batch("INSERT INTO provider_accounts(id,user_id,provider_type,node_id,label,created_at,updated_at)
+        SELECT 'review-budget',id,'openai','gateway','fixture','now','now' FROM users WHERE username='owner';
+        INSERT INTO provider_usage(account_id,rate_limit_type,provider_type,status,utilization,resets_at,is_using_overage,raw_json,updated_at)
+        VALUES ('review-budget','monthly','openai','rejected',1.0,NULL,0,'{}','now');").unwrap();
+    let review_task = |id: &str, required: bool| {
+        json!({
+            "id":id,"title":"Inspect","status":"approved","worker":{"kind":"none"},
+            "resources":{"reads":["allowed.txt"]},"verification":[
+                {"id":"local","label":"File","check":{"kind":"artifact","path":"allowed.txt"}},
+                {"id":"judge","label":"Review","required":required,"check":{"kind":"review","criteria":"Compare",
+                    "model":"review-fixture","backend":"openai","paths":["allowed.txt"]}}
+            ]
+        })
+    };
+    let plan = call(&plans, json!({"title":"Capacity","tasks":[review_task("required",true),review_task("optional",false)]})).await;
+    let run = call(
+        &format!("plans/{}/runs", plan["plan"]["id"].as_str().unwrap()),
+        json!({}),
+    )
+    .await;
+    let path = format!("plan-runs/{}", run["run"]["id"].as_str().unwrap());
+    tokio::time::timeout(Duration::from_secs(16), async {
+        loop {
+            let view = client
+                .get(url(&path))
+                .bearer_auth(&owner)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
+            let tasks = view["run"]["tasks"].as_array().unwrap();
+            let waiting = tasks.iter().find(|t| t["taskId"] == "required").unwrap();
+            assert_eq!(waiting["state"], "ready", "{view}");
+            assert_eq!(waiting["attemptCount"], 0);
+            let local = tasks.iter().find(|t| t["taskId"] == "optional").unwrap();
+            if local["state"] == "passed" {
+                assert_eq!(local["verification"][0]["passed"], true, "{view}");
+                assert_eq!(local["verification"][1]["passed"], false);
+                assert_eq!(
+                    local["verification"][1]["detail"],
+                    "provider capacity unavailable"
+                );
+                break;
+            }
+            assert!(
+                matches!(
+                    local["state"].as_str(),
+                    Some("running" | "ready" | "verifying")
+                ),
+                "{view}"
+            );
+            tokio::time::sleep(Duration::from_millis(32)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(rx.try_recv().is_err());
+    call(&format!("{path}/cancel"), json!({})).await;
+    assert_eq!(usage.execute("UPDATE provider_usage SET resets_at='2001-01-01T00:00:00Z' WHERE account_id='review-budget'",[]).unwrap(),1);
+    drop(usage);
     for (file, expected, worker, saved) in [
         ("missing.txt", "failed", false, false),
         ("allowed.txt", "passed", false, false),

@@ -38,7 +38,6 @@ impl ScriptedPort {
             GithubOperation::BeginSetup { .. }
             | GithubOperation::SaveManual { .. }
             | GithubOperation::AttachInstallation(..)
-            | GithubOperation::Verify(..)
             | GithubOperation::Disconnect(..)
             | GithubOperation::ReadState(..)
             | GithubOperation::CompleteSetup(..)
@@ -60,7 +59,10 @@ impl ScriptedPort {
             GithubOperation::PublicBaseUrl => ("publicBaseUrl", json!([])),
             GithubOperation::WebhookSecret(user, id) => ("webhookSecret", json!([user, id])),
             GithubOperation::Test(user, id) => ("testConnection", json!([user, id])),
-            GithubOperation::ResolveEnv(user, id) => ("resolveAgentGithubEnv", json!([user, id])),
+            GithubOperation::Verify(user, id) => ("verify", json!([user, id])),
+            GithubOperation::ResolveEnv(..) => {
+                panic!("a GitHub tool must never request execution credentials")
+            }
         };
         self.events.push(json!({"name":name,"args":args}));
         let step = &self.steps[self.cursor];
@@ -153,7 +155,7 @@ async fn authentication_and_identity_resolution_order_match() {
     for token in [false, true] {
         for id in [Value::Null, json!(""), json!(" \t\u{feff}\u{a0}")] {
             for resolver in [false, true] {
-                let mut steps = if token { vec![] } else { vec![init()] };
+                let mut steps = vec![init()];
                 if resolver {
                     steps.push(step("currentAgentId", Value::Null));
                 }
@@ -263,63 +265,67 @@ async fn instructions_and_test_defaults_and_caught_values_match() {
     compare(cases).await;
 }
 #[tokio::test]
-async fn token_connection_gates_env_defaults_and_usage_match() {
-    let mut cases = vec![];
-    for connection in [
-        Value::Null,
-        json!({"status":"error"}),
-        json!({"status":"pending","lastError":null}),
-        json!({"status":"error","lastError":""}),
-        json!({"status":"error","lastError":"revoked"}),
-    ] {
+async fn verification_returns_only_public_connection_metadata_and_handles_missing_identity() {
+    let mut cases = vec![case(false, json!({"action":"verify"}), vec![init()])];
+    for installation in [Value::Null, json!(""), json!("42")] {
+        let data = json!({"connection":{"status":"connected","installationId":installation},"app":{"id":"3","owner":"fixture"}});
         cases.push(case(
-            true,
-            json!({"agentId":"agent"}),
-            vec![init(), step("get", connection)],
+            false,
+            json!({"action":"verify","agentId":" agent "}),
+            vec![init(), step("verify", data.clone())],
         ));
-    }
-    for env in [
-        Value::Null,
-        json!({}),
-        json!({"GH_TOKEN":"fixture-token","JAIT_GITHUB_TOKEN_EXPIRES_AT":"2099-01-01T00:00:00Z"}),
-        json!({"GH_TOKEN":"fixture-token","GITHUB_APP_BOT_LOGIN":"fixture[bot]","GITHUB_APP_SLUG":"fixture","GITHUB_APP_INSTALLATION_ID":"42","JAIT_GITHUB_TOKEN_EXPIRES_AT":"2099-01-01T00:00:00Z","EXTRA":"retained"}),
-        json!({"GH_TOKEN":"","GITHUB_APP_BOT_LOGIN":"","GITHUB_APP_SLUG":"","GITHUB_APP_INSTALLATION_ID":""}),
-    ] {
-        cases.push(case(
-            true,
-            json!({"agentId":" agent "}),
+        let mut inferred = case(
+            false,
+            json!({"action":"verify"}),
             vec![
                 init(),
-                step("get", connected()),
-                step("resolveAgentGithubEnv", env),
+                step("currentAgentId", json!("agent")),
+                step("verify", data),
             ],
+        );
+        inferred["resolver"] = json!(true);
+        inferred["thread"] = json!("owned-thread");
+        cases.push(inferred);
+    }
+    for failure in [
+        json!({"name":"verify","error":"not found"}),
+        json!({"name":"verify","thrown":"denied"}),
+    ] {
+        cases.push(case(
+            false,
+            json!({"action":"verify","agentId":"agent"}),
+            vec![init(), failure],
         ));
     }
-    let mut c = case(
-        true,
-        json!({}),
-        vec![
-            step("currentAgentId", json!("agent")),
-            init(),
-            step("get", connected()),
-            step("resolveAgentGithubEnv", Value::Null),
-        ],
-    );
-    c["resolver"] = json!(true);
-    cases.push(c);
-    for error in [
-        json!({"error":"mint denied"}),
-        json!({"thrown":"raw"}),
-        json!({"thrown":{"message":"object"}}),
-        json!({"thrown":["a",null,2]}),
+    compare(cases).await;
+}
+#[tokio::test]
+async fn legacy_credential_check_never_requests_an_environment_and_uses_test_only() {
+    let mut cases = vec![case(true, json!({}), vec![init()])];
+    for outcome in [
+        step(
+            "testConnection",
+            json!({"ok":true,"botLogin":"agent[bot]","repositoryCount":5}),
+        ),
+        step("testConnection", json!({"ok":true})),
+        step("testConnection", json!({"ok":false})),
+        json!({"name":"testConnection","error":"denied"}),
+        json!({"name":"testConnection","thrown":"raw"}),
+        json!({"name":"testConnection","thrown":{"message":"object"}}),
+        json!({"name":"testConnection","thrown":["a",null,2]}),
     ] {
-        let mut e = error;
-        e["name"] = json!("resolveAgentGithubEnv");
         cases.push(case(
             true,
-            json!({"agentId":"agent"}),
-            vec![init(), step("get", connected()), e],
+            json!({"agentId":" agent ","action":"verify"}),
+            vec![init(), outcome.clone()],
         ));
+        let mut inferred = case(
+            true,
+            json!({}),
+            vec![init(), step("currentAgentId", json!("agent")), outcome],
+        );
+        inferred["resolver"] = json!(true);
+        cases.push(inferred);
     }
     compare(cases).await;
 }
@@ -327,24 +333,15 @@ async fn token_connection_gates_env_defaults_and_usage_match() {
 async fn errors_outside_async_catch_remain_thrown_match() {
     let mut cases = vec![];
     for token in [false, true] {
-        for (name, steps) in [("initialize", vec![]), ("get", vec![init()])] {
-            for e in [
-                json!({"error":"service unavailable"}),
-                json!({"thrown":{"private":"fixture"}}),
-            ] {
-                if !token && name == "get" {
-                    continue;
-                }
-                let mut error = e;
-                error["name"] = json!(name);
-                let mut steps = steps.clone();
-                steps.push(error);
-                cases.push(case(
-                    token,
-                    json!({"agentId":"agent","action":"status"}),
-                    steps,
-                ));
-            }
+        for failure in [
+            json!({"name":"initialize","error":"service unavailable"}),
+            json!({"name":"initialize","thrown":{"private":"fixture"}}),
+        ] {
+            cases.push(case(
+                token,
+                json!({"agentId":"agent","action":"status"}),
+                vec![failure],
+            ));
         }
     }
     for name in ["list", "get", "publicBaseUrl", "webhookSecret"] {
@@ -370,7 +367,7 @@ async fn errors_outside_async_catch_remain_thrown_match() {
         ));
     }
     for token in [false, true] {
-        let mut steps = if token { vec![] } else { vec![init()] };
+        let mut steps = vec![init()];
         steps.push(json!({"name":"currentAgentId","error":"resolver failed"}));
         let mut c = case(token, json!({"action":"test"}), steps);
         c["resolver"] = json!(true);

@@ -49,6 +49,86 @@ node packages/gateway-rust/tooling/api-inventory.mjs --check
 python3 packages/gateway-rust/tooling/validate-frozen.py
 ```
 
+On Linux, `check` and `clippy` can run while tests hold the binary build
+queue. The runner must be able to select its own executable compiler guard,
+including when the artifact helper has already set it. A custom wrapper
+or disabled guard keeps the command on the main queue. Memory-intensive
+gateway compilations still run one at a time.
+
+#### Focused Rust batches
+
+Group related edits on one revision before compiling. Keep the toolchain and
+job limit stable. A `--lib` filter runs selected tests but still compiles the
+gateway's entire unit-test executable. In a 12 GiB terminal this can exceed
+the memory threshold with incremental compilation enabled. Leave
+`CARGO_INCREMENTAL` unset for this batch to use the runner's memory guard.
+To check chat stop handling, restart recovery and thread steering together, run
+
+```bash
+RUSTUP_TOOLCHAIN=nightly CARGO_BUILD_JOBS=2 \
+  bun run test:gateway:batch --lib stop_and_send --lib chat_stop_withdraws --recovery --steering
+```
+
+Each selection is optional. This uses one gateway library invocation for all filters
+and one contract invocation for all selected isolated suites. A zero-match filter,
+missing exact contract case or nonzero exit fails the batch. Each runner retains
+its own warm target and evidence directory.
+
+For repeated Linux migration checks, run `bun run test:gateway:matrix --refresh --group floorplan`.
+An unnamed refresh uses `JAIT_RUST_VALIDATION_RUN` when set and otherwise
+uses `matrix-local`. An explicit `--refresh NAME` takes precedence. Keep one
+name per independent stream across edits, including when switching between
+the validator and the matrix runner. A new name starts with an empty compiler
+cache. Keep the same toolchain, incremental setting and job count. The lock
+stays held from source capture through verification. If busy, wait for the owner.
+Use `--frozen NAME` to test an existing snapshot without refreshing its sources.
+
+The batch report's `build.fresh` counts Cargo outputs reused out of
+`build.artifacts`. The time in `build.cargo_ms` covers the Cargo runner.
+The larger `build.worker_ms` also includes queue admission, input checks and
+executable copies. The separate `seconds` field still measures the tests.
+Cache reuse gives no review or coverage credit.
+
+To prepare and test separately, prepare a named snapshot once per revision. Reuse
+the lane across batches to keep its private build target warm. A lane belongs to
+one run at a time. Leave an occupied lane alone. Use the locally installed
+`node:24-alpine` Docker image and the existing local Docker socket.
+
+```bash
+JAIT_RUST_VALIDATION_RUN=matrix-floorplan python3 -B packages/gateway-rust/tooling/validate-frozen.py --prepare-only
+bun run test:gateway:matrix --frozen matrix-floorplan --group floorplan \
+  --case binary_floorplan floorplan_build_and_refresh_preserve_nested_index_screens \
+  --case binary_ws_remote_ops ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary
+bun run test:gateway:reviews
+```
+
+Use the test names from the revision under review. The Floorplan list covers
+the 19 cases from cycle 131 in approximate longest-first order. Combine groups
+and extra exact cases to cover every change. The runner removes duplicates,
+builds the union of suites once and copies binaries under the shared lock. The
+six original smoke cases run by default when no cases or groups are specified.
+With neither source flag the runner checks the live checkout. Use a named snapshot
+for migration evidence. The offline stage runs up to four independent read-only
+containers with private writable directories and no network. Use `--workers 1`
+to serialize on constrained machines. Release builds can acquire the queue
+during this stage. Schedule local deployments between compile batches.
+
+Each run prints the directory under `.jait/artifacts/gateway-rust/matrix-batch-*`
+containing input hashes, individual logs and a report. A changed reviewed input,
+manifest or executable fails verification. Existing stale reviews can be tested
+to collect fresh evidence. The read-only review command exits 1 while any review
+is stale and 2 for invalid inputs. Inspect each affected file, collect fresh
+reference and native evidence and recheck before applying a reviewed patch.
+These commands grant no coverage credit. Retain the inventory and matrix checks,
+per-change evidence, serial native review and full validation gates.
+
+#### Focused crate checks
+
+The background command monitor now lives in the execution crate. Run
+`node packages/gateway-rust/run.mjs test -p jait-gateway-execution --lib background_command_monitor`
+to use its own lock and warm target. The same selection without a filter runs
+the whole crate. Broader selections retain shared queue admission.
+
 The gateway workspace keeps `jait-gateway` as the entry point. For changes confined
 to an extracted crate, select it explicitly to avoid compiling the gateway:
 
@@ -57,9 +137,28 @@ node packages/gateway-rust/run.mjs test -p jait-gateway-db --lib
 node packages/gateway-rust/run.mjs test -p jait-gateway-evaluation --lib
 node packages/gateway-rust/run.mjs test -p jait-gateway-execution --lib
 node packages/gateway-rust/run.mjs test -p jait-gateway-providers --lib
+node packages/gateway-rust/run.mjs test -p jait-gateway-node-command --lib
+node packages/gateway-rust/run.mjs test -p jait-gateway-prompts --lib
 node packages/gateway-rust/run.mjs test -p jait-gateway-build-tools --lib
 ```
 
+Node command and prompt library tests share a checkout-specific target
+and the `library-tests.lock` queue. Either can run while the gateway builds.
+Keep the dedicated test directory physical. A symlink could point to a
+target protected by a different lock, so the runner rejects it.
+Use the exact library command above with up to one test filter. Extra flags
+or a custom `CARGO_BUILD_BUILD_DIR` keep the normal gateway queue. Check
+prompt data with `bun packages/gateway-rust/tooling/extract-prompt-assets.mjs --check`
+and verify selection against the reference with
+`node tests/contract/run.mjs test --test gateway_rust_prompts`. Test pairing
+through the gateway using the `binary_node_credentials` integration suite.
+
+For provider usage tests, run
+`node packages/gateway-rust/run.mjs test -p jait-gateway-providers --lib services::`.
+The first run fills a separate build cache. This focused library command
+with or without the test filter can run while a gateway build holds its lock.
+Additional Cargo flags or a custom `CARGO_BUILD_BUILD_DIR` use the shared
+gateway queue. The gateway re-exports the existing service names.
 A plain `test --lib` still runs unit tests from all gateway workspace members.
 
 The desktop and messenger packagers, web and shell asset utilities, Matrix
@@ -98,11 +197,16 @@ time and the deadline. The queue stays held during tests
 that can launch binaries from a shared Cargo target. Native `check` and both
 runners' `clippy` commands can proceed during that test-execution wait: they emit
 metadata, not replacement test/gateway executables. Their heavyweight compiler
-processes still use the same one-at-a-time compiler queue. With an unavailable
-guard, a custom compiler wrapper, or `JAIT_RUSTC_QUEUE=off`, they retain full
+processes still use the same one-at-a-time compiler queue. This also applies
+when the artifact retention helper sets the exact same executable compiler
+guard. With an unavailable guard, a custom wrapper, a conflicting Cargo wrapper
+setting, or `JAIT_RUSTC_QUEUE=off`, they retain full
 command admission instead. Cargo's own target-directory lock still applies, so
 a check using the exact same target as an active Cargo test may still wait.
-`fmt` and inventory checks need neither admission.
+The `coverage` and `interfaces` commands in `tests/contract/run.mjs` share a
+separate audit lock and Cargo target. They can run while the gateway builds.
+The native source review uses one gateway admission for the build and every
+test executable in its batch. Formatting and native preflight need no lock.
 
 For migration loops, use a terminal deadline of at most 60 minutes per
 verification command. Wait on that command's own execution ID. When a queue

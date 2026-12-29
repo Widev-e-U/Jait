@@ -11,6 +11,8 @@ pub(super) const BUILD: &str = "floorplan.build";
 pub(super) const QUERY: &str = "floorplan.query";
 pub(super) const STATUS: &str = "floorplan.status";
 
+const QUERY_MESSAGE_LIMIT: usize = 8000;
+
 const OPEN_INSTRUCTION: &str =
     "The map is shown in the project's Floor plan tab. Tell the user it is ready there.";
 
@@ -44,14 +46,14 @@ pub(super) fn definitions() -> [Value; 4] {
         }),
         json!({
             "name": QUERY,
-            "description": "Query a project's built floor plan without a model call. Commands: `overview` (whole map), `find <text>` (search map ids), `show <id>` (one node), `path <from> <to>` (dependency path). Use this to answer questions about structure precisely.",
+            "description": "Query a project's built floor plan without a model call. Commands: `overview` (whole map), `find <text>` (search map ids), `show <id>` (one node), `path <from> <to>` (dependency path). Use these for questions about structure. Use `worksheets` to preview description work with optional `--all` and `--max-files <1–100>` arguments. Use `cached-changes` to read the last refresh change report.",
             "tier": "standard",
             "category": "filesystem",
             "source": "builtin",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "command": {"type": "string", "enum": ["overview", "find", "show", "path"], "description": "Which query to run."},
+                    "command": {"type": "string", "enum": ["overview", "find", "show", "path", "worksheets", "cached-changes"], "description": "Which query to run."},
                     "args": {"type": "array", "items": {"type": "string"}, "description": "Arguments for the command, e.g. [\"gateway\"] for find."},
                     "projectRoot": {"type": "string", "description": "Project root. Defaults to the current project."}
                 },
@@ -167,6 +169,17 @@ pub(super) async fn execute(
             Err(_) => return json!({"ok": false, "message": "Invalid floor plan arguments"}),
         },
     };
+    if matches!(command, "worksheets" | "cached-changes") {
+        let preview = tokio::select! {
+            biased;
+            () = context.cancellation.wait_cancelled() => Err("Cancelled."),
+            output = service.native_file_query(&project_root, command.to_owned(), args, QUERY_MESSAGE_LIMIT) => output,
+        };
+        return match preview {
+            Ok(message) => json!({"ok": true, "message": message}),
+            Err(message) => json!({"ok": false, "message": message}),
+        };
+    }
     let output = tokio::select! {
         biased;
         () = context.cancellation.wait_cancelled() => return json!({"ok": false, "message": "Cancelled."}),
@@ -175,7 +188,7 @@ pub(super) async fn execute(
     if output.is_empty() {
         json!({"ok": false, "message": "This project has no built map yet. Run floorplan.scan and floorplan.build."})
     } else {
-        json!({"ok": true, "message": utf16_truncate(&output, 8000)})
+        json!({"ok": true, "message": utf16_truncate(&output, QUERY_MESSAGE_LIMIT)})
     }
 }
 

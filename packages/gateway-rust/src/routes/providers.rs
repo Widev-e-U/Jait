@@ -1146,6 +1146,17 @@ fn summary_response(summary: Value) -> Response {
     response
 }
 
+fn unique_reset_credit_fields(text: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct ResetFields {
+        #[serde(rename = "idempotencyKey")]
+        _key: Option<serde::de::IgnoredAny>,
+        #[serde(rename = "creditId")]
+        _credit: Option<serde::de::IgnoredAny>,
+    }
+    serde_json::from_str::<ResetFields>(text).is_ok()
+}
+
 async fn codex_reset_credit(
     State(state): State<ProviderRoutes>,
     Path(account_id): Path<String>,
@@ -1159,7 +1170,14 @@ async fn codex_reset_credit(
     let Some(directory) = state.directory.as_ref() else {
         return fail(503, "Provider accounts are unavailable");
     };
-    let payload = match auth::parse_body(body, &headers).await {
+    let payload = match auth::parse_body_for_method_with_json_object_check(
+        &axum::http::Method::POST,
+        body,
+        &headers,
+        Some(unique_reset_credit_fields),
+    )
+    .await
+    {
         Ok(payload) => payload,
         Err(response) => return *response,
     };

@@ -1,0 +1,13 @@
+# Notification reconnect socket verification
+
+Strict OpenSpec validation passed in execution `645c49ea-f901-4e19-a6bc-2a677ea2d5c5` on terminal `term-01a2be61-d038-7cf8-adbb-1dea6d18ec07` before runtime edits.
+
+Source inspection found that the notification subscription awaits the owner-scoped database lookup before enqueueing the result. The old send helper checked the user and generation without comparing the outbound channel. The snapshot includes saved chat notification states and user delivery records. Chat access is checked during the lookup and again at delivery. The subscription now captures the original socket before the lookup and checks its channel and generation under the hub lock at enqueue. This also limits any cleanup after a failed enqueue to that socket. The existing timeout, delivery scope and snapshot fields are intact.
+
+Formatting and whitespace checks passed in execution `c39d74e3-b778-41f0-b526-e4f71602a539` on terminal `term-01a2be66-49d2-7ba4-b63e-16912ef4b30a`. The library and isolated binary cases are tracked in execution `7ef50dc2-6ffb-4e46-8bad-200b06bffda7` on the same terminal.
+
+The focused runner passed all 16 checks, including both new notification snapshot cases. They checked same-user replacement with generation reuse, same-socket reauthentication, scoped saved state, and a timed-out lookup that kept the socket available. See the [focused run log](../../../.jait/artifacts/gateway-rust/cargo-runs/run-JEO7Wh/validation.log).
+
+The isolated Thread completion case passed. The ordinary chat fixture previously expected the session title and an extra model summary. The current native and reference gateways use a generic title and a reply preview in ordinary chats. The fixture stopped before its saved-state and denial checks. The [matrix report](../../../.jait/artifacts/gateway-rust/matrix-batch-xyqtv97o/report.json) records both results. The ordinary chat fixture now asserts the existing behavior, including the absence of a summary call. Its saved-state, reconnect and denial assertions remain in place. Formatting and whitespace checks passed in execution `d6d66fae-83c9-45b4-9847-7887c72a2044`. Its isolated retry is tracked in execution `3fc18c65-4153-48b9-99bd-100f3a8868a7` on terminal `term-01a2be66-49d2-7ba4-b63e-16912ef4b30a`.
+
+The isolated ordinary chat retry passed in execution `3fc18c65-4153-48b9-99bd-100f3a8868a7`. It verified a clean reconnect, saved unread and read state, synchronization across owner sockets, and foreign and stale action denial. The [matrix report](../../../.jait/artifacts/gateway-rust/matrix-batch-kd_0wyzu/report.json) records the verified run.

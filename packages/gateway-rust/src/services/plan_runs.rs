@@ -2,6 +2,9 @@
 mod claims;
 pub(super) mod quota;
 mod scope;
+mod state_machine;
+#[cfg(test)]
+mod transition_tests;
 pub(crate) mod workers;
 use super::{
     agent_control::{AgentControlService, DEFAULT_HALTED_MESSAGE},
@@ -358,7 +361,7 @@ pub enum ResumeRun {
     Conflict(String),
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct CompletedDependency {
     pub task_id: String,
     pub summary: String,
@@ -373,7 +376,7 @@ pub(super) struct PreviousAttempt {
 #[derive(Clone)]
 pub(super) struct TextAttempt {
     pub completed_dependencies: Vec<CompletedDependency>,
-    pub provider_key: String,
+    pub provider_keys: Vec<String>,
     pub run: String,
     pub plan_id: Option<String>,
     pub owner: String,
@@ -384,6 +387,12 @@ pub(super) struct TextAttempt {
     pub repo_path: Option<std::path::PathBuf>,
     pub previous_attempt: Option<PreviousAttempt>,
     pub workspace: Option<crate::runtime::plan_integration::workspace::Workspace>,
+}
+
+enum AttemptStatus {
+    Current,
+    Interrupted(&'static str),
+    Stale,
 }
 
 pub(super) enum TextOutcome {
@@ -1033,29 +1042,56 @@ fn claims_conflict(a: &TaskClaims, b: &TaskClaims) -> bool {
     touches(&a.writes, b) || touches(&b.writes, a)
 }
 
-fn propagate_blocked(
+/// Reconcile the frozen dependency graph in topological order. Only pending
+/// and blocked nodes follow a prerequisite. Never revive inspected work or
+/// change the state of a live attempt here.
+fn reconcile_dependencies(
     tx: &Transaction<'_>,
     run: &str,
-    failed_id: &str,
     tasks: &[TextTask],
+    definition: &Value,
     now: &str,
 ) -> rusqlite::Result<()> {
-    let mut stack = vec![failed_id.to_owned()];
-    let mut visited = std::collections::HashSet::new();
-    visited.insert(failed_id.to_owned());
-    while let Some(cur) = stack.pop() {
-        for task in tasks {
-            if task.depends_on.iter().any(|dep| dep == &cur) && visited.insert(task.id.clone()) {
-                let reason = format!(r#"blocked by failed dependency "{failed_id}""#);
-                tx.execute(
-                    "UPDATE orchestration_task_runs
-                     SET state = 'blocked', last_error = ?3, finished_at = ?4, updated_at = ?4
-                     WHERE run_id = ?1 AND task_id = ?2 AND state IN ('pending', 'ready')",
-                    params![run, task.id, reason, now],
-                )?;
-                stack.push(task.id.clone());
-            }
+    let order = definition["order"]
+        .as_array()
+        .ok_or(rusqlite::Error::InvalidQuery)?;
+    let by_id: HashMap<_, _> = tasks.iter().map(|task| (task.id.as_str(), task)).collect();
+    let mut states: HashMap<String, String> = tx
+        .prepare("SELECT task_id, state FROM orchestration_task_runs WHERE run_id = ?1")?
+        .query_map([run], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in order.iter().filter_map(Value::as_str) {
+        let (Some(task), Some(current)) = (by_id.get(id), states.get(id)) else {
+            continue;
+        };
+        if !matches!(current.as_str(), "pending" | "blocked") {
+            continue;
         }
+        let state = |dep: &String| states.get(dep).map_or("pending", String::as_str);
+        let blocker = task
+            .depends_on
+            .iter()
+            .find(|dep| matches!(state(dep), "failed" | "blocked" | "cancelled"));
+        let desired = if blocker.is_some() {
+            "blocked"
+        } else if task.depends_on.iter().all(|dep| state(dep) == "passed") {
+            "ready"
+        } else {
+            "pending"
+        };
+        if desired == current {
+            continue;
+        }
+        state_machine::assert_task_transition(current, desired)?;
+        let reason = blocker.map(|dep| format!(r#"blocked by failed dependency "{dep}""#));
+        if tx.execute(
+            "UPDATE orchestration_task_runs SET state = ?4, last_error = ?5, finished_at = ?6, updated_at = ?7
+             WHERE run_id = ?1 AND task_id = ?2 AND state = ?3 AND current_attempt_id IS NULL",
+            params![run, id, current, desired, reason, blocker.map(|_|now), now],
+        )? != 1 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        states.insert(id.to_owned(), desired.into());
     }
     Ok(())
 }
@@ -1065,26 +1101,84 @@ fn recompute_run_status(tx: &Transaction<'_>, run: &str, now: &str) -> rusqlite:
     let states: Vec<String> = stmt
         .query_map([run], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    let has_state = |state: &str| states.iter().any(|value| value == state);
-    let (run_state, finished) = if has_state("running") || has_state("verifying") {
-        ("running", None)
-    } else if has_state("interrupted") {
-        ("interrupted", None)
-    } else if has_state("ready") || has_state("pending") {
-        ("running", None)
-    } else if !states.is_empty() && states.iter().all(|state| state == "passed") {
-        ("passed", Some(now))
-    } else if has_state("failed") || has_state("blocked") {
-        ("failed", Some(now))
-    } else {
-        ("cancelled", None)
-    };
+    let run_state = state_machine::derive_run_status(&states);
+    let finished = matches!(run_state, "passed" | "failed").then_some(now);
     tx.execute(
         "UPDATE orchestration_runs SET status = ?2, error = NULL, updated_at = ?3, finished_at = ?4
          WHERE id = ?1 AND status IN ('running', 'interrupted')",
         params![run, run_state, now, finished],
     )?;
     Ok(())
+}
+
+#[derive(Default)]
+pub(crate) struct ProfilePause {
+    pub(crate) attempts: HashSet<String>,
+    pub(crate) runs: HashMap<String, Option<String>>,
+}
+
+impl ProfilePause {
+    pub(crate) fn record(
+        tx: &Transaction<'_>,
+        owner: &str,
+        profile_id: &str,
+        now: &str,
+    ) -> rusqlite::Result<Self> {
+        const REASON: &str = "the assigned agent was paused; outcome unknown";
+        // Adopted runs retain their original tasks beside the frozen Rust tasks.
+        let mut stmt = tx.prepare(
+            "SELECT r.id, r.plan_id, t.task_id, a.id
+             FROM orchestration_runs r
+             JOIN orchestration_task_runs t ON t.run_id = r.id
+             JOIN orchestration_attempts a
+               ON a.id = t.current_attempt_id AND a.run_id = r.id AND a.task_id = t.task_id
+             WHERE r.user_id = ?1 AND r.status IN ('running', 'interrupted')
+               AND t.state IN ('running', 'verifying') AND a.state IN ('running', 'verifying')
+               AND json_extract(CASE WHEN json_valid(r.definition) THEN r.definition END, '$.rustQueue') = ?2
+               AND EXISTS (
+                 SELECT 1 FROM json_each(CASE WHEN json_valid(r.definition) THEN
+                   coalesce(r.definition -> '$.rustTasks', r.definition -> '$.tasks') END) task
+                 WHERE json_extract(CASE WHEN task.type = 'object' THEN task.value END, '$.id') = t.task_id
+                   AND json_extract(CASE WHEN task.type = 'object' THEN task.value END, '$.worker.kind') = 'agent'
+                   AND json_extract(CASE WHEN task.type = 'object' THEN task.value END, '$.worker.agentId') = ?3
+               )",
+        )?;
+        let current = stmt
+            .query_map(params![owner, TEXT_QUEUE, profile_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut pause = Self::default();
+        for (run, plan, task, attempt) in current {
+            if tx.execute(
+                "UPDATE orchestration_attempts SET state = 'interrupted', error = ?2, finished_at = ?3
+                 WHERE id = ?1 AND run_id = ?4 AND task_id = ?5 AND state IN ('running', 'verifying')",
+                params![attempt, REASON, now, run, task],
+            )? != 1
+                || tx.execute(
+                    "UPDATE orchestration_task_runs
+                     SET state = 'interrupted', current_attempt_id = NULL, last_error = ?4,
+                         result = NULL, verification = NULL, updated_at = ?5, finished_at = ?5
+                     WHERE run_id = ?1 AND task_id = ?2 AND current_attempt_id = ?3
+                       AND state IN ('running', 'verifying')",
+                    params![run, task, attempt, REASON, now],
+                )? != 1
+            {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+            pause.attempts.insert(attempt);
+            pause.runs.insert(run, plan);
+        }
+        for run in pause.runs.keys() {
+            recompute_run_status(tx, run, now)?;
+        }
+        Ok(pause)
+    }
 }
 
 pub enum AttemptHistory {
@@ -1117,32 +1211,33 @@ fn completed_dependencies(
     db: &Connection,
     run: &str,
     dependency_ids: &[String],
-) -> rusqlite::Result<Vec<CompletedDependency>> {
+) -> rusqlite::Result<Option<Vec<CompletedDependency>>> {
     if dependency_ids.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Some(Vec::new()));
     }
     let mut statement = db.prepare(
-        "SELECT prior.task_id, prior.result
+        "SELECT dependency.value, prior.state, prior.result
          FROM json_each(?2) dependency
-         JOIN orchestration_task_runs prior
+         LEFT JOIN orchestration_task_runs prior
            ON prior.run_id = ?1 AND prior.task_id = dependency.value
-         WHERE prior.state = 'passed'
          ORDER BY dependency.key",
     )?;
-    let rows = statement.query_map(params![run, json!(dependency_ids).to_string()], |row| {
-        Ok((row.get(0)?, stored_json(row, "result")?))
-    })?;
+    let mut rows = statement.query(params![run, json!(dependency_ids).to_string()])?;
     let mut summaries = Vec::new();
-    for row in rows {
-        let (task_id, report) = row?;
+    while let Some(row) = rows.next()? {
+        let state: Option<String> = row.get(1)?;
+        if state.as_deref() != Some("passed") {
+            return Ok(None);
+        }
+        let report = stored_json(row, "result")?;
         if let Some(summary) = report["summary"].as_str() {
             summaries.push(CompletedDependency {
-                task_id,
+                task_id: row.get(0)?,
                 summary: summary.into(),
             });
         }
     }
-    Ok(summaries)
+    Ok(Some(summaries))
 }
 
 // TypeScript uses nested verification checks and stores normalized claims.
@@ -1208,12 +1303,21 @@ fn dispatch_tasks(definition: &Value) -> rusqlite::Result<Vec<TextTask>> {
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
 }
 
-fn text_queue_full(db: &Connection, owner: &str) -> rusqlite::Result<bool> {
+fn text_queue_full(
+    db: &Connection,
+    owner: &str,
+    current_run: Option<&str>,
+) -> rusqlite::Result<bool> {
     let (total, owned): (i64, i64) = db.query_row(
-        "SELECT count(*), coalesce(sum(user_id = ?1), 0) FROM orchestration_runs
-         WHERE status = 'running' AND paused = 0 AND json_valid(definition)
-           AND json_extract(definition, '$.rustQueue') = ?2",
-        params![owner, TEXT_QUEUE],
+        "SELECT count(*), coalesce(sum(r.user_id = ?1), 0) FROM orchestration_runs r
+         WHERE r.paused = 0 AND json_valid(r.definition)
+           AND json_extract(r.definition, '$.rustQueue') = ?2
+           AND (?3 IS NULL OR r.id <> ?3)
+           AND (r.status = 'running' OR (r.status = 'interrupted' AND EXISTS (
+               SELECT 1 FROM orchestration_task_runs t
+               WHERE t.run_id = r.id AND t.state = 'ready'
+           )))",
+        params![owner, TEXT_QUEUE, current_run],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     Ok(total >= 64 || owned >= 8)
@@ -1315,7 +1419,7 @@ impl PlanRunStore<'_> {
                 "maxWorkers must be an integer from 1 to 8",
             )]));
         };
-        if text_queue_full(tx, owner)? {
+        if text_queue_full(tx, owner, None)? {
             return Ok(CreateRun::Full);
         }
         let run = crate::db::identifiers::uuidv7().to_string();
@@ -1492,6 +1596,23 @@ impl PlanRunStore<'_> {
                     decision.task_id
                 ));
             }
+            if retry && !task.worker.live(tx, owner)? {
+                return conflict(format!(
+                    r#"task "{}" cannot retry because its saved worker is unavailable or has changed"#,
+                    decision.task_id
+                ));
+            }
+            if retry
+                && task
+                    .depends_on
+                    .iter()
+                    .any(|id| rows.get(id).is_none_or(|(state, _)| state != "passed"))
+            {
+                return conflict(format!(
+                    r#"task "{}" cannot retry until its prerequisites have passed"#,
+                    decision.task_id
+                ));
+            }
             inspections.insert(decision.task_id.clone(), (retry, note.to_owned()));
         }
         for (task_id, (state, _)) in &rows {
@@ -1508,8 +1629,8 @@ impl PlanRunStore<'_> {
         }
         let will_run = inspections.values().any(|(retry, _)| *retry)
             || rows.values().any(|(state, _)| state == "ready");
-        // Interrupted runs are outside the dispatch queue even without an explicit pause.
-        if (paused || status == "interrupted") && will_run && text_queue_full(tx, owner)? {
+        if (paused || status == "interrupted") && will_run && text_queue_full(tx, owner, Some(run))?
+        {
             return Ok(ResumeRun::Full);
         }
         if adopting {
@@ -1526,16 +1647,17 @@ impl PlanRunStore<'_> {
             } else {
                 ("failed", "failed", Some(&now))
             };
-            tx.execute(
+            state_machine::assert_task_transition("interrupted", next)?;
+            if tx.execute(
                 "UPDATE orchestration_task_runs SET state = ?3, last_error = ?4, finished_at = ?5, updated_at = ?6
                  WHERE run_id = ?1 AND task_id = ?2 AND state = 'interrupted'",
                 params![run, task_id, next, format!("{action} after inspection: {note}"), finished, now],
-            )?;
-            if !*retry {
-                propagate_blocked(tx, run, task_id, &tasks, &now)?;
+            )? != 1 {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
             }
         }
         if paused || !inspections.is_empty() {
+            reconcile_dependencies(tx, run, &tasks, &definition, &now)?;
             recompute_run_status(tx, run, &now)?;
             tx.execute(
                 "UPDATE orchestration_runs SET paused = 0 WHERE id = ?1",
@@ -1560,7 +1682,7 @@ impl PlanRunStore<'_> {
                         t.attempt_count, t.task_id,
                         min(t.updated_at) OVER (PARTITION BY r.id) AS ready_since
                  FROM orchestration_runs r JOIN orchestration_task_runs t ON t.run_id = r.id
-                 WHERE r.status = 'running' AND r.paused = 0 AND t.state = 'ready'
+                 WHERE r.status IN ('running', 'interrupted') AND r.paused = 0 AND t.state = 'ready'
                    AND json_valid(r.definition) AND json_extract(r.definition, '$.rustQueue') = ?1
                    AND NOT EXISTS (SELECT 1 FROM agent_control a WHERE a.user_id = r.user_id AND a.halted = 1)
              )
@@ -1616,21 +1738,33 @@ impl PlanRunStore<'_> {
                     .find(|t| t.id == *occupied_id)
                     .is_some_and(|other| claims_conflict(&task.claims, &other.claims))
             });
-            if conflicts {
+            if conflicts || !task.worker.live(&tx, &owner)? {
                 continue;
             }
-            let Some(provider_key) = budget.admit(&tx, &owner, &task.worker)? else {
+            let Some(dependencies) = completed_dependencies(&tx, &run, &task.depends_on)? else {
                 continue;
             };
-            selected = Some((run, owner, repo_id, previous, task, provider_key));
+            let Some(provider_keys) = budget.admit_task(&tx, &owner, &task)? else {
+                continue;
+            };
+            selected = Some((
+                run,
+                owner,
+                repo_id,
+                previous,
+                task,
+                dependencies,
+                provider_keys,
+            ));
             break;
         }
         drop(candidates);
         drop(stmt);
-        let Some((run, owner, repo_id, previous, task, provider_key)) = selected else {
+        let Some((run, owner, repo_id, previous, task, completed_dependencies, provider_keys)) =
+            selected
+        else {
             return Ok(None);
         };
-        let completed_dependencies = completed_dependencies(&tx, &run, &task.depends_on)?;
         let previous_attempt = tx
             .query_row(
                 "SELECT last_error, verification FROM orchestration_task_runs
@@ -1656,14 +1790,18 @@ impl PlanRunStore<'_> {
         };
         tx.execute("INSERT INTO orchestration_attempts (id, run_id, task_id, attempt_no, state, started_at,agent_ref)
                     VALUES (?1, ?2, ?3, ?4, 'running', ?5,?6)", params![id, run, task.id, number, now,agent_ref])?;
-        tx.execute(
+        state_machine::assert_task_transition("ready", "running")?;
+        if tx.execute(
             "UPDATE orchestration_task_runs SET state = 'running', attempt_count = ?3,
                     current_attempt_id = ?4, started_at = coalesce(started_at, ?5), updated_at = ?5, agent_ref=?6
-                    WHERE run_id = ?1 AND task_id = ?2",
+                    WHERE run_id = ?1 AND task_id = ?2 AND state = 'ready' AND current_attempt_id IS NULL",
             params![run, task.id, number, id, now,agent_ref],
-        )?;
+        )? != 1 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
         let plan_id = tx.query_row(
-            "UPDATE orchestration_runs SET updated_at = ?2 WHERE id = ?1 RETURNING plan_id",
+            "UPDATE orchestration_runs SET status = 'running', updated_at = ?2
+             WHERE id = ?1 RETURNING plan_id",
             params![run, now],
             |row| row.get(0),
         )?;
@@ -1671,7 +1809,7 @@ impl PlanRunStore<'_> {
         Ok(Some(TextAttempt {
             completed_dependencies,
             previous_attempt,
-            provider_key,
+            provider_keys,
             run,
             plan_id,
             owner,
@@ -1753,16 +1891,55 @@ impl PlanRunStore<'_> {
     }
 
     pub(super) fn text_attempt_admitted(&self, attempt: &TextAttempt) -> rusqlite::Result<bool> {
-        if !attempt.task.worker.live(self.0, &attempt.owner)? {
-            return Ok(false);
+        Ok(matches!(
+            self.attempt_status(attempt)?,
+            AttemptStatus::Current
+        ))
+    }
+
+    fn attempt_status(&self, attempt: &TextAttempt) -> rusqlite::Result<AttemptStatus> {
+        // A halt interrupts a current attempt. A stale worker has no authority
+        // to interrupt the task now held by another attempt or owner.
+        let allowed: Option<bool> = self
+            .0
+            .query_row(
+                "SELECT r.paused = 0 AND NOT EXISTS (
+                     SELECT 1 FROM agent_control WHERE user_id = r.user_id AND halted = 1
+                 )
+                 FROM orchestration_runs r
+                 JOIN orchestration_task_runs t ON t.run_id = r.id
+                 JOIN orchestration_attempts a
+                   ON a.id = t.current_attempt_id AND a.run_id = t.run_id AND a.task_id = t.task_id
+                 WHERE r.id = ?1 AND r.user_id = ?2 AND r.status = 'running'
+                   AND t.task_id = ?3 AND t.state = 'running' AND t.attempt_count = ?5
+                   AND a.id = ?4 AND a.state = 'running' AND a.attempt_no = ?5",
+                params![
+                    attempt.run,
+                    attempt.owner,
+                    attempt.task.id,
+                    attempt.id,
+                    attempt.number
+                ],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(allowed) = allowed else {
+            return Ok(AttemptStatus::Stale);
+        };
+        if !allowed || !attempt.task.worker.live(self.0, &attempt.owner)? {
+            return Ok(AttemptStatus::Interrupted(DEFAULT_HALTED_MESSAGE));
         }
-        self.0.query_row(
-            "SELECT EXISTS (SELECT 1 FROM orchestration_runs r JOIN orchestration_task_runs t ON t.run_id = r.id
-             WHERE r.id = ?1 AND r.user_id = ?2 AND r.status = 'running' AND r.paused = 0
-               AND t.task_id = ?3 AND t.current_attempt_id = ?4 AND t.state = 'running'
-               AND NOT EXISTS (SELECT 1 FROM agent_control a WHERE a.user_id = r.user_id AND a.halted = 1))",
-            params![attempt.run, attempt.owner, attempt.task.id, attempt.id], |row| row.get(0),
-        )
+        // Reuse the claim projection. A worker cannot settle against different
+        // prerequisite input, even when the new result is also marked passed.
+        if !attempt.task.depends_on.is_empty()
+            && completed_dependencies(self.0, &attempt.run, &attempt.task.depends_on)?.as_ref()
+                != Some(&attempt.completed_dependencies)
+        {
+            return Ok(AttemptStatus::Interrupted(
+                "A prerequisite changed. Inspect the work before retrying.",
+            ));
+        }
+        Ok(AttemptStatus::Current)
     }
 
     pub(super) fn finish_text_attempt(
@@ -1771,8 +1948,10 @@ impl PlanRunStore<'_> {
         mut outcome: TextOutcome,
     ) -> rusqlite::Result<bool> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
-        if !PlanRunStore(&tx).text_attempt_admitted(attempt)? {
-            outcome = TextOutcome::Interrupted(DEFAULT_HALTED_MESSAGE);
+        match PlanRunStore(&tx).attempt_status(attempt)? {
+            AttemptStatus::Stale => return Ok(false),
+            AttemptStatus::Interrupted(reason) => outcome = TextOutcome::Interrupted(reason),
+            AttemptStatus::Current => {}
         }
         let (state, next, error, report, verification) = match outcome {
             TextOutcome::Passed {
@@ -1813,21 +1992,45 @@ impl PlanRunStore<'_> {
             ),
         };
         let now = now();
+        // The worker has already performed verification before returning a
+        // successful outcome. Persist both legal edges atomically. A lost
+        // attempt at either edge rolls the entire settlement back.
+        let from = if next == "passed" {
+            state_machine::assert_task_transition("running", "verifying")?;
+            if tx.execute(
+                "UPDATE orchestration_task_runs SET state = 'verifying', updated_at = ?4
+                 WHERE run_id = ?1 AND task_id = ?2 AND current_attempt_id = ?3 AND state = 'running'",
+                params![attempt.run, attempt.task.id, attempt.id, now],
+            )? != 1 || tx.execute(
+                "UPDATE orchestration_attempts SET state = 'verifying'
+                 WHERE run_id = ?1 AND task_id = ?2 AND id = ?3 AND state = 'running'",
+                params![attempt.run, attempt.task.id, attempt.id],
+            )? != 1 {
+                return Ok(false);
+            }
+            "verifying"
+        } else {
+            "running"
+        };
+        state_machine::assert_task_transition(from, next)?;
         let finished = (next != "ready").then_some(&now);
         if tx.execute(
             "UPDATE orchestration_task_runs SET state = ?4, current_attempt_id = NULL, last_error = ?5,
              result = ?6, verification = ?7, updated_at = ?8, finished_at = ?9
-             WHERE run_id = ?1 AND task_id = ?2 AND current_attempt_id = ?3 AND state = 'running'",
+             WHERE run_id = ?1 AND task_id = ?2 AND current_attempt_id = ?3 AND state = ?10",
             params![attempt.run, attempt.task.id, attempt.id, next, error,
-                report.as_ref().map(ToString::to_string), verification.as_ref().map(ToString::to_string), now, finished],
+                report.as_ref().map(ToString::to_string), verification.as_ref().map(ToString::to_string), now, finished, from],
         )? == 0 { return Ok(false) }
         let saved = if report.is_some() || verification.is_some() {
             Some(json!({"report": report, "verification": verification}).to_string())
         } else {
             None
         };
-        tx.execute("UPDATE orchestration_attempts SET state = ?2, outcome = ?3, error = ?4, finished_at = ?5
-                    WHERE id = ?1 AND state = 'running'", params![attempt.id, state, saved, error, now])?;
+        if tx.execute("UPDATE orchestration_attempts SET state = ?2, outcome = ?3, error = ?4, finished_at = ?5
+                    WHERE id = ?1 AND state = ?6 AND run_id = ?7 AND task_id = ?8",
+                    params![attempt.id, state, saved, error, now, from, attempt.run, attempt.task.id])? != 1 {
+            return Ok(false);
+        }
 
         let def_raw: String = tx.query_row(
             "SELECT definition FROM orchestration_runs WHERE id = ?1",
@@ -1838,32 +2041,9 @@ impl PlanRunStore<'_> {
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
         let tasks = dispatch_tasks(&definition)?;
 
-        if next == "passed" {
-            // Unlock any pending task whose dependencies are all passed.
-            let mut stmt =
-                tx.prepare("SELECT task_id, state FROM orchestration_task_runs WHERE run_id = ?1")?;
-            let states: HashMap<String, String> = stmt
-                .query_map([&attempt.run], |row| Ok((row.get(0)?, row.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            drop(stmt);
-            for task in &tasks {
-                if states.get(&task.id).map(String::as_str) == Some("pending")
-                    && task
-                        .depends_on
-                        .iter()
-                        .all(|dep| states.get(dep).map(String::as_str) == Some("passed"))
-                {
-                    tx.execute(
-                        "UPDATE orchestration_task_runs SET state = 'ready', updated_at = ?3
-                         WHERE run_id = ?1 AND task_id = ?2 AND state = 'pending'",
-                        params![attempt.run, task.id, now],
-                    )?;
-                }
-            }
-        } else if next == "failed" {
-            propagate_blocked(&tx, &attempt.run, &attempt.task.id, &tasks, &now)?;
+        if matches!(next, "passed" | "failed") {
+            reconcile_dependencies(&tx, &attempt.run, &tasks, &definition, &now)?;
         }
-
         recompute_run_status(&tx, &attempt.run, &now)?;
         tx.commit()?;
         Ok(true)
@@ -1954,7 +2134,7 @@ impl PlanRunStore<'_> {
                 tx.execute(
                     "UPDATE orchestration_task_runs
                      SET state = 'cancelled', current_attempt_id = NULL, finished_at = ?2, updated_at = ?2
-                     WHERE run_id = ?1 AND state NOT IN ('passed', 'failed', 'cancelled')",
+                     WHERE run_id = ?1 AND state IN ('pending', 'ready', 'running', 'verifying', 'blocked', 'interrupted')",
                     params![run, now],
                 )?;
                 tx.execute(
@@ -2150,12 +2330,718 @@ impl PlanRunStore<'_> {
 }
 
 #[cfg(test)]
-mod plan_worker_selection_tests {
+pub(super) mod plan_worker_selection_tests {
     use super::*;
     fn checks() -> Value {
         json!({"id":"verify","title":"Verify","worker":{"kind":"none"},"resources":{"reads":["out"]},
             "verification":[{"id":"gate","label":"Output","check":{"kind":"artifact","path":"out"}}]})
     }
+    pub(in crate::services) fn saved_worker_run() -> (Connection, String, Value) {
+        worker_run_with_extra_task(None)
+    }
+
+    fn worker_run_with_extra_task(extra: Option<Value>) -> (Connection, String, Value) {
+        use crate::services::{plans::CreatePlan, repositories::CreateRepository};
+
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO users (id, username, password_hash, created_at, updated_at) VALUES
+                ('owner','owner','unused','now','now'),
+                ('other','other','unused','now','now');",
+        )
+        .unwrap();
+        let profile = json!({
+            "id": "reviewer", "name": "Reviewer", "providerId": "jait",
+            "model": "fixture-model", "persona": "Review the work.", "avatar": "Nova",
+            "repositoryIds": [], "skillIds": [], "allowedTools": ["file.read"], "paused": false,
+            "schedule": {"kind":"adaptive","rules":""}, "notificationChannels": [],
+            "notificationEvents": []
+        });
+        db.execute(
+            "INSERT INTO persona_agents (id, user_id, data, updated_at)
+             VALUES ('reviewer','owner',?1,'now')",
+            [profile.to_string()],
+        )
+        .unwrap();
+
+        let repo = RepositoryService::new(&db)
+            .create(CreateRepository {
+                name: "Fixture".into(),
+                local_path: "/fixture-repository".into(),
+                user_id: Some("owner".into()),
+                default_branch: None,
+                device_id: None,
+                github_url: None,
+                forge_url: None,
+            })
+            .unwrap();
+        let tasks = [
+            json!({"id":"produce","title":"Produce","status":"approved","priority":10,
+                   "worker":{"kind":"agent","agentId":"reviewer"}}),
+            json!({"id":"dependent","title":"Dependent","status":"approved",
+                   "dependsOn":["produce"]}),
+            json!({"id":"independent","title":"Independent","status":"approved"}),
+        ]
+        .into_iter()
+        .chain(extra)
+        .map(|mut task| {
+            task["resources"] = json!({});
+            task["verification"] = json!([
+                {"id":"proof","label":"Review","check":{"kind":"review","criteria":"Check the fixture result"}}
+            ]);
+            task
+        })
+        .collect();
+        let plan = PlanService::new(&db)
+            .create(CreatePlan {
+                repo_id: repo.id,
+                title: "Worker authority".into(),
+                user_id: Some("owner".into()),
+                tasks: Some(tasks),
+            })
+            .unwrap();
+        let run = match PlanRunStore(&db)
+            .create_text_run(&Default::default(), "owner", &plan.id, Some(1))
+            .unwrap()
+        {
+            CreateRun::Created(view) => view["id"].as_str().unwrap().to_owned(),
+            CreateRun::Invalid(issues) => panic!("run fixture invalid: {issues:?}"),
+            _ => panic!("run fixture was not admitted"),
+        };
+        (db, run, profile)
+    }
+
+    fn set_worker_profile(db: &Connection, owner: &str, profile: &Value) {
+        db.execute(
+            "UPDATE persona_agents SET user_id=?1, data=?2 WHERE id='reviewer'",
+            params![owner, profile.to_string()],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn plan_dispatch_skips_unavailable_workers_and_keeps_dependents_pending() {
+        let (db, run, profile) = saved_worker_run();
+        let store = PlanRunStore(&db);
+        let mut budget = quota::DispatchBudget::default();
+        let mut paused = profile.clone();
+        paused["paused"] = json!(true);
+        set_worker_profile(&db, "owner", &paused);
+
+        let independent = store.claim_text_attempt(&mut budget, &[]).unwrap().unwrap();
+        assert_eq!(independent.task.id, "independent");
+        let passed = || TextOutcome::Passed {
+            report: json!({"summary":"Verified fixture result."}),
+            verification: vec![],
+        };
+        assert!(store.finish_text_attempt(&independent, passed()).unwrap());
+
+        let mut changed = profile.clone();
+        changed["allowedTools"] = json!([]);
+        for (owner, worker) in [("owner", &paused), ("owner", &changed), ("other", &profile)] {
+            set_worker_profile(&db, owner, worker);
+            assert!(
+                store
+                    .claim_text_attempt(&mut budget, &[])
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        db.execute("DELETE FROM persona_agents WHERE id='reviewer'", [])
+            .unwrap();
+        assert!(
+            store
+                .claim_text_attempt(&mut budget, &[])
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            store.attempts("owner", &run, "produce").unwrap(),
+            AttemptHistory::Found(attempts) if attempts.is_empty()
+        ));
+        let view = store.get("owner", &run).unwrap().unwrap();
+        assert_eq!(view["tasks"][0]["taskId"], "produce");
+        assert_eq!(view["tasks"][0]["state"], "ready");
+        assert_eq!(view["tasks"][0]["worktreeRef"], Value::Null);
+        assert_eq!(view["tasks"][1]["taskId"], "dependent");
+        assert_eq!(view["tasks"][1]["state"], "pending");
+
+        db.execute(
+            "INSERT INTO persona_agents (id, user_id, data, updated_at)
+             VALUES ('reviewer','owner',?1,'now')",
+            [profile.to_string()],
+        )
+        .unwrap();
+        let producer = store.claim_text_attempt(&mut budget, &[]).unwrap().unwrap();
+        assert_eq!(producer.task.id, "produce");
+        assert_eq!(producer.number, 1);
+        assert!(store.finish_text_attempt(&producer, passed()).unwrap());
+        let dependent = store.claim_text_attempt(&mut budget, &[]).unwrap().unwrap();
+        assert_eq!(dependent.task.id, "dependent");
+        assert_eq!(dependent.completed_dependencies[0].task_id, "produce");
+    }
+
+    #[test]
+    fn plan_retry_rechecks_live_worker_before_changing_interrupted_work() {
+        for resolution in [InspectionAction::Retry, InspectionAction::Fail] {
+            let (db, run, profile) = saved_worker_run();
+            let store = PlanRunStore(&db);
+            let mut budget = quota::DispatchBudget::default();
+            let attempt = store.claim_text_attempt(&mut budget, &[]).unwrap().unwrap();
+            assert_eq!(attempt.task.id, "produce");
+            store.recover_interrupted("fixture-restart").unwrap();
+            let interrupted = store.get("owner", &run).unwrap().unwrap();
+            assert_eq!(interrupted["status"], "interrupted");
+            assert_eq!(interrupted["tasks"][0]["attemptCount"], 1);
+
+            let decision = |decision| InspectionDecision {
+                task_id: "produce".into(),
+                decision,
+                note: "Inspected the interrupted attempt.".into(),
+            };
+            let mut paused = profile.clone();
+            paused["paused"] = json!(true);
+            set_worker_profile(&db, "owner", &paused);
+            assert!(matches!(
+                store
+                    .resume_text_run("other", &run, &[decision(InspectionAction::Retry)])
+                    .unwrap(),
+                ResumeRun::Missing
+            ));
+            assert!(matches!(
+                store.resume_text_run("owner", &run, &[decision(InspectionAction::Retry)]).unwrap(),
+                ResumeRun::Conflict(message) if message.contains("saved worker is unavailable or has changed")
+            ));
+            assert_eq!(store.get("owner", &run).unwrap().unwrap(), interrupted);
+            assert!(
+                store
+                    .claim_text_attempt(&mut budget, &[])
+                    .unwrap()
+                    .is_none()
+            );
+
+            let retry = resolution == InspectionAction::Retry;
+            if retry {
+                set_worker_profile(&db, "owner", &profile);
+            }
+            let ResumeRun::Resumed(resumed) = store
+                .resume_text_run("owner", &run, &[decision(resolution)])
+                .unwrap()
+            else {
+                panic!("owner inspection decision should apply");
+            };
+            assert_eq!(resumed["paused"], false);
+            assert_eq!(resumed["tasks"][0]["attemptCount"], 1);
+            assert_eq!(
+                resumed["tasks"][0]["state"],
+                if retry { "ready" } else { "failed" }
+            );
+            assert_eq!(
+                resumed["tasks"][1]["state"],
+                if retry { "pending" } else { "blocked" }
+            );
+            let next = store.claim_text_attempt(&mut budget, &[]).unwrap().unwrap();
+            assert_eq!(next.task.id, if retry { "produce" } else { "independent" });
+            assert_eq!(next.number, if retry { 2 } else { 1 });
+        }
+    }
+
+    fn verified_plan_result() -> TextOutcome {
+        TextOutcome::Passed {
+            report: json!({"summary":"Verified fixture result."}),
+            verification: vec![],
+        }
+    }
+
+    fn pause_running_plan_worker(db: &Connection, run: &str, profile: &Value) {
+        let store = PlanRunStore(db);
+        let mut budget = quota::DispatchBudget::default();
+        let attempt = store.claim_text_attempt(&mut budget, &[]).unwrap().unwrap();
+        assert_eq!(attempt.run, run);
+        assert_eq!(attempt.task.id, "produce");
+        let mut paused = profile.clone();
+        paused["paused"] = json!(true);
+        set_worker_profile(db, "owner", &paused);
+
+        assert!(
+            store
+                .finish_text_attempt(&attempt, verified_plan_result())
+                .unwrap()
+        );
+        let view = store.get("owner", run).unwrap().unwrap();
+        assert_eq!(view["status"], "interrupted");
+        assert_eq!(view["paused"], false);
+        assert_eq!(view["tasks"][0]["state"], "interrupted");
+        assert!(view["tasks"][0]["result"].is_null());
+        assert_eq!(view["tasks"][1]["state"], "pending");
+        assert_eq!(view["tasks"][2]["state"], "ready");
+    }
+
+    #[test]
+    fn plan_dispatch_continues_independent_work_after_a_task_local_interruption() {
+        let (db, run, profile) = saved_worker_run();
+        let store = PlanRunStore(&db);
+        pause_running_plan_worker(&db, &run, &profile);
+        let mut budget = quota::DispatchBudget::default();
+        assert!(
+            store
+                .claim_text_attempt(&mut budget, &[(run.clone(), "produce".into())])
+                .unwrap()
+                .is_none(),
+            "a live worker still holds its slot during teardown"
+        );
+
+        let independent = store.claim_text_attempt(&mut budget, &[]).unwrap().unwrap();
+        assert_eq!(independent.task.id, "independent");
+        assert_eq!(
+            store.get("owner", &run).unwrap().unwrap()["status"],
+            "running"
+        );
+        assert!(store.text_attempt_admitted(&independent).unwrap());
+        assert!(
+            store
+                .finish_text_attempt(&independent, verified_plan_result())
+                .unwrap()
+        );
+
+        let view = store.get("owner", &run).unwrap().unwrap();
+        assert_eq!(view["status"], "interrupted");
+        assert_eq!(view["tasks"][0]["state"], "interrupted");
+        assert_eq!(view["tasks"][0]["attemptCount"], 1);
+        assert_eq!(view["tasks"][1]["state"], "pending");
+        assert_eq!(view["tasks"][2]["state"], "passed");
+        assert!(
+            store
+                .claim_text_attempt(&mut budget, &[])
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    fn claimed_dependent(summary: Option<&str>) -> (Connection, String, TextAttempt) {
+        let (db, run, _) = worker_run_with_extra_task(Some(json!({
+            "id":"downstream","title":"Downstream","status":"approved","dependsOn":["dependent"]
+        })));
+        let store = PlanRunStore(&db);
+        let mut budget = quota::DispatchBudget::default();
+        let producer = store.claim_text_attempt(&mut budget, &[]).unwrap().unwrap();
+        assert_eq!(producer.task.id, "produce");
+        assert!(
+            store
+                .finish_text_attempt(
+                    &producer,
+                    TextOutcome::Passed {
+                        report: json!({"summary":summary}),
+                        verification: vec![],
+                    }
+                )
+                .unwrap()
+        );
+        let dependent = store.claim_text_attempt(&mut budget, &[]).unwrap().unwrap();
+        assert_eq!(dependent.task.id, "dependent");
+        (db, run, dependent)
+    }
+
+    #[test]
+    fn plan_attempt_rejects_stale_claims_without_touching_the_current_run() {
+        for change in [
+            "UPDATE orchestration_attempts SET state='cancelled' WHERE id=?1",
+            "DELETE FROM orchestration_attempts WHERE id=?1",
+            "UPDATE orchestration_attempts SET attempt_no=42 WHERE id=?1",
+            "UPDATE orchestration_attempts SET task_id='independent' WHERE id=?1",
+            "UPDATE orchestration_attempts SET run_id='different' WHERE id=?1",
+            "UPDATE orchestration_runs SET status='cancelled' WHERE id=(SELECT run_id FROM orchestration_attempts WHERE id=?1)",
+            "UPDATE orchestration_task_runs SET attempt_count=42 WHERE current_attempt_id=?1",
+            "UPDATE orchestration_task_runs SET current_attempt_id='replacement' WHERE current_attempt_id=?1",
+            "foreign",
+        ] {
+            let (db, run, _) = saved_worker_run();
+            let store = PlanRunStore(&db);
+            let mut claim = store
+                .claim_text_attempt(&mut Default::default(), &[])
+                .unwrap()
+                .unwrap();
+            assert_eq!(claim.task.id, "produce");
+            if change == "foreign" {
+                claim.owner = "other".into();
+            } else {
+                assert_eq!(db.execute(change, [&claim.id]).unwrap(), 1);
+            }
+            let before = store.get("owner", &run).unwrap().unwrap();
+            let writes = db.total_changes();
+            let admitted = store.text_attempt_admitted(&claim).unwrap();
+            let settled = store
+                .finish_text_attempt(&claim, verified_plan_result())
+                .unwrap();
+            assert_eq!((admitted, settled), (false, false), "{change}");
+            assert_eq!(db.total_changes(), writes, "{change}");
+            assert_eq!(store.get("owner", &run).unwrap().unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn plan_attempt_rolls_back_if_history_write_is_skipped() {
+        let (db, run, _) = saved_worker_run();
+        let store = PlanRunStore(&db);
+        let claim = store
+            .claim_text_attempt(&mut Default::default(), &[])
+            .unwrap()
+            .unwrap();
+        let before = store.get("owner", &run).unwrap().unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER skip_history BEFORE UPDATE ON orchestration_attempts
+                          WHEN NEW.state='passed'
+                          BEGIN SELECT RAISE(IGNORE); END;",
+        )
+        .unwrap();
+        assert!(
+            !store
+                .finish_text_attempt(&claim, verified_plan_result())
+                .unwrap()
+        );
+        assert_eq!(store.get("owner", &run).unwrap().unwrap(), before);
+        assert!(store.text_attempt_admitted(&claim).unwrap());
+        db.execute_batch("DROP TRIGGER skip_history").unwrap();
+        assert!(
+            store
+                .finish_text_attempt(&claim, verified_plan_result())
+                .unwrap()
+        );
+        assert!(
+            !store
+                .finish_text_attempt(&claim, verified_plan_result())
+                .unwrap()
+        );
+        let next = store
+            .claim_text_attempt(&mut Default::default(), &[])
+            .unwrap()
+            .unwrap();
+        assert_eq!(next.task.id, "dependent");
+    }
+
+    #[test]
+    fn plan_attempt_records_current_failure_and_blocks_its_child() {
+        let (db, run, _) = saved_worker_run();
+        let store = PlanRunStore(&db);
+        let claim = store
+            .claim_text_attempt(&mut Default::default(), &[])
+            .unwrap()
+            .unwrap();
+        assert!(
+            store
+                .finish_text_attempt(
+                    &claim,
+                    TextOutcome::Failed {
+                        error: "fixture failure".into(),
+                        report: None,
+                        verification: None,
+                        retryable: false,
+                    }
+                )
+                .unwrap()
+        );
+        let AttemptHistory::Found(history) = store.attempts("owner", &run, "produce").unwrap()
+        else {
+            panic!("expected failure history")
+        };
+        assert_eq!(history[0]["state"], "failed");
+        let view = store.get("owner", &run).unwrap().unwrap();
+        assert_eq!(view["tasks"][1]["state"], "blocked");
+        let next = store
+            .claim_text_attempt(&mut Default::default(), &[])
+            .unwrap()
+            .unwrap();
+        assert_eq!(next.task.id, "independent");
+    }
+
+    #[test]
+    fn plan_attempt_rechecks_prerequisites_before_work_and_settlement() {
+        for change in [
+            "UPDATE orchestration_task_runs SET state='pending' WHERE run_id=?1 AND task_id='produce'",
+            "DELETE FROM orchestration_task_runs WHERE run_id=?1 AND task_id='produce'",
+            "UPDATE orchestration_task_runs SET result=json_object('summary','private replacement') WHERE run_id=?1 AND task_id='produce'",
+            "UPDATE orchestration_task_runs SET result=NULL WHERE run_id=?1 AND task_id='produce'",
+        ] {
+            let (db, run, attempt) = claimed_dependent(Some("original"));
+            let store = PlanRunStore(&db);
+            assert!(store.text_attempt_admitted(&attempt).unwrap());
+            assert_eq!(db.execute(change, [&run]).unwrap(), 1);
+            assert!(!store.text_attempt_admitted(&attempt).unwrap());
+            assert!(
+                store
+                    .finish_text_attempt(&attempt, verified_plan_result())
+                    .unwrap()
+            );
+            assert!(
+                !store
+                    .finish_text_attempt(&attempt, verified_plan_result())
+                    .unwrap()
+            );
+            let AttemptHistory::Found(history) =
+                store.attempts("owner", &run, "dependent").unwrap()
+            else {
+                panic!("expected attempt history");
+            };
+            assert_eq!(history.len(), 1);
+            assert_eq!(history[0]["state"], "interrupted");
+            assert!(history[0]["result"].is_null());
+            assert!(history[0]["verification"].is_null());
+            assert_eq!(
+                history[0]["error"],
+                "A prerequisite changed. Inspect the work before retrying."
+            );
+            let view = store.get("owner", &run).unwrap().unwrap();
+            let downstream = view["tasks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["taskId"] == "downstream")
+                .unwrap();
+            assert_eq!(downstream["state"], "pending");
+            let next = store
+                .claim_text_attempt(&mut quota::DispatchBudget::default(), &[])
+                .unwrap()
+                .unwrap();
+            assert_eq!(next.task.id, "independent");
+        }
+    }
+
+    #[test]
+    fn plan_attempt_accepts_current_dependencies_with_or_without_notes() {
+        for summary in [Some("original"), None] {
+            let (db, run, attempt) = claimed_dependent(summary);
+            let store = PlanRunStore(&db);
+            assert!(store.text_attempt_admitted(&attempt).unwrap());
+            assert!(
+                store
+                    .finish_text_attempt(&attempt, verified_plan_result())
+                    .unwrap()
+            );
+            let AttemptHistory::Found(history) =
+                store.attempts("owner", &run, "dependent").unwrap()
+            else {
+                panic!("expected attempt history");
+            };
+            assert_eq!(history[0]["state"], "passed");
+        }
+    }
+
+    #[test]
+    fn plan_retry_keeps_inspection_when_a_prerequisite_is_missing_or_unpassed() {
+        for missing in [false, true] {
+            let (db, run, _) = claimed_dependent(Some("first"));
+            let store = PlanRunStore(&db);
+            db.execute(
+                "UPDATE orchestration_runs SET max_workers=2 WHERE id=?1",
+                [&run],
+            )
+            .unwrap();
+            let independent = store
+                .claim_text_attempt(&mut quota::DispatchBudget::default(), &[])
+                .unwrap()
+                .unwrap();
+            assert_eq!(independent.task.id, "independent");
+            store.recover_interrupted("fixture-restart").unwrap();
+            let change = if missing {
+                "DELETE FROM orchestration_task_runs WHERE run_id=?1 AND task_id='produce'"
+            } else {
+                "UPDATE orchestration_task_runs SET state='pending' WHERE run_id=?1 AND task_id='produce'"
+            };
+            assert_eq!(db.execute(change, [&run]).unwrap(), 1);
+            let decisions = |decision| {
+                [
+                    InspectionDecision {
+                        task_id: "independent".into(),
+                        decision: InspectionAction::Fail,
+                        note: "Inspected independent work.".into(),
+                    },
+                    InspectionDecision {
+                        task_id: "dependent".into(),
+                        decision,
+                        note: "Inspected the interrupted attempt.".into(),
+                    },
+                ]
+            };
+            let before = store.get("owner", &run).unwrap().unwrap();
+            assert!(matches!(
+                store
+                    .resume_text_run("other", &run, &decisions(InspectionAction::Retry))
+                    .unwrap(),
+                ResumeRun::Missing
+            ));
+            assert!(
+                matches!(store.resume_text_run("owner", &run, &decisions(InspectionAction::Retry)).unwrap(),
+                ResumeRun::Conflict(message) if message.contains("prerequisites"))
+            );
+            assert_eq!(store.get("owner", &run).unwrap().unwrap(), before);
+            assert!(
+                matches!(store.attempts("owner", &run, "dependent").unwrap(),
+                AttemptHistory::Found(history) if history.len() == 1 && history[0]["state"] == "interrupted")
+            );
+            if missing {
+                assert!(matches!(
+                    store
+                        .resume_text_run("owner", &run, &decisions(InspectionAction::Fail))
+                        .unwrap(),
+                    ResumeRun::Resumed(_)
+                ));
+            } else {
+                db.execute("UPDATE orchestration_task_runs SET state='passed', result=json_object('summary','reviewed') WHERE run_id=?1 AND task_id='produce'", [&run]).unwrap();
+                assert!(matches!(
+                    store
+                        .resume_text_run("owner", &run, &decisions(InspectionAction::Retry))
+                        .unwrap(),
+                    ResumeRun::Resumed(_)
+                ));
+                let retry = store
+                    .claim_text_attempt(&mut quota::DispatchBudget::default(), &[])
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(retry.task.id, "dependent");
+                assert_eq!(retry.number, 2);
+                assert_eq!(retry.completed_dependencies[0].summary, "reviewed");
+            }
+        }
+    }
+
+    #[test]
+    fn plan_dispatch_skips_a_ready_task_with_an_unmet_dependency() {
+        for prerequisite in ["produce", "missing"] {
+            let (db, run, profile) = saved_worker_run();
+            let store = PlanRunStore(&db);
+            pause_running_plan_worker(&db, &run, &profile);
+            db.execute(
+                "UPDATE orchestration_runs
+                 SET definition = json_set(definition, '$.tasks[1].priority', 10,
+                                          '$.tasks[1].dependsOn[0]', ?2)
+                 WHERE id = ?1",
+                params![run, prerequisite],
+            )
+            .unwrap();
+            db.execute(
+                "UPDATE orchestration_task_runs SET state = 'ready'
+                 WHERE run_id = ?1 AND task_id = 'dependent'",
+                [&run],
+            )
+            .unwrap();
+            let mut budget = quota::DispatchBudget::default();
+            let independent = store.claim_text_attempt(&mut budget, &[]).unwrap().unwrap();
+            assert_eq!(independent.task.id, "independent");
+            assert!(
+                store
+                    .finish_text_attempt(&independent, verified_plan_result())
+                    .unwrap()
+            );
+            assert!(
+                store
+                    .claim_text_attempt(&mut budget, &[])
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(matches!(
+                store.attempts("owner", &run, "dependent").unwrap(),
+                AttemptHistory::Found(attempts) if attempts.is_empty()
+            ));
+        }
+    }
+
+    #[test]
+    fn plan_dispatch_still_honors_halt_cancel_and_restart_review() {
+        for intervention in ["halt", "cancel", "restart"] {
+            let (db, run, _) = saved_worker_run();
+            let store = PlanRunStore(&db);
+            let mut budget = quota::DispatchBudget::default();
+            let producer = store.claim_text_attempt(&mut budget, &[]).unwrap().unwrap();
+            match intervention {
+                "halt" => {
+                    AgentControlService::new(&db, &now)
+                        .persist_halt("owner", None)
+                        .unwrap();
+                    store.pause_owner_runs("owner").unwrap();
+                    assert!(
+                        store
+                            .finish_text_attempt(&producer, verified_plan_result())
+                            .unwrap()
+                    );
+                }
+                "cancel" => {
+                    assert!(matches!(
+                        store.cancel("owner", &run, "cancelled").unwrap(),
+                        CancelRun::Found { changed: true, .. }
+                    ));
+                }
+                "restart" => store.recover_interrupted("fixture-restart").unwrap(),
+                _ => unreachable!(),
+            }
+            assert!(
+                store
+                    .claim_text_attempt(&mut budget, &[])
+                    .unwrap()
+                    .is_none()
+            );
+            let view = store.get("owner", &run).unwrap().unwrap();
+            if intervention == "cancel" {
+                assert_eq!(view["status"], "cancelled");
+            } else {
+                assert_eq!(view["status"], "interrupted");
+                assert_eq!(view["paused"], true);
+                assert_eq!(view["tasks"][2]["state"], "ready");
+            }
+        }
+    }
+
+    #[test]
+    fn plan_queue_counts_an_interrupted_run_with_ready_work_only_once() {
+        let (db, run, profile) = saved_worker_run();
+        let store = PlanRunStore(&db);
+        pause_running_plan_worker(&db, &run, &profile);
+        let plan = store.get("owner", &run).unwrap().unwrap()["planId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        db.execute(
+            "WITH RECURSIVE slots(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM slots WHERE n < 7)
+             INSERT INTO orchestration_runs (id, user_id, title, status, max_workers, definition, created_at, updated_at)
+             SELECT 'owner-slot-' || n, 'owner', r.title, 'running', r.max_workers, r.definition, r.created_at, r.updated_at
+             FROM orchestration_runs r CROSS JOIN slots WHERE r.id = ?1",
+            [&run],
+        )
+        .unwrap();
+        set_worker_profile(&db, "owner", &profile);
+        assert!(matches!(
+            store
+                .create_text_run(&Default::default(), "owner", &plan, Some(1))
+                .unwrap(),
+            CreateRun::Full
+        ));
+        assert!(!text_queue_full(&db, "other", None).unwrap());
+
+        db.execute(
+            "WITH RECURSIVE slots(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM slots WHERE n < 56)
+             INSERT INTO orchestration_runs (id, user_id, title, status, max_workers, definition, created_at, updated_at)
+             SELECT 'other-slot-' || n, 'other', r.title, 'running', r.max_workers, r.definition, r.created_at, r.updated_at
+             FROM orchestration_runs r CROSS JOIN slots WHERE r.id = ?1",
+            [&run],
+        )
+        .unwrap();
+        assert!(text_queue_full(&db, "other", None).unwrap());
+        let decision = InspectionDecision {
+            task_id: "produce".into(),
+            decision: InspectionAction::Retry,
+            note: "Inspected the interrupted attempt.".into(),
+        };
+        let ResumeRun::Resumed(resumed) =
+            store.resume_text_run("owner", &run, &[decision]).unwrap()
+        else {
+            panic!("resuming an already counted run does not take a second queue slot");
+        };
+        assert_eq!(resumed["status"], "running");
+        assert_eq!(resumed["tasks"][0]["state"], "ready");
+        assert_eq!(resumed["tasks"][0]["attemptCount"], 1);
+        assert!(text_queue_full(&db, "owner", None).unwrap());
+    }
+
     #[test]
     fn inspection_decision_task_id_has_no_maximum_length() {
         let decision = |task_id: &str, note: &str| InspectionDecision {

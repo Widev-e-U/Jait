@@ -1,0 +1,3 @@
+Use the selected project and its scoped graph to identify an existing blueprint. Read the fixed plan and architecture inputs as bounded regular files beneath that same project. Reuse the bundled plan conversion and architecture link validation with the supplied data. Validate the complete conversion before writing the scan cache through the scoped file writer.
+
+Hold the existing per-project script lock from blueprint selection through cache replacement and build. Run that build within the held lock so a concurrent scan cannot replace its input. Keep the existing ordinary scan and build path and the public refresh response shape. Preserve normal error reporting and avoid changing project state when plan validation fails.

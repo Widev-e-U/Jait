@@ -1,4 +1,4 @@
-//! Chat-only HTTP surface for a browser-approved terminal node.
+//! Chat-only HTTP surface for browser approvals and account-authenticated paired terminals.
 use super::{
     auth::{self, AuthState, Error, response},
     chat::ChatRoutes,
@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     providers::paired_mcp::path_within_root,
-    security::http_auth::{AuthUser, extract_bearer_token},
+    security::http_auth::{AuthUser, extract_bearer_token, verify_auth_token},
     services::{
         node_credentials::{NodeCredentialsService, NodeIdentity},
         projects::{ProjectRecord, ProjectService},
@@ -77,16 +77,48 @@ async fn authorize(State(auth): State<AuthState>, mut request: Request, next: Ne
             .headers()
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok()),
-    )
-    .filter(|value| value.starts_with("jait-terminal-chat-") && value.len() == 62)
-    .map(str::to_owned) else {
+    ) else {
         return auth::denied();
     };
+    // A user session alone never authorizes a remote terminal. Advertise the
+    // extra proof before a returning CLI sends its credential to this route.
+    let proof = request.headers().get("x-jait-node-credential");
+    let (token, owner) = if token.starts_with("jait-terminal-chat-") && token.len() == 62 {
+        if proof.is_some() {
+            return auth::denied();
+        }
+        (token.to_owned(), None)
+    } else {
+        let Some(user) = verify_auth_token(token, &auth.signing_secret()) else {
+            return auth::denied();
+        };
+        let Some(proof) = proof else {
+            let mut denied = auth::denied();
+            denied.headers_mut().insert(
+                header::WWW_AUTHENTICATE,
+                axum::http::HeaderValue::from_static("Jait-Paired-Node"),
+            );
+            return denied;
+        };
+        let Ok(value) = proof.to_str() else {
+            return auth::denied();
+        };
+        if !value.starts_with("jait-node-") || value.len() != 53 {
+            return auth::denied();
+        }
+        (value.to_owned(), Some(user.id))
+    };
+    request.headers_mut().remove("x-jait-node-credential");
     let device = auth
         .with_read_database(move |db| {
-            let Some(NodeIdentity { user_id, node_id }) =
-                NodeCredentialsService::new(Some(db)).resolve_terminal_chat(&token)?
-            else {
+            let credentials = NodeCredentialsService::new(Some(db));
+            let identity = match owner {
+                Some(owner) => credentials
+                    .resolve_active(&token)?
+                    .filter(|identity| identity.user_id == owner),
+                None => credentials.resolve_terminal_chat(&token)?,
+            };
+            let Some(NodeIdentity { user_id, node_id }) = identity else {
                 return Ok(None);
             };
             let Some(user) = UserService::new(db).find_by_id(&user_id)? else {

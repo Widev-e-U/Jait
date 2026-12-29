@@ -210,15 +210,7 @@ fn replace_host(url: &str, allowed_hosts: &[&str], replacement: &str, http_only:
     let Some(host) = parsed.host_str() else {
         return url.to_string();
     };
-    // The url crate reports IPv6 hosts unbracketed ("::1"); the allowed list
-    // (like TS) also carries the bracketed form.
-    let bracketed;
-    let host = if host.contains(':') {
-        bracketed = format!("[{host}]");
-        bracketed.as_str()
-    } else {
-        host
-    };
+    // host_str() already includes the brackets around an IPv6 address.
     if !allowed_hosts
         .iter()
         .any(|allowed| host.eq_ignore_ascii_case(allowed))
@@ -351,6 +343,17 @@ mod tests {
             rewrite_public_url_for_container("http://[::1]:8080/"),
             "http://host.docker.internal:8080/"
         );
+        assert_eq!(
+            rewrite_public_url_for_container("https://[0:0:0:0:0:0:0:1]:8443/app?peer=[::1]"),
+            "https://host.docker.internal:8443/app?peer=[::1]"
+        );
+        for unchanged in [
+            "http://[2001:db8::1]:8080/",
+            "http://[::ffff:127.0.0.1]/",
+            "ws://[::1]:8080/",
+        ] {
+            assert_eq!(rewrite_public_url_for_container(unchanged), unchanged);
+        }
         assert_eq!(
             rewrite_public_url_for_container("http://localhost:3000/127.0.0.1?peer=[::1]"),
             "http://host.docker.internal:3000/127.0.0.1?peer=[::1]"

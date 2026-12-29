@@ -516,6 +516,17 @@ impl MonitoredLoopTools {
         #[cfg(target_os = "linux")]
         let mut prepared = prepared;
         #[cfg(target_os = "linux")]
+        let source = if let Some(gate) = &self.gate {
+            gate.capture_completion_source(
+                &prepared,
+                context.project_root.as_deref(),
+                context.execution_node_id.as_deref(),
+            )
+            .await
+        } else {
+            None
+        };
+        #[cfg(target_os = "linux")]
         if prepared.is_gate_prepared() {
             let plan = prepared.gate_plan()?;
             let Some(gate) = &self.gate else {
@@ -524,14 +535,14 @@ impl MonitoredLoopTools {
                         .into(),
                 );
             };
-            let run = gate
-                .run_gate(
-                    &prepared,
-                    &plan,
-                    context.runtime_mode,
-                    context.gate_cancellation.clone(),
-                )
-                .await?;
+            // Keep the consent and process future out of the caller's review state.
+            let run = Box::pin(gate.run_gate(
+                &prepared,
+                &plan,
+                context.runtime_mode,
+                context.gate_cancellation.clone(),
+            ))
+            .await?;
             prepared.apply_gate(
                 run,
                 chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
@@ -540,6 +551,10 @@ impl MonitoredLoopTools {
         let mut reviewed = prepared
             .review(&self.engine, context.api_keys.as_ref(), signal)
             .await;
+        #[cfg(target_os = "linux")]
+        if let (Some(gate), Some(source)) = (&self.gate, source) {
+            gate.confirm_completion_source(&mut reviewed, source).await;
+        }
         if signal.is_some_and(|signal| signal.is_aborted()) {
             reviewed.apply_cancellation();
         }

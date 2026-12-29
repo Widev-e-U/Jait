@@ -1,4 +1,4 @@
-//! Partial credential-service candidate. No production mount or component credit.
+//! Owner-scoped agent GitHub App registration and installation checks.
 //! Uses the bounded shared database worker, native encrypted secrets and an
 //! explicit outbound effect. Complete host composition remains under review.
 use super::{
@@ -248,14 +248,47 @@ impl PreparedGithubCall {
     }
 }
 
-// Verification retains private state between two sequential requests. Neither
-// the state nor the request wrappers expose credentials through Debug.
+// Verification retains private state between bounded requests. Never derive
+// Debug for this state or the request wrappers.
+enum VerificationPhase {
+    App,
+    Installation {
+        app: Value,
+    },
+    Discover {
+        app: Value,
+        prior: Option<GithubFailure>,
+    },
+}
+
+fn active_for_app(installation: &Value, app: &Value) -> bool {
+    !truthy(&installation["suspended_at"])
+        && installation
+            .get("app_id")
+            .is_none_or(|id| js_string(id) == js_string(&app["id"]))
+}
+
+fn single_active_installation<'a>(list: &'a Value, app: &Value) -> Option<&'a Value> {
+    let mut active = list
+        .as_array()?
+        .iter()
+        .filter(|row| row["id"].is_number() && !truthy(&row["suspended_at"]));
+    let candidate = active.next()?;
+    let id = candidate["id"].as_f64()?;
+    (active.next().is_none()
+        && active_for_app(candidate, app)
+        && id > 0.0
+        && id <= 9_007_199_254_740_991.0
+        && id.fract() == 0.0)
+        .then_some(candidate)
+}
+
 struct VerificationState {
     user: String,
     agent: String,
     stored: Value,
     revision: Value,
-    app: Option<Value>,
+    phase: VerificationPhase,
 }
 pub struct PreparedGithubVerification {
     state: VerificationState,
@@ -1107,23 +1140,49 @@ impl AgentGithubAppService {
     ) -> Result<Value, Error> {
         let service = self.clone();
         let (user, agent) = (user.to_owned(), agent.to_owned());
-        let mut prepared = worker
+        let prepared = worker
             .run(move |db| service.prepare_verification(db, &user, &agent))
             .await
             .map_err(database_error)?;
+        self.complete_verification(worker, effect, prepared)
+            .await
+            .map(|(result, _)| result)
+    }
+
+    /// Keep a test tied to the exact connection we verified, including any
+    /// newly discovered installation. No database job waits on a remote effect.
+    async fn complete_verification(
+        self: &Arc<Self>,
+        worker: &DatabaseWorker,
+        effect: &GithubEffect,
+        mut prepared: PreparedGithubVerification,
+    ) -> Result<(Value, Value), Error> {
         loop {
             let completed = prepared.execute(effect).await;
             let service = self.clone();
-            match worker
-                .run(move |db| service.finish_verification(db, completed))
+            let (progress, revision) = worker
+                .run(move |db| {
+                    let (user, agent) =
+                        (completed.state.user.clone(), completed.state.agent.clone());
+                    let progress = service.finish_verification(db, completed)?;
+                    let revision = if matches!(progress, GithubVerificationProgress::Complete(_)) {
+                        Some(service.revision(db, &user, &agent)?)
+                    } else {
+                        None
+                    };
+                    Ok((progress, revision))
+                })
                 .await
-                .map_err(database_error)?
-            {
+                .map_err(database_error)?;
+            match progress {
                 GithubVerificationProgress::Request(next) => prepared = *next,
-                GithubVerificationProgress::Complete(value) => return Ok(value),
+                GithubVerificationProgress::Complete(value) => {
+                    return Ok((value, revision.expect("completed verification revision")));
+                }
             }
         }
     }
+
     pub fn prepare_verification(
         &self,
         db: &Connection,
@@ -1138,11 +1197,53 @@ impl AgentGithubAppService {
                 agent: agent.into(),
                 stored,
                 revision: self.revision(db, user, agent)?,
-                app: None,
+                phase: VerificationPhase::App,
             },
             request,
         })
     }
+
+    fn discover_installation(
+        &self,
+        db: &Connection,
+        mut state: VerificationState,
+        app: Value,
+        prior: Option<GithubFailure>,
+    ) -> Result<GithubVerificationProgress, Error> {
+        let request = self.signed_get(
+            db,
+            &state.user,
+            &state.agent,
+            &state.stored,
+            "/app/installations?per_page=10",
+        )?;
+        state.phase = VerificationPhase::Discover { app, prior };
+        Ok(GithubVerificationProgress::Request(Box::new(
+            PreparedGithubVerification { state, request },
+        )))
+    }
+
+    fn verification_failure(
+        &self,
+        db: &Connection,
+        mut state: VerificationState,
+        failure: GithubFailure,
+        installation: bool,
+    ) -> Result<GithubVerificationProgress, Error> {
+        let revoked = installation || failure.credential_rejected;
+        if revoked {
+            self.invalidate_token(&state.user, &state.agent);
+        }
+        state.stored["status"] = json!(if revoked { "revoked" } else { "error" });
+        state.stored["lastError"] = json!(failure.message);
+        self.write(db, &state.user, state.stored)?;
+        Err(fail(&if installation {
+            format!("Installation is no longer available: {}", failure.message)
+        } else {
+            failure.message
+        }))
+    }
+
     pub fn finish_verification(
         &self,
         db: &Connection,
@@ -1150,66 +1251,98 @@ impl AgentGithubAppService {
     ) -> Result<GithubVerificationProgress, Error> {
         let CompletedGithubVerification { mut state, result } = completed;
         self.check_revision(db, &state.user, &state.agent, &state.revision)?;
-        let data = match result {
-            Ok(data) => data,
-            Err(failure) => {
-                let installation = state.app.is_some();
-                state.stored["status"] = json!(if installation || failure.credential_rejected {
-                    "revoked"
-                } else {
-                    "error"
-                });
-                state.stored["lastError"] = json!(failure.message);
-                self.write(db, &state.user, state.stored)?;
-                return Err(fail(&if installation {
-                    format!("Installation is no longer available: {}", failure.message)
-                } else {
-                    failure.message
-                }));
-            }
-        };
-        if state.app.is_none() {
-            let id = data
-                .get("id")
-                .map(js_string)
-                .unwrap_or_else(|| "undefined".into());
-            if truthy(&state.stored["appId"]) && id != js_string(&state.stored["appId"]) {
-                state.stored["status"] = json!("error");
-                state.stored["lastError"] = json!(format!(
-                    "Stored App id {} does not match GitHub App {id}",
-                    js_string(&state.stored["appId"])
-                ));
-                self.write(db, &state.user, state.stored)?;
-                return Err(fail(
-                    "Stored App id does not match the private key on GitHub.",
-                ));
-            }
-            state.stored["appId"] = json!(id);
-            for (target, source) in [("appSlug", "slug"), ("appName", "name")] {
-                if let Some(value) = data.get(source) {
-                    state.stored[target] = value.clone();
-                } else {
-                    state.stored.as_object_mut().unwrap().remove(target);
+        let (app, installation) = match std::mem::replace(&mut state.phase, VerificationPhase::App)
+        {
+            VerificationPhase::App => {
+                let data = match result {
+                    Ok(data) => data,
+                    Err(failure) => return self.verification_failure(db, state, failure, false),
+                };
+                let id = data
+                    .get("id")
+                    .map(js_string)
+                    .unwrap_or_else(|| "undefined".into());
+                if truthy(&state.stored["appId"]) && id != js_string(&state.stored["appId"]) {
+                    state.stored["status"] = json!("error");
+                    state.stored["lastError"] = json!(format!(
+                        "Stored App id {} does not match GitHub App {id}",
+                        js_string(&state.stored["appId"])
+                    ));
+                    self.write(db, &state.user, state.stored)?;
+                    return Err(fail(
+                        "Stored App id does not match the private key on GitHub.",
+                    ));
                 }
-            }
-            let slug = data
-                .get("slug")
-                .map(js_string)
-                .unwrap_or_else(|| "undefined".into());
-            state.stored["botLogin"] = json!(format!("{slug}[bot]"));
-            state.app = Some(data);
-            if truthy(&state.stored["installationId"]) {
+                state.stored["appId"] = json!(id);
+                for (target, source) in [("appSlug", "slug"), ("appName", "name")] {
+                    if let Some(value) = data.get(source) {
+                        state.stored[target] = value.clone();
+                    } else {
+                        state.stored.as_object_mut().unwrap().remove(target);
+                    }
+                }
+                let slug = data
+                    .get("slug")
+                    .map(js_string)
+                    .unwrap_or_else(|| "undefined".into());
+                state.stored["botLogin"] = json!(format!("{slug}[bot]"));
+                if !truthy(&state.stored["installationId"]) {
+                    return self.discover_installation(db, state, data, None);
+                }
                 let path = format!(
                     "/app/installations/{}",
                     encode(&js_string(&state.stored["installationId"]))
                 );
                 let request =
                     self.signed_get(db, &state.user, &state.agent, &state.stored, &path)?;
+                state.phase = VerificationPhase::Installation { app: data };
                 return Ok(GithubVerificationProgress::Request(Box::new(
                     PreparedGithubVerification { state, request },
                 )));
             }
-        } else {
+            VerificationPhase::Installation { app } => match result {
+                Err(failure) if failure.status == 404 => {
+                    return self.discover_installation(db, state, app, Some(failure));
+                }
+                Err(failure) => return self.verification_failure(db, state, failure, true),
+                Ok(data) => {
+                    // A direct lookup must confirm the requested installation.
+                    // Never bind an unrelated, suspended or malformed response.
+                    if !(data["id"].is_number() || data["id"].is_string())
+                        || js_string(&data["id"]) != js_string(&state.stored["installationId"])
+                        || !active_for_app(&data, &app)
+                    {
+                        return self.verification_failure(
+                            db,
+                            state,
+                            GithubFailure {
+                                status: 0,
+                                credential_rejected: true,
+                                message: "Invalid or inactive GitHub App installation.".into(),
+                            },
+                            true,
+                        );
+                    }
+                    (app, Some(data))
+                }
+            },
+            VerificationPhase::Discover { app, prior } => {
+                let discovered = result
+                    .ok()
+                    .and_then(|list| single_active_installation(&list, &app).cloned());
+                if discovered.is_none()
+                    && let Some(failure) = prior
+                {
+                    return self.verification_failure(db, state, failure, true);
+                }
+                if discovered.is_some() {
+                    self.invalidate_token(&state.user, &state.agent);
+                }
+                (app, discovered)
+            }
+        };
+        if let Some(data) = installation {
+            state.stored["installationId"] = json!(js_string(&data["id"]));
             for (target, value) in [
                 ("accountLogin", &data["account"]["login"]),
                 ("accountType", &data["account"]["type"]),
@@ -1228,15 +1361,14 @@ impl AgentGithubAppService {
         state.stored["lastVerifiedAt"] = json!(self.now()?);
         state.stored["lastError"] = Value::Null;
         self.write(db, &state.user, state.stored)?;
-        let app = state.app.unwrap();
-        let mut result_app = json!({"id": app.get("id").map(js_string).unwrap_or_else(|| "undefined".into()), "owner": app["owner"]["login"]});
+        let mut result_app = json!({"id":app.get("id").map(js_string).unwrap_or_else(||"undefined".into()), "owner":app["owner"]["login"]});
         for field in ["slug", "name"] {
             if let Some(value) = app.get(field) {
                 result_app[field] = value.clone();
             }
         }
         Ok(GithubVerificationProgress::Complete(
-            json!({"connection":self.get(db, &state.user, &state.agent)?, "app":result_app}),
+            json!({"connection":self.get(db,&state.user,&state.agent)?,"app":result_app}),
         ))
     }
     /// Installation tokens are re-used across the connection test and the agent
@@ -1493,7 +1625,7 @@ impl AgentGithubAppService {
         agent: &str,
     ) -> Result<Value, Error> {
         Ok(self
-            .token_with_revision(worker, effect, user, agent)
+            .token_with_revision(worker, effect, user, agent, None)
             .await?
             .0)
     }
@@ -1505,11 +1637,17 @@ impl AgentGithubAppService {
         effect: &GithubEffect,
         user: &str,
         agent: &str,
+        expected: Option<Value>,
     ) -> Result<(Value, Value), Error> {
         let service = self.clone();
         let (owner, id) = (user.to_owned(), agent.to_owned());
         let prepared = worker
-            .run(move |db| service.prepare_installation_token(db, &owner, &id))
+            .run(move |db| {
+                if let Some(expected) = expected {
+                    service.check_revision(db, &owner, &id, &expected)?;
+                }
+                service.prepare_installation_token(db, &owner, &id)
+            })
             .await
             .map_err(database_error)?;
         if let GithubTokenProgress::Cached(value, revision) = prepared {
@@ -1682,8 +1820,29 @@ impl AgentGithubAppService {
         user: &str,
         agent: &str,
     ) -> Result<Value, Error> {
+        let service = self.clone();
+        let (owner, id) = (user.to_owned(), agent.to_owned());
+        let (verification, revision) = worker
+            .run(move |db| {
+                let stored = service.require_connection(db, &owner, &id)?;
+                let check = stored["status"] != "connected" || !truthy(&stored["installationId"]);
+                let verification = check
+                    .then(|| service.prepare_verification(db, &owner, &id))
+                    .transpose()?;
+                Ok((verification, service.revision(db, &owner, &id)?))
+            })
+            .await
+            .map_err(database_error)?;
+        let revision = match verification {
+            Some(prepared) => {
+                self.complete_verification(worker, effect, prepared)
+                    .await?
+                    .1
+            }
+            None => revision,
+        };
         let (minted, revision) = self
-            .token_with_revision(worker, effect, user, agent)
+            .token_with_revision(worker, effect, user, agent, Some(revision))
             .await?;
         let service = self.clone();
         let (user, agent) = (user.to_owned(), agent.to_owned());
@@ -1727,7 +1886,7 @@ impl AgentGithubAppService {
             return Ok(None);
         }
         let (minted, revision) = self
-            .token_with_revision(worker, effect, user, agent)
+            .token_with_revision(worker, effect, user, agent, None)
             .await?;
         let service = self.clone();
         let (user, agent) = (user.to_owned(), agent.to_owned());
@@ -2050,6 +2209,43 @@ fn js_string(value: &Value) -> String {
             .join(","),
         Value::Object(_) => "[object Object]".into(),
         other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+
+    #[test]
+    fn discovery_requires_one_active_safe_id_for_the_verified_app() {
+        let app = json!({"id":123});
+        let found = json!([{"id":42,"app_id":123,"suspended_at":null},{"id":13,"suspended_at":"yesterday"}]);
+        assert_eq!(single_active_installation(&found, &app).unwrap()["id"], 42);
+        for entries in [
+            json!([]),
+            json!({}),
+            json!([null,{"id":"42"}]),
+            json!([{"id":0}]),
+            json!([{"id":42,"app_id":456}]),
+            json!([{"id":42,"suspended_at":"today"}]),
+            json!([{"id":7},{"id":42}]),
+            json!([{"id":42},{"id":7,"app_id":999}]),
+            json!([{"id":42.1}]),
+            json!([{"id":9_007_199_254_740_992_u64}]),
+        ] {
+            assert!(single_active_installation(&entries, &app).is_none());
+        }
+    }
+
+    #[test]
+    fn discovery_never_treats_an_unrelated_or_suspended_installation_as_verified() {
+        let app = json!({"id":123});
+        assert!(active_for_app(&json!({"id":1,"app_id":"123"}), &app));
+        assert!(!active_for_app(
+            &json!({"id":1,"app_id":123,"suspended_at":"2026-01-02"}),
+            &app
+        ));
+        assert!(!active_for_app(&json!({"id":1,"app_id":456}), &app));
     }
 }
 

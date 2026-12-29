@@ -1275,116 +1275,6 @@ fn thread_port(
     })
 }
 
-fn memory_port(database: DatabaseWorker) -> HostPort<Value> {
-    Arc::new(move |op, args, ctx| {
-        let database = database.clone();
-        let op = op.to_owned();
-        let args = args.clone();
-        let ctx = ctx.clone();
-        Box::pin(async move {
-            database
-                .run(move |db| {
-                    use crate::memory::engine::{MemoryEngine, SaveMemoryInput};
-                    use crate::memory::sqlite_backend::SqliteMemoryBackend;
-                    let engine = MemoryEngine::new(SqliteMemoryBackend::new(db), None);
-                    let fail = |message: String| -> Box<dyn std::error::Error + Send + Sync> {
-                        message.into()
-                    };
-                    match op.as_str() {
-                        "memory.save" => {
-                            let scope = match args["scope"].as_str().unwrap_or("contact") {
-                                "project" => crate::memory::entries::MemoryScope::Project,
-                                "contact" => crate::memory::entries::MemoryScope::Contact,
-                                other => crate::memory::entries::MemoryScope::Other(other.into()),
-                            };
-                            let source = &args["source"];
-                            let entry = engine
-                                .save(SaveMemoryInput {
-                                    scope,
-                                    content: args["content"].as_str().unwrap_or_default().into(),
-                                    source: crate::memory::entries::MemorySource {
-                                        kind: source["type"].as_str().unwrap_or("agent").into(),
-                                        id: source["id"].as_str().unwrap_or_default().into(),
-                                        surface: source["surface"]
-                                            .as_str()
-                                            .unwrap_or("chat")
-                                            .into(),
-                                    },
-                                    expires_at: args["expiresAt"].as_str().map(str::to_owned),
-                                })
-                                .map_err(|e| {
-                                    fail(match e {
-                                        crate::memory::engine::MemoryError::Backend(err) => {
-                                            err.to_string()
-                                        }
-                                        crate::memory::engine::MemoryError::Log(err) => {
-                                            err.to_string()
-                                        }
-                                        crate::memory::engine::MemoryError::Entropy(err) => {
-                                            err.to_string()
-                                        }
-                                    })
-                                })?;
-                            serde_json::to_value(entry).map_err(|e| fail(e.to_string()))
-                        }
-                        "memory.search" => {
-                            let scope = match args["scope"].as_str() {
-                                Some("project") => {
-                                    Some(crate::memory::entries::MemoryScope::Project)
-                                }
-                                Some("contact") => {
-                                    Some(crate::memory::entries::MemoryScope::Contact)
-                                }
-                                Some(other) => {
-                                    Some(crate::memory::entries::MemoryScope::Other(other.into()))
-                                }
-                                None => None,
-                            };
-                            let query = args["query"].as_str().unwrap_or_default();
-                            let mut entries = engine
-                                .search(query, args["limit"].as_f64(), scope.as_ref())
-                                .map_err(|e| fail(e.to_string()))?;
-                            let session_project = |sid: &str| -> Option<String> {
-                                db.query_row(
-                                    "SELECT project_id FROM sessions WHERE id=?1",
-                                    [sid],
-                                    |row| row.get::<_, Option<String>>(0),
-                                )
-                                .ok()
-                                .flatten()
-                            };
-                            let my_project =
-                                session_project(ctx["sessionId"].as_str().unwrap_or_default());
-                            entries.retain(|entry| {
-                                if entry.scope != crate::memory::entries::MemoryScope::Project {
-                                    return true;
-                                }
-                                match (&my_project, session_project(&entry.source.id)) {
-                                    (Some(mine), Some(theirs)) => *mine == theirs,
-                                    (None, None) => true,
-                                    _ => false,
-                                }
-                            });
-                            Ok(json!(
-                                entries
-                                    .iter()
-                                    .map(|e| serde_json::to_value(e).unwrap_or(Value::Null))
-                                    .collect::<Vec<_>>()
-                            ))
-                        }
-                        "memory.forget" => {
-                            let id = args["id"].as_str().unwrap_or_default();
-                            Ok(json!(engine.forget(id).map_err(|e| fail(e.to_string()))?))
-                        }
-                        other => Err(fail(format!("Unknown memory operation: {other}"))),
-                    }
-                })
-                .await
-                .map_err(|e| HostError::Error(e.to_string()))
-        })
-    })
-}
-
 fn calendar_definitions() -> &'static [Value] {
     crate::tools::calendar::metadata()
         .as_array()
@@ -1718,11 +1608,12 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub attachment_db: Option<crate::db::worker::DatabaseWorker>,
     pub meeting_notes_db: Option<crate::db::worker::DatabaseWorker>,
     pub messenger: Option<Arc<MessengerBridge>>,
+    pub reviewed_messenger: Option<Arc<crate::routes::messenger::NativeMessengerService>>,
     pub calendar: Option<Arc<CalendarTools>>,
     pub team_tools: Option<super::team_chat_mount::TeamTools>,
     pub thread_read_db: Option<crate::db::worker::DatabaseWorker>,
     pub thread_control: Option<Arc<crate::routes::threads::ThreadRoutes>>,
-    pub memory_db: Option<DatabaseWorker>,
+    pub memory_db: Option<(DatabaseWorker, super::chat_memory::Binding)>,
     pub conversation_db: Option<DatabaseWorker>,
     pub homeassistant: Option<Arc<super::homeassistant::HomeAssistant>>,
     pub browser_tools: Option<super::browser_tools::BrowserTools>,
@@ -1957,7 +1848,7 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
             "browser.open",
             ConsentLevel::None,
             Risk::Low,
-            "Inspect the shared preview (navigating also requires browser.navigate)",
+            "Inspect the shared browser (opening a URL also requires browser.navigate)",
         ),
         #[cfg(target_os = "linux")]
         permission(
@@ -1972,6 +1863,12 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
             ConsentLevel::Always,
             Risk::Medium,
             "Capture the shared preview and save a new PNG inside the active project",
+        ),
+        permission(
+            "browser.eval",
+            ConsentLevel::Dangerous,
+            Risk::High,
+            "Run reviewed JavaScript in the current isolated public page",
         ),
         permission(
             "browser.click",
@@ -1989,7 +1886,7 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
             "browser.navigate",
             ConsentLevel::Always,
             Risk::Medium,
-            "Navigate within the shared preview's approved origin",
+            "Open an isolated public site or navigate within the approved local preview",
         ),
         permission(
             "browser.snapshot",
@@ -2141,7 +2038,9 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
         );
         permissions.push(permission(
             name,
-            if read {
+            if name == super::query_tools::RESOURCE_WORKER {
+                ConsentLevel::Once
+            } else if read {
                 ConsentLevel::None
             } else {
                 ConsentLevel::Always
@@ -2260,6 +2159,7 @@ fn build_project_tools(
         attachment_db,
         meeting_notes_db,
         messenger,
+        reviewed_messenger,
         calendar,
         browser_tools,
         query_tools,
@@ -2638,14 +2538,15 @@ fn build_project_tools(
     let catalog_disabled = disabled_tools.clone();
     let messenger_registry_definitions = messenger_definitions.clone();
     #[cfg(unix)]
-    let click_reviewer = browser_tools
+    let browser_action_reviewer = browser_tools
         .as_ref()
-        .map(super::browser_tools::BrowserTools::click_reviewer);
+        .map(super::browser_tools::BrowserTools::browser_action_reviewer);
     #[cfg(unix)]
     let browser_operation = browser_tools
         .as_ref()
         .map(super::browser_tools::BrowserTools::operation);
     let (handle_tx, handle_rx) = std::sync::mpsc::channel();
+    let review_cached_status = messenger.is_some() && reviewed_messenger.is_some();
     let start_registry = move || {
         std::thread::Builder::new()
         .name("jait-chat-tools".into())
@@ -2768,8 +2669,10 @@ fn build_project_tools(
                     for definition in messenger_registry_definitions {
                         registry.register(definition.clone(), Rc::new({
                             let tools = Rc::clone(&tools);
+                            let reviewed_messenger = reviewed_messenger.clone();
                             move |definition, input, ctx| {
                                 let tools = Rc::clone(&tools);
+                                let reviewed_messenger = reviewed_messenger.clone();
                                 let name = definition["name"].as_str().unwrap_or_default().to_owned();
                                 let execution = ctx.capabilities.execution().clone();
                                 let cancellation = execution.cancellation.clone();
@@ -2786,6 +2689,11 @@ fn build_project_tools(
                                         result = async {
                                             if name == "messenger.attachment" {
                                                 return save_messenger_attachment(&tools, &input, &execution, &request_signal).await;
+                                            }
+                                            if let Some(native) = &reviewed_messenger
+                                                && crate::routes::messenger::NativeMessengerService::is_cached_status_call(&name, &input)
+                                            {
+                                                return Ok(native.cached_status(&execution.user_id, &signal).await);
                                             }
                                             let identity = json!({"userId": execution.user_id});
                                             tools.execute(&name, &input, &identity, &request_signal).await
@@ -3003,8 +2911,8 @@ fn build_project_tools(
                         );
                     }
                 }
-                if let Some(database) = memory_db {
-                    let port = memory_port(database);
+                if let Some((database, binding)) = memory_db {
+                    let port = super::chat_memory::port(database, binding);
                     for tool in [
                         crate::tools::memory_tools::create_memory_save_tool(
                             port.clone(),
@@ -3060,9 +2968,15 @@ fn build_project_tools(
                                 let input = input.value();
                                 let execution = ctx.capabilities.execution();
                                 let owner = execution.user_id.clone();
-                                let session = conversation_session_only.then(|| execution.session_id.clone());
+                                use crate::tools::conversation::{ConversationScope, execute_mounted};
+                                let session = execution.session_id.clone();
+                                let scope = if conversation_session_only {
+                                    ConversationScope::CurrentChat(session)
+                                } else {
+                                    ConversationScope::OwnerHistory { current_chat: Some(session) }
+                                };
                                 Box::pin(async move {
-                                    crate::tools::conversation::execute_mounted(&database, name, input, owner, session).await
+                                    execute_mounted(&database, name, input, owner, scope).await
                                 })
                             }),
                         );
@@ -3321,6 +3235,7 @@ fn build_project_tools(
         Arc::new(NoTrust),
         delegate,
     )
+    .with_reviewed_cached_status(review_cached_status)
     .with_mcp_reviewer(mcp_reviewer)
     .with_chat_reviewer(chat_reviewer)
     .with_personal_reviewer(personal_reviewer)
@@ -3333,7 +3248,7 @@ fn build_project_tools(
     .with_supervised_team_handoff(supervised_team_handoff);
     #[cfg(unix)]
     let executor = executor
-        .with_click_reviewer(click_reviewer)
+        .with_browser_action_reviewer(browser_action_reviewer)
         .with_browser_operation(browser_operation);
     Ok((turn_tools, Arc::new(executor)))
 }

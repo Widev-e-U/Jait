@@ -4,7 +4,10 @@ use super::{
     ContainerInspect, PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewContainer, Result,
     SandboxKind, authorize_start, create_args, error,
 };
-use crate::{execution::process_runner::ProcessCancellation, routes::preview::HistoryDirection};
+use crate::{
+    execution::process_runner::ProcessCancellation, routes::preview::HistoryDirection,
+    runtime::preview_origin_relay::public_browser_url,
+};
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::Value;
@@ -315,7 +318,49 @@ fn require_rfb_lease(lifetime: &watch::Receiver<()>) -> Result<()> {
     Ok(())
 }
 
+/// Only the trusted bootstrap selects an engine. Each adapter implements the
+/// same private CDP pipe, RFB socket and remote-DNS relay contract. A failed
+/// launch never retries with a different browser or a host process.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum PublicBrowserEngine {
+    #[default]
+    Obscura,
+    Chromium,
+}
+
+impl PublicBrowserEngine {
+    fn configured(value: Option<&std::ffi::OsStr>) -> Result<Self> {
+        match value {
+            None => Ok(Self::default()),
+            Some(name) if name == "obscura" => Ok(Self::Obscura),
+            Some(name) if name == "chromium" => Ok(Self::Chromium),
+            _ => Err(error(
+                "JAIT_RUST_PUBLIC_BROWSER must be obscura or chromium",
+            )),
+        }
+    }
+
+    fn image(self) -> &'static str {
+        match self {
+            Self::Obscura => "jait/sandbox-browser:obscura-0.3.0-v1",
+            Self::Chromium => SandboxKind::Browser.image(),
+        }
+    }
+
+    fn script(self) -> &'static str {
+        match self {
+            Self::Obscura => include_str!("obscura/start.sh"),
+            Self::Chromium => SCRIPT,
+        }
+    }
+}
+
 impl PreviewBrowserLauncher {
+    pub(crate) fn with_public_engine(mut self, setting: Option<&std::ffi::OsStr>) -> Result<Self> {
+        self.public_engine = PublicBrowserEngine::configured(setting)?;
+        Ok(self)
+    }
+
     /// Lease the prepared browser image for a gateway-owned relay. The caller
     /// owns the relay and binds the same origin and authority to both leases.
     pub async fn start_isolated(
@@ -327,7 +372,27 @@ impl PreviewBrowserLauncher {
         authority.authorize_start().await?;
         self.launch_isolated(
             authority,
-            IsolatedLaunch::new(relay_socket, origin, SandboxKind::Browser.image())?,
+            IsolatedLaunch::new(relay_socket, origin, BrowserNetwork::Local)?,
+        )
+        .await
+    }
+
+    /// Only the dedicated public relay belongs here. Neither the destination nor
+    /// any page data is included in Docker arguments or exposed to the shell.
+    pub(crate) async fn start_public(
+        &self,
+        authority: Arc<dyn PreviewBrowserAuthority>,
+        relay_socket: &Path,
+        origin: &Url,
+    ) -> Result<IsolatedPreviewBrowser> {
+        authority.authorize_start().await?;
+        self.launch_isolated(
+            authority,
+            IsolatedLaunch::new(
+                relay_socket,
+                origin,
+                BrowserNetwork::Public(self.public_engine),
+            )?,
         )
         .await
     }
@@ -350,15 +415,30 @@ impl PreviewBrowserLauncher {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BrowserNetwork {
+    Local,
+    Public(PublicBrowserEngine),
+}
+
+impl BrowserNetwork {
+    fn image(self) -> &'static str {
+        match self {
+            Self::Local => SandboxKind::Browser.image(),
+            Self::Public(engine) => engine.image(),
+        }
+    }
+}
+
 struct IsolatedLaunch {
+    network: BrowserNetwork,
     source: String,
-    image: &'static str,
     origin: Url,
     command: [String; 5],
 }
 
 impl IsolatedLaunch {
-    fn new(relay_socket: &Path, origin: &Url, image: &'static str) -> Result<Self> {
+    fn new(relay_socket: &Path, origin: &Url, network: BrowserNetwork) -> Result<Self> {
         let source = relay_socket
             .to_str()
             .filter(|path| !path.contains([',', '"']) && !path.chars().any(char::is_control))
@@ -368,6 +448,27 @@ impl IsolatedLaunch {
                 fs::symlink_metadata(relay_socket).is_ok_and(|info| info.file_type().is_socket())
             })
             .ok_or_else(|| error("Invalid managed preview relay socket path"))?;
+        Ok(Self {
+            source: source.into(),
+            network,
+            origin: origin.clone(),
+            command: Self::command(origin, network)?,
+        })
+    }
+
+    fn command(origin: &Url, network: BrowserNetwork) -> Result<[String; 5]> {
+        if let BrowserNetwork::Public(engine) = network {
+            public_browser_url(origin.as_str())
+                .ok_or_else(|| error("Expected a public HTTP or HTTPS URL"))?;
+            return Ok([
+                "-c",
+                engine.script(),
+                "managed-preview",
+                "public-socks",
+                "1080",
+            ]
+            .map(str::to_owned));
+        }
         let address = match origin.host() {
             Some(Host::Domain("localhost")) => Some("localhost".to_owned()),
             Some(Host::Ipv4(ip)) if ip.is_loopback() => Some(ip.to_string()),
@@ -382,18 +483,13 @@ impl IsolatedLaunch {
         let (address, port) = address
             .zip(port)
             .ok_or_else(|| error("Managed preview requires a local HTTP origin"))?;
-        Ok(Self {
-            source: source.into(),
-            image,
-            origin: origin.clone(),
-            command: [
-                "-c".into(),
-                SCRIPT.into(),
-                "managed-preview".into(),
-                address,
-                port.to_string(),
-            ],
-        })
+        Ok([
+            "-c".into(),
+            SCRIPT.into(),
+            "managed-preview".into(),
+            address,
+            port.to_string(),
+        ])
     }
 
     fn create_args(&self, name: &str, attempt: &str) -> Vec<String> {
@@ -426,7 +522,7 @@ impl IsolatedLaunch {
             "type=bind,source={},target={SOURCE_TARGET},readonly",
             self.source
         ));
-        args.extend(["--entrypoint", ENTRYPOINT, self.image].map(str::to_owned));
+        args.extend(["--entrypoint", ENTRYPOINT, self.network.image()].map(str::to_owned));
         args.extend(self.command.iter().cloned());
         args
     }
@@ -473,6 +569,16 @@ async fn start(
         biased;
         _ = send.closed() => return Err(error("Preview browser startup cancelled")),
         result = async {
+            if matches!(launch.network, BrowserNetwork::Public(_)) {
+                authority.authorize_capture().await?;
+                control.navigate(&launch.origin).await?;
+                let page = control.page_metrics().await?
+                    .filter(|page| public_browser_url(&page.url)
+                        .is_some_and(|url| url.origin() == launch.origin.origin()))
+                    .ok_or_else(|| error("Public browser did not reach the approved origin"))?;
+                authority.authorize_capture().await?;
+                return Ok(Some(page));
+            }
             control.navigate(&launch.origin).await?;
             Ok::<_, crate::tools::core_io::HostError>(control.page_metrics().await.ok().flatten()
                 .filter(|page| super::cdp::can_publish_url(&page.url) && page.url != "about:blank"))
@@ -548,7 +654,7 @@ impl IsolatedInspect {
         let [mount] = self.mounts.as_slice() else {
             return false;
         };
-        self.config.image == launch.image
+        self.config.image == launch.network.image()
             && self.config.user == UID
             && !self.config.tty
             && self.config.open_stdin
@@ -655,6 +761,10 @@ mod tests {
     struct Authority(AtomicUsize);
 
     impl PreviewBrowserAuthority for Authority {
+        fn authorize_capture(&self) -> BoxFuture<'_, Result<()>> {
+            self.authorize_start()
+        }
+
         fn authorize_start(&self) -> BoxFuture<'_, Result<()>> {
             Box::pin(async {
                 self.0
@@ -678,6 +788,7 @@ mod tests {
         pending_create: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
         block_probe: bool,
         fail_navigation: bool,
+        public_landing: Option<&'static str>,
         wrong_label: bool,
         wrong_id: bool,
         publish_port: bool,
@@ -750,6 +861,7 @@ mod tests {
                 self.probing.clone(),
                 self.block_probe,
                 self.fail_navigation,
+                self.public_landing,
             )))
         }
 
@@ -758,7 +870,9 @@ mod tests {
         }
     }
 
-    struct Probe(Arc<Notify>, bool, bool);
+    const PUBLIC_URL: &str = "https://example.com/start?opaque=secret";
+
+    struct Probe(Arc<Notify>, bool, bool, Option<&'static str>);
 
     impl PreviewPipeControl for Probe {
         fn probe(&mut self) -> BoxFuture<'_, Result<()>> {
@@ -773,7 +887,12 @@ mod tests {
 
         fn navigate<'a>(&'a mut self, url: &'a Url) -> BoxFuture<'a, Result<()>> {
             Box::pin(async move {
-                assert_eq!(url.as_str(), "http://[::1]:8000/home");
+                let expected = if self.3.is_some() {
+                    PUBLIC_URL
+                } else {
+                    "http://[::1]:8000/home"
+                };
+                assert_eq!(url.as_str(), expected);
                 if self.2 {
                     return Err(error("Startup navigation failed"));
                 }
@@ -782,7 +901,12 @@ mod tests {
         }
 
         fn page_metrics(&mut self) -> BoxFuture<'_, Result<Option<PreviewPageMetrics>>> {
-            Box::pin(async { Ok(None) })
+            Box::pin(async {
+                Ok(self.3.map(|url| PreviewPageMetrics {
+                    url: url.into(),
+                    title: "Public page".into(),
+                }))
+            })
         }
     }
 
@@ -791,8 +915,8 @@ mod tests {
         let launcher =
             PreviewBrowserLauncher::new(engine.clone(), Path::new("/run/docker.sock")).unwrap();
         let launch = IsolatedLaunch {
+            network: BrowserNetwork::Local,
             source: "/state/relay/origin.sock".into(),
-            image: SandboxKind::Browser.image(),
             origin: Url::parse("http://[::1]:8000/home").unwrap(),
             command: [
                 "-c".into(),
@@ -820,6 +944,85 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(*engine.removed.lock().unwrap(), [ID]);
+    }
+
+    #[test]
+    fn public_browser_selection_is_explicit_and_local_previews_do_not_switch() {
+        use PublicBrowserEngine as Engine;
+        let select = |name: &str| Engine::configured(Some(std::ffi::OsStr::new(name)));
+        assert_eq!(Engine::configured(None).unwrap(), Engine::Obscura);
+        assert_eq!(select("obscura").unwrap(), Engine::Obscura);
+        assert_eq!(select("chromium").unwrap(), Engine::Chromium);
+        for unknown in ["", "auto", "latest", "/bin/sh", "chromium --no-sandbox"] {
+            assert!(select(unknown).is_err());
+        }
+        let public = BrowserNetwork::Public(Engine::Obscura);
+        assert_eq!(public.image(), "jait/sandbox-browser:obscura-0.3.0-v1");
+        assert_ne!(public.image(), BrowserNetwork::Local.image());
+        assert_eq!(BrowserNetwork::Local.image(), Engine::Chromium.image());
+        let target = Url::parse(PUBLIC_URL).unwrap();
+        let cmd = IsolatedLaunch::command(&target, public).unwrap();
+        assert_eq!(cmd[1], Engine::Obscura.script());
+        assert!(cmd[1].contains("socks5h://127.0.0.1:1080"));
+        assert!(cmd[1].contains("--host 127.0.0.1"));
+        assert!(!cmd[1].contains("allow-private-network"));
+        assert!(!cmd[1].contains("chromium"));
+        assert!(!cmd.iter().any(|arg| arg.contains("example.com")));
+        let alternative = BrowserNetwork::Public(Engine::Chromium);
+        assert_eq!(
+            IsolatedLaunch::command(&target, alternative).unwrap()[1],
+            SCRIPT
+        );
+    }
+
+    #[test]
+    fn public_browser_command_is_distinct_and_url_free() {
+        let local = Url::parse("http://[::1]:8000/home").unwrap();
+        let public = Url::parse(PUBLIC_URL).unwrap();
+        assert!(
+            IsolatedLaunch::command(&local, BrowserNetwork::Public(Default::default())).is_err()
+        );
+        assert!(IsolatedLaunch::command(&public, BrowserNetwork::Local).is_err());
+        let command =
+            IsolatedLaunch::command(&public, BrowserNetwork::Public(Default::default())).unwrap();
+        assert_eq!(command[3..], ["public-socks", "1080"]);
+        assert!(
+            command
+                .iter()
+                .all(|arg| !arg.contains("example.com") && !arg.contains("opaque"))
+        );
+        assert!(SCRIPT.contains("--proxy-server=socks5://127.0.0.1:"));
+        assert!(SCRIPT.contains("--proxy-bypass-list=<-loopback>"));
+        assert!(!SCRIPT.contains("--ignore-certificate-errors"));
+    }
+
+    #[tokio::test]
+    async fn public_browser_requires_a_confirmed_document_and_current_authority() {
+        for (landing, checks, accepted) in [
+            ("https://example.com/welcome", 6, true),
+            ("https://other.example.com/", 6, false),
+            ("http://example.com/", 6, false),
+            ("https://user@example.com/", 6, false),
+            ("about:blank", 6, false),
+            ("https://example.com/", 4, false),
+        ] {
+            let (engine, launcher, mut launch) = fixture(Engine {
+                public_landing: Some(landing),
+                ..Engine::default()
+            });
+            launch.network = BrowserNetwork::Public(Default::default());
+            launch.origin = Url::parse(PUBLIC_URL).unwrap();
+            launch.command = IsolatedLaunch::command(&launch.origin, launch.network).unwrap();
+            let result = launcher
+                .launch_isolated(Arc::new(Authority(AtomicUsize::new(checks))), launch)
+                .await;
+            assert_eq!(result.is_ok(), accepted, "{landing} with {checks} checks");
+            if let Ok(mut browser) = result {
+                assert_eq!(browser.take_initial_page().unwrap().url, landing);
+                browser.stop().await.unwrap();
+            }
+            assert_removed(&engine).await;
+        }
     }
 
     #[tokio::test]

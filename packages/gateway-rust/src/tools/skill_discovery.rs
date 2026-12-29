@@ -51,6 +51,7 @@ pub fn search_with_collator(
     let trimmed = js_trim(query);
     let normalized = trimmed.strip_prefix('/').unwrap_or(trimmed).to_lowercase();
     let words: Vec<_> = WORDS.split(&normalized).filter(|w| !w.is_empty()).collect();
+    let native: Vec<_> = crate::services::thread_router::core_skill_topics(&normalized).collect();
     let mut found: Vec<_> = skills
         .iter()
         .filter(|s| s.enabled)
@@ -58,8 +59,14 @@ pub fn search_with_collator(
             let exact =
                 skill.id.to_lowercase() == normalized || skill.name.to_lowercase() == normalized;
             let text = format!("{} {} {}", skill.id, skill.name, skill.description).to_lowercase();
-            let score = if exact {
-                10000
+            let score = if skill.id == normalized
+                && crate::services::thread_router::is_core_skill(&skill.id)
+            {
+                words.len() + 3
+            } else if exact {
+                words.len() + 2
+            } else if native.contains(&skill.id.as_str()) {
+                words.len() + 1
             } else {
                 words.iter().filter(|w| text.contains(**w)).count()
             };
@@ -232,6 +239,41 @@ mod tests {
             } else {
                 Ok("untrusted instructions".into())
             }
+        }
+    }
+    #[test]
+    fn core_workflows_precede_task_matches_but_not_explicit_searches() {
+        let mut skills = [
+            skill("himalaya", "Himalaya", "Posteingang prüfen"),
+            skill("email", "email", "Read your email"),
+        ];
+        assert_eq!(
+            search_installed_skills(&skills, "Posteingang prüfen", Some(1.0))[0].id,
+            "email"
+        );
+        assert_eq!(
+            search_installed_skills(&skills, "/himalaya", Some(1.0))[0].id,
+            "himalaya"
+        );
+        skills[1].enabled = false;
+        assert_eq!(
+            search_installed_skills(&skills, "Posteingang prüfen", Some(1.0))[0].id,
+            "himalaya"
+        );
+    }
+    #[test]
+    fn exact_core_id_precedes_conflicting_plugin_names() {
+        for id in crate::services::thread_router::core_skill_ids() {
+            let name = id.to_uppercase();
+            let skills = [
+                skill("aaa", &name, ""),
+                skill(&name, &name, ""),
+                skill(id, id, ""),
+            ];
+            assert_eq!(
+                search_installed_skills(&skills, &format!("/{name}"), Some(1.0))[0].id,
+                id
+            );
         }
     }
     #[test]

@@ -18,7 +18,8 @@ pub(super) fn valid(source: &Value) -> bool {
                 source.as_object().unwrap().len() == 5
                     && source["collection"].as_str().is_some_and(label)
                     && source["unit"].as_str().is_some_and(|s| {
-                        !s.trim().is_empty() && s.trim().encode_utf16().count() <= 32
+                        let unit = crate::text::js_trim(s);
+                        !unit.is_empty() && unit.encode_utf16().count() <= 32
                     })
                     && source["completedWhen"].as_object().is_some_and(|m| {
                         !m.is_empty()
@@ -280,11 +281,18 @@ impl ChatLoopService<'_> {
 }
 #[test]
 fn progress_sources() {
-    let dir = std::env::temp_dir().join(format!("loop-test-{}", std::process::id()));
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/disposable")
+        .join(format!("loop-source-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("data.json");
     let src = json!({"type":"json","path":"data.json","collection":"rows","completedWhen":{"status":"done"},"unit":"rows"});
     assert!(read(&dir, &src).is_none());
+    let mut unit_check = src.clone();
+    unit_check["unit"] = json!("\u{feff}");
+    assert!(!valid(&unit_check));
+    unit_check["unit"] = json!("\u{85}");
+    assert!(valid(&unit_check));
     std::fs::write(&path, r#"{"rows":[{"status":"done"},{}]}"#).unwrap();
     assert_eq!(read(&dir, &src).unwrap().completed, 1);
     assert!(!valid(&json!({"type":"file","path":"../data.json"})));
@@ -323,3 +331,6 @@ fn progress_sources() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(test)]
+mod tests;

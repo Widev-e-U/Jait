@@ -20,13 +20,17 @@ export function browserPageUrl(value: unknown): string | null {
   }
 }
 
+export function browserCaptureSuppressed(data?: Record<string, unknown>): boolean {
+  return data?.captureSuppressed === true || data?.secretSafe === true || record(data?.browserSession).secretSafe === true
+}
+
 export function getBrowserActivity(tool: string, args: Record<string, unknown>, data?: Record<string, unknown>) {
   const payload = data ?? {}
-  const session = record(payload.browserSession)
-  const suppressed = payload.captureSuppressed === true || payload.secretSafe === true || session.secretSafe === true
-  const snapshot = text(payload.snapshot)
-  const title = text(payload.title) || /^Title:\s*(.+)$/m.exec(snapshot)?.[1]?.trim() || ''
-  const url = browserPageUrl(payload.url ?? args.url ?? /^URL:\s*(.+)$/m.exec(snapshot)?.[1])
+  const suppressed = browserCaptureSuppressed(payload)
+  const snapshot = suppressed ? '' : text(payload.snapshot)
+  const title = suppressed ? '' : text(payload.title) || /^Title:\s*(.+)$/m.exec(snapshot)?.[1]?.trim() || ''
+  const url = suppressed ? null : browserPageUrl(payload.url) ?? browserPageUrl(payload.documentUrl)
+    ?? browserPageUrl(/^URL:\s*(.+)$/m.exec(snapshot)?.[1]) ?? browserPageUrl(args.url)
   const elements = suppressed || !Array.isArray(payload.interactiveElements) ? [] : payload.interactiveElements.flatMap((value) => {
     const element = record(value)
     const label = text(element.name) || text(element.text) || text(element.placeholder) || text(element.selector)
@@ -41,5 +45,5 @@ export function getBrowserActivity(tool: string, args: Record<string, unknown>, 
   const notice = suppressed
     ? 'Page capture is hidden while this browser session is secret-safe.'
     : obstruction.hasModal === true ? `Dialog open${text(obstruction.activeDialogTitle) ? `: ${text(obstruction.activeDialogTitle)}` : ''}` : ''
-  return { title, url, target: suppressed ? '' : target, elements, suppressed, notice, textPreview: suppressed ? '' : text(payload.textPreview), snapshot: suppressed ? '' : snapshot }
+  return { title, url, target: suppressed ? '' : target, elements, suppressed, notice, textPreview: suppressed ? '' : text(payload.textPreview), snapshot }
 }

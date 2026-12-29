@@ -482,6 +482,61 @@ pub async fn call_jait_llm_completion_with_reasoning(
     reasoning_effort: Option<&str>,
     cancel: &ProcessCancellation,
 ) -> Result<String, String> {
+    let data = completion_response(
+        llm,
+        messages,
+        max_tokens,
+        temperature,
+        session_id,
+        reasoning_effort,
+        cancel,
+    )
+    .await?;
+    completion_text(&data, &llm.openai_model)
+}
+
+pub(crate) async fn call_private_jait_llm_completion(
+    llm: &ResolvedJaitLlmConfig,
+    messages: Vec<Value>,
+    max_tokens: Option<u32>,
+    temperature: Option<f64>,
+    session_id: &str,
+    cancel: &ProcessCancellation,
+) -> Result<String, String> {
+    let data = completion_response(
+        llm,
+        messages,
+        max_tokens,
+        temperature,
+        session_id,
+        None,
+        cancel,
+    )
+    .await?;
+    if matches!(
+        data["choices"][0]["finish_reason"].as_str(),
+        Some("length" | "content_filter")
+    ) {
+        return Err("Incomplete completion".into());
+    }
+    if data["choices"][0]["message"]["refusal"]
+        .as_str()
+        .is_some_and(|text| !text.is_empty())
+    {
+        return Err("Provider refused completion".into());
+    }
+    completion_text(&data, &llm.openai_model)
+}
+
+async fn completion_response(
+    llm: &ResolvedJaitLlmConfig,
+    messages: Vec<Value>,
+    max_tokens: Option<u32>,
+    temperature: Option<f64>,
+    session_id: &str,
+    reasoning_effort: Option<&str>,
+    cancel: &ProcessCancellation,
+) -> Result<Value, String> {
     let url = completion_url(&llm.openai_base_url)?;
     let config:LlmRequestConfig=serde_json::from_value(json!({"backend":llm.backend,"openaiApiKey":llm.openai_api_key,"openaiBaseUrl":llm.openai_base_url})).map_err(|_|"Invalid LLM configuration")?;
     let protocol = if llm.backend == JaitBackend::OpenCodeGo
@@ -532,12 +587,11 @@ pub async fn call_jait_llm_completion_with_reasoning(
             .json(&body);
         let data = bounded_completion_json(request).await?;
         // Chat Completions responses already carry `choices`; only the other shapes are translated.
-        let data = if protocol == Protocol::ChatCompletions {
-            data
+        if protocol == Protocol::ChatCompletions {
+            Ok(data)
         } else {
-            completion(&data, protocol).map_err(|_| "Invalid LLM completion".to_string())?
-        };
-        completion_text(&data, &llm.openai_model)
+            completion(&data, protocol).map_err(|_| "Invalid LLM completion".to_string())
+        }
     };
     tokio::select! {biased; _=cancel.wait_cancelled()=>Err("LLM request cancelled".into()), result=operation=>result}
 }
@@ -545,6 +599,81 @@ pub async fn call_jait_llm_completion_with_reasoning(
 #[cfg(test)]
 mod orchestration_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn private_completion_rejects_incomplete_and_refused_results() {
+        let app = axum::Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(|axum::Json(request): axum::Json<Value>| async move {
+                let mut choice = json!({
+                    "message": {"content": r#"{"result":"Fixture result","note":"Fixture checkpoint"}"#}
+                });
+                let options = &request["messages"][0]["content"];
+                if let Some(reason) = options["reason"].as_str() {
+                    choice["finish_reason"] = json!(reason);
+                }
+                if let Some(options) = options.as_object()
+                    && options.contains_key("refusal")
+                {
+                    choice["message"]["refusal"] = options["refusal"].clone();
+                }
+                axum::Json(json!({"choices":[choice]}))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let llm = ResolvedJaitLlmConfig {
+            backend: JaitBackend::OpenAi,
+            openai_api_key: "offline-fixture".into(),
+            openai_base_url: format!("http://{address}/v1"),
+            openai_model: "fixture-model".into(),
+            context_window: 8192.,
+            num_ctx: None,
+        };
+        let cancel = ProcessCancellation::default();
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            for (reason, refusal, error) in [
+                (Some("content_filter"), None, Some("Incomplete completion")),
+                (Some("length"), None, Some("Incomplete completion")),
+                (Some("stop"), Some(Value::Null), None),
+                (Some("stop"), Some(json!("")), None),
+                (None, None, None),
+                (
+                    Some("stop"),
+                    Some(json!("Provider refusal fixture")),
+                    Some("Provider refused completion"),
+                ),
+            ] {
+                let mut options = json!({"reason":reason});
+                if let Some(refusal) = refusal {
+                    options["refusal"] = refusal;
+                }
+                let response = call_private_jait_llm_completion(
+                    &llm,
+                    vec![json!({"role":"user","content":options})],
+                    Some(3000),
+                    Some(0.0),
+                    "fixture-session",
+                    &cancel,
+                )
+                .await;
+                if let Some(error) = error {
+                    assert_eq!(response.unwrap_err(), error);
+                } else {
+                    assert_eq!(
+                        response.unwrap(),
+                        r#"{"result":"Fixture result","note":"Fixture checkpoint"}"#
+                    );
+                }
+            }
+        })
+        .await
+        .unwrap();
+        server.abort();
+    }
+
     #[tokio::test]
     async fn provider_orchestration_completion_cancels_body_and_go_headers() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};

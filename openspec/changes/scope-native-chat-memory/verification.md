@@ -1,0 +1,63 @@
+# Chat memory scope review
+
+Inspections `c7581ed0-41ed-42cb-b90f-a32cf889301e`, `fa308d7d-cfb0-4fbf-a600-14c4cf4bd605`, `cae0fad0-2b18-4729-b994-0e32a236b39c` and `7ab03ace-52fd-42f5-9487-33e65d17068f` traced the [tool adapter](../../../packages/gateway-rust/src/tools/memory_tools.rs), [execution context](../../../packages/gateway-rust/src/runtime/chat_tools.rs), [replacement and ranking](../../../packages/gateway-rust/src/memory/engine.rs) and [SQLite backend](../../../packages/gateway-rust/src/memory/sqlite_backend.rs). The tool wraps the caller's session as the source. Originally a contact search passed every owner, a missing project lookup matched a personal session and a foreign record could win a limited search before filtering. The unscoped save looked for similar content in all projects. The mounted forget operation used only the ID.
+
+Inspections `b37cb118-0c89-45c1-aa2d-33c174778323`, `3cf92aa2-a153-46e0-ad6b-c52453063291`, `cddb6898-94b4-4ef4-94ec-e078b41c7a89` and `60d4261f-72f8-4516-917e-e2b3ddb2e999` traced the [session](../../../packages/gateway-rust/src/services/sessions.rs) and [project](../../../packages/gateway-rust/src/services/projects.rs) rules, both chat settings registrations, [interactive tools](../../../packages/gateway-rust/src/runtime/tools_mount.rs) and [channel execution](../../../packages/gateway-rust/src/runtime/channels_mount.rs). The separate [reminder routes](../../../packages/gateway-rust/src/routes/reminders.rs) already check chat ownership for engine deletion. Imported sources and multi-store erasure need their own review. No live user data was used.
+
+Strict OpenSpec validation passed before implementation in execution `44d0e6e2-ea12-4301-84b8-fcfbad0f033a` on `term-01a2c137-cb08-74c6-b91f-a357b5818e3b`.
+
+## Implementation prepared for the gateway
+
+Executions `6f2cdcbe-88e8-4cde-bffe-7b43498093f5`, the storage test preparation and `10471a71-827e-4f6b-ac31-9f721316e873` prepared the scoped memory module, four migrated database tests and two tool execution tests. Execution `992932d9-99c7-41a2-8fb1-47c12aad8431` formatted the [patch](../../../.jait/artifacts/bible-memory-01a2bd25/memory.patch) and checked that it applies. It is staged outside the working sources to preserve the input to the current queue comparison.
+
+Inspection `d6ac5353-fdb0-45eb-8ce1-ef3cf7f46c83` traced the two chat registrations, the interactive tools mount, local channel admission and the paired provider grant. The tool still passes the authenticated owner and chat. The new port checks the live binding in the database worker before the engine runs. Only search can include an explicitly shared project source. Replacement and cleanup use writable candidates. The paired repository fallback has no registered project identity and limits project matches to the same session. Execution `f1efb9e5-ba3d-4668-835a-68ee0a3c3a48` checked the patch again and located the separate memory storage, tool and reminder controls.
+
+The first focused compile in `6d861954-a110-46bf-b29f-0d9fab825d03` used nightly against cached stable libraries and stopped before running any test. The [storage probe](../../../.jait/artifacts/bible-memory-01a2bd25/probe.py) uses the scoped engine operations and SQL with cached gateway dependencies. It omits dispatcher and port checks. These need a gateway build.
+
+## Scoped database results
+
+Execution `26a1d8d4-19f3-4415-9b62-ec033f98184f` on `term-01a2c13d-547d-72f4-adfc-4d70aab3dc0f` passed [four Rust database tests](../../../.jait/artifacts/bible-memory-01a2bd25/storage-stable.log) with stable Rust and the migrated in-memory database. The allowed result won a one-item search despite better foreign matches. Tests covered owner preferences across projects, explicit project sharing, unsharing, membership removal, missing sources, unregistered paths, unknown scopes, failed writes and revoked project access. Independent SQL reads compared IDs, sources and contents before and after denied deletes, similar saves, replacement, authorized deletion and expiration cleanup.
+
+Inspections `dca8108f-7fbb-46a0-8e0e-27319ee4caf9`, `9e3effc4-d059-47e3-8e30-bfcaf65d7d58`, `1235bdd8-a289-461b-b7fd-83cdc4cf99eb` and `5040e261-fdf7-4796-a588-c395f998e4a3` traced the [executor](../../../packages/gateway-rust/src/security/consent_executor.rs), [pending approval events](../../../packages/gateway-rust/src/security/consent_manager.rs) and [database worker](../../../packages/gateway-rust/crates/db/src/db/worker.rs). The executor checks both owner and session and applies tool restrictions before consent. The worker skips abandoned queued jobs. The database operation must still reject a changed binding after approval.
+
+## Native registration and review
+
+Execution `067fa240-84e3-4bc0-af97-95147a209073` added a seventh case. It starts a guarded deletion on an owner's cross-project preference, waits for a consent event, moves the session, then approves and checks the stored rows. The target would still be visible in the new project. Checking the target without checking caller identity and project would allow the deletion. Inspection `90aeb4f8-80f7-4ae1-828a-86610a9d8160` verified that database operation failures are reported without internal error details.
+
+Execution `01129b6b-2691-489b-aadc-e636526ec0b9` applied the [native port](../../../packages/gateway-rust/src/runtime/chat_memory.rs) and [seven tests](../../../packages/gateway-rust/src/runtime/chat_memory/tests.rs), checked formatting and whitespace, and recorded [16 input hashes](../../../.jait/artifacts/bible-memory-01a2bd25/inputs.sha256). The module hash matches the storage probe. Inspection `980eb235-406b-410f-9377-0d4ef1940b57` checked both [chat settings paths](../../../packages/gateway-rust/src/runtime/chat_settings.rs), direct tools and channel registrations. The [registry](../../../packages/gateway-rust/src/runtime/chat_tools.rs) passes the authenticated identity. The stored source now comes from the verified session and candidate filtering happens in the transaction before ranking or replacement.
+
+The [review gate](../../../.jait/artifacts/bible-memory-01a2bd25/reviews.log) failed in `cbd42237-c691-4f7b-bdbc-45ecfeac593e`. Sixteen records are stale. The native tool mount changed for the direct tool execution route. Its review depends on the floor plan root comparison. The binary selection now includes that case, disabled tools and restored access. No review digests were rewritten.
+
+## Reference controls and compile blocker
+
+Execution `60ff7d82-117f-43a1-a859-06506c1608fc` on `term-01a2c143-63dd-7cf9-93d9-d7998aeab779` passed [23 TypeScript tests](../../../.jait/artifacts/bible-memory-01a2bd25/reference.log) covering memory service, tools, scoring and provenance. Execution `f00b7b6a-011d-44f1-bfdd-9610c9713d15` on `term-01a2c066-39e4-75fd-b5e5-7423527fb7e2` matched all 50 selected inputs but [failed to compile the Rust test executable](../../../.jait/artifacts/bible-memory-01a2bd25/library.log). The code graph service test passed a borrowed JSON value to a method requiring an owned value. No Rust scenarios ran. Inspections `7828c8d3-cea6-41ae-a6f4-998774fd2ff8` and `0d963d2e-3f6b-4476-ad17-cdd0f5a4affc` found that the live test already had the required correction. The next batch includes the native reminder tests.
+
+## Concurrent target checks
+
+Execution `79fc2310-afbe-4dee-ab70-1883fca447d7` detected concurrent changes in two tracked inputs. Inspections `9cfe2857-2cf7-4f20-a521-e13f362cdc7d` and `56d31c2a-991a-45ba-80e1-0ba3a3eda3b8` compared the frozen versions with current source. The direct tool route now rejects an SSH selector for a device request. The consent executor rejects conflicting targets and unavailable SSH terminal execution before dispatch. Preserve these independent safeguards and include their denial test with the next integrated batch. At inspection, the other 65 selected inputs still matched the frozen source.
+
+## Paired grant regression
+
+Execution `11c3ac28-3d40-4952-9578-f1a7efbc7f08` on `term-01a2c066-39e4-75fd-b5e5-7423527fb7e2` [passed 149 cases and failed one](../../../.jait/artifacts/bible-reminders-01a2bd25/library.log). All seven scoped memory tests and the owner-only reminder storage case passed on that snapshot. The paired test required both a paused profile and a restricted active profile to resolve no scope. Two input changes also prevented using that run for current sign-off.
+
+Inspections `d40ab039-0878-41ec-bdcf-1c09b5978635`, `573a856d-bba9-4724-851d-f84163fd58c1` and `2aa83459-9b77-4d6f-a300-fbca29d07f30` traced the [profile limits](../../../packages/gateway-rust/src/services/team_handoff_authority.rs), [paired tool predicates](../../../packages/gateway-rust/src/providers/paired_mcp.rs) and [actual dispatcher](../../../packages/gateway-rust/src/runtime/channels_mount.rs). A paused or missing profile fails the binding check. A narrower tool list makes the old grant stale. A fresh grant retains supervision and the consent session with restricted tool access. The dispatcher checks the live grant and the requested tool before opening a memory port.
+
+Execution `39216ee2-0c4f-4f48-a3b0-a6abc3e1551e` passed [strict validation](../../../.jait/artifacts/bible-reminders-01a2bd25/targets/paired-spec.log) before `6b82d6cf-206f-4d0d-a799-8bac63bd0ac6` separated those cases. Execution `495e158c-17b9-472d-aaf1-ce18cf7c97a8` compared the production section of the mount byte for byte with the reviewed input, checked formatting and recorded [26 inputs](../../../.jait/artifacts/bible-reminders-01a2bd25/targets/inputs.sha256). No authorization code changed in this correction.
+
+## Verified mounted memory and paired grant cases
+
+Execution `cac6fe8c-c757-4fd2-b4e4-535f906ff398` on `term-01a2c066-39e4-75fd-b5e5-7423527fb7e2` passed [156 gateway library tests](../../../.jait/artifacts/bible-reminders-01a2bd25/targets/library.log). All 60 selected inputs matched before and after the run.
+
+The seven scoped memory cases include an executor call with forged project and source fields, a denied foreign deletion, a permitted save and deletion, an approval followed by a project change and a worker request against an archived, moved, removed or reassigned session. The tests compared stored rows after denial. Inspection `6f15d7bd-80a7-441f-910d-ed3a5833a3e4` checked those assertions and the recorded grant results. The paired scope case passed for stale grants, paused and deleted profiles, fresh supervised restrictions, owner halt and ambiguous bindings. The tests for disabled tools, session and owner revocation, paired allowlists and rejected SSH selectors also passed.
+
+This verifies the native registry and stored authority checks. It does not establish a live device workflow, agent-specific record sharing or ownership for sources with no chat history. The direct-tool review still requires the separate binary floor plan comparison.
+
+## Direct tool review boundary
+
+Inspection `14834a3b-d328-4bf0-a491-2ad2e5eadfc9` compared the shared tool mount with the current checkout base. The memory registration now takes the authenticated session binding, the paired authority predicate is visible to the memory module and remote requests reject conflicting SSH inputs. The revised paired profile test changes no live permissions. The [binary comparison](../../../packages/gateway-rust/tests/binary_floorplan.rs) checks omitted and blank roots through authenticated tool dispatch, including consent and a different-root denial. Inspections `d1794fdb-a276-46d7-ad01-528847f8f89d` and `5494e5b6-bf00-45a0-a32d-ac20115737ed` traced the reference route, session access, consent and floor plan service.
+
+The repository [review check](../../../.jait/artifacts/bible-reminders-01a2bd25/deletion/reviews.log) exited 1 in `fc302a2c-08d3-4b57-9ed8-338ea04358de`. The output formatter also rejected trailing text. Execution `0ef7cc10-983c-4a81-9d6b-284ab7f872d5` read the saved JSON and confirmed 17 stale records. The direct tool execution review names the shared tool mount. A passing library test cannot restore review credit. The review file has not been changed.
+
+## Reference tool comparison
+
+Execution `25cf4e6c-7fbd-4008-ac90-2e702944f560` on `term-01a2c15b-5334-7fd4-99d9-f6d896f98190` passed the [TypeScript fixture](../../../.jait/artifacts/bible-reminders-01a2bd25/deletion/floorplan-reference.log). The reference rejected missing authentication and a foreign session before consent. After approval, an omitted root returned the session fixture map and a blank root returned `A project is required.` The Rust binary comparison and review gate remain separate.

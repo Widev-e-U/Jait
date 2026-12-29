@@ -149,6 +149,52 @@ impl ProviderUsageService {
 mod tests {
     use super::*;
     use crate::db::worker::DatabaseWorker;
+
+    #[tokio::test]
+    async fn vibe_monthly_limits_distinguish_exhaustion_and_overage() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        let db = DatabaseWorker::new(db, std::num::NonZeroU16::new(4).unwrap()).unwrap();
+        let service = ProviderUsageService::new(db.clone(), None);
+        let reset = "2027-01-01T00:00:00.000Z";
+        for (used, payg, expected, overage) in [
+            (89, false, "allowed", false),
+            (90, false, "allowed_warning", false),
+            (100, false, "rejected", false),
+            (100, true, "allowed_warning", false),
+            (110, true, "allowed_warning", true),
+            (110, false, "rejected", false),
+        ] {
+            service.record_subscription(
+                "test-vibe".into(),
+                "mistral-vibe".into(),
+                json!({"status":"ready","budget":{"usagePercentage":used,"paygEnabled":payg,"resetAt":reset},"plan":{"title":"Trial"}}),
+            ).await.unwrap();
+            let row = db.run(|db| {
+                let mut statement = db.prepare(
+                    "SELECT rate_limit_type,status,utilization,resets_at,is_using_overage,json_extract(raw_json,'$.planType')
+                     FROM provider_usage WHERE account_id='test-vibe' AND provider_type='mistral-vibe'"
+                )?;
+                let row = statement.query_one([], |r| {
+                    Ok(json!([r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, f64>(2)?,
+                        r.get::<_, String>(3)?, r.get::<_, bool>(4)?, r.get::<_, String>(5)?]))
+                })?;
+                Ok(row)
+            }).await.unwrap();
+            assert_eq!(
+                row,
+                json!([
+                    "monthly",
+                    expected,
+                    f64::from(used.min(100)) / 100.,
+                    reset,
+                    overage,
+                    "Trial"
+                ])
+            );
+        }
+    }
+
     #[tokio::test]
     async fn usage_replaces_complete_windows_and_retains_last_good_on_failure() {
         let db = rusqlite::Connection::open_in_memory().unwrap();

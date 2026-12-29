@@ -235,6 +235,28 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     };
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
+    if command
+        .as_deref()
+        .is_some_and(|arg| arg == "--offline-npm-inventory")
+    {
+        #[cfg(not(target_os = "linux"))]
+        return Err("Offline npm inventory requires Linux".into());
+        #[cfg(target_os = "linux")]
+        {
+            let root = args
+                .next()
+                .filter(|path| std::path::Path::new(path).is_absolute())
+                .ok_or("--offline-npm-inventory requires an absolute package directory")?;
+            if args.next().is_some() {
+                return Err("--offline-npm-inventory accepts one package directory".into());
+            }
+            jait_gateway::cli_host::npm_inventory::write_inventory(
+                std::path::Path::new(&root),
+                std::io::stdout().lock(),
+            )?;
+            return Ok(());
+        }
+    }
     if command.as_deref().is_some_and(|arg| arg == "node") {
         tokio::select! {
             _ = shutdown => {},

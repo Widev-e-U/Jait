@@ -106,6 +106,7 @@ elif command == 'start':
     lifecycle = False
     sample = 0
     controlled = False
+    pending_click = None
     loader = 'startup-loader'
     reloaded = False
     idle_tail = b''
@@ -143,7 +144,45 @@ elif command == 'start':
             result = {}
         elif method == 'Page.navigate':
             assert attached and lifecycle and session == 'preview-session'
-            if current_url == 'about:blank':
+            if report['config']['Cmd'][-2:] == ['public-socks', '1080']:
+                # Simulate the document start entirely offline. No real DNS or site requests.
+                # Exercise the actual mounted relay. This loopback destination
+                # is rejected by policy during parsing, before DNS or TCP.
+                with socket.socket(socket.AF_UNIX) as proxy:
+                    proxy.settimeout(2)
+                    proxy.connect(report['mounts'][0]['Source'])
+                    proxy.sendall(b'\x05\x01\x00')
+                    assert proxy.recv(2, socket.MSG_WAITALL) == b'\x05\x00'
+                    proxy.sendall(b'\x05\x01\x00\x01\x7f\x00\x00\x01\x00\x50')
+                    assert proxy.recv(10, socket.MSG_WAITALL) == b'\x05\x02\x00\x01' + bytes(6)
+                current_url = params['url']
+                site = urlsplit(current_url)
+                assert site.scheme == 'https' and site.netloc in ('public.example.test', 'another.example.test')
+                with (Path.cwd().parent / 'public-navigations').open('a') as log:
+                    log.write(current_url + '\n')
+                controlled = True
+                loader = 'public-' + str(request['id'])
+                send_cdp({'method': 'Network.requestWillBeSent', 'sessionId': session, 'params': {
+                    'requestId': loader, 'wallTime': time.time(), 'type': 'Document',
+                    'request': {'url': current_url + '?token=private', 'method': 'GET'},
+                }})
+                send_cdp({'method': 'Network.responseReceived', 'sessionId': session, 'params': {
+                    'requestId': loader, 'response': {'url': current_url + '?token=private', 'status': 200},
+                }})
+                send_cdp({'method': 'Runtime.executionContextsCleared', 'sessionId': session, 'params': {}})
+                send_cdp({'method': 'Runtime.executionContextCreated', 'sessionId': session, 'params': {
+                    'context': {'id': 42, 'uniqueId': 'context-' + loader, 'origin': 'https://' + site.netloc,
+                                'auxData': {'isDefault': True, 'frameId': 'main-frame'}},
+                }})
+                send_cdp({'method': 'Runtime.consoleAPICalled', 'sessionId': session, 'params': {
+                    'executionContextId': 42, 'timestamp': time.time() * 1000, 'type': 'log',
+                    'args': [{'type': 'string', 'value': 'shared fixture event'}],
+                }})
+                result = {'frameId': 'main-frame', 'loaderId': loader}
+                event = {'method': 'Page.lifecycleEvent', 'sessionId': session, 'params': {
+                    'frameId': 'main-frame', 'loaderId': loader, 'name': 'DOMContentLoaded',
+                }}
+            elif current_url == 'about:blank':
                 current_url = params['url']
                 assert current_url == location + 'fixture?startup=1'
                 target = urlsplit(current_url)
@@ -240,6 +279,11 @@ elif command == 'start':
             assert expected_url == current_url
             assert selector is None or selector not in params['functionDeclaration']
             fixture_root = Path.cwd().parent
+            if (fixture_root / 'delayed-private-log').exists():
+                send_cdp({'method': 'Runtime.consoleAPICalled', 'sessionId': session, 'params': {
+                    'executionContextId': 42, 'timestamp': 1, 'type': 'log',
+                    'args': [{'type': 'string', 'value': 'private event'}],
+                }})
             block = fixture_root / 'hold-inspection'
             if block.exists():
                 (fixture_root / 'inspection-requested').touch()
@@ -253,7 +297,23 @@ elif command == 'start':
                     'scrollPosition': {'x': 0, 'y': 10, 'height': 720}, 'documentTimeOrigin': 12345,
                     'visualContent': {'canvas': False, 'iframe': True},
                     'obstruction': {'hasModal': False, 'dialogCount': 0, 'notes': [], 'topLayer': []}}
-            if operation is not None:
+            if operation is not None and operation['kind'] in ('reviewClick', 'click'):
+                assert report['config']['Cmd'][-2:] == ['public-socks', '1080']
+                assert selector == button['selector']
+                review = {**button, 'documentUrl': current_url, 'destination': current_url,
+                          'label': button['name'], 'kind': 'control', 'method': None, 'fields': None}
+                if operation['kind'] == 'reviewClick':
+                    assert operation['ticket'] and operation['selector'] == selector
+                    pending_click = (operation['ticket'], review)
+                    page = {'url': expected_url, 'interactionApplied': True, 'clickReview': review}
+                else:
+                    assert pending_click == (operation['ticket'], operation['review'])
+                    pending_click = None
+                    (fixture_root / 'public-clicked').touch(exist_ok=False)
+                    send_cdp({'id': request['id'], 'sessionId': session,
+                              'result': {'result': {'type': 'object', 'value': {'clickApplied': True}}}})
+                    continue
+            elif operation is not None:
                 assert operation['kind'] == 'scroll' and selector is None
                 assert operation == {'kind':'scroll', 'x':0, 'y':125}
                 page['scrollPosition']['y'] = 125
@@ -297,6 +357,14 @@ elif command == 'start':
             result = {'currentIndex': history_index, 'entries': [
                 {'id': index, 'url': url} for index, url in enumerate(history)
             ]}
+        elif method == 'Runtime.evaluate' and report['config']['Cmd'][-2:] == ['public-socks', '1080']:
+            assert attached and session == 'preview-session'
+            assert params['uniqueContextId'] == 'context-' + loader
+            assert params['expression'] == 'document.title' and params['timeout'] == 30000
+            assert params['returnByValue'] and params['awaitPromise']
+            assert not params['allowUnsafeEvalBlockedByCSP']
+            (Path.cwd().parent / 'public-evaluated').touch(exist_ok=False)
+            result = {'result': {'type': 'string', 'value': 'Fixture page'}}
         elif method == 'Runtime.evaluate':
             assert attached and lifecycle and session == 'preview-session'
             assert params['returnByValue'] and params['expression'].startswith('[performance.timeOrigin,')

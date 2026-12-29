@@ -399,7 +399,7 @@ export class PrimaryLink {
     return join(getStateDirectory(), "node-pairings", key + ".json");
   }
 
-  private storedCredential(): string | undefined {
+  storedCredential(): string | undefined {
     try {
       const saved = JSON.parse(readFileSync(this.credentialPath, "utf8"));
       if (saved.nodeId === this.nodeId && typeof saved.credential === "string"

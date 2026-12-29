@@ -208,4 +208,67 @@ mod tests {
             INERT_WORKSPACE_PATH
         );
     }
+
+    #[tokio::test]
+    async fn inert_workspace_results_are_independent_across_callers() {
+        let provider: &dyn WorkspaceProvider = &InertWorkspaces;
+        let first = WorkspaceRef {
+            user_id: "owner-one".to_owned(),
+            repo_id: None,
+            run_id: "run-one".to_owned(),
+            task_id: "task-one".to_owned(),
+        };
+        let second = WorkspaceRef {
+            user_id: "owner-two".to_owned(),
+            repo_id: None,
+            run_id: "run-two".to_owned(),
+            task_id: "task-two".to_owned(),
+        };
+        let writes = ["src".to_owned()];
+        let protects = ["src/protected".to_owned()];
+        let expected = WorkspaceLocation {
+            path: INERT_WORKSPACE_PATH.to_owned(),
+            branch: INERT_WORKSPACE_BRANCH.to_owned(),
+        };
+
+        let mut first_location = provider.prepare_write(&first, &writes, &protects).await;
+        assert_eq!(first_location, expected);
+        first_location.path = "mutated-by-caller".to_owned();
+        first_location.branch = "mutated-by-caller".to_owned();
+
+        let second_location = provider.prepare_read(&second).await;
+        assert_eq!(second_location, expected);
+        let clean = ScopeResult {
+            ok: true,
+            outside: Vec::new(),
+            changed: Vec::new(),
+        };
+        let mut first_scope = provider
+            .check_scope(
+                &first,
+                &first_location.path,
+                &writes,
+                &protects,
+                &["src/outside".to_owned()],
+            )
+            .await;
+        assert_eq!(first_scope, clean);
+        first_scope.outside.push("mutated-by-caller".to_owned());
+        first_scope.changed.push("mutated-by-caller".to_owned());
+
+        assert_eq!(
+            provider
+                .check_scope(&second, &second_location.path, &writes, &protects, &[])
+                .await,
+            clean
+        );
+        assert_eq!(provider.prepare_write(&second, &[], &[]).await, expected);
+        assert_eq!(
+            provider.integrate(&second, &[], "unverified", &[]).await,
+            IntegrationResult {
+                integrated: false,
+                head: INERT_WORKSPACE_BRANCH.to_owned(),
+            }
+        );
+    }
 }

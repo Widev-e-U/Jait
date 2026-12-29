@@ -59,6 +59,14 @@
           "type": "boolean",
           "description": "Include chat messages. Defaults to true."
         },
+        "messageId": {
+          "type": "string",
+          "description": "Persisted message ID for an exact tool attempt. Provide callId with it."
+        },
+        "callId": {
+          "type": "string",
+          "description": "Persisted tool call ID within messageId."
+        },
         "includeThreads": {
           "type": "boolean",
           "description": "Include agent threads + their activities. Defaults to true."

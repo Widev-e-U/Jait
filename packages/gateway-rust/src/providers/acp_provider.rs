@@ -26,6 +26,8 @@
 //! [`AcpEvent`] therefore wraps the shared enum (so all common events keep the
 //! exact shared representation) and adds only those two extras.
 
+mod compaction;
+
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     process::Stdio,
@@ -117,7 +119,7 @@ impl From<ProviderEvent> for AcpEvent {
 impl AcpEvent {
     // Session metadata can arrive before the first answer. Treat unknown events
     // conservatively so a retry never duplicates output or tool work.
-    fn blocks_prompt_retry(&self) -> bool {
+    pub(crate) fn blocks_prompt_retry(&self) -> bool {
         !matches!(self, Self::Provider(ProviderEvent::Activity { kind, .. })
             if matches!(kind.as_str(), "available_commands_update" | "usage_update"))
     }
@@ -2402,6 +2404,7 @@ impl AgentChild {
 
 /// A live ACP child process plus its request plumbing.
 pub struct AcpTransport {
+    context: compaction::SessionContext,
     provider_type: String,
     mcp_names: Option<AcpMcpToolNameResolver>,
     child: AgentChild,
@@ -2441,6 +2444,9 @@ const ACP_TRANSPORT_EVENT_BYTES: usize = 16 * 1024 * 1024;
 const ACP_TRANSPORT_EVENT_FULL: &str = "ACP transport event capacity exceeded";
 const ACP_TRANSPORT_EVENT_BYTES_FULL: &str = "ACP transport event byte capacity exceeded";
 const ACP_TRANSPORT_EVENT_CLOSED: &str = "ACP transport event receiver closed";
+pub(crate) const ACP_DELIVERY_FULL: &str = "ACP chat delivery: pending storage exhausted";
+pub(crate) const ACP_DELIVERY_STALLED: &str = "ACP chat delivery: no write progress";
+pub(crate) const ACP_DELIVERY_IO: &str = "ACP chat delivery: spill storage unavailable";
 
 /// Local delivery failures can neither be fixed nor safely replayed by starting
 /// another provider prompt.
@@ -2452,6 +2458,9 @@ pub(crate) fn is_local_delivery_error(message: &str) -> bool {
         || matches!(
             message,
             ACP_OWNER_EVENT_CLOSED
+                | ACP_DELIVERY_FULL
+                | ACP_DELIVERY_STALLED
+                | ACP_DELIVERY_IO
                 | ACP_TRANSPORT_EVENT_FULL
                 | ACP_TRANSPORT_EVENT_BYTES_FULL
                 | ACP_TRANSPORT_EVENT_CLOSED
@@ -2856,6 +2865,13 @@ impl AcpTransport {
                     }
                 }
             };
+            if let Some(reason) = local_delivery_error {
+                eprintln!(
+                    "[acp] reader stopped reason={reason} queued_events={} queued_bytes={}",
+                    reader_events.max_capacity() - reader_events.capacity(),
+                    ACP_TRANSPORT_EVENT_BYTES - reader_bytes.available_permits(),
+                );
+            }
             // Close admission and detach all waiters under one lock. Dropping the
             // senders wakes requests already waiting for a response.
             let waiters = {
@@ -2915,6 +2931,7 @@ impl AcpTransport {
             Self {
                 provider_type: config.provider_type.clone(),
                 mcp_names: None,
+                context: Default::default(),
                 child,
                 scope_unit,
                 writer,
@@ -3138,6 +3155,7 @@ pub struct AcpTurnSettlement {
     /// Effective mode after any concurrent-prompt downgrade, for session reuse.
     pub steering_mode: Option<AcpSteeringMode>,
     pub(crate) steering_started: bool,
+    pub(crate) compaction_aborted: bool,
     pub(crate) unconsumed_steering: Option<mpsc::Receiver<AcpSteeringMessage>>,
 }
 
@@ -3216,9 +3234,9 @@ impl AcpOwnerEventBuffer {
             self.bytes -= bytes;
             permit.send(event);
         }
-        if self.is_empty() {
-            self.deadline = None;
-        }
+        // Measure lack of progress, not the age of an actively draining burst.
+        self.deadline =
+            (!self.is_empty()).then(|| tokio::time::Instant::now() + ACP_OWNER_EVENT_WAIT);
     }
 }
 
@@ -3406,10 +3424,10 @@ impl AcpSteeringDelivery<'_> {
             let Some(message) = message else {
                 break (prompt_finished.await.unwrap_or(false), None);
             };
-            if message.ticket.withdrawn() {
+            self.check_live()?;
+            if !message.ticket.begin_delivery() {
                 continue;
             }
-            self.check_live()?;
             *started = true;
             if mode == AcpSteeringMode::ConcurrentPrompt {
                 let writer = self.writer.clone();
@@ -3517,7 +3535,7 @@ impl AcpSteeringDelivery<'_> {
             let mut text = Vec::new();
             let mut images = Vec::new();
             for (message, needs_ack) in batch {
-                if message.ticket.withdrawn() {
+                if !message.ticket.begin_delivery() {
                     continue;
                 }
                 if needs_ack {
@@ -3642,18 +3660,34 @@ impl AcpSessionOwner {
         let task = tokio::spawn(async move {
             let mut mapper = SessionUpdateMapper::for_provider(&transport.provider_type);
             mapper.mcp_names = transport.mcp_names.take();
+            let mut command = transport
+                .context
+                .begin(&gateway_session_id, &acp_session_id);
+            let mut auxiliary_usage = super::openai_stream::ReportedTokens::default();
             let mut retry_attempt: u32 = 0;
             let mut steering_started = false;
             let mut output = AcpOwnerEventBuffer::default();
             let result = 'attempts: loop {
+                if cancellation.is_cancelled() || task_stop.is_cancelled() {
+                    break 'attempts Err("ACP turn cancelled".to_owned());
+                }
                 if let Some(error) = transport.local_delivery_error() {
                     break 'attempts Err(error.into());
                 }
                 let mut replay_blocked = false;
+                let mut compact_ok = false;
+                let mut interrupted = false;
                 let attempt: Result<Value, String> = {
                     let (receipts, mut steering_receipts) = mpsc::channel(1);
                     let prompt_request = async {
                         let writer = &transport.writer;
+                        if let Some(command) = command.as_deref() {
+                            let (response, success) =
+                                compaction::request(writer, &control, &acp_session_id, command)
+                                    .await?;
+                            compact_ok = success;
+                            return Ok(response);
+                        }
                         let Some((mode, input)) = steering.as_mut() else {
                             return writer
                                 .prompt(&acp_session_id, prompt.clone())
@@ -3739,6 +3773,21 @@ impl AcpSessionOwner {
                                 settling_updates = settling_updates.saturating_sub(1);
                                 match mapper.route_transport_event(&gateway_session_id, &acp_session_id, event) {
                                     Ok(events) => for event in events {
+                                        if let AcpEvent::Provider(ProviderEvent::Token { content, .. }) = &event
+                                            && let Some(warning) = compaction::quota_warning(&transport.provider_type, content)
+                                        {
+                                            break 'deliver Err(warning);
+                                        }
+                                        if command.is_some()
+                                            && let AcpEvent::Provider(ProviderEvent::SessionError { error, .. }) = &event
+                                        {
+                                            if compaction::quota_denied(error) {
+                                                break 'deliver Err(error.clone());
+                                            }
+                                            // A settled auxiliary failure must not end the real prompt.
+                                            mapper.turn_error = Some(error.clone());
+                                            continue;
+                                        }
                                         replay_blocked |= event.blocks_prompt_retry();
                                         let owned = AcpOwnedEvent {
                                             turn_id: turn_id.clone(),
@@ -3786,6 +3835,7 @@ impl AcpSessionOwner {
                                 let Some(command) = command else { break Err("ACP owner controls closed".into()); };
                                 match command {
                                     OwnerControl::Interrupt(reply) => {
+                                        interrupted = true;
                                         replay_blocked = true;
                                         let result = tokio::time::timeout(Duration::from_secs(1), control.interrupt(&acp_session_id)).await
                                             .map_err(|_| "ACP interrupt timed out".to_string())
@@ -3824,12 +3874,31 @@ impl AcpSessionOwner {
                         }
                     }
                 };
+                if command.is_some() {
+                    let response = match attempt {
+                        Ok(response) => response,
+                        Err(error) => break 'attempts Err(error),
+                    };
+                    if interrupted || cancellation.is_cancelled() || task_stop.is_cancelled() {
+                        break 'attempts Err("Context compaction cancelled".into());
+                    }
+                    let failure = mapper.turn_error.take();
+                    transport
+                        .context
+                        .complete(&mut mapper, compact_ok && failure.is_none());
+                    auxiliary_usage.add_acp(&response["usage"]);
+                    command = None;
+                    continue 'attempts;
+                }
                 // A prompt can fail before producing anything: provider
                 // overload, a dropped socket, or a 429. Retry exactly like the
                 // reference before any answer or tool output. An admitted
                 // consent request or a user interrupt also fences replay.
                 let error = match attempt {
-                    Ok(value) => break 'attempts Ok(value),
+                    Ok(mut value) => {
+                        auxiliary_usage.combine_followups(&mut value);
+                        break 'attempts Ok(value);
+                    }
                     Err(error) => error,
                 };
                 let retryable = !steering_started
@@ -3940,6 +4009,26 @@ impl AcpSessionOwner {
                         .map_or(error, str::to_owned)
                 }
             });
+            if let Err(message) = &result
+                && is_local_delivery_error(message)
+            {
+                // A provider can supply error text. Log only known queue labels and counts.
+                let reason = match message.as_str() {
+                    ACP_OWNER_EVENT_TIMEOUT => "owner_timeout",
+                    ACP_OWNER_EVENT_CLOSED => "receiver_closed",
+                    ACP_TRANSPORT_EVENT_FULL
+                    | ACP_TRANSPORT_EVENT_BYTES_FULL
+                    | ACP_TRANSPORT_EVENT_CLOSED => "transport",
+                    _ => "owner_capacity",
+                };
+                eprintln!(
+                    "[acp] delivery failed reason={reason} owner_events={} pending_events={} pending_bytes={} transport_events={}",
+                    event_tx.max_capacity() - event_tx.capacity(),
+                    output.events.len(),
+                    output.bytes,
+                    transport_events.len(),
+                );
+            }
             // A timeout or dropped reply closes the writer through callback guards.
             let _ = tokio::time::timeout(Duration::from_secs(1), approvals.cancel_all()).await;
             drop(approvals);
@@ -3953,6 +4042,7 @@ impl AcpSessionOwner {
                     .is_ok_and(|value| value["stopReason"] != "cancelled");
             let reusable = if can_reuse {
                 transport.restore_callbacks(callbacks);
+                transport.context.observe(&mut mapper);
                 transport.mcp_names = mapper.mcp_names.take();
                 Some(ReusableAcpTransport {
                     transport,
@@ -3974,6 +4064,7 @@ impl AcpSessionOwner {
                 reusable,
                 steering_mode,
                 steering_started,
+                compaction_aborted: command.is_some(),
                 unconsumed_steering,
             }
         });

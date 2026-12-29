@@ -1,0 +1,7 @@
+# Verify the result in the existing worker transaction
+
+[The tool](../../../packages/gateway-rust/src/tools/memory_tools.rs) formats success after its port returns. The [engine](../../../packages/gateway-rust/src/memory/engine.rs) constructs a result in memory. The [SQLite adapter](../../../packages/gateway-rust/src/memory/sqlite_backend.rs) currently ignores both write counts. SQLite can skip a statement without an error, and even a positive count cannot detect a subsequent trigger rewriting the row.
+
+In the [scoped port](../../../packages/gateway-rust/src/runtime/chat_memory.rs), use the existing transaction and the executing chat's identity. Check one direct change immediately after the engine save. Compare the returned record with the exact ID, scope, content, source fields, timestamps and nullable expiry stored under the writable predicate. Use a single bounded equality query. Keep search-only sharing disabled. Check before commit and make commit a condition of success. Keep the existing missing or inaccessible behavior on other operations.
+
+Map save failures to a fixed error without record data or database details. Let the existing transaction roll back. Never retry internally or change the shared backend semantics. Exercise ignored writes, a changed row after a write and failure after mutation using a migrated fixture. Inspect rows separately after rollback and after explicit retry. Check the mounted tool, including forged source arguments, plus the existing scoped memory and contract tests.

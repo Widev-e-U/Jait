@@ -279,6 +279,87 @@ impl std::fmt::Debug for McpToolContext {
     }
 }
 
+/// Names visible within this session before the owner disables individual
+/// tools. Preserve the binding even when the preferred target is disabled.
+#[derive(Default)]
+pub struct McpToolCatalog<'a> {
+    pub scoped: Vec<Cow<'a, McpToolDescriptor>>,
+    pub disabled: std::collections::HashSet<String>,
+}
+
+impl<'a> McpToolCatalog<'a> {
+    fn enabled(&self, tool: &McpToolDescriptor) -> bool {
+        !crate::tools::tool_names::is_tool_disabled(&tool.name, &self.disabled)
+    }
+
+    pub(crate) fn into_enabled(self) -> Vec<Cow<'a, McpToolDescriptor>> {
+        self.scoped
+            .into_iter()
+            .filter(|tool| !crate::tools::tool_names::is_tool_disabled(&tool.name, &self.disabled))
+            .collect()
+    }
+
+    // A name collision is still ambiguous if only one spelling happens to
+    // be visible here. Retain the full registry only while counting names.
+    fn script_aliases(&self, source: &dyn McpToolSource) -> HashMap<String, String> {
+        let registered = source.list();
+        let mut names = HashMap::<String, Option<&str>>::new();
+        for entry in registered
+            .iter()
+            .chain(self.scoped.iter().map(|d| d.as_ref()))
+        {
+            let name = entry.name.as_str();
+            let slot = names.entry(entry.mcp_name()).or_insert(Some(name));
+            if *slot != Some(name) {
+                *slot = None;
+            }
+        }
+        self.scoped
+            .iter()
+            .filter_map(|tool| {
+                let alias = tool.mcp_name();
+                (alias != tool.name && names.get(&alias) == Some(&Some(tool.name.as_str())))
+                    .then(|| (alias, tool.name.clone()))
+            })
+            .collect()
+    }
+
+    fn advertised(&self, set: ToolSet) -> Vec<Value> {
+        let mut direct = HashMap::new();
+        let mut counts = HashMap::new();
+        for entry in &self.scoped {
+            direct.entry(entry.name.as_str()).or_insert(entry.as_ref());
+            if set.admits(entry) {
+                *counts.entry(entry.mcp_name()).or_insert(0usize) += 1;
+            }
+        }
+        self.scoped
+            .iter()
+            .filter(|tool| set.admits(tool) && self.enabled(tool) && !tool.name.is_empty())
+            .filter(|tool| {
+                let name = tool.mcp_name();
+                match find_direct(&name, |key| direct.get(key).copied()) {
+                    Some(bound) => std::ptr::eq(bound, tool.as_ref()),
+                    None => counts.get(&name) == Some(&1),
+                }
+            })
+            .map(|tool| tool.to_mcp_tool())
+            .collect()
+    }
+}
+
+fn find_direct<T>(name: &str, get: impl Fn(&str) -> Option<T>) -> Option<T> {
+    if name.is_empty() {
+        return None;
+    }
+    let dotted = name.replace('_', ".");
+    if name.contains('.') {
+        get(name).or_else(|| get(&dotted))
+    } else {
+        get(&dotted).or_else(|| get(name))
+    }
+}
+
 /// Tool access port (TS: the `toolRegistry` argument of `handleMcpRequest`).
 pub trait McpToolSource: Send + Sync {
     /// All tools exposed to MCP, already filtered the way `list_for_mcp` filters.
@@ -289,6 +370,18 @@ pub trait McpToolSource: Send + Sync {
         _ctx: &'a McpToolContext,
     ) -> futures_util::future::BoxFuture<'a, Result<Vec<Cow<'a, McpToolDescriptor>>, String>> {
         Box::pin(async move { Ok(self.list().into_iter().map(Cow::Owned).collect()) })
+    }
+    /// Keep a disabled name reserved without reintroducing hidden tools.
+    fn catalog_for_context<'a>(
+        &'a self,
+        ctx: &'a McpToolContext,
+    ) -> futures_util::future::BoxFuture<'a, Result<McpToolCatalog<'a>, String>> {
+        Box::pin(async move {
+            Ok(McpToolCatalog {
+                scoped: self.list_for_context(ctx).await?,
+                ..Default::default()
+            })
+        })
     }
     /// Exact-name lookup using the internal dotted name.
     fn get(&self, name: &str) -> Option<McpToolDescriptor>;
@@ -412,8 +505,7 @@ pub fn is_valid_jsonrpc_request(body: &Value) -> bool {
 
 /// Apply the reference registry lookup order for an MCP tool name.
 pub fn internal_tool_name(source: &dyn McpToolSource, mcp_name: &str) -> Option<McpToolDescriptor> {
-    let dotted = mcp_name.replace('_', ".");
-    source.get(&dotted).or_else(|| source.get(mcp_name))
+    find_direct(mcp_name, |key| source.get(key))
 }
 
 fn resolve_mcp_tool<T>(
@@ -444,11 +536,7 @@ fn resolve_mcp_tool<T>(
 pub fn find_registered_mcp_tool_name(tools: &[String], server: Option<&str>, name: &str) -> String {
     use crate::tools::registry::MCP_EXPOSED_CORE_TOOL_NAMES;
 
-    let dotted = name.replace('_', ".");
-    let direct = tools
-        .iter()
-        .find(|tool| *tool == &dotted)
-        .or_else(|| tools.iter().find(|tool| tool.as_str() == name));
+    let direct = find_direct(name, |key| tools.iter().find(|tool| tool.as_str() == key));
     let advertised = || {
         tools
             .iter()
@@ -456,8 +544,8 @@ pub fn find_registered_mcp_tool_name(tools: &[String], server: Option<&str>, nam
                 let core = MCP_EXPOSED_CORE_TOOL_NAMES.contains(&tool.as_str());
                 match server {
                     Some(crate::providers::jait_mcp::JAIT_CORE_MCP_SERVER_NAME) => core,
-                    Some(_) => !core,
-                    None => true,
+                    None | Some("") => true,
+                    Some(_) => !core || tool.as_str() == crate::tools::code_mode::NAME,
                 }
             })
             .collect()
@@ -518,18 +606,13 @@ pub async fn handle_request(
             json!({ "jsonrpc": "2.0", "id": id, "result": result })
         }
         "tools/list" => {
-            let descriptors = match source {
-                Some(source) => match source.list_for_context(ctx).await {
-                    Ok(tools) => tools,
+            let tools = match source {
+                Some(source) => match source.catalog_for_context(ctx).await {
+                    Ok(catalog) => catalog.advertised(tool_set),
                     Err(_) => return error(id, -32603, "Could not load tool settings"),
                 },
                 None => Vec::new(),
             };
-            let tools: Vec<Value> = descriptors
-                .into_iter()
-                .filter(|t| tool_set.admits(t))
-                .map(|t| t.to_mcp_tool())
-                .collect();
             let mut response = json!({ "jsonrpc": "2.0", "id": id, "result": {} });
             response["result"]["tools"] = Value::Array(tools);
             response
@@ -589,15 +672,14 @@ async fn tools_call(
         return error(id, -32602, "Invalid params: arguments must be an object");
     }
 
-    let descriptors = match source.list_for_context(ctx).await {
-        Ok(tools) => tools,
+    let catalog = match source.catalog_for_context(ctx).await {
+        Ok(catalog) => catalog,
         Err(_) => return error(id, -32603, "Could not load tool settings"),
     };
-    let dotted = mcp_name.replace('_', ".");
-    let direct = descriptors
-        .iter()
-        .find(|tool| tool.name == dotted)
-        .or_else(|| descriptors.iter().find(|tool| tool.name == mcp_name));
+    let descriptors = &catalog.scoped;
+    let direct = find_direct(mcp_name, |key| {
+        descriptors.iter().find(|tool| tool.name == key)
+    });
     let resolved = resolve_mcp_tool(
         mcp_name,
         direct,
@@ -610,7 +692,7 @@ async fn tools_call(
         |tool| &tool.name,
     );
     let tool = match resolved {
-        Ok(Some(tool)) if tool_set.admits(tool) => tool,
+        Ok(Some(tool)) if tool_set.admits(tool) && catalog.enabled(tool) => tool,
         Ok(_) => return tool_error(id, format!("Unknown tool: {}", mcp_name.replace('_', "."))),
         Err(names) => {
             return tool_error(
@@ -644,11 +726,13 @@ x-jait-session-id.",
     }
 
     if tool.name == crate::tools::code_mode::NAME {
+        let aliases = catalog.script_aliases(source);
         // ACP scripts share the turn's scripted tools across both Jait names.
         // Other connections keep the catalog of the server they called.
         // The source rechecks identity, revocation and tool policy on dispatch.
         let catalog = descriptors
             .iter()
+            .filter(|d| catalog.enabled(d))
             .filter(|d| ctx.acp_revoked.is_some() || tool_set.admits(d))
             // Keep private prompts and settings on the direct path. Restricted
             // ACP turns retain their smaller scripted catalog.
@@ -706,7 +790,12 @@ x-jait-session-id.",
                 })
             }
         }
-        let run = crate::tools::code_mode::run(&args, catalog, McpInvoker { source, ctx });
+        let run = crate::tools::code_mode::run_with_aliases(
+            &args,
+            catalog,
+            aliases,
+            McpInvoker { source, ctx },
+        );
         let result = if let Some(token) = &ctx.acp_revoked {
             tokio::select! {biased; _=token.wait_cancelled()=>return tool_error(id,"The ACP turn ended"), output=run=>output}
         } else {
@@ -1287,6 +1376,7 @@ mod tests {
     struct FakeTools {
         tools: Vec<McpToolDescriptor>,
         hidden_in_context: Vec<String>,
+        disabled: std::collections::HashSet<String>,
         calls: StdMutex<Vec<(String, Value)>>,
         fail: bool,
         fail_list: bool,
@@ -1299,6 +1389,7 @@ mod tests {
             Self {
                 tools,
                 hidden_in_context: Vec::new(),
+                disabled: Default::default(),
                 calls: StdMutex::new(Vec::new()),
                 fail: false,
                 fail_list: false,
@@ -1316,6 +1407,17 @@ mod tests {
     impl McpToolSource for FakeTools {
         fn list(&self) -> Vec<McpToolDescriptor> {
             self.tools.clone()
+        }
+        fn catalog_for_context<'a>(
+            &'a self,
+            ctx: &'a McpToolContext,
+        ) -> BoxFuture<'a, Result<McpToolCatalog<'a>, String>> {
+            Box::pin(async move {
+                Ok(McpToolCatalog {
+                    scoped: self.list_for_context(ctx).await?,
+                    disabled: self.disabled.clone(),
+                })
+            })
         }
         fn list_for_context<'a>(
             &'a self,
@@ -1660,6 +1762,185 @@ mod tests {
             json!("Unknown tool: terminal.run")
         );
         assert!(fake.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn exact_dotted_names_and_legacy_aliases_agree_with_tool_cards() {
+        let names = [
+            "fixture.sort.list",
+            "fixture.sort_list",
+            "fixture.left_right",
+            "fixture_left.right",
+        ];
+        let fake = FakeTools::with(
+            names
+                .iter()
+                .map(|name| McpToolDescriptor::new(name))
+                .collect(),
+        );
+        let registry: Vec<_> = names.iter().map(|s| s.to_string()).collect();
+        for (request, expected) in [
+            ("fixture.sort_list", "fixture.sort_list"),
+            ("fixture_sort_list", "fixture.sort.list"),
+            ("fixture_left_right", "fixture_left_right"),
+            ("fixture_left.right", "fixture_left.right"),
+        ] {
+            assert_eq!(
+                find_registered_mcp_tool_name(&registry, Some("jait"), request),
+                expected
+            );
+        }
+        assert_eq!(
+            internal_tool_name(&fake, "fixture.sort_list").unwrap().name,
+            "fixture.sort_list"
+        );
+        assert_eq!(
+            internal_tool_name(&fake, "fixture_sort_list").unwrap().name,
+            "fixture.sort.list"
+        );
+        assert!(internal_tool_name(&fake, "").is_none());
+    }
+
+    #[tokio::test]
+    async fn disabled_or_ambiguous_names_never_switch_the_target() {
+        let mut fake = FakeTools::with(
+            [
+                "fixture.sort.list",
+                "fixture.sort_list",
+                "fixture.left_right",
+                "fixture_left.right",
+                "fixture.private",
+                "fixture.unique_item",
+            ]
+            .into_iter()
+            .map(McpToolDescriptor::new)
+            .collect(),
+        );
+        fake.hidden_in_context.push("fixture.private".into());
+        fake.disabled
+            .extend(["fixture.sort.list".into(), "fixture.left_right".into()]);
+        let ctx = session_ctx();
+        let listing = handle_request(
+            &json!({"jsonrpc":"2.0","id":7,"method":"tools/list"}),
+            Some(&fake),
+            DEFAULT_PROTOCOL_VERSION,
+            &ctx,
+            ToolSet::All,
+        )
+        .await;
+        let tools = listing["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 1, "{listing}");
+        assert_eq!(tools[0]["name"], "fixture_unique_item");
+        for name in ["fixture_sort_list", "fixture_left_right", "fixture_private"] {
+            let response = handle_request(
+                &call_request(name),
+                Some(&fake),
+                DEFAULT_PROTOCOL_VERSION,
+                &ctx,
+                ToolSet::All,
+            )
+            .await;
+            assert_eq!(response["result"]["isError"], true, "{response}");
+        }
+        assert!(fake.calls.lock().unwrap().is_empty());
+        let response = handle_request(
+            &call_request("fixture.sort_list"),
+            Some(&fake),
+            DEFAULT_PROTOCOL_VERSION,
+            &ctx,
+            ToolSet::All,
+        )
+        .await;
+        assert_eq!(response["result"]["isError"], false);
+        assert_eq!(fake.calls.lock().unwrap()[0].0, "fixture.sort_list");
+    }
+
+    #[tokio::test]
+    async fn disabled_names_remain_unavailable_to_scripted_calls() {
+        let mut fake = FakeTools::with(vec![
+            McpToolDescriptor::new("tools.execute"),
+            McpToolDescriptor::new("file.read"),
+        ]);
+        fake.disabled.insert("file.read".into());
+        let mut request = call_request("tools_execute");
+        request["params"]["arguments"] = json!({"code":r#"return call("file.read", #{});"#});
+        let response = handle_request(
+            &request,
+            Some(&fake),
+            DEFAULT_PROTOCOL_VERSION,
+            &session_ctx(),
+            ToolSet::All,
+        )
+        .await;
+        assert_eq!(response["result"]["isError"], true, "{response}");
+        assert!(fake.calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn code_mode_mcp_reserves_hidden_and_disabled_aliases_before_dispatch() {
+        let mut fake = FakeTools::with(
+            [
+                "tools.execute",
+                "notes.list_items",
+                "notes.private_item",
+                "notes.private.item",
+                "notes.hidden_item",
+                "notes.hidden.item",
+                "notes.saved",
+                "notes_saved",
+                "exact.name",
+                "exact_name",
+                "user.ask",
+            ]
+            .into_iter()
+            .map(McpToolDescriptor::new)
+            .collect(),
+        );
+        fake.hidden_in_context.push("notes.hidden.item".into());
+        fake.disabled
+            .extend(["notes.private.item".into(), "notes_saved".into()]);
+        fake.structured_results = true;
+        let ctx = session_ctx();
+        for (requested, expected) in [
+            ("notes_list_items", Some("notes.list_items")),
+            ("notes_private_item", None),
+            ("notes_hidden_item", None),
+            ("notes_saved", None),
+            ("user_ask", None),
+            ("tools_execute", None),
+            ("notes.hidden_item", Some("notes.hidden_item")),
+            ("notes.private_item", Some("notes.private_item")),
+            ("exact_name", Some("exact_name")),
+        ] {
+            let mut request = call_request("tools_execute");
+            request["params"]["arguments"] =
+                json!({"code":format!("return call({requested:?}, #{{}});")});
+            let response = handle_request(
+                &request,
+                Some(&fake),
+                DEFAULT_PROTOCOL_VERSION,
+                &ctx,
+                ToolSet::All,
+            )
+            .await;
+            assert_eq!(
+                response["result"]["isError"],
+                expected.is_none(),
+                "{requested}: {response}"
+            );
+            let mut calls = fake.calls.lock().unwrap();
+            if let Some(name) = expected {
+                assert_eq!(calls.as_slice(), &[(name.to_owned(), json!({}))]);
+                calls.clear();
+            } else {
+                assert!(calls.is_empty());
+                let text = response["result"]["content"][0]["text"].as_str().unwrap();
+                assert!(text.contains(&format!("Unavailable tool: {requested}")));
+                assert!(
+                    !text.contains("notes.hidden.item") && !text.contains("notes.private.item")
+                );
+            }
+        }
     }
 
     #[tokio::test]

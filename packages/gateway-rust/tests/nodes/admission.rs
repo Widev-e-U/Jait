@@ -230,4 +230,23 @@ async fn node_command_admission_never_persists_unacknowledged_credentials_or_reu
     assert_eq!(response["payload"]["requestId"], "reuse");
     assert!(response["payload"]["error"].is_string());
     stop(&mut child).await;
+
+    let saved: Value =
+        serde_json::from_slice(&fs::read(state.join("node-connection.json")).unwrap()).unwrap();
+    assert_eq!(saved["gateway"], url);
+    let mut resumed = command(&primary).spawn().unwrap();
+    let mut third = accept(&listener, credential).await;
+    assert_eq!(register(&mut third).await, id);
+    send(&mut third, "node.registration", json!({"id":id,"ok":true})).await;
+    send(
+        &mut third,
+        "fs.roots-request",
+        json!({"requestId":"saved-connection"}),
+    )
+    .await;
+    assert_eq!(
+        receive(&mut third).await["payload"]["requestId"],
+        "saved-connection"
+    );
+    stop(&mut resumed).await;
 }

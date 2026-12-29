@@ -117,6 +117,44 @@ fn require_local_session(
     Ok(session)
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct LocalWorkspaceBinding {
+    project_id: String,
+    project_root: String,
+    session_path: Option<String>,
+}
+
+impl LocalWorkspaceBinding {
+    fn load(
+        db: &rusqlite::Connection,
+        owner: &str,
+        session_id: &str,
+    ) -> Result<Self, OperationError> {
+        let session = require_local_session(db, owner, session_id)?;
+        let project_id = session.project_id.ok_or_else(scope_denied)?;
+        let project = ProjectService::new(db)
+            .get(&project_id, Some(owner))?
+            .filter(|project| project.status.as_deref() == Some("active"))
+            .filter(|project| project.node_id.as_deref() == Some("gateway"))
+            .ok_or_else(scope_denied)?;
+        Ok(Self {
+            project_id,
+            project_root: project.root_path.ok_or_else(scope_denied)?,
+            session_path: session.project_path,
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn is_current(
+        &self,
+        db: &rusqlite::Connection,
+        owner: &str,
+        session_id: &str,
+    ) -> bool {
+        Self::load(db, owner, session_id).is_ok_and(|current| &current == self)
+    }
+}
+
 /// Resolves only active, owned gateway projects. No working-directory fallback.
 #[derive(Clone)]
 pub struct LocalPreviewScope {
@@ -135,7 +173,7 @@ impl LocalPreviewScope {
         session_id: String,
         requested: Option<PathBuf>,
     ) -> io::Result<PathBuf> {
-        self.with_project(owner, session_id, requested, |_, selected| Ok(selected))
+        self.with_project(owner, session_id, requested, |_, _, selected| Ok(selected))
             .await
     }
 
@@ -147,9 +185,10 @@ impl LocalPreviewScope {
         session_id: String,
         requested: PathBuf,
     ) -> io::Result<PinnedLocalWorkspace> {
-        self.with_project(owner, session_id, Some(requested), |_, path| {
+        self.with_project(owner, session_id, Some(requested), |binding, _, path| {
             let directory = crate::security::scoped_file::ScopedFileRoot::open_canonical(&path)?;
             Ok(PinnedLocalWorkspace {
+                binding,
                 path,
                 directory: Arc::new(directory),
             })
@@ -164,8 +203,10 @@ impl LocalPreviewScope {
         session_id: String,
         requested: Option<PathBuf>,
     ) -> io::Result<ProjectSnapshot> {
-        self.with_project(owner, session_id, requested, project_snapshot)
-            .await
+        self.with_project(owner, session_id, requested, |_, session, selected| {
+            project_snapshot(session, selected)
+        })
+        .await
     }
 
     async fn with_project<T: Send + 'static>(
@@ -173,31 +214,25 @@ impl LocalPreviewScope {
         owner: String,
         session_id: String,
         requested: Option<PathBuf>,
-        operation: impl FnOnce(PathBuf, PathBuf) -> io::Result<T> + Send + 'static,
+        operation: impl FnOnce(LocalWorkspaceBinding, PathBuf, PathBuf) -> io::Result<T>
+        + Send
+        + 'static,
     ) -> io::Result<T> {
-        let (project_root, session_path) = self
+        let binding = self
             .auth
-            .with_database(move |db| {
-                let session = require_local_session(db, &owner, &session_id)?;
-                let project_id = session.project_id.ok_or_else(scope_denied)?;
-                let project = ProjectService::new(db)
-                    .get(&project_id, Some(&owner))?
-                    .filter(|project| project.status.as_deref() == Some("active"))
-                    .filter(|project| project.node_id.as_deref() == Some("gateway"))
-                    .ok_or_else(scope_denied)?;
-                Ok((
-                    project.root_path.ok_or_else(scope_denied)?,
-                    session.project_path,
-                ))
-            })
+            .with_database(move |db| Ok(LocalWorkspaceBinding::load(db, &owner, &session_id)?))
             .await
             .map_err(|_| scope_denied())?;
 
         self.filesystem
             .run(move || {
-                let project_root = canonical_directory(Path::new(&project_root))?;
-                let session_root = match session_path.filter(|path| !path.is_empty()) {
-                    Some(path) => canonical_directory(Path::new(&path))?,
+                let project_root = canonical_directory(Path::new(&binding.project_root))?;
+                let session_root = match binding
+                    .session_path
+                    .as_deref()
+                    .filter(|path| !path.is_empty())
+                {
+                    Some(path) => canonical_directory(Path::new(path))?,
                     None => project_root.clone(),
                 };
                 let selected = match requested {
@@ -208,7 +243,7 @@ impl LocalPreviewScope {
                 {
                     return Err(scope_denied());
                 }
-                operation(session_root, selected)
+                operation(binding, session_root, selected)
             })
             .await?
     }
@@ -236,6 +271,7 @@ impl LocalPreviewScope {
 
 #[cfg(target_os = "linux")]
 pub(crate) struct PinnedLocalWorkspace {
+    pub(crate) binding: LocalWorkspaceBinding,
     pub(crate) path: PathBuf,
     pub(crate) directory: Arc<crate::security::scoped_file::ScopedFileRoot>,
 }

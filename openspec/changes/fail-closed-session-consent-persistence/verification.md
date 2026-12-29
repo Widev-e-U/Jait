@@ -1,0 +1,9 @@
+# Session consent persistence verification
+
+The OpenSpec passed strict validation before runtime edits in execution `13865a77-aa1c-41c4-96f1-840026e1f02d` on terminal `term-01a2bd93-e96e-7efa-9e72-cd07383a6a0b`. The consent-filtered baseline in execution `910b61b3-eb2f-42d5-9b36-51b4079f1acc` on terminal `term-01a2bd77-2e1b-7ffc-9c0b-a7cb67ec3972` exposed one route regression and three standalone manager regressions for failed writes.
+
+The authenticated route completes the override transition before approving any pending request. In the manager, a failed enable returns the error before changing live state. A clear drops live authority and sets the retry marker before calling storage. A failed clear leaves the marker in place, and the transition lock continues to reject overlapping or reentrant calls. If storage remains unavailable after a failed clear, the earlier durable value can still exist and the operation remains unconfirmed. A successful retry removes that value. Individual consent decisions use their existing path.
+
+The TypeScript comparison still exercises queue decisions and persistent state. Its injected failure fixtures expect Rust to return the SQLite errors for an unsuccessful enable or clear. Formatting and whitespace checks passed in execution `ea8ce97f-b42e-41f8-85ea-7edff75ab215` on terminal `term-01a2bd97-7c0c-7056-bcbe-fe6f3aa08ac6`. The library and consent-manager contracts passed in execution `a5f8e772-eeff-4168-8319-0a819133394f` on the same terminal.
+
+The consent-filtered library run passed the route regression and standalone persistence regressions. The differential consent-manager target passed all 10 selected cases, including `database_failures_preserve_memory_and_allow_decision_delivery` and `persisted_overrides_and_audit_survive_connection_reopen`.

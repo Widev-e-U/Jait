@@ -46,6 +46,7 @@ mod chat_instructions;
 pub(crate) mod chat_loop_gate;
 #[cfg(target_os = "linux")]
 pub(crate) mod chat_loop_guard;
+mod chat_memory;
 mod chat_recovery;
 pub mod chat_settings;
 pub mod chat_terminal;

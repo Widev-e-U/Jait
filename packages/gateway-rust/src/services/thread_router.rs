@@ -1,8 +1,15 @@
 //! Pure native routing policy. Recommendations carry no execution authority.
 //! Data tables retain reference wording; time is supplied by the session owner.
+mod core_skills;
+#[cfg(test)]
+pub(crate) use self::core_skills::ids as core_skill_ids;
+
+use self::core_skills::{Policy, Priority};
+pub(crate) use self::core_skills::{is_core as is_core_skill, topics as core_skill_topics};
 use crate::text::js_trim;
 use regress::Regex;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::{collections::HashSet, sync::LazyLock};
 
 #[derive(Clone, Debug, Deserialize)]
@@ -88,7 +95,8 @@ fn explicit_skill_tokens(message: &str) -> HashSet<String> {
     if !message.contains('/') {
         return HashSet::new();
     }
-    static TOKENS: LazyLock<Regex> = LazyLock::new(|| re(r"(?:^|\s)/([a-z0-9][a-z0-9-]*)", "i"));
+    static TOKENS: LazyLock<Regex> =
+        LazyLock::new(|| re(r"(?:^|\s)/([a-z0-9][a-z0-9-]*)(?![a-z0-9_/\\-]|\.\w)", "i"));
     TOKENS
         .find_iter(message)
         .filter_map(|m| m.group(1).map(|r| message[r].to_lowercase()))
@@ -96,22 +104,38 @@ fn explicit_skill_tokens(message: &str) -> HashSet<String> {
 }
 
 pub fn match_explicit_skill_invocations(message: &str, skills: &[RoutingSkill]) -> Vec<String> {
-    let tokens = explicit_skill_tokens(message);
-    if tokens.is_empty() {
-        return Vec::new();
-    }
-    skills
-        .iter()
-        .filter(|s| {
-            tokens.contains(&s.id.to_lowercase())
-                || tokens.contains(&skill_slug(&s.id))
-                || tokens.contains(&skill_slug(&s.name))
-        })
-        .map(|s| s.id.clone())
-        .collect()
+    skill_requests(message, skills).0
 }
 
-/// Precomputed routing tokens for a cached skill so per-turn checks avoid regex and allocation work.
+// Only installed matches can load. Remember unavailable requests as well to
+// avoid silently changing the user's choice of integration.
+fn skill_requests(message: &str, skills: &[RoutingSkill]) -> (Vec<String>, HashSet<String>) {
+    let tokens = explicit_skill_tokens(message);
+    let mut requested: HashSet<_> = core_skills::requested(message).collect();
+    if tokens.is_empty() && requested.is_empty() {
+        return (Vec::new(), requested);
+    }
+    let aliases: HashSet<_> = tokens
+        .iter()
+        .filter(|id| !core_skills::reserved(id))
+        .map(String::as_str)
+        .collect();
+    let explicit: Vec<_> = skills
+        .iter()
+        .filter(|s| {
+            requested.contains(&s.id)
+                || tokens.contains(&s.id)
+                || aliases.contains(skill_slug(&s.id).as_str())
+                || aliases.contains(skill_slug(&s.name).as_str())
+        })
+        .map(|s| s.id.clone())
+        .collect();
+    requested.extend(tokens);
+    requested.extend(explicit.iter().cloned());
+    (explicit, requested)
+}
+
+/// Precomputed routing tokens avoid re-tokenizing every installed skill.
 #[derive(Clone, Debug)]
 pub(crate) struct PrecomputedRoutingSkill {
     pub id: String,
@@ -135,21 +159,29 @@ impl PrecomputedRoutingSkill {
     }
 }
 
-fn cleaned_message_words(message: &str) -> HashSet<String> {
+fn cleaned_message(message: &str) -> Cow<'_, str> {
     if !message.contains('/') && !message.contains('\\') && !message.contains('.') {
-        return skill_words(message);
+        return Cow::Borrowed(message);
     }
     static PATHS: LazyLock<Regex> =
         LazyLock::new(|| re(r"\S*[/\\]\S+|\b\S+\.(?:txt|json|jsonl|ts|js|mjs|md)\b", ""));
+    without_matches(message, &PATHS)
+}
+
+fn without_matches<'a>(message: &'a str, pattern: &Regex) -> Cow<'a, str> {
+    let mut matches = pattern.find_iter(message).peekable();
+    if matches.peek().is_none() {
+        return Cow::Borrowed(message);
+    }
     let mut clean = String::with_capacity(message.len());
     let mut end = 0;
-    for m in PATHS.find_iter(message) {
+    for m in matches {
         clean.push_str(&message[end..m.start()]);
         clean.push(' ');
         end = m.end();
     }
     clean.push_str(&message[end..]);
-    skill_words(&clean)
+    Cow::Owned(clean)
 }
 
 /// O(words) check whether any enabled skill can match explicitly or via shortlist.
@@ -168,7 +200,14 @@ pub(crate) fn precomputed_may_match_any<'a>(
             }
         }
     }
-    let words = cleaned_message_words(message);
+    let clean = cleaned_message(message);
+    // Domain cues can be absent from the English skill names and descriptions.
+    if core_skill_topics(&clean).any(|id| skills.clone().any(|s| s.id == id))
+        || core_skills::requested(message).any(|id| skills.clone().any(|s| s.id == id))
+    {
+        return true;
+    }
+    let words = skill_words(&clean);
     if words.is_empty() {
         return false;
     }
@@ -220,24 +259,35 @@ pub fn match_skills(message: &str, skills: &[RoutingSkill]) -> Vec<String> {
 // This workflow changes the stopping rules for a whole task. Require user opt-in.
 const GOAL_WORKFLOW: &str = "goal-driven-work";
 
-/// Non-explicit skills sharing any keyword with the message: the shortlist System One judges.
+/// Give the ranker native candidates first, before its input budget is applied.
 pub fn turn_skill_shortlist(message: &str, skills: &[RoutingSkill]) -> Vec<String> {
-    let explicit = match_explicit_skill_invocations(message, skills);
-    let words = cleaned_message_words(message);
-    if words.is_empty() {
-        return Vec::new();
+    let (explicit, chosen) = skill_requests(message, skills);
+    let clean = cleaned_message(message);
+    let words = skill_words(&clean);
+    let policy = Policy::new(&clean, &chosen, false);
+    let mut ids = Vec::new();
+    for skill in skills {
+        if skill.id == GOAL_WORKFLOW || explicit.contains(&skill.id) {
+            continue;
+        }
+        let priority = policy.priority(skill);
+        match priority {
+            Priority::Excluded => continue,
+            Priority::Native => (),
+            Priority::Ordinary => {
+                if !skill_words(&skill.name).iter().any(|w| words.contains(w))
+                    && !skill_words(&skill.description)
+                        .iter()
+                        .any(|w| words.contains(w))
+                {
+                    continue;
+                }
+            }
+        }
+        ids.push((priority, skill.id.clone()));
     }
-    skills
-        .iter()
-        .filter(|skill| skill.id != GOAL_WORKFLOW && !explicit.contains(&skill.id))
-        .filter(|skill| {
-            skill_words(&skill.name).iter().any(|w| words.contains(w))
-                || skill_words(&skill.description)
-                    .iter()
-                    .any(|w| words.contains(w))
-        })
-        .map(|skill| skill.id.clone())
-        .collect()
+    ids.sort_by_key(|(priority, _)| *priority);
+    ids.into_iter().map(|(_, id)| id).collect()
 }
 
 /// Skills to load for a chat turn. `system_one_ranked` is `None` when System One is not
@@ -251,13 +301,21 @@ pub fn select_turn_skills(
 ) -> Vec<String> {
     let chosen = match system_one_ranked {
         Some(ranked) => {
-            let mut explicit = match_explicit_skill_invocations(message, skills);
+            let (mut explicit, chosen) = skill_requests(message, skills);
+            let policy = Policy::new(&cleaned_message(message), &chosen, false);
+            let mut verified: Vec<_> = ranked
+                .iter()
+                .filter(|id| id.as_str() != GOAL_WORKFLOW && !explicit.contains(id))
+                .filter_map(|id| skills.iter().find(|skill| skill.id == *id))
+                .map(|skill| (policy.priority(skill), &skill.id))
+                .filter(|(priority, _)| *priority != Priority::Excluded)
+                .collect();
+            verified.sort_by_key(|(priority, _)| *priority);
             explicit.extend(
-                ranked
-                    .iter()
-                    .filter(|id| id.as_str() != GOAL_WORKFLOW)
+                verified
+                    .into_iter()
                     .take(TURN_SKILL_MAX)
-                    .cloned(),
+                    .map(|(_, id)| id.clone()),
             );
             explicit
         }
@@ -275,15 +333,32 @@ pub fn match_skills_with_min(
     skills: &[RoutingSkill],
     min_score: usize,
 ) -> Vec<String> {
-    let mut explicit = match_explicit_skill_invocations(message, skills);
-    let words = cleaned_message_words(message);
-    if words.is_empty() {
-        return explicit;
-    }
+    match_with_pins(message, skills, min_score, &[])
+}
+
+fn match_with_pins(
+    message: &str,
+    skills: &[RoutingSkill],
+    min_score: usize,
+    pinned: &[String],
+) -> Vec<String> {
+    let (mut explicit, mut chosen) = skill_requests(message, skills);
+    chosen.extend(pinned.iter().cloned());
+    let clean = cleaned_message(message);
+    let words = skill_words(&clean);
+    let policy = Policy::new(&clean, &chosen, true);
     let mut scored = Vec::new();
     for skill in skills {
         if skill.id == GOAL_WORKFLOW || explicit.contains(&skill.id) {
             continue;
+        }
+        match policy.priority(skill) {
+            Priority::Excluded => continue,
+            Priority::Native => {
+                scored.push((skill.id.clone(), usize::MAX));
+                continue;
+            }
+            Priority::Ordinary => (),
         }
         let names = skill_words(&skill.name);
         let descriptions = skill_words(&skill.description);
@@ -297,7 +372,7 @@ pub fn match_skills_with_min(
         }
     }
     scored.sort_by_key(|skill| std::cmp::Reverse(skill.1));
-    explicit.extend(scored.into_iter().take(2).map(|s| s.0));
+    explicit.extend(scored.into_iter().take(TURN_SKILL_MAX).map(|s| s.0));
     explicit
 }
 fn topology(message: &str, intent: &str) -> (String, Option<Vec<String>>) {
@@ -340,7 +415,7 @@ pub fn route_thread(
     }
     let pinned_ids = ids.clone();
     ids.extend(
-        match_skills(message, skills)
+        match_with_pins(message, skills, MIN_AUTO_SKILL_SCORE, pinned)
             .into_iter()
             .filter(|id| !pinned_ids.contains(id)),
     );
@@ -393,6 +468,155 @@ mod tests {
         }
     }
     #[test]
+    fn native_workflows_match_shared_examples_including_warm_cache() {
+        use crate::execution::process_runner::ProcessCancellation;
+        use crate::integrations::skills::{SkillSource, scan_skill_dir};
+        #[derive(Deserialize)]
+        struct Example {
+            message: String,
+            expected: Vec<String>,
+        }
+        let examples: Vec<Example> = serde_json::from_str(include_str!(
+            "../../../../tests/contract/core-skill-routing.json"
+        ))
+        .unwrap();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("gateway/skills");
+        let mut skills: Vec<_> =
+            scan_skill_dir(&path, SkillSource::Bundled, &ProcessCancellation::default())
+                .unwrap()
+                .into_iter()
+                .filter(|s| core_skills::is_core(&s.id))
+                .map(|s| skill(&s.id, &s.name, &s.description))
+                .collect();
+        assert_eq!(skills.len(), 13);
+        for skill in &skills {
+            assert_eq!(skill.id, skill.name);
+        }
+        for id in [
+            "himalaya",
+            "gog",
+            "agent-browser",
+            "session-logs",
+            "agent-manager",
+        ] {
+            skills.push(skill(id, id, ""));
+        }
+        let cached: Vec<_> = skills
+            .iter()
+            .map(|s| PrecomputedRoutingSkill::from_skill(&s.id, &s.name, &s.description))
+            .collect();
+        for Example {
+            message,
+            mut expected,
+        } in examples
+        {
+            expected.sort();
+            if !expected.is_empty() {
+                assert!(
+                    precomputed_may_match_any(&message, cached.iter()),
+                    "{message}"
+                );
+            }
+            let mut ranked = turn_skill_shortlist(&message, &skills);
+            ranked.reverse();
+            for mut actual in [
+                match_skills(&message, &skills),
+                select_turn_skills(&message, &skills, None),
+                select_turn_skills(&message, &skills, Some(&ranked)),
+            ] {
+                actual.sort();
+                assert_eq!(actual, expected, "{message}");
+            }
+        }
+    }
+
+    #[test]
+    fn native_workflows_respect_explicit_choices_and_missing_access() {
+        let skills = [
+            skill("himalaya", "Himalaya", "mail inbox archive reply compose"),
+            skill("email", "email", "inbox"),
+            skill("calendar", "calendar", "calendar"),
+        ];
+        let message = "Check my mail inbox, archive, reply and compose";
+        let external = &skills[..1];
+        assert!(match_skills(message, external).is_empty());
+        assert!(turn_skill_shortlist(message, external).is_empty());
+        assert!(select_turn_skills(message, external, Some(&["himalaya".into()])).is_empty());
+        let plan = route_thread(
+            "Read my inbox and show my calendar",
+            &skills,
+            &["himalaya".into()],
+            false,
+            "now".into(),
+        );
+        assert_eq!(plan.suggested_skill_ids, ["himalaya", "calendar"]);
+        let mail = [
+            skills[1].clone(),
+            skill("other", "Email", ""),
+            skill("Email", "Email", ""),
+        ];
+        assert_eq!(match_explicit_skill_invocations("/EMAIL", &mail), ["email"]);
+        let collision = [skills[0].clone(), skill("other", "Himalaya", "")];
+        for m in [
+            "Nutze Himalaya nicht",
+            "Do not use Himalaya",
+            "/himalaya.md",
+            "/himalaya/config",
+        ] {
+            assert!(
+                match_explicit_skill_invocations(m, &collision).is_empty(),
+                "{m}"
+            );
+        }
+        for m in ["/himalaya.", "Use Himalaya"] {
+            assert_eq!(
+                match_explicit_skill_invocations(m, &collision),
+                ["himalaya"]
+            );
+        }
+    }
+
+    #[test]
+    fn core_command_arguments_do_not_reselect_same_name_plugins() {
+        for id in core_skills::ids() {
+            let skills = [
+                skill(id, id, ""),
+                skill("other", &id.to_uppercase(), "inbox archive"),
+            ];
+            let m = format!("/{id} {id} inbox archive");
+            assert_eq!(match_skills(&m, &skills), [id]);
+            assert_eq!(select_turn_skills(&m, &skills, None), [id]);
+            assert!(turn_skill_shortlist(&m, &skills).is_empty());
+            assert_eq!(
+                select_turn_skills(&m, &skills, Some(&["other".into()])),
+                [id]
+            );
+            assert_eq!(match_skills(&format!("{m} /other"), &skills), [id, "other"]);
+        }
+    }
+
+    #[test]
+    fn native_workflows_precede_limits_only_after_relevance() {
+        let mut skills: Vec<_> = (0..50)
+            .map(|i| skill(&format!("report-{i}"), "Changelog Security Report", "inbox"))
+            .collect();
+        skills.push(skill("email", "email", "inbox"));
+        let m = "Check my inbox for the changelog security report";
+        let mut shortlist = turn_skill_shortlist(m, &skills);
+        assert_eq!(shortlist[0], "email");
+        assert_eq!(match_skills(m, &skills), ["email", "report-0"]);
+        shortlist.reverse();
+        assert_eq!(
+            select_turn_skills(m, &skills, Some(&shortlist)),
+            ["report-49", "email"]
+        );
+        assert!(select_turn_skills(m, &skills, Some(&[])).is_empty());
+    }
+
+    #[test]
     fn weighted_intent_and_no_signal() {
         assert_eq!(classify_intent("hello"), ("general".into(), 0.3));
         assert_eq!(classify_intent("fix bug and create feature").0, "debugging");
@@ -419,13 +643,10 @@ mod tests {
     fn generic_words_and_paths_do_not_activate_apps() {
         let skills = vec![
             skill("notes", "Notes", "read write files tasks work"),
-            skill("calendar", "Calendar", "scheduling meeting agendas"),
+            skill("planner", "Planner", "scheduling meeting agendas"),
         ];
         assert!(match_skills("continue unfinished work notes/notes.md", &skills).is_empty());
-        assert_eq!(
-            match_skills("scheduling agendas", &skills),
-            vec!["calendar"]
-        );
+        assert_eq!(match_skills("scheduling agendas", &skills), vec!["planner"]);
     }
     fn turn_skills() -> Vec<RoutingSkill> {
         vec![

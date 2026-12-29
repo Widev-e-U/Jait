@@ -255,8 +255,44 @@ struct ActiveTurn {
     pending_steers: crate::providers::steering_dispatcher::PendingSteers,
     cancellation: ProcessCancellation,
     interrupted_by_shutdown: Arc<AtomicBool>,
+    local_team: Option<Arc<LocalTeamTurn>>,
     done: watch::Sender<bool>,
 }
+
+struct LocalTeamTurn {
+    admission: Arc<team_execution::Admission>,
+    redirecting: AtomicBool,
+}
+
+struct TeamSteerHandoff {
+    previous: Arc<LocalTeamTurn>,
+    auth: AuthState,
+    wake: Arc<tokio::sync::Notify>,
+    runtime: tokio::runtime::Handle,
+    reserved: AtomicBool,
+    applied: AtomicBool,
+}
+
+impl Drop for TeamSteerHandoff {
+    fn drop(&mut self) {
+        if !self.reserved.load(Ordering::Acquire) || self.applied.load(Ordering::Acquire) {
+            return;
+        }
+        let admission = self.previous.admission.clone();
+        let auth = self.auth.clone();
+        let wake = self.wake.clone();
+        self.runtime.spawn(async move {
+            if let Err(error) = auth
+                .with_database(move |db| Ok(admission.cancel_unfinished_steer(db)?))
+                .await
+            {
+                eprintln!("Could not release the redirected team delivery: {error}");
+            }
+            wake.notify_one();
+        });
+    }
+}
+
 #[derive(Default)]
 struct ActiveState {
     closed: AtomicBool,
@@ -759,6 +795,91 @@ impl ChatRoutes {
         Some(turn.done.subscribe())
     }
 
+    async fn drain_for_local_steer(
+        &self,
+        owner: &str,
+        thread: &str,
+        session: &str,
+    ) -> Result<Option<Arc<TeamSteerHandoff>>, Response> {
+        let active = {
+            let turns = self.active.turns.lock().unwrap();
+            turns
+                .get(session)
+                .filter(|turn| turn.owner == owner)
+                .map(|turn| {
+                    (
+                        turn.cancellation.clone(),
+                        turn.done.subscribe(),
+                        turn.local_team.clone(),
+                    )
+                })
+        };
+        let Some((cancellation, mut done, previous)) = active else {
+            return Err(steering_conflict("No running thread session to steer"));
+        };
+
+        let handoff = if let Some(previous) = previous {
+            let handoff = Arc::new(TeamSteerHandoff {
+                previous,
+                auth: self.auth.clone(),
+                wake: self.team_wake.clone(),
+                runtime: tokio::runtime::Handle::current(),
+                reserved: AtomicBool::new(false),
+                applied: AtomicBool::new(false),
+            });
+            let reserve = handoff.clone();
+            let (owner, thread, session) =
+                (owner.to_owned(), thread.to_owned(), session.to_owned());
+            let reserved = self
+                .auth
+                .with_database(move |db| {
+                    let tx = rusqlite::Transaction::new_unchecked(
+                        db,
+                        rusqlite::TransactionBehavior::Immediate,
+                    )?;
+                    if cancellation.is_cancelled()
+                        || reserve.previous.redirecting.load(Ordering::Acquire)
+                        || !reserve
+                            .previous
+                            .admission
+                            .may_steer(&tx, &thread, &owner, &session, "running")?
+                    {
+                        return Ok(false);
+                    }
+                    tx.commit()?;
+                    // The old finish checks this flag on the same writer lane.
+                    reserve.reserved.store(true, Ordering::Release);
+                    reserve.previous.redirecting.store(true, Ordering::Release);
+                    cancellation.cancel();
+                    Ok(true)
+                })
+                .await
+                .map_err(|_| auth::internal_error())?;
+            if !reserved {
+                return Err(steering_conflict("The running team assignment changed"));
+            }
+            Some(handoff)
+        } else {
+            cancellation.cancel();
+            None
+        };
+        let drained = tokio::time::timeout(Duration::from_secs(8), async {
+            while !*done.borrow_and_update() {
+                if done.changed().await.is_err() {
+                    break;
+                }
+            }
+        })
+        .await;
+        if drained.is_err() {
+            return Err(response(
+                500,
+                json!({"error":"STEER_FAILED","details":"Running turn did not stop"}),
+            ));
+        }
+        Ok(handoff)
+    }
+
     /// Admits one thread turn for the mounted `thread.control` tool. This is
     /// the same admission the HTTP thread routes run, minus request parsing:
     /// `kind` is `start`, `send`, `resume` or `steer`, and `payload` carries
@@ -954,6 +1075,7 @@ impl ChatRoutes {
                 pending_steers: Default::default(),
                 cancellation: cancellation.clone(),
                 interrupted_by_shutdown: interrupted_by_shutdown.clone(),
+                local_team: None,
                 done: done.clone(),
             },
         );
@@ -1041,6 +1163,15 @@ impl TurnLease {
                 json!({"source": source}),
             );
         }
+    }
+
+    fn take_undelivered_steering(&self) -> Vec<String> {
+        let mut turns = self.routes.active.turns.lock().unwrap();
+        let Some(turn) = turns.get_mut(&self.session) else {
+            return Vec::new();
+        };
+        turn.steering = None;
+        turn.pending_steers.take_undelivered()
     }
 
     fn publish_streaming(&self, owner: &str, streaming: bool) {
@@ -1594,9 +1725,13 @@ async fn admit_chat_input(state: &ChatRoutes, user: AuthUser, input: ChatBody) -
         // A queued send whose entry already ran is answered before anything else. It neither starts a
         // turn nor joins the queue again, so a client that retries a delivered message gets no duplicate.
         if let Some(id) = input.queued_message_id.clone() {
-            match state.queue_id_consumed(&input.session_id, &id).await {
-                Ok(false) => {}
-                Ok(true) => return skipped_queued_send(&id),
+            match state
+                .queue_id_consumed(&user.id, &input.session_id, &id)
+                .await
+            {
+                Ok(Some(false)) => {}
+                Ok(Some(true)) => return skipped_queued_send(&id),
+                Ok(None) => return response(404, json!({"error":"SESSION_NOT_FOUND"})),
                 Err(()) => return auth::internal_error(),
             }
         }
@@ -1687,6 +1822,7 @@ enum Admission {
 
 /// What a direct send did to the queue when it claimed its place to run.
 enum Claim {
+    MissingSession,
     /// The send's queue id already ran, so no turn starts.
     Consumed,
     /// The send may run. The queue is returned when the claim changed it.
@@ -1695,6 +1831,8 @@ enum Claim {
 
 /// What a send that arrived during a turn did with the queue.
 enum Queueing {
+    MissingSession,
+    ProjectChanged,
     Changed,
     Consumed,
     Joined {
@@ -2142,6 +2280,10 @@ async fn start_scoped_turn_inner(
     }
     input.selection.runtime_mode = Some(resolved_runtime_mode);
     let loop_at_start = crate::services::chat_loops::read_chat_loop(session.metadata.as_deref());
+    let reply_project = session.project_id.clone();
+    let reply_path = session.project_path.clone();
+    let team_at_start = input.selection.handoff.is_some()
+        || crate::services::team_chat::read_team_work(session.metadata.as_deref()).is_some();
     if input.background_terminal_continuation && loop_at_start.is_some() {
         return response(202, json!({"ok": true, "skipped": "loop-changed"}));
     }
@@ -2245,7 +2387,7 @@ async fn start_scoped_turn_inner(
                 // A restart cannot reauthorize a new terminal turn on the device.
                 store
             } else {
-                store.with_recovery(selection, attempts)
+                store.with_recovery(selection, attempts, cancellation.clone())
             }
         }
     }) {
@@ -2402,6 +2544,7 @@ async fn start_scoped_turn_inner(
     {
         match state
             .claim_send(
+                &owner,
                 &input.session_id,
                 input.queued_message_id.as_deref(),
                 &input.content,
@@ -2410,6 +2553,9 @@ async fn start_scoped_turn_inner(
             )
             .await
         {
+            Ok(Claim::MissingSession) => {
+                return response(404, json!({"error":"SESSION_NOT_FOUND"}));
+            }
             Ok(Claim::Claimed(queue)) => {
                 if let Some(queue) = queue {
                     state.publish_queue(&owner, &input.session_id, &queue);
@@ -2579,6 +2725,30 @@ async fn start_scoped_turn_inner(
             terminal_sender.send(terminal);
             return;
         }
+        for queued_id in _lease.take_undelivered_steering() {
+            let frame = json!({"type":"steering.undelivered","queuedMessageId":queued_id});
+            let encoded = frame.to_string();
+            if let Err(error) = store
+                .append_stream_event_serialized(frame, encoded.clone(), None)
+                .await
+            {
+                eprintln!(
+                    "[chat] undelivered steering could not be persisted (session={session_id}): {error}"
+                );
+                flags.stream_failed.store(true, Ordering::Release);
+                break;
+            }
+            if !flags.delivery_failed.load(Ordering::Acquire) {
+                let data = format!("data: {encoded}\n\n");
+                if flags.reserve_frame(&drain.limits, data.len()) {
+                    flags
+                        .deliver_live(&sender, data, drain.limits.send_timeout)
+                        .await;
+                } else {
+                    flags.detach_live();
+                }
+            }
+        }
         let has_timed_out_tools = flags.has_timed_out_tools.load(Ordering::Acquire);
         let event = if flags.stream_failed.load(Ordering::Acquire) {
             json!({"type":"error","message":"Chat stream could not be persisted"})
@@ -2600,11 +2770,15 @@ async fn start_scoped_turn_inner(
         let usage = result.as_ref().ok().and_then(|outcome| outcome.usage_summary.as_ref())
             .filter(|_| event["type"] == "done")
             .map(|summary| json!({"provider":usage_provider,"model":usage_model,"usageSummary":summary}));
+        // Dropping the lease also cancels the token on normal completion.
+        let failed = !cancellation.is_cancelled()
+            && !team_at_start
+            && !flags.stream_failed.load(Ordering::Acquire)
+            && result.as_ref().is_err_and(notifiable_turn_error);
         let persisted = store.finish_turn(event, Box::new(_lease), usage).await;
-        // Reference chat.ts:6446 (guarded by isGoalLoopTurn): the loop records the
-        // finished turn — iteration, duration, summary, budget pause, error or pause —
-        // before the completion notification reads the updated loop.
-        if loop_at_start.is_some() {
+        // A goal created during this turn also participates in settlement.
+        // Compare the saved state even when there was no goal at turn start.
+        let ordinary_turn = {
             let loop_error = match &result {
                 Ok(_) | Err(SessionTurnError::Turn(TurnError::Cancelled)) => None,
                 Err(error) => Some(public_error(error)),
@@ -2612,7 +2786,17 @@ async fn start_scoped_turn_inner(
             let loop_cancelled =
                 matches!(&result, Err(SessionTurnError::Turn(TurnError::Cancelled)));
             let loop_summary = match &result {
-                Ok(outcome) => Some(outcome.content.clone()),
+                Ok(outcome) => {
+                    // finish_turn retains at most 4000 UTF-16 units. Bound the
+                    // copy sent to the database worker even for long replies.
+                    let start = outcome
+                        .content
+                        .char_indices()
+                        .rev()
+                        .nth(3999)
+                        .map_or(0, |(index, _)| index);
+                    Some(outcome.content[start..].to_owned())
+                }
                 _ => None,
             };
             let loop_duration_ms = loop_turn_started.elapsed().as_secs_f64() * 1000.0;
@@ -2644,7 +2828,7 @@ async fn start_scoped_turn_inner(
             // this turn must advance too, and an unchanged paused goal stays paused.
             // The read is owner-scoped, so a goal cannot advance under a
             // different owner than the one that started this turn.
-            let finished_loop_state = match drain
+            let settlement = drain
                 .auth
                 .with_database(move |db| {
                     let service =
@@ -2661,17 +2845,27 @@ async fn start_scoped_turn_inner(
                     }) {
                         return Ok(Ok(None));
                     }
-                    Ok(service.finish_turn(
+                    let finished = service.finish_selected_turn(
                         &loop_session,
+                        Some(&loop_owner),
+                        current,
                         loop_error,
                         loop_cancelled,
                         Some(loop_duration_ms),
                         loop_summary.as_deref(),
                         blocking_question,
-                    ))
+                    );
+                    let state = match finished {
+                        Ok(Some(state)) => state,
+                        Ok(None) => return Ok(Ok(None)),
+                        Err(error) => return Ok(Err(error)),
+                    };
+                    let pause = service.verification_pause(&loop_session, &loop_owner, &state)?;
+                    Ok(Ok(Some((state, pause))))
                 })
-                .await
-            {
+                .await;
+            let ordinary = matches!(&settlement, Ok(Ok(None)));
+            let finished_loop_state = match settlement {
                 Ok(Ok(state)) => state,
                 Ok(Err(error)) => {
                     eprintln!("chat loop finish failed: {error}");
@@ -2684,18 +2878,17 @@ async fn start_scoped_turn_inner(
             };
             // Reference chat.ts:6453-6462: a goal-loop turn sends an attention
             // notification instead of the completion notification.
-            if let (Some(state), Some(attention)) =
-                (finished_loop_state.as_ref(), drain.loop_attention.as_ref())
+            if let (Some((state, verification_pause)), Some(attention)) =
+                (finished_loop_state, drain.loop_attention.as_ref())
             {
                 let summary = String::from_utf16_lossy(&state.summary.0);
                 let title = match state.status.as_str() {
                     "error" => Some("Loop stopped"),
+                    "paused" if verification_pause.is_some() => Some("Loop verification paused"),
                     "paused" if !loop_cancelled && summary.starts_with("Turn budget spent") => {
                         Some("Loop turn budget spent")
                     }
                     "waiting" if !question_wait => Some("Loop needs your answer"),
-                    // `completionRetry.paused` has no Rust counterpart yet: the reference
-                    // only pauses there after a verification review, which is not ported.
                     _ => None,
                 };
                 if let Some(title) = title {
@@ -2704,18 +2897,26 @@ async fn start_scoped_turn_inner(
                         session: session_id.clone(),
                         title: title.to_owned(),
                         body: summary,
+                        verification_pause,
                     });
                 }
             }
-        }
-        // Only a turn that finished normally notifies; a cancelled turn also ends in `done`.
-        let completed = match result {
-            Ok(outcome)
-                if persisted
-                    .as_ref()
-                    .is_ok_and(|event| event["type"] == "done") =>
+            ordinary
+        };
+        use crate::runtime::chat_completion::ChatResult;
+        let completed = match (result, persisted.as_ref()) {
+            (Ok(outcome), Ok(event))
+                if ordinary_turn && !team_at_start && event["type"] == "done" =>
             {
-                Some(outcome.content)
+                Some(ChatResult::Reply {
+                    task,
+                    content: outcome.content,
+                    model: prepared.notification_model,
+                    profile_selected: input.selection.persona.id().is_some(),
+                })
+            }
+            (Err(_), Ok(event)) if failed && ordinary_turn && event["type"] == "error" => {
+                Some(ChatResult::Failed)
             }
             _ => None,
         };
@@ -2738,16 +2939,17 @@ async fn start_scoped_turn_inner(
         let notify = async {
             // Each finished command can start its own follow-up. Keep those replies in chat
             // without sending a separate completion alert for each background command.
-            if let (Some(content), Some(completion)) = (completed, &drain.completion)
+            if let (Some(result), Some(completion), Some(turn_id)) =
+                (completed, &drain.completion, store.turn_id())
                 && !input.background_terminal_continuation
             {
                 completion(crate::runtime::chat_completion::CompletedChatTurn {
                     owner: owner.clone(),
                     session: session_id.clone(),
-                    task,
-                    content,
-                    model: prepared.notification_model,
-                    profile_selected: input.selection.persona.id().is_some(),
+                    result,
+                    turn_id: turn_id.to_owned(),
+                    project_id: reply_project,
+                    project_path: reply_path,
                     loop_at_start,
                 })
                 .await;
@@ -2812,7 +3014,17 @@ impl ChatRoutes {
         let stored = self
             .auth
             .with_database(move |db| {
-                let tx = db.unchecked_transaction()?;
+                let Some(tx) = chat_queue::owned_transaction(db, &owner_db, &session_db)? else {
+                    return Ok(Queueing::MissingSession);
+                };
+                if !chat_queue::same_project(
+                    &tx,
+                    &session_db,
+                    row.project_id.as_deref(),
+                    row.project_path.as_deref(),
+                )? {
+                    return Ok(Queueing::ProjectChanged);
+                }
                 if let Some(guard) = &controlled
                     && (!guard.matches(&session_db, &selection)
                         || !guard.current(&tx, &owner_db, &session_db))
@@ -2880,6 +3092,10 @@ impl ChatRoutes {
             })
             .await;
         match stored {
+            Ok(Queueing::MissingSession) => response(404, json!({"error":"SESSION_NOT_FOUND"})),
+            Ok(Queueing::ProjectChanged) => {
+                response(409, json!({"error":"SESSION_PROJECT_CHANGED"}))
+            }
             Ok(Queueing::Changed) => response(409, json!({"error":"CHAT_DESTINATION_CHANGED"})),
             Ok(Queueing::Consumed) => {
                 skipped_queued_send(input.queued_message_id.as_deref().unwrap_or_default())
@@ -2904,12 +3120,21 @@ impl ChatRoutes {
     }
 
     /// Whether the session's queue has already consumed this id.
-    async fn queue_id_consumed(&self, session: &str, id: &str) -> Result<bool, ()> {
+    async fn queue_id_consumed(
+        &self,
+        owner: &str,
+        session: &str,
+        id: &str,
+    ) -> Result<Option<bool>, ()> {
+        let owner = owner.to_owned();
         let (session_db, id_db) = (session.to_owned(), id.to_owned());
         self.auth
             .with_database(move |db| {
-                let consumed = chat_queue::consumed(db, &session_db)?;
-                Ok(consumed.contains(&id_db))
+                let Some(tx) = chat_queue::owned_transaction(db, &owner, &session_db)? else {
+                    return Ok(None);
+                };
+                let consumed = chat_queue::consumed(&tx, &session_db)?;
+                Ok(Some(consumed.contains(&id_db)))
             })
             .await
             .map_err(|_| ())
@@ -2920,6 +3145,7 @@ impl ChatRoutes {
     /// state write.
     async fn claim_send(
         &self,
+        owner: &str,
         session: &str,
         queued: Option<&str>,
         content: &str,
@@ -2929,19 +3155,27 @@ impl ChatRoutes {
         // Common fast path: when no queuedMessageId is supplied and the session has no
         // queued entries, verify via the read pool without taking the SQLite writer lane.
         if queued.is_none() {
+            let owner_read = owner.to_owned();
             let session_read = session.to_owned();
             let empty = self
                 .auth
                 .with_read_database(move |db| {
-                    let (stored, _) = chat_queue::read(db, &session_read)?;
-                    Ok(stored.is_empty())
+                    let Some(tx) = chat_queue::owned_transaction(db, &owner_read, &session_read)?
+                    else {
+                        return Ok(None);
+                    };
+                    let (stored, _) = chat_queue::read(&tx, &session_read)?;
+                    Ok(Some(stored.is_empty()))
                 })
                 .await
                 .map_err(|_| ())?;
-            if empty {
-                return Ok(Claim::Claimed(None));
+            match empty {
+                None => return Ok(Claim::MissingSession),
+                Some(true) => return Ok(Claim::Claimed(None)),
+                Some(false) => {}
             }
         }
+        let owner = owner.to_owned();
         let persona = persona.map(str::to_owned);
         let uploads = uploads.clone();
         let (session_db, queued_db, content_db) = (
@@ -2951,7 +3185,10 @@ impl ChatRoutes {
         );
         self.auth
             .with_database(move |db| {
-                let (stored, mut consumed) = chat_queue::read(db, &session_db)?;
+                let Some(tx) = chat_queue::owned_transaction(db, &owner, &session_db)? else {
+                    return Ok(Claim::MissingSession);
+                };
+                let (stored, mut consumed) = chat_queue::read(&tx, &session_db)?;
                 if queued_db
                     .as_deref()
                     .is_some_and(|id| consumed.iter().any(|known| known == id))
@@ -2974,7 +3211,7 @@ impl ChatRoutes {
                 let kept = chat_queue::without_consumed(kept, &consumed);
                 let changed = kept != stored;
                 if changed || queued_db.is_some() {
-                    chat_queue::store(db, &session_db, &kept, &consumed)?;
+                    chat_queue::commit(tx, &session_db, &kept, &consumed)?;
                 }
                 Ok(Claim::Claimed(changed.then_some(kept)))
             })
@@ -2991,6 +3228,7 @@ impl ChatRoutes {
         id: &str,
     ) -> Result<String, Box<Response>> {
         enum SelectionError {
+            MissingSession,
             Missing,
             TurnChanged,
         }
@@ -3010,11 +3248,15 @@ impl ChatRoutes {
         };
         let active = self.active.clone();
         let expected = binding.clone();
+        let owner_db = owner.to_owned();
         let (session_db, id_db) = (session.to_owned(), id.to_owned());
         let moved = self
             .auth
             .with_database(move |db| {
-                let (stored, consumed) = chat_queue::read(db, &session_db)?;
+                let Some(tx) = chat_queue::owned_transaction(db, &owner_db, &session_db)? else {
+                    return Ok(Err(SelectionError::MissingSession));
+                };
+                let (stored, consumed) = chat_queue::read(&tx, &session_db)?;
                 let mut queue = chat_queue::without_consumed(stored, &consumed);
                 let Some(position) = queue
                     .iter()
@@ -3030,7 +3272,9 @@ impl ChatRoutes {
                 let ticket = {
                     let turns = active.turns.lock().unwrap();
                     let Some(turn) = turns.get(&session_db).filter(|turn| {
-                        turn.control_id == expected && !turn.cancellation.is_cancelled()
+                        turn.owner == owner_db
+                            && turn.control_id == expected
+                            && !turn.cancellation.is_cancelled()
                     }) else {
                         return Ok(Err(SelectionError::TurnChanged));
                     };
@@ -3044,7 +3288,7 @@ impl ChatRoutes {
                     fields.remove("steerQueuedMessageId");
                 }
                 queue.insert(0, selected);
-                let commit = || chat_queue::store(db, &session_db, &queue, &consumed);
+                let commit = || chat_queue::commit(tx, &session_db, &queue, &consumed);
                 match ticket {
                     Some(ticket) => ticket.withdraw_on_commit(commit)?,
                     None => commit()?,
@@ -3057,6 +3301,10 @@ impl ChatRoutes {
                 self.publish_queue(owner, session, &queue);
                 Ok(binding)
             }
+            Ok(Err(SelectionError::MissingSession)) => Err(Box::new(response(
+                404,
+                json!({"error":"SESSION_NOT_FOUND"}),
+            ))),
             Ok(Err(SelectionError::TurnChanged)) => Err(Box::new(response(
                 409,
                 json!({"error":"CHAT_TURN_CHANGED"}),
@@ -3108,18 +3356,21 @@ impl ChatRoutes {
         let next = self
             .auth
             .with_database(move |db| {
-                let Some(user) = UserService::new(db).find_by_id(&owner_db)? else {
+                let Some(tx) = chat_queue::owned_transaction(db, &owner_db, &session_db)? else {
                     return Ok(None);
                 };
-                let (stored, mut consumed) = chat_queue::read(db, &session_db)?;
+                let Some(user) = UserService::new(&tx).find_by_id(&owner_db)? else {
+                    return Ok(None);
+                };
+                let (stored, mut consumed) = chat_queue::read(&tx, &session_db)?;
                 let stored_len = stored.len();
                 let mut queue = chat_queue::without_consumed(stored, &consumed);
                 let Some(next_index) = queue
                     .iter()
-                    .position(|entry| entry.get("pendingSteer") != Some(&Value::Bool(true)))
+                    .position(|entry| !chat_queue::is_parked_steer(entry))
                 else {
                     if stored_len > 0 && queue.is_empty() {
-                        chat_queue::store(db, &session_db, &queue, &consumed)?;
+                        chat_queue::commit(tx, &session_db, &queue, &consumed)?;
                     }
                     return Ok(None);
                 };
@@ -3137,7 +3388,7 @@ impl ChatRoutes {
                     input.queued_message_id = Some(id.to_owned());
                     chat_queue::remember(&mut consumed, id);
                 }
-                chat_queue::store(db, &session_db, &queue, &consumed)?;
+                chat_queue::commit(tx, &session_db, &queue, &consumed)?;
                 let user = AuthUser {
                     id: user.id,
                     username: user.username,
@@ -3393,10 +3644,14 @@ impl ChatRoutes {
         let fast = self
             .auth
             .with_read_database(move |db| {
-                if !UserService::new(db).exists(&owner_read)? {
+                let Some(tx) = chat_queue::owned_transaction(db, &owner_read, &session_read)?
+                else {
+                    return Ok(Some(false));
+                };
+                if !UserService::new(&tx).exists(&owner_read)? {
                     return Ok(Some(false));
                 }
-                let (stored, consumed) = chat_queue::read(db, &session_read)?;
+                let (stored, consumed) = chat_queue::read(&tx, &session_read)?;
                 if stored.is_empty() {
                     return Ok(Some(false));
                 }
@@ -3409,7 +3664,7 @@ impl ChatRoutes {
                 Ok(Some(
                     queue
                         .iter()
-                        .find(|entry| entry.get("pendingSteer") != Some(&Value::Bool(true)))
+                        .find(|entry| !chat_queue::is_parked_steer(entry))
                         .is_some_and(|head| {
                             head.get("held") != Some(&Value::Bool(true))
                                 && queued_request(&session_read, head).is_some()
@@ -3423,18 +3678,21 @@ impl ChatRoutes {
         let (owner_db, session_db) = (owner.to_owned(), session.to_owned());
         self.auth
             .with_database(move |db| {
-                if UserService::new(db).find_by_id(&owner_db)?.is_none() {
+                let Some(tx) = chat_queue::owned_transaction(db, &owner_db, &session_db)? else {
+                    return Ok(false);
+                };
+                if UserService::new(&tx).find_by_id(&owner_db)?.is_none() {
                     return Ok(false);
                 }
-                let (stored, consumed) = chat_queue::read(db, &session_db)?;
+                let (stored, consumed) = chat_queue::read(&tx, &session_db)?;
                 let stored_len = stored.len();
                 let queue = chat_queue::without_consumed(stored, &consumed);
                 if queue.len() != stored_len {
-                    chat_queue::store(db, &session_db, &queue, &consumed)?;
+                    chat_queue::commit(tx, &session_db, &queue, &consumed)?;
                 }
                 Ok(queue
                     .iter()
-                    .find(|entry| entry.get("pendingSteer") != Some(&Value::Bool(true)))
+                    .find(|entry| !chat_queue::is_parked_steer(entry))
                     .is_some_and(|head| {
                         head.get("held") != Some(&Value::Bool(true))
                             && queued_request(&session_db, head).is_some()
@@ -3447,10 +3705,14 @@ impl ChatRoutes {
     /// Puts a message back at the head of the queue after its turn failed to start.
     async fn restore_queued(&self, owner: &str, session: &str, entry: Value) {
         let session_db = session.to_owned();
+        let owner_db = owner.to_owned();
         let restored = self
             .auth
             .with_database(move |db| {
-                let (queue, mut consumed) = chat_queue::read(db, &session_db)?;
+                let Some(tx) = chat_queue::owned_transaction(db, &owner_db, &session_db)? else {
+                    return Ok(None);
+                };
+                let (queue, mut consumed) = chat_queue::read(&tx, &session_db)?;
                 let entry_id = chat_queue::id_of(&entry).map(str::to_owned);
                 if let Some(id) = entry_id.as_deref() {
                     chat_queue::forget(&mut consumed, id);
@@ -3459,11 +3721,11 @@ impl ChatRoutes {
                 restored.extend(queue.into_iter().filter(|item| {
                     entry_id.is_none() || chat_queue::id_of(item) != entry_id.as_deref()
                 }));
-                chat_queue::store(db, &session_db, &restored, &consumed)?;
-                Ok(restored)
+                chat_queue::commit(tx, &session_db, &restored, &consumed)?;
+                Ok(Some(restored))
             })
             .await;
-        if let Ok(queue) = restored {
+        if let Ok(Some(queue)) = restored {
             self.publish_queue(owner, session, &queue);
         }
     }
@@ -3707,18 +3969,25 @@ struct ThreadStatusUpdate {
     notification: Option<Value>,
 }
 
-fn empty_supervised_check(grant: &team_handoff_authority::ThreadHandoff) -> bool {
-    grant.self_check
-        && grant.requires_supervision()
-        && grant.allowed_tools.as_ref().is_some_and(Vec::is_empty)
+pub(crate) async fn check_workspace(
+    root: &str,
+    base: Option<&str>,
+    thread: &str,
+) -> Option<(String, Option<String>, Option<String>)> {
+    thread_workspace::team(root, base, thread).await
 }
 
 enum ThreadStatusGuard {
     Start(Option<team_handoff_authority::ThreadHandoff>),
     TodoStart(String),
     Scheduled(crate::services::persona_self_check::ScheduledAdmission),
-    TeamStart(Box<team_execution::Admission>),
-    TeamFinish(String),
+    TeamStart(Arc<team_execution::Admission>),
+    TeamSteerStart {
+        handoff: Arc<TeamSteerHandoff>,
+        session: String,
+        turn: ProcessCancellation,
+    },
+    TeamFinish(Arc<LocalTeamTurn>),
     Finish,
     Recovery {
         handoff: Option<team_handoff_authority::ThreadHandoff>,
@@ -3783,6 +4052,13 @@ async fn write_thread_status(
     auth.with_database(move |db| {
         let transaction = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
         let now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+        let redirecting = matches!(&guard, ThreadStatusGuard::TeamFinish(turn)
+            if turn.redirecting.load(Ordering::Acquire));
+        let (status, error, activity) = if redirecting {
+            ("interrupted", None, None)
+        } else {
+            (status, error, activity)
+        };
         let recovering = if let ThreadStatusGuard::Recovery { session_id, stopped, turn, .. } = &guard {
             let stopped = || stopped.is_cancelled() || turn.as_ref().is_some_and(ProcessCancellation::is_cancelled);
             if stopped() {
@@ -3835,6 +4111,12 @@ async fn write_thread_status(
         {
             return Ok(None);
         }
+        if let ThreadStatusGuard::TeamSteerStart { handoff, session, turn } = &guard
+            && (turn.is_cancelled()
+                || !handoff.previous.admission.may_steer(&transaction, &id, &owner, session, "interrupted")?)
+        {
+            return Ok(None);
+        }
         let notify = super::threads::can_notify_thread_finish(&transaction, &id, &owner, status)
             .unwrap_or_else(|error| {
                 eprintln!("Could not determine whether to notify the owner of thread completion: {error}");
@@ -3875,15 +4157,16 @@ async fn write_thread_status(
         if status == "running" {
             let scheduled_scope;
             let expected = match &guard {
-                ThreadStatusGuard::Scheduled(_) => {
+                ThreadStatusGuard::Scheduled(admission) => {
                     scheduled_scope = team_handoff_authority::for_thread(&transaction, &owner, &id)?;
-                    if !scheduled_scope.as_ref().is_some_and(empty_supervised_check) {
+                    if !scheduled_scope.as_ref().is_some_and(|grant| admission.matches_grant(&id, grant)) {
                         return Ok(None);
                     }
                     scheduled_scope.as_ref()
                 }
                 ThreadStatusGuard::Start(scope) | ThreadStatusGuard::Recovery{handoff:scope,..} => scope.as_ref(),
                 ThreadStatusGuard::TeamStart(admission) => admission.handoff.as_ref(),
+                ThreadStatusGuard::TeamSteerStart { handoff, .. } => handoff.previous.admission.handoff.as_ref(),
                 _ => None,
             };
             if !persist_thread_handoff(&transaction, &id, &owner, expected)? {
@@ -3893,9 +4176,14 @@ async fn write_thread_status(
         if !(status == "running" && recovering) {
             thread_recovery::clear_recovery(&transaction, &id)?;
         }
-        if let ThreadStatusGuard::TeamFinish(delivery) = &guard {
+        if let ThreadStatusGuard::TeamFinish(turn) = &guard
+            && !redirecting
+        {
             let answer = activity.as_ref().and_then(|(_,_,payload)|payload["content"].as_str());
-            team_execution::settle(&transaction, delivery, &owner, &id, status, error.as_deref(), answer)?;
+            team_execution::settle(&transaction, &turn.admission.id, &owner, &id, status, error.as_deref(), answer)?;
+        }
+        if let ThreadStatusGuard::TeamSteerStart { handoff, .. } = &guard {
+            handoff.previous.admission.record_steer(&transaction)?;
         }
         let activity = if let Some((kind, summary, payload)) = activity {
             Some(transaction.query_row(
@@ -3939,6 +4227,9 @@ async fn write_thread_status(
             None
         };
         transaction.commit()?;
+        if let ThreadStatusGuard::TeamSteerStart { handoff, .. } = &guard {
+            handoff.applied.store(true, Ordering::Release);
+        }
         Ok::<_, DbError>(Some(ThreadStatusUpdate { status: status_event, message: activity, terminal_activity, notification }))
     })
     .await
@@ -3995,24 +4286,35 @@ impl ChatRoutes {
         let claim = self
             .auth
             .with_database(move |db| {
-                Ok(!stopped_at_claim.is_cancelled() && chat_store::claim_restart(db, &candidate)?)
+                if stopped_at_claim.is_cancelled() {
+                    return Ok(None);
+                }
+                chat_store::claim_restart(db, &candidate)
             })
             .await;
-        if !matches!(claim, Ok(true)) {
+        let Ok(Some(settlements)) = claim else {
             return;
-        }
+        };
+        let prompt = if settlements.is_empty() {
+            RECOVERY_PROMPT.to_owned()
+        } else {
+            format!(
+                "{RECOVERY_PROMPT}\n\nSaved terminal settlements:\n{}",
+                settlements.join("\n")
+            )
+        };
         let response = start_turn(
             self,
             owner,
             ChatBody {
                 session_id,
-                content: RECOVERY_PROMPT.to_owned(),
+                content: prompt.clone(),
                 selection: saved.selection,
                 client_message_id: None,
                 display_segments: None,
                 uploads: Default::default(),
                 queued_message_id: None,
-                system_notification: Some(RECOVERY_PROMPT.to_owned()),
+                system_notification: Some(prompt),
                 system_notice: Some("Gateway restarted. Continuing from saved progress.".into()),
                 loop_revision: None,
                 background_terminal_continuation: saved.background_terminal_continuation,
@@ -4561,7 +4863,7 @@ async fn send_bound_remote_thread(
     previous_turn: Option<(String, String)>,
     restart: Option<(String, ProcessCancellation)>,
     params: Value,
-    team_admission: Option<Box<team_execution::Admission>>,
+    team_admission: Option<Arc<team_execution::Admission>>,
     (kind, summary, payload): (&'static str, String, Value),
 ) -> Response {
     use crate::{
@@ -4587,6 +4889,7 @@ async fn send_bound_remote_thread(
     let expected_handoff = team_admission
         .as_ref()
         .and_then(|admission| admission.handoff.clone());
+    let team_continuation = previous_turn.as_ref().and(team_admission.as_ref()).cloned();
     let team_admission_for_db = team_admission;
     let lookup = binding.clone();
     let restart_for_db = restart.clone();
@@ -4702,10 +5005,22 @@ async fn send_bound_remote_thread(
             {
                 return Ok(Err(response(403, json!({"error":"PERMISSION_DENIED"}))));
             }
-            if let Some(team) = &team_admission_for_db
-                && !team.may_admit(&tx, &lookup.thread_id, &lookup.owner)?
-            {
-                return Ok(Err(response(409, json!({"error":"TEAM_HANDOFF_CHANGED"}))));
+            if let Some(team) = &team_admission_for_db {
+                let allowed = if let Some((started_at, activity_id)) = &previous_turn {
+                    lookup.turn_is_current(&tx, started_at, activity_id)?
+                        && team.may_continue_paired(
+                            &tx,
+                            &lookup.thread_id,
+                            &lookup.owner,
+                            lookup.chat_session.as_deref(),
+                            &lookup.node,
+                        )?
+                } else {
+                    team.may_admit(&tx, &lookup.thread_id, &lookup.owner)?
+                };
+                if !allowed {
+                    return Ok(Err(response(409, json!({"error":"TEAM_HANDOFF_CHANGED"}))));
+                }
             }
             let mut events = Vec::new();
             if previous_turn.is_some() {
@@ -4732,6 +5047,11 @@ async fn send_bound_remote_thread(
                 &lookup.provider_session,
                 &started_at,
             )?;
+            if previous_turn.is_some()
+                && let Some(team) = &team_admission_for_db
+            {
+                team.record_steer(&tx)?;
+            }
             let activity_id = activity["id"].as_str().unwrap_or_default().to_owned();
             events.push((
                 "thread.activity",
@@ -4779,12 +5099,24 @@ async fn send_bound_remote_thread(
                 activity_id.clone(),
                 expected_handoff.clone(),
             );
+            let team_continuation = team_continuation.clone();
             Box::pin(async move {
                 auth.with_database(move |db| {
                     let tx = rusqlite::Transaction::new_unchecked(
                         db,
                         rusqlite::TransactionBehavior::Deferred,
                     )?;
+                    if let Some(team) = &team_continuation
+                        && !team.may_continue_paired(
+                            &tx,
+                            &binding.thread_id,
+                            &binding.owner,
+                            binding.chat_session.as_deref(),
+                            &binding.node,
+                        )?
+                    {
+                        return Ok::<_, DbError>(false);
+                    }
                     Ok::<_, DbError>(
                         binding.turn_is_current(&tx, &started_at, &activity_id)?
                             && !agent_control::AgentControlService::new(&tx, &String::new)
@@ -4919,6 +5251,13 @@ async fn send_bound_remote_thread(
     };
     let failure = match run_turn.await {
         Ok(result) => {
+            let answer = ["text", "answer", "content"]
+                .iter()
+                .find_map(|key| result.get(*key).and_then(Value::as_str))
+                .map(str::to_owned);
+            let team_delivery = team_admission
+                .as_ref()
+                .map(|admission| admission.id.clone());
             if result["completed"] == true
                 && let Some(pending) = hub.take_paired_steer(
                     &binding.owner,
@@ -4933,32 +5272,43 @@ async fn send_bound_remote_thread(
                     "providerThreadId": binding.provider_session,
                     "message": pending.message,
                 });
-                return Box::pin(send_bound_remote_thread(
-                    state,
+                let follow_up = Box::pin(send_bound_remote_thread(
+                    state.clone(),
                     hub,
                     binding.as_ref().clone(),
                     None,
-                    Some((started_at, activity_id)),
+                    Some((started_at.clone(), activity_id.clone())),
                     None,
                     params,
                     team_admission,
                     ("message", pending.summary, pending.payload),
                 ))
                 .await;
+                // The exact-turn guard makes this a no-op after replacement admission
+                // or a newer stop. A refused admission must not strand the prior turn.
+                if !follow_up.status().is_success()
+                    && complete_acknowledged_remote_turn(
+                        &state,
+                        binding,
+                        started_at,
+                        activity_id,
+                        team_delivery,
+                        answer,
+                    )
+                    .await
+                    .is_err()
+                {
+                    return auth::internal_error();
+                }
+                return follow_up;
             }
-            let answer = ["text", "answer", "content"]
-                .iter()
-                .find_map(|key| result.get(*key).and_then(Value::as_str))
-                .map(str::to_owned);
             if result["completed"] == true
                 && complete_acknowledged_remote_turn(
                     &state,
                     binding.clone(),
                     started_at,
                     activity_id,
-                    team_admission
-                        .as_ref()
-                        .map(|admission| admission.id.clone()),
+                    team_delivery,
                     answer,
                 )
                 .await
@@ -5040,6 +5390,27 @@ async fn send_bound_remote_thread(
 /// path as `/api/chat`. The result acknowledges admission. Progress and the outcome reach
 /// clients through the thread status, its activities and the session event stream.
 async fn admit_thread_turn(
+    state: ChatRoutes,
+    user: AuthUser,
+    id: String,
+    action: ThreadAction,
+    body: Value,
+    restart: Option<RestartAdmission<'_>>,
+    start_guard: Option<ThreadStatusGuard>,
+) -> Response {
+    if action == ThreadAction::Steer && restart.is_none() && start_guard.is_none() {
+        // Once the original turn starts draining, a transport disconnect cannot
+        // abandon the replacement between its durable admission and startup.
+        return tokio::spawn(admit_thread_turn_inner(
+            state, user, id, action, body, None, None,
+        ))
+        .await
+        .unwrap_or_else(|_| auth::internal_error());
+    }
+    admit_thread_turn_inner(state, user, id, action, body, restart, start_guard).await
+}
+
+async fn admit_thread_turn_inner(
     state: ChatRoutes,
     user: AuthUser,
     id: String,
@@ -5251,16 +5622,24 @@ async fn admit_thread_turn(
     // TS team-handoff fences (threads.ts start/send/steer): a supervised
     // legacy handoff is refused first; a tool-limited handoff may only run
     // on the `jait` provider, which enforces the limit locally.
-    if matches!(&start_guard, Some(ThreadStatusGuard::Scheduled(_))) {
+    if let Some(ThreadStatusGuard::Scheduled(admission)) = &start_guard {
         if action != ThreadAction::Start
-            || !handoff.as_ref().is_some_and(empty_supervised_check)
-            || effective_provider.as_deref() != Some("jait")
+            || !handoff
+                .as_ref()
+                .is_some_and(|grant| admission.matches_grant(&id, grant))
+            || !admission.matches_start(
+                &id,
+                effective_provider.as_deref(),
+                working_directory.as_deref(),
+            )
             || provider_session_id.is_some()
             || execution_node.is_some()
-            || working_directory.is_some()
+            || repository_device.is_some()
         {
             return response(403, json!({"error":"SELF_CHECK_SCOPE_CHANGED"}));
         }
+        // Never substitute the operator's default CLI for a tool-free native check.
+        selection.provider = effective_provider.clone();
         selection.runtime_mode = Some(crate::providers::contracts::RuntimeMode::Supervised);
     } else if let Some(grant) = &handoff {
         if grant.requires_supervision() {
@@ -5304,6 +5683,7 @@ async fn admit_thread_turn(
         .as_deref()
         .is_some_and(|node| !node.is_empty() && node != "gateway");
     if !has_remote_node
+        && !matches!(&start_guard, Some(ThreadStatusGuard::Scheduled(_)))
         && action != ThreadAction::Steer
         && !matches!(selection.provider.as_deref(), Some("jait"))
         && let (Some(directory), Some(provider_id), Some(nodes_handle)) = (
@@ -5344,13 +5724,14 @@ async fn admit_thread_turn(
     let remote_node = execution_node
         .as_deref()
         .filter(|node| !node.is_empty() && *node != "gateway");
-    let delivery_id = if let Some(ThreadStatusGuard::TeamStart(admission)) = &start_guard {
-        if admission.handoff != handoff {
-            return response(403, json!({"error":"TEAM_DELIVERY_SCOPE_CHANGED"}));
+    let initial_team = match &start_guard {
+        Some(ThreadStatusGuard::TeamStart(admission)) => {
+            if admission.handoff != handoff {
+                return response(403, json!({"error":"TEAM_DELIVERY_SCOPE_CHANGED"}));
+            }
+            Some(admission.clone())
         }
-        Some(admission.id.clone())
-    } else {
-        None
+        _ => None,
     };
 
     let status = status.unwrap_or_default();
@@ -5566,40 +5947,17 @@ async fn admit_thread_turn(
     if let Err(error) = owned_session(&state, &user.id, &session_id).await {
         return *error;
     }
-    if action == ThreadAction::Steer {
-        // The chat turn has no mid-round injection point, so steering stops the active turn at
-        // its next cancellation check and starts a new one on the same history with the message.
-        let waiting = {
-            let turns = state.active.turns.lock().unwrap();
-            turns
-                .get(&session_id)
-                .filter(|turn| turn.owner == user.id)
-                .map(|turn| {
-                    turn.cancellation.cancel();
-                    turn.done.subscribe()
-                })
-        };
-        let Some(mut done) = waiting else {
-            return response(
-                409,
-                json!({"error":"CONFLICT","details":"No running thread session to steer"}),
-            );
-        };
-        let drained = tokio::time::timeout(Duration::from_secs(8), async {
-            while !*done.borrow_and_update() {
-                if done.changed().await.is_err() {
-                    break;
-                }
-            }
-        })
-        .await;
-        if drained.is_err() {
-            return response(
-                500,
-                json!({"error":"STEER_FAILED","details":"Running turn did not stop"}),
-            );
+    let team_steer = if action == ThreadAction::Steer {
+        match state
+            .drain_for_local_steer(&user.id, &id, &session_id)
+            .await
+        {
+            Ok(handoff) => handoff,
+            Err(error) => return error,
         }
-    }
+    } else {
+        None
+    };
     let lease = match state.admit(&user.id, &session_id, true) {
         Ok(lease) => lease,
         Err(error) => return *error,
@@ -5759,6 +6117,21 @@ async fn admit_thread_turn(
         model: effective_model_value.clone(),
         reasoning_effort: effective_effort.clone(),
     });
+    let local_team = team_steer
+        .as_ref()
+        .map(|steer| steer.previous.admission.clone())
+        .or(initial_team)
+        .map(|admission| {
+            Arc::new(LocalTeamTurn {
+                admission,
+                redirecting: AtomicBool::new(false),
+            })
+        });
+    if let Some(team) = &local_team {
+        let mut turns = state.active.turns.lock().unwrap();
+        let turn = turns.get_mut(&session_id).expect("admitted thread lease");
+        turn.local_team = Some(team.clone());
+    }
     let update = match write_thread_status(
         &state.auth,
         &user.id,
@@ -5767,7 +6140,17 @@ async fn admit_thread_turn(
         None,
         Some(activity),
         restart.map_or_else(
-            || start_guard.unwrap_or_else(|| ThreadStatusGuard::Start(handoff.clone())),
+            || {
+                if let Some(steer) = &team_steer {
+                    ThreadStatusGuard::TeamSteerStart {
+                        handoff: steer.clone(),
+                        session: session_id.clone(),
+                        turn: cancellation.clone(),
+                    }
+                } else {
+                    start_guard.unwrap_or_else(|| ThreadStatusGuard::Start(handoff.clone()))
+                }
+            },
             |restart| ThreadStatusGuard::Recovery {
                 handoff: handoff.clone(),
                 session_id: session_id.clone(),
@@ -5780,6 +6163,9 @@ async fn admit_thread_turn(
     .await
     {
         Ok(Some(saved)) => saved,
+        Ok(None) if team_steer.is_some() => {
+            return steering_conflict("The running team assignment changed");
+        }
         Ok(None) => return response(404, json!({"error":"Thread not found"})),
         Err(()) => return auth::internal_error(),
     };
@@ -5864,10 +6250,34 @@ async fn admit_thread_turn(
         };
 
         let run = async {
-            match admitted_upload {
-                Some(admitted) => manager.run_prepared(turn, admitted, None).await,
-                None => manager.run(turn).await,
+            let mut admitted = match admitted_upload {
+                Some(admitted) => admitted,
+                None => {
+                    manager
+                        .prepare(&turn.config, turn.store, turn.context)
+                        .await?
+                }
+            };
+            // Attach trusted core instructions for this turn only. Preserve the
+            // original user message, upload event, and team handoff permissions.
+            if let Some(skills) = &drain_routes.turn_skills
+                && let Some(loaded) = crate::runtime::chat_turn::bounded(
+                    skills.load_worker(&auth_state, turn.context, &thread_id, &turn.user_content),
+                    &cancellation,
+                    admitted.deadline(),
+                )
+                .await
+                .ok()
+                .flatten()
+            {
+                admitted.add_system_context(
+                    loaded.block,
+                    loaded.card,
+                    &turn.user_content,
+                    turn.config.max_history_bytes,
+                );
             }
+            manager.run_prepared(turn, admitted, None).await
         };
         let result = match batch {
             Some(batch) => ACTIVE_BATCH_SINK.scope(batch, run).await,
@@ -5921,7 +6331,7 @@ async fn admit_thread_turn(
             status,
             error,
             assistant_activity,
-            delivery_id.map_or(ThreadStatusGuard::Finish, ThreadStatusGuard::TeamFinish),
+            local_team.map_or(ThreadStatusGuard::Finish, ThreadStatusGuard::TeamFinish),
             None,
         )
         .await
@@ -5975,6 +6385,13 @@ async fn admit_thread_turn(
     }
     response(200, json!({"ok":true,"threadId":id,"status":"running"}))
 }
+
+fn notifiable_turn_error(error: &SessionTurnError) -> bool {
+    matches!(error, SessionTurnError::Turn(cause)
+        if !matches!(cause, TurnError::Cancelled | TurnError::RoundLimit
+            | TurnError::Persistence(_) | TurnError::EventConsumer))
+}
+
 fn public_error_event(error: &SessionTurnError) -> Value {
     let message = public_error(error);
     if let SessionTurnError::Turn(TurnError::ProviderHttp { status, .. }) = error {
@@ -6034,7 +6451,19 @@ fn public_error(error: &SessionTurnError) -> &'static str {
             // ACP and streaming clients can include secrets in the diagnostic.
             let detail = message.to_ascii_lowercase();
             if crate::providers::acp_provider::is_local_delivery_error(message) {
-                "The gateway could not keep up with provider events."
+                use crate::providers::acp_provider::{
+                    ACP_DELIVERY_FULL, ACP_DELIVERY_IO, ACP_DELIVERY_STALLED,
+                };
+                match message.as_str() {
+                    ACP_DELIVERY_FULL => {
+                        "Chat storage fell behind and the pending update buffer filled."
+                    }
+                    ACP_DELIVERY_STALLED => {
+                        "The gateway could not save chat updates for 60 seconds."
+                    }
+                    ACP_DELIVERY_IO => "The gateway could not buffer pending chat updates on disk.",
+                    _ => "The gateway could not keep up with provider events.",
+                }
             } else if detail == "partial response exceeds persistence limit" {
                 "The reply reached the gateway's output limit."
             } else if detail.contains("connection closed")
@@ -6162,6 +6591,7 @@ impl StreamFlags {
     fn detach_live(&self) {
         self.delivery_failed.store(true, Ordering::Release);
         if let Some(live) = &self.acp_live {
+            eprintln!("[acp] live stream detached for replay");
             live.terminal.send(json!({"type":"replay_required"}));
         }
     }
@@ -6840,14 +7270,15 @@ async fn session_steer(
         .map(crate::text::js_trim)
         .filter(|id| !id.is_empty())
     {
-        match state.queue_id_consumed(&session, id).await {
-            Ok(true) => {
+        match state.queue_id_consumed(&user.id, &session, id).await {
+            Ok(Some(true)) => {
                 return response(
                     200,
                     json!({"ok":true,"steered":true,"queuedMessageId":id,"alreadyDelivered":true}),
                 );
             }
-            Ok(false) => {}
+            Ok(Some(false)) => {}
+            Ok(None) => return response(404, json!({"error":"SESSION_NOT_FOUND"})),
             Err(()) => return auth::internal_error(),
         }
     }
@@ -6938,20 +7369,26 @@ fn steer_owned(state: &ChatRoutes, owner: &str, session: String, value: Value) -
     // A steering message is a human message: it refreshes the ACP idle lease,
     // matching `cliSessionIdle.recordUserMessage` in the TypeScript steer route.
     state.factory.record_user_message(&session);
-    let ticket = turn.pending_steers.register(&id);
+    let ticket = Arc::<crate::providers::steering_dispatcher::SteeringTicket>::default();
     let sent = match sender {
         SteeringSender::Acp(sender) => sender.try_reserve().map(|permit| {
-            permit.send(acp_steering_message(message, &attachments, receipt, ticket));
+            permit.send(acp_steering_message(
+                message,
+                &attachments,
+                receipt,
+                ticket.clone(),
+            ));
         }),
         SteeringSender::Native(sender) => sender.try_reserve().map(|permit| {
             permit.send(NativeSteeringMessage {
-                ticket,
+                ticket: ticket.clone(),
                 content: native_steering_content(message, &attachments),
                 receipt,
             });
         }),
     };
     if sent.is_ok() {
+        turn.pending_steers.track(&id, &ticket);
         turn.accepted_steers.insert(id.clone());
     }
     match sent {

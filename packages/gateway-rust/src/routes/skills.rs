@@ -97,19 +97,38 @@ fn failure(message: String) -> Response {
         json!({"statusCode":500,"error":"Internal Server Error","message":message}),
     )
 }
+fn unique_enabled_choice(text: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Toggle {
+        #[serde(rename = "enabled")]
+        _enabled: Option<serde::de::IgnoredAny>,
+    }
+    serde_json::from_str::<Toggle>(text).is_ok()
+}
+
+fn unique_install_option(text: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Selection {
+        #[serde(rename = "installId")]
+        _id: Option<serde::de::IgnoredAny>,
+    }
+    serde_json::from_str::<Selection>(text).is_ok()
+}
+
 async fn authorize_and_parse(
     state: &SkillRoutes,
     request: Request,
+    check: Option<fn(&str) -> bool>,
 ) -> Result<Value, Box<Response>> {
     let headers = request.headers().clone();
     let method = request.method().clone();
     auth::require_user(&state.auth, &headers).await?;
-    auth::parse_body_for_method(&method, request.into_body(), &headers).await.map_err(|error| {
+    auth::parse_body_for_method_with_json_object_check(&method, request.into_body(), &headers, check).await.map_err(|error| {
         if error.status() == 415 { Box::new(response(415, json!({"statusCode":415,"code":"FST_ERR_CTP_INVALID_MEDIA_TYPE","error":"Unsupported Media Type","message":"Unsupported Media Type"}))) } else {error}
     })
 }
 async fn list(State(state): State<SkillRoutes>, request: Request) -> Response {
-    if let Err(error) = authorize_and_parse(&state, request).await {
+    if let Err(error) = authorize_and_parse(&state, request, None).await {
         return *error;
     }
     match (state.list)().and_then(|records| {
@@ -127,7 +146,7 @@ async fn update(
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
-    let body = match authorize_and_parse(&state, request).await {
+    let body = match authorize_and_parse(&state, request, Some(unique_enabled_choice)).await {
         Ok(body) => body,
         Err(error) => return *error,
     };
@@ -151,7 +170,7 @@ async fn install(
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
-    let body = match authorize_and_parse(&state, request).await {
+    let body = match authorize_and_parse(&state, request, Some(unique_install_option)).await {
         Ok(body) => body,
         Err(error) => return *error,
     };

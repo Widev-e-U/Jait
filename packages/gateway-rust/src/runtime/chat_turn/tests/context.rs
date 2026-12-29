@@ -1,5 +1,19 @@
-use super::super::request_context::{TOO_LARGE, estimate, fit};
+use super::super::request_context::{self, TOO_LARGE, estimate};
 use super::*;
+
+fn fit(body: &mut Value, budget: usize, current: usize, synthetic: bool) -> Option<usize> {
+    request_context::fit(
+        body,
+        budget,
+        RequestPromptPositions {
+            current,
+            prior: None,
+        },
+        synthetic,
+        None,
+    )
+    .map(|positions| positions.current)
+}
 
 fn schema(name: &str, size: usize) -> Value {
     json!({"type":"function","function":{"name":name,"description":"x".repeat(size),"parameters":{"type":"object"}}})
@@ -128,6 +142,31 @@ fn request_context_keeps_the_real_task_when_the_user_asks_to_continue() {
     assert_eq!(body["messages"].as_array().unwrap().len(), 2);
     assert_eq!(body["messages"][0]["content"], "check the migration gate");
     assert_eq!(body["messages"][1]["content"], "  KEEP \u{feff} going?!");
+}
+
+#[test]
+fn request_context_keeps_and_reindexes_the_source_backed_prior_prompt() {
+    let latest = json!({"role":"user","content":"Correction: preserve file names"});
+    let current = json!({"role":"user","content":"Export the full inventory"});
+    let messages = json!([
+        {"role":"user","content":"Old task"},
+        {"role":"assistant","content":"old details".repeat(1500)},
+        latest,
+        {"role":"assistant","content":"Acknowledged"},
+        current
+    ]);
+    let mut body = json!({"messages":messages});
+    let positions = RequestPromptPositions {
+        current: 4,
+        prior: Some(2),
+    };
+    let projected = request_context::fit(&mut body, 100, positions, false, None).unwrap();
+    assert_eq!(projected.current, 1);
+    assert_eq!(projected.prior, Some(0));
+    assert_eq!(body["messages"], json!([latest, current]));
+
+    let mut body = json!({"messages":messages});
+    assert!(request_context::fit(&mut body, 12, positions, false, None).is_none());
 }
 
 struct RejectingModel {

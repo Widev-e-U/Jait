@@ -35,7 +35,20 @@ trap 'exit 130' INT
 relay() {
   socat "$1-LISTEN:$port,bind=$2,reuseaddr,fork" "UNIX-CONNECT:$origin_socket" 5<&- 6>&- &
 }
+network_flags=(--no-proxy-server)
 case "$address" in
+  public-socks)
+    # Chromium sends hostnames to the private SOCKS relay. Include loopback
+    # targets in that policy and suppress speculative DNS outside the proxy.
+    [[ $port == 1080 ]]
+    relay TCP4 127.0.0.1
+    network_flags=(
+      "--proxy-server=socks5://127.0.0.1:$port"
+      '--proxy-bypass-list=<-loopback>'
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'
+      --disable-quic
+    )
+    ;;
   localhost)
     relay TCP4 127.0.0.1
     relay TCP6 '[::1]'
@@ -78,7 +91,7 @@ openbox 5<&- 6>&- &
   done
 ) 5<&- 6>&- &
 chromium --no-sandbox --kiosk --disable-gpu --disable-background-networking \
-  --no-first-run --no-default-browser-check --no-proxy-server \
+  --no-first-run --no-default-browser-check "${network_flags[@]}" \
   --window-size=1280,720 --window-position=0,0 --user-data-dir="$control_dir/profile" \
   --remote-debugging-pipe --app=about:blank 3<&5 4>&6 5<&- 6>&- &
 exec 5<&- 6>&-

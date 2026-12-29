@@ -321,6 +321,7 @@ export async function runInteractiveTerminal({
         gatewayUrl: base.href,
         token: auth.token,
         scopedNodeChat: auth.scopedNodeChat,
+        nodeCredential: auth.nodeCredential,
         project: { projectPath, nodeId },
         role,
         version,

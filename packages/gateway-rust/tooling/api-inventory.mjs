@@ -53,14 +53,27 @@ const DOTTED_FRAME = /^[a-z][\w-]*\.[\w.:-]*$/;
 export function nodeWsOutboundTypes(allFiles, wsSource = '') {
   const files = allFiles.filter((file) => !WS_UPSTREAM_SOURCES.has(file.path));
   const wsLiterals = objectTypeValues(parseTs('ws.ts', wsSource)).literals.map((literal) => literal.value);
-  const types = new Set(wsLiterals.filter((value) => FRAME_TYPE.test(value)));
+  const types = new Set();
+  // Keep the checkpoint in the lexical inventory. A new gateway sender would
+  // invalidate the private contract even when the candidate count is unchanged.
+  function addCandidate(value, checkpoint = false) {
+    if ((value === 'chat.shutdown' && !checkpoint) || value === 'resource.worker-changed') {
+      throw Error('Review new gateway use of private candidate ' + value);
+    }
+    types.add(value);
+  }
+  for (const value of wsLiterals) if (FRAME_TYPE.test(value)) addCandidate(value);
   const templates = [];
   for (const { path, text } of files) {
     const sf = parseTs(path, text);
     const found = objectTypeValues(sf);
     for (const { value, calls } of found.literals) {
       if (path.startsWith('providers/') && PROVIDER_EVENT_TYPES.has(value) && !calls.some((call) => SEND_PATH.test(call))) continue;
-      if (DOTTED_FRAME.test(value)) types.add(value);
+      if (DOTTED_FRAME.test(value)) {
+        const checkpoint = path === 'routes/chat.ts' && calls.at(-1) === 'persistStreamEvent'
+          && !calls.some(call => SEND_PATH.test(call));
+        addCandidate(value, checkpoint);
+      }
     }
     for (const { prefix, variable, pos } of found.templates) templates.push({ prefix, variable, pos, text });
     for (const { text: expression, calls } of found.dynamic) {
@@ -69,7 +82,7 @@ export function nodeWsOutboundTypes(allFiles, wsSource = '') {
         throw new Error(`unreviewed WebSocket frame type "${expression}" in ${path} (sent by ${calls.join(' < ')})`);
       }
     }
-    for (const { value } of broadcastHelperLiterals(sf)) if (DOTTED_FRAME.test(value)) types.add(value);
+    for (const { value } of broadcastHelperLiterals(sf)) if (DOTTED_FRAME.test(value)) addCandidate(value);
   }
   for (const { prefix, variable, pos, text } of templates) {
     // The template's own parameter is the nearest `<variable>: "a" | "b"` union before it; another helper in the
@@ -83,7 +96,7 @@ export function nodeWsOutboundTypes(allFiles, wsSource = '') {
       events = files.flatMap(({ text: source }) => Array.from(source.matchAll(calls), (match) => match[1]));
     }
     if (events.length === 0) throw new Error(`unexpanded WebSocket template ${prefix}.\${${variable}}`);
-    for (const event of events) types.add(`${prefix}.${event}`);
+    for (const event of events) addCandidate(`${prefix}.${event}`);
   }
   for (const type of WS_UPSTREAM_TYPES) types.delete(type);
   return types;

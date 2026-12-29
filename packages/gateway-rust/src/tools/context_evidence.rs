@@ -4,6 +4,7 @@ use super::model_result::{bound_model_data, project_model_data};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+const ITEM_MAX_CHARS: usize = 1_000_000;
 const TTL_MS: u64 = 86_400_000;
 const MIN_PAGE_CHARS: usize = 2;
 const MAX_PAGE_CHARS: usize = 8_000;
@@ -49,7 +50,13 @@ pub struct ContextEvidence {
 }
 impl ContextEvidence {
     pub fn restore(&mut self, session: &str, ledger: Value) {
-        self.sessions.insert(session.to_owned(), ledger);
+        if self.sessions.insert(session.to_owned(), ledger).is_none() {
+            self.order.push(session.to_owned());
+        }
+        if self.order.len() > 128 {
+            let oldest = self.order.remove(0);
+            self.sessions.remove(&oldest);
+        }
     }
     pub fn snapshot(&self, session: &str) -> Value {
         self.sessions
@@ -68,8 +75,10 @@ impl ContextEvidence {
                     && r["userId"].is_string()
                     && r["content"]
                         .as_str()
-                        .is_some_and(|s| js_len(s) <= 1_000_000)
-                    && r["expiresAt"].as_u64().is_some_and(|expiry| expiry > now)
+                        .is_some_and(|s| js_len(s) <= ITEM_MAX_CHARS)
+                    && r["expiresAt"]
+                        .as_u64()
+                        .is_some_and(|expiry| expiry > now && expiry <= 9_007_199_254_740_991)
             })
             .map(|(id, r)| (id.clone(), r.clone()))
             .collect()
@@ -77,7 +86,7 @@ impl ContextEvidence {
     pub fn save(&mut self, scope: &Value, content: &str, now: u64) -> Option<String> {
         let session = scope["sessionId"].as_str().filter(|s| !s.is_empty())?;
         let user = scope["userId"].as_str().filter(|s| !s.is_empty())?;
-        if js_len(content) > 1_000_000 {
+        if js_len(content) > ITEM_MAX_CHARS {
             return None;
         }
         let reference = hex::encode(Sha256::digest(
@@ -98,15 +107,7 @@ impl ContextEvidence {
             chars -= js_len(row["content"].as_str().unwrap());
         }
         let saved = records.contains_key(&reference);
-        if !self.sessions.contains_key(session) {
-            self.order.push(session.to_owned());
-        }
-        self.sessions
-            .insert(session.to_owned(), json!({"records":records}));
-        if self.order.len() > 128 {
-            let oldest = self.order.remove(0);
-            self.sessions.remove(&oldest);
-        }
+        self.restore(session, json!({"records":records}));
         saved.then_some(reference)
     }
     pub fn read(
@@ -173,7 +174,12 @@ impl ContextEvidence {
             return projected;
         }
         let Some(reference) = reference else {
-            let mut envelope = json!({"ok":result["ok"],"contextEvidence":{"available":false,"recovery":"Inspect persisted tool calls with chat.traces; evidence storage unavailable or item exceeded its limit."},"data":null});
+            let recovery = if js_len(&serialized) > ITEM_MAX_CHARS {
+                "Result exceeded the archived evidence size limit; re-run the tool with narrower filters or pagination (for example a smaller limit or cursor)."
+            } else {
+                "Archived evidence storage unavailable; re-run the tool with narrower filters, or use chat.traces with a chat sessionId or threadId (not a team room id)."
+            };
+            let mut envelope = json!({"ok":result["ok"],"contextEvidence":{"available":false,"recovery":recovery},"data":null});
             let available = max_chars
                 .saturating_sub(js_len(&encode(&envelope)))
                 .max(512);
@@ -266,27 +272,25 @@ impl ContextEvidence {
         };
         let state = crate::services::json_state::SessionStateService::new(db);
         let key = "context.evidence.v1".to_owned();
-        let loaded = state.get(session, Some(std::slice::from_ref(&key)));
-        if let Ok(ref values) = loaded {
-            self.restore(
-                session,
-                values
-                    .get(&key)
-                    .cloned()
-                    .unwrap_or_else(|| json!({"records":{}})),
-            );
+        let Ok(mut values) = state.get(session, Some(std::slice::from_ref(&key))) else {
+            return self.project(result, &Value::Null, max_chars, now);
+        };
+        // Stage the update until SQLite accepts it. A failed write must never
+        // leave a readable record, or evict an older one, in the live cache.
+        let mut staged = Self::default();
+        if let Some(ledger) = values.shift_remove(&key) {
+            staged.restore(session, ledger);
         }
-        let projected = self.project(result, scope, max_chars, now);
+        let projected = staged.project(result, scope, max_chars, now);
+        if projected.get("reference").is_none() {
+            return projected;
+        }
         let mut entries = Map::new();
-        entries.insert(key, self.snapshot(session));
-        if loaded.is_err() || state.set(session, &entries).is_err() {
-            let mut anonymous = scope.clone();
-            anonymous
-                .as_object_mut()
-                .expect("scope")
-                .shift_remove("userId");
-            return self.project(result, &anonymous, max_chars, now);
+        entries.insert(key.clone(), staged.snapshot(session));
+        if state.set(session, &entries).is_err() {
+            return self.project(result, &Value::Null, max_chars, now);
         }
+        self.restore(session, entries.shift_remove(&key).expect("staged ledger"));
         projected
     }
     pub fn restore_persisted(

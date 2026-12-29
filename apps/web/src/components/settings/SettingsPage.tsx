@@ -1478,7 +1478,7 @@ export function SettingsPage({
     ...providerAccounts.map((provider) => `${provider.name} ${provider.auth?.detail ?? ''}`),
   )
   const showVoiceSection = matchesSearch(
-    'voice realtime model openai realtime 2.1 mini speaking voice microphone speech to text stt dictation transcription wake word faster whisper wyoming home assistant elevenlabs scribe recognition hint turn detection response timing',
+    'voice realtime model openai realtime 2.1 mini speaking voice microphone speech to text stt dictation transcription wake word faster whisper wyoming home assistant elevenlabs scribe recognition hint',
     sttProvider,
     draft.OPENAI_REALTIME_MODEL,
     draft.OPENAI_REALTIME_VOICE,

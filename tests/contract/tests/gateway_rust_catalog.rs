@@ -223,3 +223,37 @@ fn explicit_feature_refs_override_a_different_page_and_empty_registries_keep_nav
     cases.push(json!({"tools":[],"input":{"query":"network"}}));
     compare(cases);
 }
+
+#[test]
+fn catalog_owner_filter_precedes_lookup_and_search() {
+    let tools: Vec<_> = [
+        ("owner", "utcp", "alice"),
+        ("other", "utcp", "bob"),
+        ("unset", "utcp", ""),
+        ("invalid", "mcp", "alice"),
+    ]
+    .into_iter()
+    .map(|(suffix, kind, owner)| {
+        let mut t = tool(&format!("utcp.manual.{suffix}"));
+        t["page"] = json!("settings");
+        t["category"] = json!("external");
+        t["source"] = json!("utcp");
+        t["sourceMetadata"] = json!({"kind":kind,"ownerId":owner});
+        t
+    })
+    .collect();
+    let mut cases = Vec::new();
+    for caller in [None, Some(""), Some("alice"), Some("bob")] {
+        for origin in ["mcp-client", "agent"] {
+            for mut input in [
+                json!({"query":"manual"}),
+                json!({"pageId":"settings"}),
+                json!({"query":"utcp.manual.owner","pageId":"settings","toolOffset":0}),
+            ] {
+                input["userId"] = json!("alice");
+                cases.push(json!({"tools":tools,"input":input,"context":{"userId":caller,"requestedBy":origin}}));
+            }
+        }
+    }
+    compare(cases);
+}

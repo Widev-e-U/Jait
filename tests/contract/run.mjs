@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { finishRun, startRun } from '../../packages/gateway-rust/tooling/run-evidence.mjs'
-import { spawnRustCommand } from '../../packages/gateway-rust/tooling/rust-build-queue.mjs'
+import { holdsRustBuildQueue, spawnRustCommand } from '../../packages/gateway-rust/tooling/rust-build-queue.mjs'
 import { incrementalOverride } from '../../packages/gateway-rust/tooling/rust-build-resources.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -18,7 +18,11 @@ const [requestedMode = 'run', ...requestedArgs] = process.argv.slice(2)
 const parallelFlag = requestedMode === 'test' && requestedArgs[0] === '--parallel'
 const args = parallelFlag ? requestedArgs.slice(1) : requestedArgs
 const parallelWorker = requestedMode === 'parallel-worker'
-const mode = parallelWorker ? 'test' : requestedMode
+const reviewWorker = requestedMode === 'native-review-worker'
+if (reviewWorker && (args.length || !holdsRustBuildQueue(root))) {
+  throw new Error('Start native review through tests/contract/tooling/native-source-review.mjs')
+}
+const mode = parallelWorker || reviewWorker ? 'test' : requestedMode
 const binaryModes = { internal: 'internal-contract', coverage: 'coverage', 'translated-report': 'translated-contract', 'resource-baseline': 'resource-baseline', interfaces: 'interfaces' }
 if (!['run', 'internal', 'coverage', 'test', 'translated', 'translated-report', 'resource-baseline', 'interfaces', 'source-review', 'fmt', 'clippy'].includes(mode)) throw new Error('Expected run, internal, coverage, test, translated, translated-report, resource-baseline, interfaces, source-review, fmt or clippy')
 const testTargets = []
@@ -59,10 +63,10 @@ const buildEnv = { ...process.env, ...(sourceReview ? {} : incrementalOverride()
 const buildJobs = process.env.CARGO_BUILD_JOBS ?? process.env.JAIT_BUILD_JOBS ?? '2'
 // Cargo embeds CARGO_MANIFEST_DIR in the test binary. Distinct source copies
 // must not reuse that binary through a shared target-directory symlink.
-const buildArtifacts = sourceReview
-  ? join(artifacts, `source-review-${createHash('sha256').update(root).digest('hex').slice(0, 16)}`)
-  : join(artifacts, `contracts-${createHash('sha256').update(root).digest('hex').slice(0, 16)}`)
-const manifest = fileURLToPath(new URL(sourceReview ? '../source-review/Cargo.toml' : './Cargo.toml', import.meta.url))
+const audit = mode === 'coverage' || mode === 'interfaces'
+const buildName = sourceReview ? 'source-review' : audit ? 'contract-audit' : 'contracts'
+const buildArtifacts = join(artifacts, `${buildName}-${createHash('sha256').update(root).digest('hex').slice(0, 16)}`)
+const manifest = fileURLToPath(new URL(buildName === 'contracts' ? './Cargo.toml' : `../${buildName}/Cargo.toml`, import.meta.url))
 // Four peers retain subprocess isolation without saturating the host.
 const cargoArgs = sourceReview
   ? ['test', '--locked', '--manifest-path', manifest, '--test', 'source_review', ...(mode === 'source-review' ? args : args.slice(2))]
@@ -74,18 +78,25 @@ const cargoArgs = sourceReview
   : [Object.hasOwn(binaryModes, mode) ? 'run' : mode, '--locked', '--manifest-path', manifest,
     ...(Object.hasOwn(binaryModes, mode) ? ['--bin', binaryModes[mode], '--', ...args]
       : mode === 'run' ? ['--', ...args] : args)]
-if (parallelWorker) {
-  const { parallelContracts } = await import('../../packages/gateway-rust/tooling/parallel-contracts.mjs')
+if (parallelWorker || reviewWorker) {
   const controller = new AbortController()
   const interrupt = () => controller.abort(new Error('Contract run interrupted'))
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, interrupt)
   try {
-    process.exitCode = await parallelContracts({
-      cargo, manifest, target: buildArtifacts, root, testTargets, testArguments,
-      workers: process.env.JAIT_CONTRACT_WORKERS === undefined ? 3 : Number(process.env.JAIT_CONTRACT_WORKERS),
-      env: { ...buildEnv, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
-      signal: controller.signal,
-    }) ? 0 : 1
+    const options = {
+      cargo, manifest, target: buildArtifacts, root, signal: controller.signal,
+      env: { ...buildEnv, CARGO_TARGET_DIR: buildArtifacts, CARGO_BUILD_JOBS: buildJobs, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
+    }
+    if (reviewWorker) {
+      const { runNativeReview } = await import('./tooling/native-source-review.mjs')
+      process.exitCode = await runNativeReview(options) ? 0 : 1
+    } else {
+      const { parallelContracts } = await import('../../packages/gateway-rust/tooling/parallel-contracts.mjs')
+      process.exitCode = await parallelContracts({
+        ...options, testTargets, testArguments,
+        workers: process.env.JAIT_CONTRACT_WORKERS === undefined ? 3 : Number(process.env.JAIT_CONTRACT_WORKERS),
+      }) ? 0 : 1
+    }
   } catch (error) {
     console.error(error.message)
     process.exitCode = 1
@@ -101,7 +112,7 @@ if (parallelWorker) {
     cwd: root,
     stdio: run ? ['inherit', 'pipe', 'pipe'] : 'inherit',
     env: { ...buildEnv, CARGO_TARGET_DIR: buildArtifacts, CARGO_BUILD_JOBS: buildJobs, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
-  }, mode === 'clippy' ? 'compile-only' : mode !== 'fmt')
+  }, audit ? 'contract-audit' : mode === 'clippy' ? 'compile-only' : mode !== 'fmt')
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal))
   if (run) {
     process.exitCode = await finishRun(run, child, started)

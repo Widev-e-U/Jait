@@ -117,7 +117,12 @@ impl VoiceRouteConfig {
             wyoming_token: env_non_empty("HA_TOKEN"),
             wyoming_entity: env_non_empty("HA_STT_ENTITY"),
             whisper_url: env_non_empty("WHISPER_URL"),
-            stt_prompt: env_non_empty("STT_PROMPT"),
+            // Dictation uses the built-in hint only when JAIT_STT_PROMPT is
+            // unset. An explicit blank disables it. Account hints still win.
+            stt_prompt: Some(
+                std::env::var("JAIT_STT_PROMPT")
+                    .unwrap_or_else(|_| crate::app_config::DEFAULT_STT_PROMPT.to_owned()),
+            ),
         }
     }
 }

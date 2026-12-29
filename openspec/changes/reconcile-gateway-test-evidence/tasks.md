@@ -1,0 +1,27 @@
+- [x] Verify public mappings and both private socket exclusions.
+- [x] Test the mapping breakdown and missing evidence handling.
+- [ ] Compare changed references and run focused source contracts.
+- [ ] Review remaining implementations and preserve outstanding work.
+- [ ] Regenerate both reports, check inventory, native preflight and contract coverage.
+- [ ] Compare transcript normalization, wake gating and provider retry decisions against TypeScript.
+- [ ] Check provider scope selection and usage thresholds with local fixtures.
+- [ ] Verify recovery guidance for oversized results and unavailable stores.
+- [ ] Verify owner-scoped provider usage, privacy and automatic model selection.
+- [ ] Verify provider session compaction order, measured usage, backoff, identity and cancellation with local peers.
+- [ ] Compare all task transitions and run state combinations with TypeScript and test transactional settlement and interruption.
+- [ ] Check scheduling and dependency changes against TypeScript with concurrent worker claims and limited capacity.
+- [ ] Compare MCP listing, dispatch and card labels with direct matches, disabled tools and collisions.
+- [ ] Compare canonical paths, aliases, moves and missing ancestors with TypeScript and check storage upgrades on disposable fixtures.
+- [ ] Verify file and JSON progress observations, owner broadcasts and tracker lifecycle on local session fixtures.
+- [ ] Compare IPv4 and IPv6 provider transport headers, session authorization and revocation without network traffic.
+- [ ] Verify settings proof interoperability and denial across mode changes, pauses and restricted turns.
+- [ ] Check private state interoperability and read, write, permission and cleanup boundaries on disposable files.
+- [ ] Compare key classification, audit copying and stored template rejection with the TypeScript rules.
+- [ ] Verify real adapter builds, external imports and failure status on a local package copy.
+- [ ] Check GitHub App verification, legacy tool privacy, missing or stale installations, owner isolation and stale responses using only synthetic services.
+- [ ] Compare catalog ownership and terminal routing including overbroad registries, mixed targets, explicit SSH, disconnected devices and local denial.
+- [ ] Compare pull request summaries, details, diff handling and command arguments, then run conflict, scope and local Git fixtures.
+- [ ] Compare current and legacy agent profiles, provider dispatch and unavailable or edited selections using owned fixtures.
+- [ ] Compare completed, blocked and failed reports with TypeScript and verify strict object shape, path handling, redaction and truncation.
+- [ ] Verify worker runtime limits, cancellation, nested caller identity, MCP alias collisions and permitted tool selection in local fixtures.
+- [ ] Run the isolated binary regressions with current provider, terminal, voice, and private profile fixtures and validate the captured inputs.

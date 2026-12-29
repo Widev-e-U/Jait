@@ -101,19 +101,33 @@ fn mcp_names_match_reference() {
 #[tokio::test]
 async fn tool_calls_match_reference_for_advertised_names_and_collisions() {
     use jait_gateway::routes::mcp_server::{
-        McpToolContext, McpToolDescriptor, McpToolOutcome, McpToolSource, ToolSet, handle_request,
+        McpToolCatalog, McpToolContext, McpToolDescriptor, McpToolOutcome, McpToolSource, ToolSet,
+        handle_request,
     };
     use std::sync::Mutex;
 
     struct Fixture {
         advertised: Vec<McpToolDescriptor>,
         registered: Vec<McpToolDescriptor>,
+        disabled: std::collections::HashSet<String>,
         executed: Mutex<Vec<String>>,
     }
 
     impl McpToolSource for Fixture {
         fn list(&self) -> Vec<McpToolDescriptor> {
             self.advertised.clone()
+        }
+
+        fn catalog_for_context<'a>(
+            &'a self,
+            ctx: &'a McpToolContext,
+        ) -> futures_util::future::BoxFuture<'a, Result<McpToolCatalog<'a>, String>> {
+            Box::pin(async move {
+                Ok(McpToolCatalog {
+                    scoped: self.list_for_context(ctx).await?,
+                    disabled: self.disabled.clone(),
+                })
+            })
         }
 
         fn get(&self, name: &str) -> Option<McpToolDescriptor> {
@@ -142,6 +156,8 @@ async fn tool_calls_match_reference_for_advertised_names_and_collisions() {
         ("fixture_read.item", false),
         ("fixture.sort.list", false),
         ("fixture_sort_list", false),
+        ("fixture.sort_list", false),
+        ("user.notify", false),
         ("fixture.hidden_item", true),
         ("jait.catalog", false),
     ];
@@ -149,7 +165,8 @@ async fn tool_calls_match_reference_for_advertised_names_and_collisions() {
         .iter()
         .map(|(name, _)| {
             let mut tool = McpToolDescriptor::new(name);
-            tool.core = *name == "jait.catalog";
+            tool.core = matches!(*name, "jait.catalog" | "user.notify");
+            tool.description = name.to_string();
             tool
         })
         .collect();
@@ -159,26 +176,37 @@ async fn tool_calls_match_reference_for_advertised_names_and_collisions() {
         .filter(|(_, (_, hidden))| !hidden)
         .map(|(tool, _)| tool.clone())
         .collect();
-    let fixture = Fixture {
+    let mut fixture = Fixture {
+        disabled: Default::default(),
         advertised,
         registered,
         executed: Mutex::default(),
     };
     let requests = [
-        ("fixture_open_item", "all"),
-        ("fixture_read_item", "all"),
-        ("fixture.read_item", "all"),
-        ("fixture_sort_list", "all"),
-        ("fixture_hidden_item", "all"),
-        ("fixture_open_item", "core"),
-        ("fixture_open_item", "deferred"),
-        ("jait_catalog", "core"),
-        ("jait_catalog", "deferred"),
+        ("fixture_open_item", "all", None),
+        ("fixture_read_item", "all", None),
+        ("fixture.read_item", "all", None),
+        ("fixture_sort_list", "all", None),
+        ("fixture_hidden_item", "all", None),
+        ("fixture_open_item", "core", None),
+        ("fixture_open_item", "deferred", None),
+        ("jait_catalog", "core", None),
+        ("jait_catalog", "deferred", None),
+        ("", "all", None),
+        ("", "core", None),
+        ("", "deferred", None),
+        ("", "all", Some("fixture.sort.list")),
+        ("", "all", Some("fixture.read_item")),
+        ("fixture_sort_list", "all", Some("fixture.sort.list")),
+        ("fixture.sort_list", "all", Some("fixture.sort.list")),
+        ("fixture.sort_list", "all", None),
+        ("fixture_read_item", "all", Some("fixture.read_item")),
+        ("user_notify", "core", None),
     ];
     let call = json!({
         "op":"nativemcp.toolCalls",
         "tools": names.map(|(name, hidden)| json!({"name":name,"hidden":hidden})),
-        "requests": requests.map(|(name, set)| json!({"name":name,"set":set})),
+        "requests": requests.map(|(name, set, disabled)| json!({"name":name,"set":set,"disabled":disabled})),
     });
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -193,8 +221,15 @@ async fn tool_calls_match_reference_for_advertised_names_and_collisions() {
     let mut context = McpToolContext::default();
     context.session_id = Some("fixture".into());
     let mut results = Vec::new();
-    for (name, set) in requests {
-        let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":{}}});
+    for (name, set, disabled) in requests {
+        fixture.disabled = disabled.into_iter().map(str::to_owned).collect();
+        let method = if name.is_empty() {
+            "tools/list"
+        } else {
+            "tools/call"
+        };
+        let request =
+            json!({"jsonrpc":"2.0","id":1,"method":method,"params":{"name":name,"arguments":{}}});
         let response = handle_request(
             &request,
             Some(&fixture),
@@ -203,7 +238,17 @@ async fn tool_calls_match_reference_for_advertised_names_and_collisions() {
             ToolSet::parse(Some(set)),
         )
         .await;
-        results.push(response["result"].clone());
+        if name.is_empty() {
+            let listing: Vec<_> = response["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tool| json!([tool["name"], tool["description"]]))
+                .collect();
+            results.push(json!(listing));
+        } else {
+            results.push(response["result"].clone());
+        }
     }
     let executed = fixture.executed.into_inner().unwrap();
     assert_eq!(
@@ -213,7 +258,10 @@ async fn tool_calls_match_reference_for_advertised_names_and_collisions() {
             "fixture.read_item",
             "fixture.sort.list",
             "fixture.open_item",
-            "jait.catalog"
+            "jait.catalog",
+            "fixture.sort_list",
+            "fixture.sort_list",
+            "user.notify",
         ]
     );
     assert_eq!(json!({"results":results,"executed":executed}), expected[0]);

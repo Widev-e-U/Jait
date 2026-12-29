@@ -49,6 +49,7 @@ impl PlanWorker {
             attempt: attempt.clone(),
             root: Some(workspace.path.clone()),
             account: identity(&settings),
+            provider: super::AttemptProvider::Acp(provider.clone()),
             phase: "acp",
         };
         let registry = self.providers.clone();

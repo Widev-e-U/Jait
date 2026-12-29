@@ -23,6 +23,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod source;
+
 const MAX_FILES: usize = 5_000;
 const MAX_WALK_ENTRIES: usize = 50_000;
 const MAX_GIT_OUTPUT: usize = 16 * 1024 * 1024;

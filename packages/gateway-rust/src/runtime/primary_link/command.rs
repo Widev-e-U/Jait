@@ -1,120 +1,16 @@
 //! Standalone pairing for a device. No HTTP listener, application database or
 //! provider selection is needed here. A bootstrap token is used just once.
-mod console;
+mod browser_approval;
 mod state;
 
 use super::{
     INITIAL_RECONNECT_DELAY_MS, MAX_RECONNECT_DELAY_MS, PrimaryLink, Socket, next_reconnect_delay,
     paired_token, state_directory, write_private,
 };
-use crate::text::js_trim;
+pub(super) use jait_gateway_node_command::is_credential;
+use jait_gateway_node_command::{Options, USAGE, console, gateway_url};
 use serde::{Deserialize, Serialize};
 use std::{ffi::OsString, io, time::Duration};
-use url::{Host, Url};
-
-const USAGE: &str = "Usage: jait-gateway node [gateway-url] [--name <name>] [--pair]
-
-Connect this computer to a Jait gateway. The first connection asks you to sign in.
-Run the command again to reconnect. Press Ctrl+C to stop.
-
-  --name <name>  Name shown on the gateway (defaults to this computer's hostname)
-  --pair         Sign in again to replace this gateway's saved credential
-
-  JAIT_PRIMARY_GATEWAY  Set a gateway URL for unattended runs
-  JAIT_PRIMARY_TOKEN    Pair with an existing gateway access token
-  JAIT_NODE_NAME        Set the node name when --name is omitted
-  JAIT_STATE_DIR        Override the local node state directory";
-
-#[derive(Default)]
-struct Options {
-    gateway: Option<String>,
-    name: Option<String>,
-    pair: bool,
-}
-
-impl Options {
-    fn parse(args: impl Iterator<Item = OsString>) -> io::Result<Option<Self>> {
-        let invalid = || {
-            io::Error::other("Invalid node arguments. Run 'jait-gateway node --help' for usage.")
-        };
-        let mut options = Self::default();
-        let mut args = args.map(|arg| arg.into_string().map_err(|_| invalid()));
-        while let Some(arg) = args.next() {
-            let arg = arg?;
-            match arg.as_str() {
-                "-h" | "--help" => return Ok(None),
-                "--pair" => options.pair = true,
-                "--name" => {
-                    let name = args.next().ok_or_else(invalid)??;
-                    let name = js_trim(&name);
-                    if name.is_empty()
-                        || name.starts_with('-')
-                        || name.chars().any(char::is_control)
-                    {
-                        return Err(invalid());
-                    }
-                    options.name = Some(name.to_string());
-                }
-                other if !other.starts_with('-') && options.gateway.is_none() => {
-                    options.gateway = Some(other.to_string());
-                }
-                _ => return Err(invalid()),
-            }
-        }
-        Ok(Some(options))
-    }
-}
-
-fn gateway_url(value: &str) -> io::Result<Url> {
-    let invalid =
-        || io::Error::other("Enter a gateway URL without credentials, a query, or a fragment.");
-    let value = js_trim(value);
-    if value.is_empty() || value.contains(['?', '#', '\\']) || value.chars().any(char::is_control) {
-        return Err(invalid());
-    }
-    let mut url = if value.contains("://") {
-        Url::parse(value)
-    } else {
-        Url::parse(&format!("https://{value}"))
-    }
-    .map_err(|_| invalid())?;
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err(invalid());
-    }
-    let local = match url.host().ok_or_else(invalid)? {
-        Host::Domain(host) => host == "localhost",
-        Host::Ipv4(ip) => ip.is_loopback(),
-        Host::Ipv6(ip) => ip.is_loopback(),
-    };
-    let scheme = match url.scheme() {
-        "wss" | "https" => "wss",
-        "ws" | "http" if local => "ws",
-        _ => {
-            return Err(io::Error::other(
-                "Use an HTTPS or WSS gateway URL. HTTP and WS are allowed only on loopback.",
-            ));
-        }
-    };
-    url.set_scheme(scheme).map_err(|_| invalid())?;
-    let path = url.path().trim_end_matches('/');
-    let path = if path.ends_with("/ws") {
-        path.to_string()
-    } else {
-        format!("{path}/ws")
-    };
-    url.set_path(&path);
-    Ok(url)
-}
-
-pub(super) fn is_credential(value: &str) -> bool {
-    value.strip_prefix("jait-node-").is_some_and(|id| {
-        !id.is_empty()
-            && id.len() <= 512
-            && id
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-    })
-}
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -172,6 +68,11 @@ pub async fn node(args: impl Iterator<Item = OsString>) -> io::Result<()> {
     let mut config = crate::app_config::load();
     let configured = std::mem::take(&mut config.primary_gateway);
     let token = std::mem::take(&mut config.primary_token);
+    if options.browser_approval && !token.is_empty() {
+        return Err(io::Error::other(
+            "Clear JAIT_PRIMARY_TOKEN before requesting browser approval.",
+        ));
+    }
     let environment = super::local_filesystem_environment(&std::env::current_dir()?);
     let dir = state_directory(
         &environment.home,
@@ -185,7 +86,7 @@ pub async fn node(args: impl Iterator<Item = OsString>) -> io::Result<()> {
     let explicit = explicit.map(gateway_url).transpose()?;
     state::prepare(&dir)?;
     let path = dir.join("node-connection.json");
-    let saved = state::read(&path)?.and_then(|raw| serde_json::from_str::<Connection>(&raw).ok());
+    let saved = state::connection(&path)?;
     let endpoint = match explicit {
         Some(endpoint) => endpoint,
         None if !token.is_empty() && saved.is_none() => {
@@ -209,6 +110,12 @@ pub async fn node(args: impl Iterator<Item = OsString>) -> io::Result<()> {
         });
     config.node_name = name.clone().unwrap_or_default();
     config.primary_gateway = endpoint.to_string();
+    // Validate the serialized size before pairing. A long name must not
+    // replace a usable saved connection with one the next run cannot read.
+    let connection = state::encode(&Connection {
+        gateway: endpoint.into(),
+        node_name: name,
+    })?;
     let mut link =
         PrimaryLink::from_config(config)?.ok_or_else(|| io::Error::other("Missing gateway URL"))?;
     if cfg!(unix) {
@@ -222,13 +129,18 @@ pub async fn node(args: impl Iterator<Item = OsString>) -> io::Result<()> {
         link.hello["payload"]["capabilities"]["tools"] =
             serde_json::json!(crate::services::primary_link::NODE_TOOLS);
     }
-    let mut token = selected_token(&link, &options, &configured, token).await?;
-    let mut socket = connect(&link, &mut token).await?;
-    let connection = Connection {
-        gateway: endpoint.into(),
-        node_name: name,
+    let mut token = if options.browser_approval {
+        browser_approval::request(&link).await?
+    } else {
+        selected_token(&link, &options, &configured, token).await?
     };
-    write_private(&path, &serde_json::to_string(&connection)?)?;
+    let mut socket = connect(&link, &mut token).await?;
+    if options.browser_approval {
+        link.save_credential(&token)
+            .await
+            .map_err(|_| io::Error::other("Could not save this node's approved credential."))?;
+    }
+    write_private(&path, &connection)?;
     println!(
         "Jait node connected. Open Settings → Nodes on your gateway to grant capabilities. Press Ctrl+C to stop."
     );
@@ -245,36 +157,5 @@ pub async fn node(args: impl Iterator<Item = OsString>) -> io::Result<()> {
             }
             delay = next_reconnect_delay(delay, MAX_RECONNECT_DELAY_MS);
         };
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn normalize_gateway_and_keep_the_original_trust_boundary() {
-        for (input, expected) in [
-            ("example.test/sub/path/", "wss://example.test/sub/path/ws"),
-            ("HTTPS://Example.Test:443/ws/", "wss://example.test/ws"),
-            ("http://127.0.0.2:8909", "ws://127.0.0.2:8909/ws"),
-            ("ws://[::1]:3133/foo/", "ws://[::1]:3133/foo/ws"),
-            ("wss://example.test/a%20b/ws", "wss://example.test/a%20b/ws"),
-        ] {
-            assert_eq!(gateway_url(input).unwrap().as_str(), expected);
-        }
-        for invalid in [
-            "",
-            "ftp://example.test",
-            "ws://localhost.example",
-            "http://192.0.2.1",
-            "http://[::2]",
-            "https://guest:x@example.test",
-            "wss://example.test/?token=hidden",
-            "wss://example.test#frag",
-            "a\\b",
-            "https://example.test/a\nb",
-        ] {
-            assert!(gateway_url(invalid).is_err());
-        }
     }
 }

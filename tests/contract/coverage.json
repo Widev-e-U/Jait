@@ -10,11 +10,11 @@
     "This inventory does not enumerate route/tool/schema/event contracts or prove gateway behavior."
   ],
   "summary": {
-    "test_files": 502,
-    "test_declarations": 4443,
-    "runtime_source_files": 539,
-    "source_files_without_direct_test_import": 158,
-    "rust_verified_declarations": 1035,
+    "test_files": 503,
+    "test_declarations": 4461,
+    "runtime_source_files": 540,
+    "source_files_without_direct_test_import": 157,
+    "rust_verified_declarations": 1025,
     "retained_test_files": 2,
     "retained_test_declarations": 2
   },
@@ -3747,14 +3747,14 @@
     },
     {
       "path": "packages/gateway/src/cli-onboarding.test.ts",
-      "fingerprint": "558d5af1fa2de411",
+      "fingerprint": "01571edc0fe174c5",
       "lane": "http-tools-config",
       "direct_source_imports": [],
-      "declaration_count": 5,
+      "declaration_count": 7,
       "cases": [
         {
-          "id": "packages/gateway/src/cli-onboarding.test.ts:255:3",
-          "line": 255,
+          "id": "packages/gateway/src/cli-onboarding.test.ts:295:3",
+          "line": 295,
           "column": 3,
           "name": "starts a local gateway, creates the first account, remembers trust, and silently refreshes saved tokens",
           "suite": [
@@ -3767,8 +3767,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/cli-onboarding.test.ts:312:3",
-          "line": 312,
+          "id": "packages/gateway/src/cli-onboarding.test.ts:352:3",
+          "line": 352,
           "column": 3,
           "name": "opens chat after pairing a node with an %s and jumps straight into chat next launch",
           "suite": [
@@ -3781,8 +3781,36 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/cli-onboarding.test.ts:355:3",
-          "line": 355,
+          "id": "packages/gateway/src/cli-onboarding.test.ts:398:3",
+          "line": 398,
+          "column": 3,
+          "name": "opens a scoped chat with an existing account pairing on a supporting gateway",
+          "suite": [
+            "interactive installed CLI"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/cli-onboarding.test.ts:422:3",
+          "line": 422,
+          "column": 3,
+          "name": "reuses browser approval unless explicitly pairing again or the gateway rejects it",
+          "suite": [
+            "interactive installed CLI"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/cli-onboarding.test.ts:451:3",
+          "line": 451,
           "column": 3,
           "name": "waits for folder approval before creating or resuming a project chat",
           "suite": [
@@ -3795,8 +3823,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/cli-onboarding.test.ts:390:3",
-          "line": 390,
+          "id": "packages/gateway/src/cli-onboarding.test.ts:486:3",
+          "line": 486,
           "column": 3,
           "name": "opens chat for an already-paired node that only saved its role and supports jait logout",
           "suite": [
@@ -3809,8 +3837,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/cli-onboarding.test.ts:440:3",
-          "line": 440,
+          "id": "packages/gateway/src/cli-onboarding.test.ts:538:3",
+          "line": 538,
           "column": 3,
           "name": "runs fullscreen Pi-style TUI with interactive /providers -> model -> reasoning flow",
           "suite": [
@@ -24697,7 +24725,7 @@
     },
     {
       "path": "packages/gateway/src/routes/threads.test.ts",
-      "fingerprint": "e664fdc98f498410",
+      "fingerprint": "b415012812ec33c5",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/config.ts",
@@ -24715,11 +24743,11 @@
         "packages/gateway/src/skills/index.ts",
         "packages/gateway/src/ws.ts"
       ],
-      "declaration_count": 63,
+      "declaration_count": 64,
       "cases": [
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:110:3",
-          "line": 110,
+          "id": "packages/gateway/src/routes/threads.test.ts:111:3",
+          "line": 111,
           "column": 3,
           "name": "keeps a still-running thread ahead of the recency window",
           "suite": [
@@ -24732,8 +24760,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:119:3",
-          "line": 119,
+          "id": "packages/gateway/src/routes/threads.test.ts:120:3",
+          "line": 120,
           "column": 3,
           "name": "includes every running thread even beyond the limit",
           "suite": [
@@ -24746,8 +24774,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:127:3",
-          "line": 127,
+          "id": "packages/gateway/src/routes/threads.test.ts:128:3",
+          "line": 128,
           "column": 3,
           "name": "does not duplicate a running thread that is also recent",
           "suite": [
@@ -24760,8 +24788,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:137:3",
-          "line": 137,
+          "id": "packages/gateway/src/routes/threads.test.ts:138:3",
+          "line": 138,
           "column": 3,
           "name": "caps at the limit with hasMore when the recent fetch overflowed",
           "suite": [
@@ -24774,8 +24802,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:146:3",
-          "line": 146,
+          "id": "packages/gateway/src/routes/threads.test.ts:147:3",
+          "line": 147,
           "column": 3,
           "name": "requires an explicit thread approval decision and request identity",
           "suite": [
@@ -24788,8 +24816,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:180:3",
-          "line": 180,
+          "id": "packages/gateway/src/routes/threads.test.ts:181:3",
+          "line": 181,
           "column": 3,
           "name": "reopens a retired session on a follow-up and replays saved thread history",
           "suite": [
@@ -24802,8 +24830,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:208:3",
-          "line": 208,
+          "id": "packages/gateway/src/routes/threads.test.ts:209:3",
+          "line": 209,
           "column": 3,
           "name": "reopens a blocked thread on a follow-up when its provider session died with the gateway",
           "suite": [
@@ -24816,8 +24844,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:231:3",
-          "line": 231,
+          "id": "packages/gateway/src/routes/threads.test.ts:232:3",
+          "line": 232,
           "column": 3,
           "name": "reconciles a running thread whose provider session no longer exists",
           "suite": [
@@ -24830,8 +24858,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:253:3",
-          "line": 253,
+          "id": "packages/gateway/src/routes/threads.test.ts:254:3",
+          "line": 254,
           "column": 3,
           "name": "keeps %s failure terminal despite late provider completion",
           "suite": [
@@ -24844,8 +24872,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:292:3",
-          "line": 292,
+          "id": "packages/gateway/src/routes/threads.test.ts:293:3",
+          "line": 293,
           "column": 3,
           "name": "limits opt-in transcript summaries and deferred details to the owning thread",
           "suite": [
@@ -24858,8 +24886,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:344:3",
-          "line": 344,
+          "id": "packages/gateway/src/routes/threads.test.ts:345:3",
+          "line": 345,
           "column": 3,
           "name": "reports owned persona thread runtime through profile and runtime reads",
           "suite": [
@@ -24872,8 +24900,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:387:3",
-          "line": 387,
+          "id": "packages/gateway/src/routes/threads.test.ts:388:3",
+          "line": 388,
           "column": 3,
           "name": "persists interruption with immediate abort event = %s",
           "suite": [
@@ -24886,8 +24914,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:412:3",
-          "line": 412,
+          "id": "packages/gateway/src/routes/threads.test.ts:413:3",
+          "line": 413,
           "column": 3,
           "name": "resumes quota-failed work with the saved agent's new provider and default model",
           "suite": [
@@ -24900,8 +24928,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:451:3",
-          "line": 451,
+          "id": "packages/gateway/src/routes/threads.test.ts:452:3",
+          "line": 452,
           "column": 3,
           "name": "continues a quota-failed persona thread on a newly picked provider with the user's message",
           "suite": [
@@ -24914,8 +24942,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:488:3",
-          "line": 488,
+          "id": "packages/gateway/src/routes/threads.test.ts:489:3",
+          "line": 489,
           "column": 3,
           "name": "stops the old provider session when continuing a completed thread on a new provider",
           "suite": [
@@ -24928,8 +24956,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:524:3",
-          "line": 524,
+          "id": "packages/gateway/src/routes/threads.test.ts:525:3",
+          "line": 525,
           "column": 3,
           "name": "resumes a quota-failed persona thread on the provider picked with the resume request",
           "suite": [
@@ -24942,8 +24970,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:565:3",
-          "line": 565,
+          "id": "packages/gateway/src/routes/threads.test.ts:566:3",
+          "line": 566,
           "column": 3,
           "name": "keeps the previous provider when the newly picked provider is unavailable",
           "suite": [
@@ -24956,8 +24984,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:586:3",
-          "line": 586,
+          "id": "packages/gateway/src/routes/threads.test.ts:587:3",
+          "line": 587,
           "column": 3,
           "name": "keeps failed work stopped when the newly selected provider is unavailable",
           "suite": [
@@ -24970,8 +24998,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:603:3",
-          "line": 603,
+          "id": "packages/gateway/src/routes/threads.test.ts:604:3",
+          "line": 604,
           "column": 3,
           "name": "automatically continues a running thread after a gateway restart with saved context",
           "suite": [
@@ -24984,8 +25012,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:638:3",
-          "line": 638,
+          "id": "packages/gateway/src/routes/threads.test.ts:639:3",
+          "line": 639,
           "column": 3,
           "name": "leaves idle, completed, manually interrupted and ownerless threads stopped",
           "suite": [
@@ -24998,8 +25026,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:663:3",
-          "line": 663,
+          "id": "packages/gateway/src/routes/threads.test.ts:664:3",
+          "line": 664,
           "column": 3,
           "name": "keeps recovery durable while a provider is offline without exhausting crash attempts",
           "suite": [
@@ -25012,8 +25040,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:699:3",
-          "line": 699,
+          "id": "packages/gateway/src/routes/threads.test.ts:700:3",
+          "line": 700,
           "column": 3,
           "name": "automatically continues an execution-blocked thread with the blocker evidence",
           "suite": [
@@ -25026,8 +25054,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:729:3",
-          "line": 729,
+          "id": "packages/gateway/src/routes/threads.test.ts:730:3",
+          "line": 730,
           "column": 3,
           "name": "stops automatic continuation after repeated execution blocks",
           "suite": [
@@ -25040,8 +25068,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:762:3",
-          "line": 762,
+          "id": "packages/gateway/src/routes/threads.test.ts:763:3",
+          "line": 763,
           "column": 3,
           "name": "bounds repeated gateway crashes and recovers a crash between claim and start",
           "suite": [
@@ -25054,8 +25082,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:794:3",
-          "line": 794,
+          "id": "packages/gateway/src/routes/threads.test.ts:795:3",
+          "line": 795,
           "column": 3,
           "name": "cancels recovery when the user stops it during session startup",
           "suite": [
@@ -25068,8 +25096,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:828:3",
-          "line": 828,
+          "id": "packages/gateway/src/routes/threads.test.ts:829:3",
+          "line": 829,
           "column": 3,
           "name": "checkpoints partial streamed progress and replaces it with the final assistant message",
           "suite": [
@@ -25082,8 +25110,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:850:3",
-          "line": 850,
+          "id": "packages/gateway/src/routes/threads.test.ts:851:3",
+          "line": 851,
           "column": 3,
           "name": "waits for the original remote node and stops its surviving session before replacing it",
           "suite": [
@@ -25096,8 +25124,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:886:3",
-          "line": 886,
+          "id": "packages/gateway/src/routes/threads.test.ts:887:3",
+          "line": 887,
           "column": 3,
           "name": "creates threads in idle state until a provider session actually starts",
           "suite": [
@@ -25110,8 +25138,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:920:3",
-          "line": 920,
+          "id": "packages/gateway/src/routes/threads.test.ts:921:3",
+          "line": 921,
           "column": 3,
           "name": "persists agent profiles and links threads only for their owner",
           "suite": [
@@ -25124,8 +25152,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:974:3",
-          "line": 974,
+          "id": "packages/gateway/src/routes/threads.test.ts:975:3",
+          "line": 975,
           "column": 3,
           "name": "triggers manual self-checks for one agent or all agents with ownership and halt checks",
           "suite": [
@@ -25138,8 +25166,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1024:3",
-          "line": 1024,
+          "id": "packages/gateway/src/routes/threads.test.ts:1025:3",
+          "line": 1025,
           "column": 3,
           "name": "preserves chat and team references in persisted start and follow-up messages",
           "suite": [
@@ -25152,8 +25180,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1069:3",
-          "line": 1069,
+          "id": "packages/gateway/src/routes/threads.test.ts:1070:3",
+          "line": 1070,
           "column": 3,
           "name": "creates a literal jait thread when jait is selected",
           "suite": [
@@ -25166,8 +25194,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1108:3",
-          "line": 1108,
+          "id": "packages/gateway/src/routes/threads.test.ts:1109:3",
+          "line": 1109,
           "column": 3,
           "name": "creates threads from the selected chat provider, model, and runtime mode by default",
           "suite": [
@@ -25180,8 +25208,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1158:3",
-          "line": 1158,
+          "id": "packages/gateway/src/routes/threads.test.ts:1159:3",
+          "line": 1159,
           "column": 3,
           "name": "carries the requested reasoning effort from create through to the provider session",
           "suite": [
@@ -25194,8 +25222,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1205:3",
-          "line": 1205,
+          "id": "packages/gateway/src/routes/threads.test.ts:1206:3",
+          "line": 1206,
           "column": 3,
           "name": "inherits the chat's reasoning effort when create doesn't name one",
           "suite": [
@@ -25208,8 +25236,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1242:3",
-          "line": 1242,
+          "id": "packages/gateway/src/routes/threads.test.ts:1243:3",
+          "line": 1243,
           "column": 3,
           "name": "rejects a malformed reasoning effort rather than forwarding it",
           "suite": [
@@ -25222,8 +25250,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1272:3",
-          "line": 1272,
+          "id": "packages/gateway/src/routes/threads.test.ts:1273:3",
+          "line": 1273,
           "column": 3,
           "name": "starts a literal jait thread when jait is selected",
           "suite": [
@@ -25236,8 +25264,22 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1316:3",
-          "line": 1316,
+          "id": "packages/gateway/src/routes/threads.test.ts:1317:3",
+          "line": 1317,
+          "column": 3,
+          "name": "sends selected native instructions on start and follow-up without changing the user transcript",
+          "suite": [
+            "thread routes"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "http-or-websocket-contract"
+        },
+        {
+          "id": "packages/gateway/src/routes/threads.test.ts:1356:3",
+          "line": 1356,
           "column": 3,
           "name": "prepends the auto-matched skills discovery block on the first thread turn",
           "suite": [
@@ -25250,8 +25292,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1375:3",
-          "line": 1375,
+          "id": "packages/gateway/src/routes/threads.test.ts:1415:3",
+          "line": 1415,
           "column": 3,
           "name": "uses thread-specific pinned skills when provided",
           "suite": [
@@ -25264,8 +25306,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1443:3",
-          "line": 1443,
+          "id": "packages/gateway/src/routes/threads.test.ts:1483:3",
+          "line": 1483,
           "column": 3,
           "name": "starts and sends turns through claude-code threads",
           "suite": [
@@ -25278,8 +25320,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1505:3",
-          "line": 1505,
+          "id": "packages/gateway/src/routes/threads.test.ts:1545:3",
+          "line": 1545,
           "column": 3,
           "name": "settles a queued intervention turn that completes %s sendTurn returns",
           "suite": [
@@ -25292,8 +25334,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1576:3",
-          "line": 1576,
+          "id": "packages/gateway/src/routes/threads.test.ts:1616:3",
+          "line": 1616,
           "column": 3,
           "name": "preserves a queued intervention message when its flush send fails",
           "suite": [
@@ -25306,8 +25348,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1627:3",
-          "line": 1627,
+          "id": "packages/gateway/src/routes/threads.test.ts:1667:3",
+          "line": 1667,
           "column": 3,
           "name": "wakes an already-completed thread via /send when a background command finishes late",
           "suite": [
@@ -25320,8 +25362,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1689:3",
-          "line": 1689,
+          "id": "packages/gateway/src/routes/threads.test.ts:1729:3",
+          "line": 1729,
           "column": 3,
           "name": "drains persisted queued thread messages after the current turn completes",
           "suite": [
@@ -25334,8 +25376,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1759:3",
-          "line": 1759,
+          "id": "packages/gateway/src/routes/threads.test.ts:1799:3",
+          "line": 1799,
           "column": 3,
           "name": "drains a queued message with its picked provider instead of reverting to the stored one",
           "suite": [
@@ -25348,8 +25390,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1831:3",
-          "line": 1831,
+          "id": "packages/gateway/src/routes/threads.test.ts:1871:3",
+          "line": 1871,
           "column": 3,
           "name": "does not reject the queued-message drain when storage fails",
           "suite": [
@@ -25362,8 +25404,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1881:3",
-          "line": 1881,
+          "id": "packages/gateway/src/routes/threads.test.ts:1921:3",
+          "line": 1921,
           "column": 3,
           "name": "lists threads with a bounded page and hasMore",
           "suite": [
@@ -25376,8 +25418,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1917:3",
-          "line": 1917,
+          "id": "packages/gateway/src/routes/threads.test.ts:1957:3",
+          "line": 1957,
           "column": 3,
           "name": "rejects create-pr while a thread is not completed",
           "suite": [
@@ -25390,8 +25432,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1962:3",
-          "line": 1962,
+          "id": "packages/gateway/src/routes/threads.test.ts:2002:3",
+          "line": 2002,
           "column": 3,
           "name": "settles a push-failure follow-up on a %s provider session",
           "suite": [
@@ -25404,8 +25446,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:2016:3",
-          "line": 2016,
+          "id": "packages/gateway/src/routes/threads.test.ts:2056:3",
+          "line": 2056,
           "column": 3,
           "name": "creates a PR for a completed thread and updates thread metadata",
           "suite": [
@@ -25418,8 +25460,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:2087:3",
-          "line": 2087,
+          "id": "packages/gateway/src/routes/threads.test.ts:2127:3",
+          "line": 2127,
           "column": 3,
           "name": "sends follow-up messages as written, without injected PR instructions",
           "suite": [
@@ -25432,8 +25474,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:2137:3",
-          "line": 2137,
+          "id": "packages/gateway/src/routes/threads.test.ts:2177:3",
+          "line": 2177,
           "column": 3,
           "name": "sends restart messages as written, without injected PR instructions",
           "suite": [
@@ -25446,8 +25488,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:2189:3",
-          "line": 2189,
+          "id": "packages/gateway/src/routes/threads.test.ts:2229:3",
+          "line": 2229,
           "column": 3,
           "name": "keeps full-access self-check permissions on a %s provider session",
           "suite": [
@@ -25460,8 +25502,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:2231:3",
-          "line": 2231,
+          "id": "packages/gateway/src/routes/threads.test.ts:2271:3",
+          "line": 2271,
           "column": 3,
           "name": "replays prior thread messages when restarting with a fresh provider session",
           "suite": [
@@ -25474,8 +25516,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:2288:3",
-          "line": 2288,
+          "id": "packages/gateway/src/routes/threads.test.ts:2328:3",
+          "line": 2328,
           "column": 3,
           "name": "clears completedAt when resuming a thread through send",
           "suite": [
@@ -25488,8 +25530,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:2334:3",
-          "line": 2334,
+          "id": "packages/gateway/src/routes/threads.test.ts:2374:3",
+          "line": 2374,
           "column": 3,
           "name": "marks the thread PR state as creating while PR creation is in flight",
           "suite": [
@@ -25502,8 +25544,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:2398:3",
-          "line": 2398,
+          "id": "packages/gateway/src/routes/threads.test.ts:2438:3",
+          "line": 2438,
           "column": 3,
           "name": "broadcasts the full thread row with running status updates",
           "suite": [
@@ -25516,8 +25558,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:2456:3",
-          "line": 2456,
+          "id": "packages/gateway/src/routes/threads.test.ts:2496:3",
+          "line": 2496,
           "column": 3,
           "name": "persists assistant text between ACP tool calls as message activities",
           "suite": [
@@ -25530,8 +25572,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:2562:3",
-          "line": 2562,
+          "id": "packages/gateway/src/routes/threads.test.ts:2602:3",
+          "line": 2602,
           "column": 3,
           "name": "does not lose assistant text when only tokens arrive with no tool calls",
           "suite": [
@@ -25544,8 +25586,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:2619:3",
-          "line": 2619,
+          "id": "packages/gateway/src/routes/threads.test.ts:2659:3",
+          "line": 2659,
           "column": 3,
           "name": "handles multiple tool calls with interleaved text",
           "suite": [
@@ -25558,8 +25600,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:2684:3",
-          "line": 2684,
+          "id": "packages/gateway/src/routes/threads.test.ts:2724:3",
+          "line": 2724,
           "column": 3,
           "name": "ignores Guardian telemetry, deduplicates enriched tool.start updates by callId, and allows >120 progressing calls",
           "suite": [
@@ -25572,8 +25614,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:2726:3",
-          "line": 2726,
+          "id": "packages/gateway/src/routes/threads.test.ts:2766:3",
+          "line": 2766,
           "column": 3,
           "name": "refuses starting a second concurrent thread on a managed worktree held by another running thread",
           "suite": [
@@ -25586,8 +25628,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:2768:3",
-          "line": 2768,
+          "id": "packages/gateway/src/routes/threads.test.ts:2808:3",
+          "line": 2808,
           "column": 3,
           "name": "refuses to upgrade a legacy supervised handoff on start, send or steer",
           "suite": [
@@ -49947,7 +49989,7 @@
     },
     {
       "path": "packages/gateway/src/services/system-one.test.ts",
-      "fingerprint": "5a31660a6a1b70bb",
+      "fingerprint": "40db45b8e760f96c",
       "lane": "http-tools-config",
       "direct_source_imports": [
         "packages/gateway/src/routes/chat.ts",
@@ -49957,7 +49999,7 @@
         "packages/gateway/src/tools/prompts/index.ts",
         "packages/gateway/src/tools/registry.ts"
       ],
-      "declaration_count": 16,
+      "declaration_count": 17,
       "cases": [
         {
           "id": "packages/gateway/src/services/system-one.test.ts:25:3",
@@ -50047,6 +50089,20 @@
           "id": "packages/gateway/src/services/system-one.test.ts:87:3",
           "line": 87,
           "column": 3,
+          "name": "excludes unscored skills when a relevance threshold is required",
+          "suite": [
+            "System One Model"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/system-one.test.ts:94:3",
+          "line": 94,
+          "column": 3,
           "name": "falls back to the original memory order on malformed results",
           "suite": [
             "System One Model"
@@ -50058,8 +50114,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/system-one.test.ts:93:3",
-          "line": 93,
+          "id": "packages/gateway/src/services/system-one.test.ts:100:3",
+          "line": 100,
           "column": 3,
           "name": "bounds network latency and falls back on timeout",
           "suite": [
@@ -50072,8 +50128,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/system-one.test.ts:102:3",
-          "line": 102,
+          "id": "packages/gateway/src/services/system-one.test.ts:109:3",
+          "line": 109,
           "column": 3,
           "name": "reports a timed-out $protocol response body",
           "suite": [
@@ -50086,8 +50142,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/system-one.test.ts:117:3",
-          "line": 117,
+          "id": "packages/gateway/src/services/system-one.test.ts:124:3",
+          "line": 124,
           "column": 3,
           "name": "returns the original order when a request is cancelled",
           "suite": [
@@ -50100,24 +50156,10 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/system-one.test.ts:125:3",
-          "line": 125,
+          "id": "packages/gateway/src/services/system-one.test.ts:132:3",
+          "line": 132,
           "column": 3,
           "name": "batches explicit choice, score and yes/no questions through the tool",
-          "suite": [
-            "System One Model"
-          ],
-          "declaration": "it",
-          "parameterized": false,
-          "status": "pending",
-          "rust_cases": [],
-          "boundary": "public-behavior-or-isolated-protocol-fixture"
-        },
-        {
-          "id": "packages/gateway/src/services/system-one.test.ts:139:3",
-          "line": 139,
-          "column": 3,
-          "name": "rejects unknown choices and out-of-range scores",
           "suite": [
             "System One Model"
           ],
@@ -50131,6 +50173,20 @@
           "id": "packages/gateway/src/services/system-one.test.ts:146:3",
           "line": 146,
           "column": 3,
+          "name": "rejects unknown choices and out-of-range scores",
+          "suite": [
+            "System One Model"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/system-one.test.ts:153:3",
+          "line": 153,
+          "column": 3,
           "name": "advertises decision.evaluate in native and external prompts only when enabled",
           "suite": [
             "System One Model"
@@ -50142,8 +50198,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/system-one.test.ts:154:3",
-          "line": 154,
+          "id": "packages/gateway/src/services/system-one.test.ts:161:3",
+          "line": 161,
           "column": 3,
           "name": "prefers the generic System One fields over the legacy JEV fields",
           "suite": [
@@ -50156,8 +50212,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/system-one.test.ts:165:3",
-          "line": 165,
+          "id": "packages/gateway/src/services/system-one.test.ts:172:3",
+          "line": 172,
           "column": 3,
           "name": "routes to any OpenAI-compatible chat/completions endpoint",
           "suite": [
@@ -50170,8 +50226,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/system-one.test.ts:181:1",
-          "line": 181,
+          "id": "packages/gateway/src/services/system-one.test.ts:188:1",
+          "line": 188,
           "column": 1,
           "name": "excludes semantically irrelevant automatic memories instead of only reordering them",
           "suite": [],
@@ -50299,7 +50355,7 @@
     },
     {
       "path": "packages/gateway/src/services/team-chat.test.ts",
-      "fingerprint": "162ac9ef3561374b",
+      "fingerprint": "8adacb208c86441d",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/db/index.ts",
@@ -51744,16 +51800,18 @@
     },
     {
       "path": "packages/gateway/src/services/thread-router.test.ts",
-      "fingerprint": "70490818453dcf2a",
+      "fingerprint": "af38ba5161112303",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
-        "packages/gateway/src/services/thread-router.ts"
+        "packages/gateway/src/services/thread-router.ts",
+        "packages/gateway/src/skills/index.ts",
+        "packages/gateway/src/tools/skill-discovery-tools.ts"
       ],
-      "declaration_count": 10,
+      "declaration_count": 19,
       "cases": [
         {
-          "id": "packages/gateway/src/services/thread-router.test.ts:6:3",
-          "line": 6,
+          "id": "packages/gateway/src/services/thread-router.test.ts:13:3",
+          "line": 13,
           "column": 3,
           "name": "returns an empty list for unrelated prompts",
           "suite": [
@@ -51761,20 +51819,13 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_services_thread_router_test_ts_6_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/1bd68113-645c-4b95-ac58-8b279bb65797/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: returns an empty list for unrelated prompts.\nThe full execution body matches tests/contract/drivers/tailstatic/fixture212.ts case tailstatic_packages_gateway_src_services_thread_router_test_ts_6_3 after replacing each original assertion with a capture of its actual operand only; no expected operand is captured. Normalized body SHA-256: 20ef14ce075d166b8a13306fb6c063227499bbb6dd82f629c9e94e8cdd224d98. All non-test imports resolve to the same production modules and import bindings.\n1 original mandatory assertion site(s), 1 Rust comparisons, one nonparameterized variant. Each slot executed exactly once and completed in the isolated focused run; there are no dynamic, optional, synthetic, conditional or rejection rules. Original assertion order and exact expressions:\n[0] expect(matchSkills('test todo tool for me', skills)).toEqual([])\nSetup and boundary review: No enclosing executable setup declarations. No mock operations participate in this declaration or its lexical setup. Body-local setup, cleanup, try/finally and awaited operations are unchanged. Relative runtime imports and location-dependent setup were excluded by the audit.\nMatcher and transport review: these sites compare primitive strings, finite numbers, booleans, plain data objects or ordered arrays, lengths, definedness, and mock call counts. toBe has primitive literal expectations; toContain has primitive elements/substrings; toEqual has plain literal expectations, including explicit undefined markers. Actual object identity, class/date equality, custom toJSON, getters and symbols are not asserted here. Raw objects used solely for definedness or length retain the information that those matchers require. Vitest and Rust agree on every emitted slot and reject a matcher-specific counterexample for each slot (wire-summary.json). Shared-package source and compiled distribution canonical bindings match.\nExecution boundary: one isolated Bun peer runs original production TypeScript; Rust owns all verdicts. The existing tailruntime shim supplies Node-compatible writableEnded semantics only for injected Fastify responses. This credits reference-test assertion parity, not a Rust gateway runtime port. Supplemental focused evidence and a fresh complete source-bound translated report both pass for this exact Rust case."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-router.test.ts:15:3",
-          "line": 15,
+          "id": "packages/gateway/src/services/thread-router.test.ts:22:3",
+          "line": 22,
           "column": 3,
           "name": "forces an explicit `/skill-id` invocation to the front",
           "suite": [
@@ -51782,20 +51833,13 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_services_thread_router_test_ts_15_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/1bd68113-645c-4b95-ac58-8b279bb65797/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: forces an explicit `/skill-id` invocation to the front.\nThe full execution body matches tests/contract/drivers/tailstatic/fixture212.ts case tailstatic_packages_gateway_src_services_thread_router_test_ts_15_3 after replacing each original assertion with a capture of its actual operand only; no expected operand is captured. Normalized body SHA-256: d21ef8d5385a2fbc2fee4057ccfbd9a8c5b8b3419f985dd8b60f77a7b17e25a5. All non-test imports resolve to the same production modules and import bindings.\n1 original mandatory assertion site(s), 1 Rust comparisons, one nonparameterized variant. Each slot executed exactly once and completed in the isolated focused run; there are no dynamic, optional, synthetic, conditional or rejection rules. Original assertion order and exact expressions:\n[0] expect(matched[0]).toBe('deep-research')\nSetup and boundary review: No enclosing executable setup declarations. No mock operations participate in this declaration or its lexical setup. Body-local setup, cleanup, try/finally and awaited operations are unchanged. Relative runtime imports and location-dependent setup were excluded by the audit.\nMatcher and transport review: these sites compare primitive strings, finite numbers, booleans, plain data objects or ordered arrays, lengths, definedness, and mock call counts. toBe has primitive literal expectations; toContain has primitive elements/substrings; toEqual has plain literal expectations, including explicit undefined markers. Actual object identity, class/date equality, custom toJSON, getters and symbols are not asserted here. Raw objects used solely for definedness or length retain the information that those matchers require. Vitest and Rust agree on every emitted slot and reject a matcher-specific counterexample for each slot (wire-summary.json). Shared-package source and compiled distribution canonical bindings match.\nExecution boundary: one isolated Bun peer runs original production TypeScript; Rust owns all verdicts. The existing tailruntime shim supplies Node-compatible writableEnded semantics only for injected Fastify responses. This credits reference-test assertion parity, not a Rust gateway runtime port. Supplemental focused evidence and a fresh complete source-bound translated report both pass for this exact Rust case."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-router.test.ts:25:3",
-          "line": 25,
+          "id": "packages/gateway/src/services/thread-router.test.ts:32:3",
+          "line": 32,
           "column": 3,
           "name": "does not treat file paths as slash invocations",
           "suite": [
@@ -51803,20 +51847,13 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_services_thread_router_test_ts_25_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/1bd68113-645c-4b95-ac58-8b279bb65797/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: does not treat file paths as slash invocations.\nThe full execution body matches tests/contract/drivers/tailstatic/fixture212.ts case tailstatic_packages_gateway_src_services_thread_router_test_ts_25_3 after replacing each original assertion with a capture of its actual operand only; no expected operand is captured. Normalized body SHA-256: db4357759a8461665546a203e573072680c9ec8a10713a7ed3e512ac7f862a76. All non-test imports resolve to the same production modules and import bindings.\n1 original mandatory assertion site(s), 1 Rust comparisons, one nonparameterized variant. Each slot executed exactly once and completed in the isolated focused run; there are no dynamic, optional, synthetic, conditional or rejection rules. Original assertion order and exact expressions:\n[0] expect(matchExplicitSkillInvocations('look at src/debugging/index.ts', skills)).toEqual([])\nSetup and boundary review: No enclosing executable setup declarations. No mock operations participate in this declaration or its lexical setup. Body-local setup, cleanup, try/finally and awaited operations are unchanged. Relative runtime imports and location-dependent setup were excluded by the audit.\nMatcher and transport review: these sites compare primitive strings, finite numbers, booleans, plain data objects or ordered arrays, lengths, definedness, and mock call counts. toBe has primitive literal expectations; toContain has primitive elements/substrings; toEqual has plain literal expectations, including explicit undefined markers. Actual object identity, class/date equality, custom toJSON, getters and symbols are not asserted here. Raw objects used solely for definedness or length retain the information that those matchers require. Vitest and Rust agree on every emitted slot and reject a matcher-specific counterexample for each slot (wire-summary.json). Shared-package source and compiled distribution canonical bindings match.\nExecution boundary: one isolated Bun peer runs original production TypeScript; Rust owns all verdicts. The existing tailruntime shim supplies Node-compatible writableEnded semantics only for injected Fastify responses. This credits reference-test assertion parity, not a Rust gateway runtime port. Supplemental focused evidence and a fresh complete source-bound translated report both pass for this exact Rust case."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-router.test.ts:32:3",
-          "line": 32,
+          "id": "packages/gateway/src/services/thread-router.test.ts:39:3",
+          "line": 39,
           "column": 3,
           "name": "matches an explicit invocation by name slug",
           "suite": [
@@ -51824,20 +51861,13 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_services_thread_router_test_ts_32_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/1bd68113-645c-4b95-ac58-8b279bb65797/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: matches an explicit invocation by name slug.\nThe full execution body matches tests/contract/drivers/tailstatic/fixture212.ts case tailstatic_packages_gateway_src_services_thread_router_test_ts_32_3 after replacing each original assertion with a capture of its actual operand only; no expected operand is captured. Normalized body SHA-256: 7510cfc5a994e8180cc4c180faeb8819f9e37acc77a56237ad2f618a9ca252a4. All non-test imports resolve to the same production modules and import bindings.\n1 original mandatory assertion site(s), 1 Rust comparisons, one nonparameterized variant. Each slot executed exactly once and completed in the isolated focused run; there are no dynamic, optional, synthetic, conditional or rejection rules. Original assertion order and exact expressions:\n[0] expect(matchExplicitSkillInvocations('/deep-research please', skills)).toEqual(['deep-research'])\nSetup and boundary review: No enclosing executable setup declarations. No mock operations participate in this declaration or its lexical setup. Body-local setup, cleanup, try/finally and awaited operations are unchanged. Relative runtime imports and location-dependent setup were excluded by the audit.\nMatcher and transport review: these sites compare primitive strings, finite numbers, booleans, plain data objects or ordered arrays, lengths, definedness, and mock call counts. toBe has primitive literal expectations; toContain has primitive elements/substrings; toEqual has plain literal expectations, including explicit undefined markers. Actual object identity, class/date equality, custom toJSON, getters and symbols are not asserted here. Raw objects used solely for definedness or length retain the information that those matchers require. Vitest and Rust agree on every emitted slot and reject a matcher-specific counterexample for each slot (wire-summary.json). Shared-package source and compiled distribution canonical bindings match.\nExecution boundary: one isolated Bun peer runs original production TypeScript; Rust owns all verdicts. The existing tailruntime shim supplies Node-compatible writableEnded semantics only for injected Fastify responses. This credits reference-test assertion parity, not a Rust gateway runtime port. Supplemental focused evidence and a fresh complete source-bound translated report both pass for this exact Rust case."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-router.test.ts:40:3",
-          "line": 40,
+          "id": "packages/gateway/src/services/thread-router.test.ts:47:3",
+          "line": 47,
           "column": 3,
           "name": "does not auto-activate weak one-word skill matches",
           "suite": [
@@ -51845,20 +51875,13 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_services_thread_router_test_ts_40_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/1bd68113-645c-4b95-ac58-8b279bb65797/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: does not auto-activate weak one-word skill matches.\nThe full execution body matches tests/contract/drivers/tailstatic/fixture212.ts case tailstatic_packages_gateway_src_services_thread_router_test_ts_40_3 after replacing each original assertion with a capture of its actual operand only; no expected operand is captured. Normalized body SHA-256: 2684a2b67fdddaa67322dba36f620f61db2060bd9b0989b1ce23f3126d8540ba. All non-test imports resolve to the same production modules and import bindings.\n1 original mandatory assertion site(s), 1 Rust comparisons, one nonparameterized variant. Each slot executed exactly once and completed in the isolated focused run; there are no dynamic, optional, synthetic, conditional or rejection rules. Original assertion order and exact expressions:\n[0] expect(matchSkills('implement keyboard controls for every button in my app', skills)).toEqual([])\nSetup and boundary review: No enclosing executable setup declarations. No mock operations participate in this declaration or its lexical setup. Body-local setup, cleanup, try/finally and awaited operations are unchanged. Relative runtime imports and location-dependent setup were excluded by the audit.\nMatcher and transport review: these sites compare primitive strings, finite numbers, booleans, plain data objects or ordered arrays, lengths, definedness, and mock call counts. toBe has primitive literal expectations; toContain has primitive elements/substrings; toEqual has plain literal expectations, including explicit undefined markers. Actual object identity, class/date equality, custom toJSON, getters and symbols are not asserted here. Raw objects used solely for definedness or length retain the information that those matchers require. Vitest and Rust agree on every emitted slot and reject a matcher-specific counterexample for each slot (wire-summary.json). Shared-package source and compiled distribution canonical bindings match.\nExecution boundary: one isolated Bun peer runs original production TypeScript; Rust owns all verdicts. The existing tailruntime shim supplies Node-compatible writableEnded semantics only for injected Fastify responses. This credits reference-test assertion parity, not a Rust gateway runtime port. Supplemental focused evidence and a fresh complete source-bound translated report both pass for this exact Rust case."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-router.test.ts:50:3",
-          "line": 50,
+          "id": "packages/gateway/src/services/thread-router.test.ts:57:3",
+          "line": 57,
           "column": 3,
           "name": "caps automatic skill matches while preserving explicit invocations",
           "suite": [
@@ -51866,20 +51889,13 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_services_thread_router_test_ts_50_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/1bd68113-645c-4b95-ac58-8b279bb65797/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: caps automatic skill matches while preserving explicit invocations.\nThe full execution body matches tests/contract/drivers/tailstatic/fixture212.ts case tailstatic_packages_gateway_src_services_thread_router_test_ts_50_3 after replacing each original assertion with a capture of its actual operand only; no expected operand is captured. Normalized body SHA-256: 32522a611ed6f9f36ea7aac3eedcd66c48470237aba8df189d128f4dde13cc2c. All non-test imports resolve to the same production modules and import bindings.\n3 original mandatory assertion site(s), 3 Rust comparisons, one nonparameterized variant. Each slot executed exactly once and completed in the isolated focused run; there are no dynamic, optional, synthetic, conditional or rejection rules. Original assertion order and exact expressions:\n[0] expect(matched[0]).toBe('deep-research')\n[1] expect(matched).toHaveLength(3)\n[2] expect(matched.slice(1).sort()).toEqual(['review', 'security'])\nSetup and boundary review: No enclosing executable setup declarations. No mock operations participate in this declaration or its lexical setup. Body-local setup, cleanup, try/finally and awaited operations are unchanged. Relative runtime imports and location-dependent setup were excluded by the audit.\nMatcher and transport review: these sites compare primitive strings, finite numbers, booleans, plain data objects or ordered arrays, lengths, definedness, and mock call counts. toBe has primitive literal expectations; toContain has primitive elements/substrings; toEqual has plain literal expectations, including explicit undefined markers. Actual object identity, class/date equality, custom toJSON, getters and symbols are not asserted here. Raw objects used solely for definedness or length retain the information that those matchers require. Vitest and Rust agree on every emitted slot and reject a matcher-specific counterexample for each slot (wire-summary.json). Shared-package source and compiled distribution canonical bindings match.\nExecution boundary: one isolated Bun peer runs original production TypeScript; Rust owns all verdicts. The existing tailruntime shim supplies Node-compatible writableEnded semantics only for injected Fastify responses. This credits reference-test assertion parity, not a Rust gateway runtime port. Supplemental focused evidence and a fresh complete source-bound translated report both pass for this exact Rust case."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-router.test.ts:64:3",
-          "line": 64,
+          "id": "packages/gateway/src/services/thread-router.test.ts:71:3",
+          "line": 71,
           "column": 3,
           "name": "matches the named skill when the prompt references it directly",
           "suite": [
@@ -51887,73 +51903,171 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_services_thread_router_test_ts_64_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/1bd68113-645c-4b95-ac58-8b279bb65797/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: matches the named skill when the prompt references it directly.\nThe full execution body matches tests/contract/drivers/tailstatic/fixture212.ts case tailstatic_packages_gateway_src_services_thread_router_test_ts_64_3 after replacing each original assertion with a capture of its actual operand only; no expected operand is captured. Normalized body SHA-256: 43c6bcc2bb66c960ac2f606126a53c0155b86deeb986db886d53841ce8c4b824. All non-test imports resolve to the same production modules and import bindings.\n1 original mandatory assertion site(s), 1 Rust comparisons, one nonparameterized variant. Each slot executed exactly once and completed in the isolated focused run; there are no dynamic, optional, synthetic, conditional or rejection rules. Original assertion order and exact expressions:\n[0] expect(matchSkills('Use the Debugging skill to inspect this error', skills)).toContain('debugging')\nSetup and boundary review: No enclosing executable setup declarations. No mock operations participate in this declaration or its lexical setup. Body-local setup, cleanup, try/finally and awaited operations are unchanged. Relative runtime imports and location-dependent setup were excluded by the audit.\nMatcher and transport review: these sites compare primitive strings, finite numbers, booleans, plain data objects or ordered arrays, lengths, definedness, and mock call counts. toBe has primitive literal expectations; toContain has primitive elements/substrings; toEqual has plain literal expectations, including explicit undefined markers. Actual object identity, class/date equality, custom toJSON, getters and symbols are not asserted here. Raw objects used solely for definedness or length retain the information that those matchers require. Vitest and Rust agree on every emitted slot and reject a matcher-specific counterexample for each slot (wire-summary.json). Shared-package source and compiled distribution canonical bindings match.\nExecution boundary: one isolated Bun peer runs original production TypeScript; Rust owns all verdicts. The existing tailruntime shim supplies Node-compatible writableEnded semantics only for injected Fastify responses. This credits reference-test assertion parity, not a Rust gateway runtime port. Supplemental focused evidence and a fresh complete source-bound translated report both pass for this exact Rust case."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-router.test.ts:74:1",
-          "line": 74,
+          "id": "packages/gateway/src/services/thread-router.test.ts:81:1",
+          "line": 81,
           "column": 1,
           "name": "does not select app skills from file paths or generic operations",
           "suite": [],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_services_thread_router_test_ts_74_1",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/1bd68113-645c-4b95-ac58-8b279bb65797/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: does not select app skills from file paths or generic operations.\nThe full execution body matches tests/contract/drivers/tailstatic/fixture212.ts case tailstatic_packages_gateway_src_services_thread_router_test_ts_74_1 after replacing each original assertion with a capture of its actual operand only; no expected operand is captured. Normalized body SHA-256: cfd3a4b560a284ca41493a1088cfe6dcd03caed9f3122606fe5b22764253782c. All non-test imports resolve to the same production modules and import bindings.\n4 original mandatory assertion site(s), 4 Rust comparisons, one nonparameterized variant. Each slot executed exactly once and completed in the isolated focused run; there are no dynamic, optional, synthetic, conditional or rejection rules. Original assertion order and exact expressions:\n[0] expect(matchSkills('Read notes/service.txt using Jait file tools. Write result.json and verify values from the file.', skills)).toEqual([])\n[1] expect(matchSkills('Discover file metadata size modified date and write result.json.', skills)).toEqual([])\n[2] expect(matchSkills('Search source and create the result file.', skills)).toEqual([])\n[3] expect(matchSkills('Search Apple Notes for my meeting notes', skills)).toContain('apple-notes')\nSetup and boundary review: No enclosing executable setup declarations. No mock operations participate in this declaration or its lexical setup. Body-local setup, cleanup, try/finally and awaited operations are unchanged. Relative runtime imports and location-dependent setup were excluded by the audit.\nMatcher and transport review: these sites compare primitive strings, finite numbers, booleans, plain data objects or ordered arrays, lengths, definedness, and mock call counts. toBe has primitive literal expectations; toContain has primitive elements/substrings; toEqual has plain literal expectations, including explicit undefined markers. Actual object identity, class/date equality, custom toJSON, getters and symbols are not asserted here. Raw objects used solely for definedness or length retain the information that those matchers require. Vitest and Rust agree on every emitted slot and reject a matcher-specific counterexample for each slot (wire-summary.json). Shared-package source and compiled distribution canonical bindings match.\nExecution boundary: one isolated Bun peer runs original production TypeScript; Rust owns all verdicts. The existing tailruntime shim supplies Node-compatible writableEnded semantics only for injected Fastify responses. This credits reference-test assertion parity, not a Rust gateway runtime port. Supplemental focused evidence and a fresh complete source-bound translated report both pass for this exact Rust case."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-router.test.ts:86:1",
-          "line": 86,
+          "id": "packages/gateway/src/services/thread-router.test.ts:93:1",
+          "line": 93,
           "column": 1,
           "name": "ignores generic possessives in fixture boundary instructions",
           "suite": [],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_services_thread_router_test_ts_86_1",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/1bd68113-645c-4b95-ac58-8b279bb65797/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: ignores generic possessives in fixture boundary instructions.\nThe full execution body matches tests/contract/drivers/tailstatic/fixture212.ts case tailstatic_packages_gateway_src_services_thread_router_test_ts_86_1 after replacing each original assertion with a capture of its actual operand only; no expected operand is captured. Normalized body SHA-256: 0b9ce5a016d7ce9eacf290b55cdcee0d8cbace599248840aafef4cca7c3e610a. All non-test imports resolve to the same production modules and import bindings.\n2 original mandatory assertion site(s), 2 Rust comparisons, one nonparameterized variant. Each slot executed exactly once and completed in the isolated focused run; there are no dynamic, optional, synthetic, conditional or rejection rules. Original assertion order and exact expressions:\n[0] expect(matchSkills('Stay inside the fixture workspace. Do not inspect parent folders or other tasks. Write and run your own tests.', skills)).toEqual([])\n[1] expect(matchSkills('Analyze my older session logs', skills)).toContain('session-logs')\nSetup and boundary review: No enclosing executable setup declarations. No mock operations participate in this declaration or its lexical setup. Body-local setup, cleanup, try/finally and awaited operations are unchanged. Relative runtime imports and location-dependent setup were excluded by the audit.\nMatcher and transport review: these sites compare primitive strings, finite numbers, booleans, plain data objects or ordered arrays, lengths, definedness, and mock call counts. toBe has primitive literal expectations; toContain has primitive elements/substrings; toEqual has plain literal expectations, including explicit undefined markers. Actual object identity, class/date equality, custom toJSON, getters and symbols are not asserted here. Raw objects used solely for definedness or length retain the information that those matchers require. Vitest and Rust agree on every emitted slot and reject a matcher-specific counterexample for each slot (wire-summary.json). Shared-package source and compiled distribution canonical bindings match.\nExecution boundary: one isolated Bun peer runs original production TypeScript; Rust owns all verdicts. The existing tailruntime shim supplies Node-compatible writableEnded semantics only for injected Fastify responses. This credits reference-test assertion parity, not a Rust gateway runtime port. Supplemental focused evidence and a fresh complete source-bound translated report both pass for this exact Rust case."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-router.test.ts:91:1",
-          "line": 91,
+          "id": "packages/gateway/src/services/thread-router.test.ts:98:1",
+          "line": 98,
           "column": 1,
           "name": "does not count repeated description words or substrings as distinct evidence",
           "suite": [],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_services_thread_router_test_ts_91_1",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/1bd68113-645c-4b95-ac58-8b279bb65797/report.json"
-            }
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/thread-router.test.ts:125:3",
+          "line": 125,
+          "column": 3,
+          "name": "resolves /%s ahead of conflicting plugin names",
+          "suite": [
+            "native skill priority"
           ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: does not count repeated description words or substrings as distinct evidence.\nThe full execution body matches tests/contract/drivers/tailstatic/fixture212.ts case tailstatic_packages_gateway_src_services_thread_router_test_ts_91_1 after replacing each original assertion with a capture of its actual operand only; no expected operand is captured. Normalized body SHA-256: 022d0c89b551f54e99a50827d4a3d9ae8c157a292f956f93cf1ccb2a2431db63. All non-test imports resolve to the same production modules and import bindings.\n1 original mandatory assertion site(s), 1 Rust comparisons, one nonparameterized variant. Each slot executed exactly once and completed in the isolated focused run; there are no dynamic, optional, synthetic, conditional or rejection rules. Original assertion order and exact expressions:\n[0] expect(matchSkills('inspect original config', [{ id: 'pin', name: 'pin', description: 'pin pin pin' }])).toEqual([])\nSetup and boundary review: No enclosing executable setup declarations. No mock operations participate in this declaration or its lexical setup. Body-local setup, cleanup, try/finally and awaited operations are unchanged. Relative runtime imports and location-dependent setup were excluded by the audit.\nMatcher and transport review: these sites compare primitive strings, finite numbers, booleans, plain data objects or ordered arrays, lengths, definedness, and mock call counts. toBe has primitive literal expectations; toContain has primitive elements/substrings; toEqual has plain literal expectations, including explicit undefined markers. Actual object identity, class/date equality, custom toJSON, getters and symbols are not asserted here. Raw objects used solely for definedness or length retain the information that those matchers require. Vitest and Rust agree on every emitted slot and reject a matcher-specific counterexample for each slot (wire-summary.json). Shared-package source and compiled distribution canonical bindings match.\nExecution boundary: one isolated Bun peer runs original production TypeScript; Rust owns all verdicts. The existing tailruntime shim supplies Node-compatible writableEnded semantics only for injected Fastify responses. This credits reference-test assertion parity, not a Rust gateway runtime port. Supplemental focused evidence and a fresh complete source-bound translated report both pass for this exact Rust case."
+          "declaration": "it.each(builtins)",
+          "parameterized": true,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/thread-router.test.ts:133:3",
+          "line": 133,
+          "column": 3,
+          "name": "keeps /%s arguments from activating a same-name plugin",
+          "suite": [
+            "native skill priority"
+          ],
+          "declaration": "it.each(builtins)",
+          "parameterized": true,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/thread-router.test.ts:146:3",
+          "line": 146,
+          "column": 3,
+          "name": "keeps the bundled OmniRoute installer out of ordinary settings requests",
+          "suite": [
+            "native skill priority"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/thread-router.test.ts:159:3",
+          "line": 159,
+          "column": 3,
+          "name": "offers the native workflow first for tasks and preserves exact searches",
+          "suite": [
+            "native skill priority"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/thread-router.test.ts:167:3",
+          "line": 167,
+          "column": 3,
+          "name": "routes \"$message\" in both modes",
+          "suite": [
+            "native skill priority"
+          ],
+          "declaration": "it.each(examples)",
+          "parameterized": true,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/thread-router.test.ts:175:3",
+          "line": 175,
+          "column": 3,
+          "name": "prefers relevant native skills before shortlisting and selection limits, never bypassing relevance",
+          "suite": [
+            "native skill priority"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/thread-router.test.ts:189:3",
+          "line": 189,
+          "column": 3,
+          "name": "keeps competing clients out of automatic selection even when the native skill is missing",
+          "suite": [
+            "native skill priority"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/thread-router.test.ts:199:3",
+          "line": 199,
+          "column": 3,
+          "name": "respects intentional choices while leaving unrelated domains eligible",
+          "suite": [
+            "native skill priority"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/thread-router.test.ts:209:3",
+          "line": 209,
+          "column": 3,
+          "name": "distinguishes commands from paths, mentions and negations",
+          "suite": [
+            "native skill priority"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         }
       ]
     },
@@ -52653,6 +52767,60 @@
           ],
           "boundary": "public-behavior-or-isolated-protocol-fixture",
           "parity_review": "Preserves digest.toUpperCase() and the original correct Unicode password, yielding exactly id owner. Manual comparison preserves every input, parameterized variant and predicate. Rust owns credentials and all sixteen null/id assertions in passwords.json. The test-only passwords.ts driver evaluates exactly the original salt/scrypt fixture and digest transformations, opens/migrates a new :memory: database per call, inserts owner/alice with original now timestamps, updates only the same stored hash, and invokes production UserService.verifyCredentials. Full observations retain a required value property, so undefined cannot collapse into the null required by toBeNull. Console suppression matches the original fixture spy and restores in finally; SQLite closes in finally. There are no module mocks or real credentials. All eight original Vitest cases and all 399 internal contracts pass, with report sources unchanged. Required Rust vector IDs reject removed/duplicated registrations. This is reference test equivalence, not Rust gateway password implementation parity."
+        }
+      ]
+    },
+    {
+      "path": "packages/gateway/src/services/worker-skills.test.ts",
+      "fingerprint": "a932e98fd5598cc7",
+      "lane": "native-integrations",
+      "direct_source_imports": [
+        "packages/gateway/src/services/worker-skills.ts",
+        "packages/gateway/src/skills/index.ts"
+      ],
+      "declaration_count": 3,
+      "cases": [
+        {
+          "id": "packages/gateway/src/services/worker-skills.test.ts:11:3",
+          "line": 11,
+          "column": 3,
+          "name": "delivers the matching workflow and its tool guidance for every short command",
+          "suite": [
+            "worker skill scope"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/worker-skills.test.ts:29:3",
+          "line": 29,
+          "column": 3,
+          "name": "uses enabled pins within the current profile and respects empty lists",
+          "suite": [
+            "worker skill scope"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/worker-skills.test.ts:49:3",
+          "line": 49,
+          "column": 3,
+          "name": "does not read an impostor or silently substitute a native client",
+          "suite": [
+            "worker skill scope"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         }
       ]
     },
@@ -69499,7 +69667,7 @@
     },
     {
       "path": "packages/gateway/src/tools/prompts/shared-sections.test.ts",
-      "fingerprint": "5f2e213900aa1835",
+      "fingerprint": "f9bdee8a764645a1",
       "lane": "http-tools-config",
       "direct_source_imports": [
         "packages/gateway/src/tools/prompts/shared-sections.ts"
@@ -69591,8 +69759,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/prompts/shared-sections.test.ts:60:3",
-          "line": 60,
+          "id": "packages/gateway/src/tools/prompts/shared-sections.test.ts:62:3",
+          "line": 62,
           "column": 3,
           "name": "hands terminal waits back to Jait in both external provider prompts",
           "suite": [
@@ -69605,8 +69773,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/prompts/shared-sections.test.ts:70:3",
-          "line": 70,
+          "id": "packages/gateway/src/tools/prompts/shared-sections.test.ts:72:3",
+          "line": 72,
           "column": 3,
           "name": "requires external providers to use visible Jait terminals",
           "suite": [
@@ -72217,14 +72385,14 @@
     },
     {
       "path": "packages/gateway/src/tools/team-chat-tools.test.ts",
-      "fingerprint": "1b2814e4c06f5089",
+      "fingerprint": "aef8a84e40d275c6",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/services/sessions.ts",
         "packages/gateway/src/services/team-chat.ts",
         "packages/gateway/src/tools/team-chat-tools.ts"
       ],
-      "declaration_count": 17,
+      "declaration_count": 18,
       "cases": [
         {
           "id": "packages/gateway/src/tools/team-chat-tools.test.ts:22:3",
@@ -72398,7 +72566,21 @@
           "id": "packages/gateway/src/tools/team-chat-tools.test.ts:116:3",
           "line": 116,
           "column": 3,
-          "name": "delivers a relay to a solo agent into its direct chat without creating a room",
+          "name": "keeps agent-only messages private with a hierarchy of %i",
+          "suite": [
+            "team.chat"
+          ],
+          "declaration": "it.each([1, 3])",
+          "parameterized": true,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/team-chat-tools.test.ts:133:3",
+          "line": 133,
+          "column": 3,
+          "name": "never falls back to the team when private delivery fails",
           "suite": [
             "team.chat"
           ],
@@ -72409,8 +72591,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/team-chat-tools.test.ts:133:3",
-          "line": 133,
+          "id": "packages/gateway/src/tools/team-chat-tools.test.ts:144:3",
+          "line": 144,
           "column": 3,
           "name": "never creates a team room from a direct agent chat",
           "suite": [
@@ -72423,8 +72605,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/team-chat-tools.test.ts:146:3",
-          "line": 146,
+          "id": "packages/gateway/src/tools/team-chat-tools.test.ts:157:3",
+          "line": 157,
           "column": 3,
           "name": "still creates the hierarchy room for multi-agent team work outside direct chats",
           "suite": [
@@ -72437,8 +72619,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/team-chat-tools.test.ts:158:3",
-          "line": 158,
+          "id": "packages/gateway/src/tools/team-chat-tools.test.ts:169:3",
+          "line": 169,
           "column": 3,
           "name": "reports inaccessible rooms without sending a message",
           "suite": [
@@ -72451,8 +72633,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/team-chat-tools.test.ts:166:1",
-          "line": 166,
+          "id": "packages/gateway/src/tools/team-chat-tools.test.ts:177:1",
+          "line": 177,
           "column": 1,
           "name": "keeps running deliveries across history pages without exposing unrelated completed deliveries",
           "suite": [],
@@ -73957,7 +74139,7 @@
     },
     {
       "path": "packages/gateway/src/tools/thread-tools.test.ts",
-      "fingerprint": "604c315f91a792c5",
+      "fingerprint": "5bf46261154ccd62",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/db/index.ts",
@@ -73968,15 +74150,16 @@
         "packages/gateway/src/services/session-state.ts",
         "packages/gateway/src/services/threads.ts",
         "packages/gateway/src/services/users.ts",
+        "packages/gateway/src/skills/index.ts",
         "packages/gateway/src/surfaces/registry.ts",
         "packages/gateway/src/tools/index.ts",
         "packages/gateway/src/tools/thread-tools.ts"
       ],
-      "declaration_count": 48,
+      "declaration_count": 49,
       "cases": [
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:135:3",
-          "line": 135,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:137:3",
+          "line": 137,
           "column": 3,
           "name": "keeps private responsibility threads out of provider restarts and activity reads",
           "suite": [
@@ -73989,8 +74172,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:150:3",
-          "line": 150,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:152:3",
+          "line": 152,
           "column": 3,
           "name": "links scheduled agent runs to an owned profile and pins its skills",
           "suite": [
@@ -74003,8 +74186,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:177:3",
-          "line": 177,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:179:3",
+          "line": 179,
           "column": 3,
           "name": "creates and starts a thread in one call",
           "suite": [
@@ -74017,8 +74200,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:223:3",
-          "line": 223,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:225:3",
+          "line": 225,
           "column": 3,
           "name": "rejects creating a thread without a prompt",
           "suite": [
@@ -74031,8 +74214,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:253:3",
-          "line": 253,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:255:3",
+          "line": 255,
           "column": 3,
           "name": "accepts prompt as the clearer alias for message",
           "suite": [
@@ -74045,8 +74228,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:288:3",
-          "line": 288,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:290:3",
+          "line": 290,
           "column": 3,
           "name": "persists streamed assistant text for thread.control-started turns",
           "suite": [
@@ -74059,8 +74242,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:344:3",
-          "line": 344,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:346:3",
+          "line": 346,
           "column": 3,
           "name": "detaches scheduler-started turns so cron jobs do not block on long provider runs",
           "suite": [
@@ -74073,8 +74256,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:385:3",
-          "line": 385,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:387:3",
+          "line": 387,
           "column": 3,
           "name": "checks scheduled job provider limits before creating a thread",
           "suite": [
@@ -74087,8 +74270,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:426:3",
-          "line": 426,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:428:3",
+          "line": 428,
           "column": 3,
           "name": "auto-completes scheduler-started delivery threads after their first turn",
           "suite": [
@@ -74101,8 +74284,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:470:3",
-          "line": 470,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:472:3",
+          "line": 472,
           "column": 3,
           "name": "keeps work running after a failed title turn (renamed: %s)",
           "suite": [
@@ -74115,8 +74298,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:501:3",
-          "line": 501,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:503:3",
+          "line": 503,
           "column": 3,
           "name": "generates scheduler-created delivery thread titles from the prompt when no title is provided",
           "suite": [
@@ -74129,8 +74312,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:546:3",
-          "line": 546,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:548:3",
+          "line": 548,
           "column": 3,
           "name": "generates scheduler-created delivery thread titles when the job uses the default rotation title",
           "suite": [
@@ -74143,8 +74326,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:590:3",
-          "line": 590,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:592:3",
+          "line": 592,
           "column": 3,
           "name": "creates a managed worktree branch for scheduler-created delivery threads",
           "suite": [
@@ -74157,8 +74340,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:650:3",
-          "line": 650,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:652:3",
+          "line": 652,
           "column": 3,
           "name": "uses an explicit provider override when scheduler-created thread jobs include one",
           "suite": [
@@ -74171,8 +74354,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:687:3",
-          "line": 687,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:689:3",
+          "line": 689,
           "column": 3,
           "name": "rewrites scheduler delivery prompts to use managed worktree paths",
           "suite": [
@@ -74185,8 +74368,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:760:3",
-          "line": 760,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:762:3",
+          "line": 762,
           "column": 3,
           "name": "can auto-stop a delivery thread after the first completed turn",
           "suite": [
@@ -74199,8 +74382,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:805:3",
-          "line": 805,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:807:3",
+          "line": 807,
           "column": 3,
           "name": "auto-completes delegation threads after the first completed turn",
           "suite": [
@@ -74213,8 +74396,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:853:3",
-          "line": 853,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:855:3",
+          "line": 855,
           "column": 3,
           "name": "marks delivery threads completed after the first turn while keeping them resumable",
           "suite": [
@@ -74227,8 +74410,22 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:901:3",
-          "line": 901,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:903:3",
+          "line": 903,
+          "column": 3,
+          "name": "loads the requested built-in for each worker turn without persisting its instructions",
+          "suite": [
+            "thread.control tool"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:937:3",
+          "line": 937,
           "column": 3,
           "name": "reuses a completed thread session for follow-up sends and clears completedAt",
           "suite": [
@@ -74241,8 +74438,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:949:3",
-          "line": 949,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:985:3",
+          "line": 985,
           "column": 3,
           "name": "send restarts a thread whose provider session is gone instead of stranding it running",
           "suite": [
@@ -74255,8 +74452,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1003:3",
-          "line": 1003,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:1039:3",
+          "line": 1039,
           "column": 3,
           "name": "send with a new provider continues the same persona thread on a fresh session",
           "suite": [
@@ -74269,8 +74466,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1062:3",
-          "line": 1062,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:1098:3",
+          "line": 1098,
           "column": 3,
           "name": "send with a new provider refuses while the thread is running without mutating it",
           "suite": [
@@ -74283,8 +74480,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1109:3",
-          "line": 1109,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:1145:3",
+          "line": 1145,
           "column": 3,
           "name": "send marks the thread errored instead of leaving it running when the turn dispatch fails",
           "suite": [
@@ -74297,8 +74494,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1155:3",
-          "line": 1155,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:1191:3",
+          "line": 1191,
           "column": 3,
           "name": "replays prior thread history when starting a fresh session for an existing thread",
           "suite": [
@@ -74311,8 +74508,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1213:3",
-          "line": 1213,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:1249:3",
+          "line": 1249,
           "column": 3,
           "name": "refuses to create a thread when the caller does not pass a provider",
           "suite": [
@@ -74325,8 +74522,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1255:3",
-          "line": 1255,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:1291:3",
+          "line": 1291,
           "column": 3,
           "name": "runs a stored provider thread with the model stored on it, not the calling chat's",
           "suite": [
@@ -74339,8 +74536,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1304:3",
-          "line": 1304,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:1340:3",
+          "line": 1340,
           "column": 3,
           "name": "refuses to start a thread with no stored model until the caller passes one",
           "suite": [
@@ -74353,8 +74550,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1370:3",
-          "line": 1370,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:1406:3",
+          "line": 1406,
           "column": 3,
           "name": "does not inherit the caller model even when provider matches the thread",
           "suite": [
@@ -74367,8 +74564,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1416:3",
-          "line": 1416,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:1452:3",
+          "line": 1452,
           "column": 3,
           "name": "refuses to create a thread from session state alone",
           "suite": [
@@ -74381,8 +74578,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1470:3",
-          "line": 1470,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:1506:3",
+          "line": 1506,
           "column": 3,
           "name": "stores the explicitly requested provider and model even when user settings differ",
           "suite": [
@@ -74395,8 +74592,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1515:3",
-          "line": 1515,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:1551:3",
+          "line": 1551,
           "column": 3,
           "name": "creates a thread without a model when it does not start a turn, storing it as unset",
           "suite": [
@@ -74409,8 +74606,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1560:3",
-          "line": 1560,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:1596:3",
+          "line": 1596,
           "column": 3,
           "name": "requires the calling agent to name a supported thread provider",
           "suite": [
@@ -74423,8 +74620,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1591:3",
-          "line": 1591,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:1627:3",
+          "line": 1627,
           "column": 3,
           "name": "does not take the provider or model from the live tool context",
           "suite": [
@@ -74437,8 +74634,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1633:3",
-          "line": 1633,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:1669:3",
+          "line": 1669,
           "column": 3,
           "name": "ignores the provider and model selected in user/session state",
           "suite": [
@@ -74451,8 +74648,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1697:3",
-          "line": 1697,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:1733:3",
+          "line": 1733,
           "column": 3,
           "name": "requires an explicit model when starting a thread that has none stored",
           "suite": [
@@ -74465,8 +74662,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1754:3",
-          "line": 1754,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:1790:3",
+          "line": 1790,
           "column": 3,
           "name": "creates multiple threads in one call",
           "suite": [
@@ -74479,8 +74676,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1803:3",
-          "line": 1803,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:1839:3",
+          "line": 1839,
           "column": 3,
           "name": "waits for create_many started threads to finish before returning",
           "suite": [
@@ -74493,8 +74690,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1885:3",
-          "line": 1885,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:1921:3",
+          "line": 1921,
           "column": 3,
           "name": "routes Auto thread tasks independently and respects pinned choices",
           "suite": [
@@ -74507,8 +74704,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1922:3",
-          "line": 1922,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:1958:3",
+          "line": 1958,
           "column": 3,
           "name": "refuses create_many when the caller passes no provider or no model",
           "suite": [
@@ -74521,8 +74718,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:1976:3",
-          "line": 1976,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:2012:3",
+          "line": 2012,
           "column": 3,
           "name": "uses only the explicitly passed provider and model for create_many, not the live caller context",
           "suite": [
@@ -74535,8 +74732,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:2018:3",
-          "line": 2018,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:2054:3",
+          "line": 2054,
           "column": 3,
           "name": "applies the active project directory to explicitly configured create_many threads",
           "suite": [
@@ -74549,8 +74746,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:2056:3",
-          "line": 2056,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:2092:3",
+          "line": 2092,
           "column": 3,
           "name": "creates a PR and returns a direct link while updating thread metadata",
           "suite": [
@@ -74563,8 +74760,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:2115:3",
-          "line": 2115,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:2151:3",
+          "line": 2151,
           "column": 3,
           "name": "allows a running delivery to publish its own work: %s",
           "suite": [
@@ -74577,8 +74774,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:2137:3",
-          "line": 2137,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:2173:3",
+          "line": 2173,
           "column": 3,
           "name": "uses the saved agent App for publication and refuses personal fallback: connected=%s",
           "suite": [
@@ -74591,8 +74788,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:2164:3",
-          "line": 2164,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:2200:3",
+          "line": 2200,
           "column": 3,
           "name": "rejects PR creation until the thread is completed",
           "suite": [
@@ -74605,8 +74802,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:2216:3",
-          "line": 2216,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:2252:3",
+          "line": 2252,
           "column": 3,
           "name": "resolves a managed worktree path back to the main repo root before creating a sibling delivery worktree",
           "suite": [
@@ -74619,8 +74816,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:2267:3",
-          "line": 2267,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:2303:3",
+          "line": 2303,
           "column": 3,
           "name": "filters a session's thread list by owner and summarizes the visible model",
           "suite": [
@@ -74633,8 +74830,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/thread-tools.test.ts:2290:3",
-          "line": 2290,
+          "id": "packages/gateway/src/tools/thread-tools.test.ts:2326:3",
+          "line": 2326,
           "column": 3,
           "name": "is registered in the tool registry when thread deps are provided",
           "suite": [
@@ -76621,7 +76818,7 @@
     },
     {
       "path": "packages/gateway/src/voice-assistant/service.test.ts",
-      "fingerprint": "97b67e2684e3ec14",
+      "fingerprint": "f3330a639b237921",
       "lane": "native-integrations",
       "direct_source_imports": [
         "packages/gateway/src/config.ts",
@@ -76662,8 +76859,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/service.test.ts:48:3",
-          "line": 48,
+          "id": "packages/gateway/src/voice-assistant/service.test.ts:49:3",
+          "line": 49,
           "column": 3,
           "name": "configures Realtime voice and semantic VAD defaults",
           "suite": [
@@ -76676,8 +76873,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/service.test.ts:75:3",
-          "line": 75,
+          "id": "packages/gateway/src/voice-assistant/service.test.ts:76:3",
+          "line": 76,
           "column": 3,
           "name": "forwards an explicitly configured transcription hint",
           "suite": [
@@ -76690,10 +76887,10 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/service.test.ts:86:3",
-          "line": 86,
+          "id": "packages/gateway/src/voice-assistant/service.test.ts:87:3",
+          "line": 87,
           "column": 3,
-          "name": "allows semantic VAD through env for slower but smarter turn timing",
+          "name": "preserves explicit semantic timing and falls back to prompt replies for invalid settings",
           "suite": [
             "VoiceAssistantService"
           ],
@@ -76704,8 +76901,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/service.test.ts:104:3",
-          "line": 104,
+          "id": "packages/gateway/src/voice-assistant/service.test.ts:109:3",
+          "line": 109,
           "column": 3,
           "name": "can disable automatic Realtime turn detection",
           "suite": [
@@ -76718,8 +76915,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/service.test.ts:126:1",
-          "line": 126,
+          "id": "packages/gateway/src/voice-assistant/service.test.ts:131:1",
+          "line": 131,
           "column": 1,
           "name": "speaks an approval request before a pending tool completes and returns the original call's result",
           "suite": [],
@@ -76730,8 +76927,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/service.test.ts:191:1",
-          "line": 191,
+          "id": "packages/gateway/src/voice-assistant/service.test.ts:196:1",
+          "line": 196,
           "column": 1,
           "name": "attaches visual tool results as image input without base64 in function text",
           "suite": [],
@@ -78906,7 +79103,7 @@
     },
     {
       "path": "packages/gateway/bin/node-connect.mjs",
-      "fingerprint": "6fe69481eace7c51",
+      "fingerprint": "ce2427a7757fb49a",
       "lane": "native-integrations",
       "direct_test_references": [],
       "status": "pending",
@@ -79072,7 +79269,7 @@
     },
     {
       "path": "packages/gateway/bin/terminal-setup.mjs",
-      "fingerprint": "853d6d59e07f0854",
+      "fingerprint": "f831356ca34d5204",
       "lane": "native-integrations",
       "direct_test_references": [],
       "status": "pending",
@@ -79506,7 +79703,7 @@
     },
     {
       "path": "packages/gateway/skills/floorplan/scripts/lib/serverless.mjs",
-      "fingerprint": "c26b0153825a58e9",
+      "fingerprint": "32f1a705c2b5b3eb",
       "lane": "providers-streams-coordination",
       "direct_test_references": [],
       "status": "pending",
@@ -79560,7 +79757,7 @@
     },
     {
       "path": "packages/gateway/skills/floorplan/scripts/scan.mjs",
-      "fingerprint": "ebcc9ad12a53151c",
+      "fingerprint": "f0dfb5f778bfd024",
       "lane": "providers-streams-coordination",
       "direct_test_references": [],
       "status": "pending",
@@ -80247,7 +80444,7 @@
     },
     {
       "path": "packages/gateway/src/db/migrations.ts",
-      "fingerprint": "108c8e202c08e6e7",
+      "fingerprint": "c1ed8c8efaea045a",
       "lane": "storage-scheduler",
       "direct_test_references": [
         "packages/gateway/src/db/onboarding.test.ts",
@@ -81285,7 +81482,7 @@
     },
     {
       "path": "packages/gateway/src/node-runner.ts",
-      "fingerprint": "cc6ef125007c760c",
+      "fingerprint": "75bac65e2c2c258a",
       "lane": "native-integrations",
       "direct_test_references": [],
       "status": "pending",
@@ -82880,7 +83077,7 @@
     },
     {
       "path": "packages/gateway/src/routes/chat.ts",
-      "fingerprint": "0a4a3bfaaae88ad4",
+      "fingerprint": "3696662ad9502249",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/routes/agent-runtime.test.ts",
@@ -83900,7 +84097,7 @@
     },
     {
       "path": "packages/gateway/src/routes/threads.ts",
-      "fingerprint": "1cae76ff648c0399",
+      "fingerprint": "40e676a31f0315d0",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/routes/native-thread-continuation.test.ts",
@@ -88586,7 +88783,7 @@
     },
     {
       "path": "packages/gateway/src/services/primary-link.ts",
-      "fingerprint": "56dce78d12e53b77",
+      "fingerprint": "d8b4fb2f739f897c",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/services/primary-link-pairing.test.ts",
@@ -89743,7 +89940,7 @@
     },
     {
       "path": "packages/gateway/src/services/system-one.ts",
-      "fingerprint": "cc641b6274b37d0e",
+      "fingerprint": "5b193dd7f8f8594b",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/routes/chat-loops.test.ts",
@@ -89881,7 +90078,7 @@
     },
     {
       "path": "packages/gateway/src/services/thread-router.ts",
-      "fingerprint": "d50a0f60b48f6612",
+      "fingerprint": "751448475c8d8987",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/services/thread-checkpoint.test.ts",
@@ -90205,6 +90402,17 @@
       "gap": "Existing direct imports do not establish Rust behavioral parity."
     },
     {
+      "path": "packages/gateway/src/services/worker-skills.ts",
+      "fingerprint": "f712cd23ef42b7f1",
+      "lane": "native-integrations",
+      "direct_test_references": [
+        "packages/gateway/src/services/worker-skills.test.ts"
+      ],
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "Existing direct imports do not establish Rust behavioral parity."
+    },
+    {
       "path": "packages/gateway/src/sessions/contracts.ts",
       "fingerprint": "b1ae0324cd4d10eb",
       "lane": "providers-streams-coordination",
@@ -90222,28 +90430,24 @@
     },
     {
       "path": "packages/gateway/src/skills/index.ts",
-      "fingerprint": "a3682b30dd1efa84",
+      "fingerprint": "452a49819d0eb62c",
       "lane": "native-integrations",
       "direct_test_references": [
         "packages/gateway/src/routes/skills.test.ts",
         "packages/gateway/src/routes/threads.test.ts",
+        "packages/gateway/src/services/thread-router.test.ts",
+        "packages/gateway/src/services/worker-skills.test.ts",
         "packages/gateway/src/skills/index.test.ts",
         "packages/gateway/src/skills/install.test.ts",
         "packages/gateway/src/skills/registry-live.test.ts",
         "packages/gateway/src/tools/context-overhead.test.ts",
         "packages/gateway/src/tools/prompts/prompt-registry.test.ts",
-        "packages/gateway/src/tools/skill-tools.test.ts"
+        "packages/gateway/src/tools/skill-tools.test.ts",
+        "packages/gateway/src/tools/thread-tools.test.ts"
       ],
-      "status": "verified",
-      "rust_cases": [
-        {
-          "id": "internal.sourcereview.skill-discovery-injection",
-          "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/contracts/source-review-2e92b851-90d7-4b5b-9791-fb9d66f27f90/report.json"
-        }
-      ],
-      "gap": "Existing direct imports do not establish Rust behavioral parity.",
-      "parity_review": "Prompt injection stays a fixed discovery instruction: the rendered skills block is independent of catalog size and never lists skill names, descriptions, or filesystem paths; an empty catalog renders nothing. Executable review: tests/contract/source-reviews.json; Rust-owned cases and assertion-failing source mutation with restored pass: tests/contract/tests/source_review.rs. Reference source runtime coverage only; native implementation and broader migration acceptance remain separate."
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "Existing direct imports do not establish Rust behavioral parity."
     },
     {
       "path": "packages/gateway/src/skills/install.ts",
@@ -93271,7 +93475,7 @@
     },
     {
       "path": "packages/gateway/src/tools/prompts/shared-sections.ts",
-      "fingerprint": "09024d61e1cbc798",
+      "fingerprint": "b5b858208b6fd4ff",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/tools/prompts/prompt-registry.test.ts",
@@ -93721,9 +93925,9 @@
           "report": ".jait/artifacts/contracts/native-review-e10df68d-801e-4174-9754-990edffba8d1/report.json"
         },
         {
-          "id": "metadata_matches_production_tool_names_schemas_permissions_and_descriptions",
+          "id": "metadata_preserves_reference_contract_and_adds_exact_trace_selectors",
           "source": "tests/contract/tests/gateway_rust_conversation_tools.rs",
-          "report": ".jait/artifacts/contracts/native-review-e10df68d-801e-4174-9754-990edffba8d1/report.json"
+          "report": ".jait/artifacts/contracts/native-review-7bc94d72-1593-4106-9e87-bfa0f5e3bac0/report.json"
         },
         {
           "id": "search_tool_executes_real_fts_and_applies_context_ownership_over_input",
@@ -93824,29 +94028,14 @@
     },
     {
       "path": "packages/gateway/src/tools/skill-discovery-tools.ts",
-      "fingerprint": "8ae6f592fb569e4a",
+      "fingerprint": "987de6ca19732654",
       "lane": "native-integrations",
-      "direct_test_references": [],
-      "status": "verified",
-      "rust_cases": [
-        {
-          "id": "internal.sourcereview.skill-search-ranking-and-limits",
-          "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/contracts/source-review-2e92b851-90d7-4b5b-9791-fb9d66f27f90/report.json"
-        },
-        {
-          "id": "internal.sourcereview.skill-search-hard-limit",
-          "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/contracts/source-review-2e92b851-90d7-4b5b-9791-fb9d66f27f90/report.json"
-        },
-        {
-          "id": "internal.sourcereview.skill-tools-registry-ownership",
-          "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/contracts/source-review-2e92b851-90d7-4b5b-9791-fb9d66f27f90/report.json"
-        }
+      "direct_test_references": [
+        "packages/gateway/src/services/thread-router.test.ts"
       ],
-      "gap": "No direct static import from inventoried test files; inspect indirect/integration coverage.",
-      "parity_review": "Production enabled-only search, slash/case/Unicode normalization, exact-match priority, deterministic ties, description truncation, empty queries and bounded/fractional limits; both tools execute against a registry and isolated local skill file. Read rejects disabled/unknown/path-like IDs and handles missing files. No marketplace lookup or external request. Executable review: tests/contract/source-reviews.json; Rust-owned cases and assertion-failing source mutation with restored pass: tests/contract/tests/source_review.rs. Reference source runtime coverage only; native implementation and broader migration acceptance remain separate."
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "Existing direct imports do not establish Rust behavioral parity."
     },
     {
       "path": "packages/gateway/src/tools/skill-tools.ts",
@@ -93969,7 +94158,7 @@
     },
     {
       "path": "packages/gateway/src/tools/team-chat-tools.ts",
-      "fingerprint": "0cdd4e038696f6c2",
+      "fingerprint": "c86f8198647a41a1",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/routes/mcp-server.test.ts",
@@ -94014,7 +94203,7 @@
     },
     {
       "path": "packages/gateway/src/tools/thread-tools.ts",
-      "fingerprint": "b4b6f94da0a15428",
+      "fingerprint": "9d6f4b74d950ceff",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/routes/agent-control.test.ts",
@@ -94242,7 +94431,7 @@
     },
     {
       "path": "packages/gateway/src/voice-assistant/service.ts",
-      "fingerprint": "33ef119b2bc43588",
+      "fingerprint": "efd0900cb18e896b",
       "lane": "native-integrations",
       "direct_test_references": [
         "packages/gateway/src/voice-assistant/handoff.test.ts",

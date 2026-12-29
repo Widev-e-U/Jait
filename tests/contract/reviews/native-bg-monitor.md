@@ -1,7 +1,9 @@
 # Native background command monitor
 
 Reference: packages/gateway/src/services/background-command-monitor.ts.
-Native: services/background_command_monitor.rs, with execution/completion_output.rs.
+The native monitor and completion extractor live in
+`packages/gateway-rust/crates/execution/src/execution/background_command_monitor.rs`
+and `packages/gateway-rust/crates/execution/src/execution/completion_output.rs`.
 Target: gateway_rust_bg_monitor. The reference adapter imports the real singleton.
 Only the clock, timer queue, terminal surface, notification sink and external exit promise are fixtures.
 

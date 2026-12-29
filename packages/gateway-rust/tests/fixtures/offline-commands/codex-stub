@@ -1,0 +1,28 @@
+#!/bin/sh
+set -eu
+if [ "$1" != "app-server" ] || [ "$2" != "--stdio" ]; then
+  echo "unexpected args: $*" >&2
+  exit 2
+fi
+if [ -n "${OPENAI_API_KEY:-}" ]; then
+  echo "OPENAI_API_KEY must be empty" >&2
+  exit 3
+fi
+printf '%s\n' "${CODEX_HOME:-}" > "${CODEX_HOME}/reset-credit-marker"
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"id":1,"result":{"serverInfo":{"name":"stub"}}}\n'
+      ;;
+    *'"method":"account/rateLimitResetCredit/consume"'*)
+      printf '%s\n' "$line" > "${CODEX_HOME}/reset-credit-input"
+      case "$line" in
+        *'"creditId":"upstream-fail"'*)
+          printf '{"id":2,"error":{"code":-32000,"message":"Codex temporarily unavailable"}}\n'
+          ;;
+        *) printf '{"id":2,"result":{"outcome":"reset"}}\n' ;;
+      esac
+      exit 0
+      ;;
+  esac
+done

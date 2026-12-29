@@ -55,6 +55,7 @@ export interface ChatContext {
   gatewayUrl?: string;
   token?: string;
   scopedNodeChat?: boolean;
+  nodeCredential?: string;
   project?: ChatProject;
   role?: "gateway" | "node";
   version?: string;
@@ -106,7 +107,9 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
   const token = context.token ?? process.env.JAIT_ACCESS_TOKEN;
   if (!token) throw new Error("Set JAIT_ACCESS_TOKEN to a Jait access token");
   const gatewayUrl = context.gatewayUrl ?? options.gatewayUrl ?? `http://127.0.0.1:${process.env.PORT ?? (await readConfig() ?? createDefaultConfig()).gatewayPort}`;
-  const gateway = new ChatGateway(chatGatewayUrl(gatewayUrl), token, context.project, context.scopedNodeChat);
+  const gateway = new ChatGateway(
+    chatGatewayUrl(gatewayUrl), token, context.project, context.scopedNodeChat, context.nodeCredential,
+  );
   let sessionId = options.session ?? await gateway.createSession();
   if (options.session !== undefined) await gateway.checkSessionAccess(sessionId);
 
@@ -121,7 +124,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
   let resolvedModel: string | undefined;
   let resolvedEffort: string | undefined;
   let providerLabel: string | undefined;
-  let modelLabel: string | undefined;
+  let modelLabel = model ? gateway.modelDisplayName(model) : undefined;
   let activeModelEfforts: ChatReasoningEffortOption[] | undefined;
 
   let cachedProviders: ChatProviderEntry[] | undefined;
@@ -163,7 +166,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
     provider,
     providerLabel,
     model,
-    modelLabel,
+    modelLabel: modelLabel ?? (resolvedModel ? gateway.modelDisplayName(resolvedModel) : undefined),
     reasoningEffort,
     resolvedProvider,
     resolvedModel,
@@ -192,11 +195,11 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
     provider = result.provider;
     providerLabel = result.providerName ?? result.provider;
     model = result.model;
-    modelLabel = result.modelName ?? result.model;
+    modelLabel = model ? gateway.modelDisplayName(model, result.modelName) : undefined;
     reasoningEffort = result.reasoningEffort;
     activeModelEfforts = result.availableEfforts;
 
-    const parts = [providerLabel ?? provider, modelLabel ?? model].filter(Boolean);
+    const parts = [providerLabel ?? provider, modelLabel].filter(Boolean);
     const summary = parts.length
       ? `${parts.join(" / ")}${reasoningEffort ? ` · ${reasoningEffort}` : ""}`
       : "gateway default";
@@ -509,12 +512,12 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
               const id = args[0] === "--default" ? undefined : args[0];
               if (args.length) {
                 model = id;
-                modelLabel = id;
+                modelLabel = id ? gateway.modelDisplayName(id) : undefined;
                 reasoningEffort = undefined;
                 activeModelEfforts = undefined;
                 if (ui) void persistSelection();
               }
-              printStatus(`Model ${model ?? "(gateway default)"}`);
+              printStatus(`Model ${modelLabel ?? "(gateway default)"}`);
               break;
             }
             case "/effort": {
@@ -577,7 +580,7 @@ export async function runChat(options: ChatOptions, context: ChatContext = {}): 
               }
               await context.onLogout();
               printStatus(
-                context.scopedNodeChat
+                context.scopedNodeChat && !context.nodeCredential
                   ? "Terminal chat closed. You can manage this node's approval in the gateway."
                   : "Cleared saved terminal sign-in. Leaving chat…",
                 "warning",
