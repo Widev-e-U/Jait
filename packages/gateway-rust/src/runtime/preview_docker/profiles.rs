@@ -41,19 +41,6 @@ fn count_prefixed_names(output: &str, prefix: &str) -> usize {
         .count()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn prefixed_name_count_uses_js_trim() {
-        let output = "jait-browser-sb-a\n\u{feff}jait-browser-sb-b\u{feff}\n\u{85}jait-browser-sb-c\nother\n";
-        // BOM trims (JS), NEL does not: the NEL-prefixed name is not counted.
-        assert_eq!(count_prefixed_names(output, PREFIX), 2);
-        assert_eq!(count_prefixed_names("", PREFIX), 0);
-    }
-}
-
 impl DockerProfileLauncher {
     pub(crate) fn new(
         host: Arc<LocalPreviewDockerHost>,
@@ -290,5 +277,18 @@ impl ProfileBrowserLauncher for DockerProfileLauncher {
                 }
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefixed_name_count_uses_js_trim() {
+        let output = "jait-browser-sb-a\n\u{feff}jait-browser-sb-b\u{feff}\n\u{85}jait-browser-sb-c\nother\n";
+        // BOM trims (JS), NEL does not: the NEL-prefixed name is not counted.
+        assert_eq!(count_prefixed_names(output, PREFIX), 2);
+        assert_eq!(count_prefixed_names("", PREFIX), 0);
     }
 }

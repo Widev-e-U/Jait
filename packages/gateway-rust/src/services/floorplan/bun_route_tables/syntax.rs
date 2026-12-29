@@ -452,11 +452,11 @@ pub(super) fn unrelated_paths(source: &str) -> Option<HashSet<(u64, &str)>> {
         saw_served_table |= routes(&tokens, &entries)?
             .iter()
             .any(|entry| entry.key.starts_with('/'));
-        if let Some(development) = property(&entries, "development") {
-            if tokens[development.value.start].is(b'{') {
-                let nested = object(&tokens, development.value.clone())?;
-                add_paths(&mut unrelated, routes(&tokens, &nested)?);
-            }
+        if let Some(development) = property(&entries, "development")
+            && tokens[development.value.start].is(b'{')
+        {
+            let nested = object(&tokens, development.value.clone())?;
+            add_paths(&mut unrelated, routes(&tokens, &nested)?);
         }
     }
     if !saw_served_table {
@@ -466,22 +466,18 @@ pub(super) fn unrelated_paths(source: &str) -> Option<HashSet<(u64, &str)>> {
     let mut index = 0;
     while let Some(token) = tokens.get(index) {
         let statement = index == 0 || tokens[index - 1].is(b';');
-        if statement && token.kind == Word("const") {
-            if let Some([name, equals, opening]) = tokens.get(index + 1..index + 4) {
-                if let Word(name) = name.kind {
-                    if words.get(name) == Some(&1)
-                        && equals.is(b'=')
-                        && opening.is(b'{')
-                        && tokens.get(opening.end).is_some_and(|next| next.is(b';'))
-                    {
-                        if let Some(entries) = object(&tokens, index + 3..opening.end) {
-                            if let Some(routes) = routes(&tokens, &entries) {
-                                add_paths(&mut unrelated, routes);
-                            }
-                        }
-                    }
-                }
-            }
+        if statement
+            && token.kind == Word("const")
+            && let Some([name, equals, opening]) = tokens.get(index + 1..index + 4)
+            && let Word(name) = name.kind
+            && words.get(name) == Some(&1)
+            && equals.is(b'=')
+            && opening.is(b'{')
+            && tokens.get(opening.end).is_some_and(|next| next.is(b';'))
+            && let Some(entries) = object(&tokens, index + 3..opening.end)
+            && let Some(routes) = routes(&tokens, &entries)
+        {
+            add_paths(&mut unrelated, routes);
         }
         index = token.end;
     }

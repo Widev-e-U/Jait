@@ -871,7 +871,7 @@ mod tests {
         // one emoji (2 units), the next would exceed the bound.
         assert_eq!(
             clamp_body(&"\u{1F600}".repeat(4), 3),
-            format!("{}…[truncated 5 chars]", "\u{1F600}".repeat(1))
+            format!("{}…[truncated 5 chars]", "\u{1F600}".to_string())
         );
     }
 

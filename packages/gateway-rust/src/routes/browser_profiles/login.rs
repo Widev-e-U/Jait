@@ -145,12 +145,8 @@ mod tests {
             format!("{good}\""),
             format!("{good}\n"),
             // Only the generated shape admits: 32 base64url chars.
-            format!(
-                "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar.example"
-            ),
-            format!(
-                "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar."
-            ),
+            "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar.example".to_string(),
+            "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar.".to_string(),
             format!(
                 "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar.{}",
                 "A".repeat(31)

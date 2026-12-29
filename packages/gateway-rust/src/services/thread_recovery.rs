@@ -1089,6 +1089,119 @@ pub fn mark_interrupted(connection: &Connection, id: &str, owner: &str, now: &st
     }
 }
 
+fn halted(db: &Connection, owner: &str) -> Result<bool> {
+    AgentControlService::new(db, &String::new).is_halted(owner)
+}
+
+/// The status and room reply commit with the corresponding thread activity.
+/// A concurrent stop, deletion or a different owner must win over a late result.
+pub(super) fn settle(
+    db: &Connection,
+    id: &str,
+    owner: &str,
+    thread: &str,
+    status: &str,
+    error: Option<&str>,
+    answer: Option<&str>,
+) -> Result<bool> {
+    let Some((room, agent, parent, profile)) = db.query_row(
+        "SELECT d.room_id,d.agent_id,d.message_id,p.data FROM team_room_deliveries d
+         JOIN team_rooms r ON r.id=d.room_id AND r.user_id=?2
+         JOIN agent_threads t ON t.id=d.session_id AND t.user_id=r.user_id AND t.persona_agent_id=d.agent_id
+         LEFT JOIN persona_agents p ON p.id=d.agent_id AND p.user_id=r.user_id
+         WHERE d.id=?1 AND d.session_id=?3 AND d.status='running'
+           AND (?4 <> 'blocked' OR (t.kind='delivery'
+             AND (t.status='blocked' OR (t.status='error' AND t.error=?5 AND ?6=?5))
+             AND EXISTS (SELECT 1 FROM team_room_messages m WHERE m.room_id=d.room_id AND m.id=d.message_id)))",
+        params![id, owner, thread, status, BLOCKED_ATTEMPTS_EXHAUSTED, error],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, Option<String>>(3)?)),
+    ).optional()? else {
+        return Ok(false);
+    };
+    let reply = answer.map(str::trim).filter(|s| !s.is_empty());
+    let posted = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM team_room_messages m
+         WHERE m.room_id=?1 AND m.rowid > (SELECT rowid FROM team_room_messages WHERE room_id=?1 AND id=?2)
+         AND json_valid(m.data) AND json_extract(m.data,'$.sender.sourceSessionId')=?3
+         AND json_extract(m.data,'$.kind') IN ('blocked','result','verification'))",
+        params![room, parent, thread],
+        |row| row.get::<_, bool>(0),
+    )?;
+    let (state, detail) = match status {
+        "completed" if posted || reply.is_some() => ("completed", None),
+        "completed" => (
+            "failed",
+            Some("The provider ended the turn without an answer."),
+        ),
+        "interrupted" => ("cancelled", error),
+        "blocked" if halted(db, owner)? => ("interrupted", Some("Autonomous work halted by user.")),
+        "blocked" => ("blocked", error),
+        _ => ("failed", error),
+    };
+    let changed = db.execute(
+        "UPDATE team_room_deliveries SET status=?2,error=?3 WHERE id=?1 AND status='running'",
+        params![id, state, detail],
+    )?;
+    if changed != 1 {
+        return Ok(false);
+    }
+    let (kind, content) = match (state, posted, reply) {
+        ("blocked", false, _) => (
+            "blocked",
+            "An execution guard stopped this work. See the task thread for details.",
+        ),
+        ("completed", false, Some(reply)) => {
+            let content = if reply.encode_utf16().count() > 600
+                || reply.split('\n').count() > 4
+                || reply.lines().any(|line| {
+                    let count = line.bytes().take_while(|b| *b == b'#').count();
+                    (1..=6).contains(&count) && line[count..].starts_with(char::is_whitespace)
+                }) {
+                "I've left a detailed update in my task thread. Please check it for the outcome and next steps."
+            } else {
+                reply
+            };
+            ("result", content)
+        }
+        // A guard block goes to the room for visibility without queuing a manager turn.
+        _ if status == "blocked" => return Ok(true),
+        _ => {
+            crate::routes::chat::team_execution::coordination::review(db, owner, id)?;
+            return Ok(true);
+        }
+    };
+    let Some(profile) = profile.and_then(|data| serde_json::from_str::<Value>(&data).ok()) else {
+        return Ok(true);
+    };
+    let Some(name) = profile["name"].as_str() else {
+        return Ok(true);
+    };
+    if !with_service(db, |service| {
+        service
+            .room_members(owner, &room)
+            .is_ok_and(|members| members.iter().any(|a| a.id == agent && !a.paused))
+    })? {
+        return Ok(true);
+    }
+    let message = crate::db::identifiers::uuidv7().to_string();
+    let mut data = json!({"id":message,"roomId":room,"sender":{"kind":"agent","id":agent,"name":name,"avatar":profile["avatar"],"sourceSessionId":thread},
+        "content":content,"kind":kind,"recipientIds":[],"parentMessageId":parent,"depth":0,
+        "createdAt":chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis,true)});
+    if kind == "blocked" {
+        data["workSessionId"] = json!(thread);
+        data["workThreadId"] = json!(thread);
+    }
+    db.execute(
+        "INSERT INTO team_room_messages(id,room_id,client_key,data) VALUES (?1,?2,?3,?4)
+                ON CONFLICT(room_id,client_key) DO NOTHING",
+        params![message, room, format!("{id}:{kind}"), data.to_string()],
+    )?;
+    if kind == "result" {
+        crate::routes::chat::team_execution::coordination::review(db, owner, id)?;
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1545,117 +1658,4 @@ mod tests {
             .unwrap();
         assert_eq!(status, "queued");
     }
-}
-
-fn halted(db: &Connection, owner: &str) -> Result<bool> {
-    AgentControlService::new(db, &String::new).is_halted(owner)
-}
-
-/// The status and room reply commit with the corresponding thread activity.
-/// A concurrent stop, deletion or a different owner must win over a late result.
-pub(super) fn settle(
-    db: &Connection,
-    id: &str,
-    owner: &str,
-    thread: &str,
-    status: &str,
-    error: Option<&str>,
-    answer: Option<&str>,
-) -> Result<bool> {
-    let Some((room, agent, parent, profile)) = db.query_row(
-        "SELECT d.room_id,d.agent_id,d.message_id,p.data FROM team_room_deliveries d
-         JOIN team_rooms r ON r.id=d.room_id AND r.user_id=?2
-         JOIN agent_threads t ON t.id=d.session_id AND t.user_id=r.user_id AND t.persona_agent_id=d.agent_id
-         LEFT JOIN persona_agents p ON p.id=d.agent_id AND p.user_id=r.user_id
-         WHERE d.id=?1 AND d.session_id=?3 AND d.status='running'
-           AND (?4 <> 'blocked' OR (t.kind='delivery'
-             AND (t.status='blocked' OR (t.status='error' AND t.error=?5 AND ?6=?5))
-             AND EXISTS (SELECT 1 FROM team_room_messages m WHERE m.room_id=d.room_id AND m.id=d.message_id)))",
-        params![id, owner, thread, status, BLOCKED_ATTEMPTS_EXHAUSTED, error],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, Option<String>>(3)?)),
-    ).optional()? else {
-        return Ok(false);
-    };
-    let reply = answer.map(str::trim).filter(|s| !s.is_empty());
-    let posted = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM team_room_messages m
-         WHERE m.room_id=?1 AND m.rowid > (SELECT rowid FROM team_room_messages WHERE room_id=?1 AND id=?2)
-         AND json_valid(m.data) AND json_extract(m.data,'$.sender.sourceSessionId')=?3
-         AND json_extract(m.data,'$.kind') IN ('blocked','result','verification'))",
-        params![room, parent, thread],
-        |row| row.get::<_, bool>(0),
-    )?;
-    let (state, detail) = match status {
-        "completed" if posted || reply.is_some() => ("completed", None),
-        "completed" => (
-            "failed",
-            Some("The provider ended the turn without an answer."),
-        ),
-        "interrupted" => ("cancelled", error),
-        "blocked" if halted(db, owner)? => ("interrupted", Some("Autonomous work halted by user.")),
-        "blocked" => ("blocked", error),
-        _ => ("failed", error),
-    };
-    let changed = db.execute(
-        "UPDATE team_room_deliveries SET status=?2,error=?3 WHERE id=?1 AND status='running'",
-        params![id, state, detail],
-    )?;
-    if changed != 1 {
-        return Ok(false);
-    }
-    let (kind, content) = match (state, posted, reply) {
-        ("blocked", false, _) => (
-            "blocked",
-            "An execution guard stopped this work. See the task thread for details.",
-        ),
-        ("completed", false, Some(reply)) => {
-            let content = if reply.encode_utf16().count() > 600
-                || reply.split('\n').count() > 4
-                || reply.lines().any(|line| {
-                    let count = line.bytes().take_while(|b| *b == b'#').count();
-                    (1..=6).contains(&count) && line[count..].starts_with(char::is_whitespace)
-                }) {
-                "I've left a detailed update in my task thread. Please check it for the outcome and next steps."
-            } else {
-                reply
-            };
-            ("result", content)
-        }
-        // A guard block goes to the room for visibility without queuing a manager turn.
-        _ if status == "blocked" => return Ok(true),
-        _ => {
-            crate::routes::chat::team_execution::coordination::review(db, owner, id)?;
-            return Ok(true);
-        }
-    };
-    let Some(profile) = profile.and_then(|data| serde_json::from_str::<Value>(&data).ok()) else {
-        return Ok(true);
-    };
-    let Some(name) = profile["name"].as_str() else {
-        return Ok(true);
-    };
-    if !with_service(db, |service| {
-        service
-            .room_members(owner, &room)
-            .is_ok_and(|members| members.iter().any(|a| a.id == agent && !a.paused))
-    })? {
-        return Ok(true);
-    }
-    let message = crate::db::identifiers::uuidv7().to_string();
-    let mut data = json!({"id":message,"roomId":room,"sender":{"kind":"agent","id":agent,"name":name,"avatar":profile["avatar"],"sourceSessionId":thread},
-        "content":content,"kind":kind,"recipientIds":[],"parentMessageId":parent,"depth":0,
-        "createdAt":chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis,true)});
-    if kind == "blocked" {
-        data["workSessionId"] = json!(thread);
-        data["workThreadId"] = json!(thread);
-    }
-    db.execute(
-        "INSERT INTO team_room_messages(id,room_id,client_key,data) VALUES (?1,?2,?3,?4)
-                ON CONFLICT(room_id,client_key) DO NOTHING",
-        params![message, room, format!("{id}:{kind}"), data.to_string()],
-    )?;
-    if kind == "result" {
-        crate::routes::chat::team_execution::coordination::review(db, owner, id)?;
-    }
-    Ok(true)
 }

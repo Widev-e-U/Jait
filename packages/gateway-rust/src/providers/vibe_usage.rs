@@ -189,7 +189,7 @@ fn appended_lines(mut file: File, offset: u64, size: u64) -> Option<Vec<u8>> {
     if added == 0 || added > MAX_TURN_BYTES_PER_FILE {
         return None;
     }
-    let mut boundary = [b'\n'];
+    let mut boundary = *b"\n";
     if offset > 0 {
         file.seek(SeekFrom::Start(offset - 1)).ok()?;
         file.read_exact(&mut boundary).ok()?;

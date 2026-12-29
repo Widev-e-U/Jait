@@ -6902,7 +6902,7 @@ mod tests {
             sent.send((owner, receipt)).unwrap();
         }));
         let mut recipient = register_snapshot_client(&hub);
-        let (sender, mut foreign) = mpsc::channel(8);
+        let (sender, foreign) = mpsc::channel(8);
         hub.register("other", "unknown", sender);
         hub.authenticate_client(
             "other",
@@ -6960,7 +6960,7 @@ mod tests {
     #[tokio::test]
     async fn notification_read_cancelled_before_dispatch_or_rejected_never_dismisses() {
         let (mut hub, db) = notification_snapshot_fixture().await;
-        let (sent, mut phone) = mpsc::unbounded_channel();
+        let (sent, phone) = mpsc::unbounded_channel();
         Arc::get_mut(&mut hub)
             .unwrap()
             .config

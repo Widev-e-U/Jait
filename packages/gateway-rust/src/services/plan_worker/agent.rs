@@ -611,6 +611,47 @@ pub(super) fn verdict(text: &str, key: &str) -> ToolResult {
     }
 }
 
+const MAX_DEPENDENCY_NOTES: usize = 20;
+const MAX_DEPENDENCY_SUMMARY: usize = 1_000;
+fn text_task_input(attempt: &TextAttempt, key: &str) -> Value {
+    let mut input = json!({
+        "taskId": attempt.task.id,
+        "attemptId": attempt.id,
+        "title": attempt.task.title,
+        "description": attempt.task.description,
+    });
+    if !attempt.completed_dependencies.is_empty() {
+        let notes = attempt
+            .completed_dependencies
+            .iter()
+            .take(MAX_DEPENDENCY_NOTES)
+            .map(|dependency| {
+                let summary = clean(&dependency.summary, usize::MAX, key);
+                json!({
+                    "taskId": dependency.task_id,
+                    "summary": bounded_text(&summary, MAX_DEPENDENCY_SUMMARY),
+                    "changedFiles": [],
+                    "artifacts": [],
+                })
+            })
+            .collect::<Vec<_>>();
+        let omitted = attempt.completed_dependencies.len() - notes.len();
+        input["dependencyResults"] = json!(notes);
+        if omitted != 0 {
+            input["dependencyResultsOmitted"] = json!(omitted);
+        }
+    }
+    input
+}
+
+fn bounded_text(text: &str, max: usize) -> String {
+    if text.encode_utf16().count() > max {
+        format!("{}…", crate::text::utf16_truncate(text, max - 1))
+    } else {
+        text.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -731,46 +772,5 @@ mod tests {
         );
         assert!(result.ok);
         assert!(result.message.len() < 1550 && !result.message.contains("hidden-key"));
-    }
-}
-
-const MAX_DEPENDENCY_NOTES: usize = 20;
-const MAX_DEPENDENCY_SUMMARY: usize = 1_000;
-fn text_task_input(attempt: &TextAttempt, key: &str) -> Value {
-    let mut input = json!({
-        "taskId": attempt.task.id,
-        "attemptId": attempt.id,
-        "title": attempt.task.title,
-        "description": attempt.task.description,
-    });
-    if !attempt.completed_dependencies.is_empty() {
-        let notes = attempt
-            .completed_dependencies
-            .iter()
-            .take(MAX_DEPENDENCY_NOTES)
-            .map(|dependency| {
-                let summary = clean(&dependency.summary, usize::MAX, key);
-                json!({
-                    "taskId": dependency.task_id,
-                    "summary": bounded_text(&summary, MAX_DEPENDENCY_SUMMARY),
-                    "changedFiles": [],
-                    "artifacts": [],
-                })
-            })
-            .collect::<Vec<_>>();
-        let omitted = attempt.completed_dependencies.len() - notes.len();
-        input["dependencyResults"] = json!(notes);
-        if omitted != 0 {
-            input["dependencyResultsOmitted"] = json!(omitted);
-        }
-    }
-    input
-}
-
-fn bounded_text(text: &str, max: usize) -> String {
-    if text.encode_utf16().count() > max {
-        format!("{}…", crate::text::utf16_truncate(text, max - 1))
-    } else {
-        text.to_owned()
     }
 }

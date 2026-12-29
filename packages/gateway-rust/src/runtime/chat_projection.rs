@@ -5108,7 +5108,7 @@ mod tests {
         .unwrap()
         .unwrap();
         let plain_len = plain["messages"].as_array().unwrap().len();
-        assert!(plain_len >= 1 && plain_len < 6, "plain_len={plain_len}");
+        assert!((1..6).contains(&plain_len), "plain_len={plain_len}");
         assert_eq!(plain["end"], plain_len);
         auth.shutdown().await.unwrap();
     }

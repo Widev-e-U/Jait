@@ -220,7 +220,7 @@ impl LocalPreviewScope {
     ) -> io::Result<T> {
         let binding = self
             .auth
-            .with_database(move |db| Ok(LocalWorkspaceBinding::load(db, &owner, &session_id)?))
+            .with_database(move |db| LocalWorkspaceBinding::load(db, &owner, &session_id))
             .await
             .map_err(|_| scope_denied())?;
 

@@ -484,7 +484,7 @@ mod tests {
         let project_messages =
             |messages: &[Value]| project("email", &row.rule, &json!({"messages":messages}), 0);
 
-        let baseline = project_messages(&[old.clone()]).unwrap();
+        let baseline = project_messages(std::slice::from_ref(&old)).unwrap();
         assert!(persist(&mut db, &row, Some(&baseline), 0).unwrap());
         row.cursor = Some(cursor(&db));
         for messages in [
