@@ -4,6 +4,27 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.2.21](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.21) — 2026-12-29
+
+- chore: collect pending changes for v0.2.21 — 5c59979db
+- Preserve the browser origin on node pairing decisions — 666a02157
+- Use synchronous Read::chain for Floorplan JSON prefixes — 864ba408f
+- Fix Rust queue timeout and contract fixtures, update Floorplan JSON handling and review records — 1faaed6e7
+- Verify team size before room creation in reference tests and refresh native relay and floorplan tests — a080485b0
+- Isolate Linux contract servers, check native rollback and queue exits, and update team chat and floorplan — a562afcca
+- Cover migration 100 recovery, refresh gateway inventory and serialize floorplan operations — 77f169983
+- Match translated chat assertions to completion and pause branches — 7b6706ea2
+- Update Rust chat recovery, supervised project chats and contract coverage records — 2d2094448
+- Isolate Vitest fixtures from the gateway agent autonomy setting — e3f257af4
+- Scope reviewed project chat creation to active personal ACP sessions — 72cdff02f
+- Refresh translated assertions and drivers for fourteen changed gateway suites — d8c33b658
+- Resolve PathGuard in copied consent executors for mutation tests — 2a708474b
+- Reconcile progress after subscribing so immediate ledger writes are observed — e1bfdaa8a
+- Support a verified Rust-to-Rust local gateway restart — b2acd318d
+- Update translated CLI and compaction fixtures for current provider APIs — 364958b2e
+- Keep the CLI provider introduction within the prompt budget — d468bb179
+- Repair Rust migration and contract fixtures and integrate open gateway, client and tooling changes — 0fc7d9ef1
+
 ## [v0.2.20](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.20) — 2026-12-28
 
 - Restore Android question and approval popups — 6dbb1fc22
