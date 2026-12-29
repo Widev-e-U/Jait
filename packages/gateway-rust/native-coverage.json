@@ -1451,21 +1451,27 @@
     },
     {
       "reference": "packages/gateway/src/config.ts",
-      "reference_sha256": "ff20c8e445e2308397d591f49e409fa628ffc017c4863b0c8fc5d3053ef7a583",
-      "status": "partial",
+      "reference_sha256": "05fcd328dbd286be540b66bd31bbd231ced42139b641c43692b25b798e046fbf",
+      "status": "verified",
       "native": [
         "packages/gateway-rust/crates/core/src/app_config.rs"
       ],
       "contracts": [
-        "tests/contract/tests/gateway_rust_root_evidence.rs"
+        "tests/contract/tests/gateway_rust_root_evidence.rs",
+        "packages/gateway-rust/crates/core/src/app_config.rs"
       ],
       "targets": [
-        "gateway_rust_root_evidence"
+        "gateway_rust_root_evidence",
+        "app_config::tests::"
       ],
-      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Native port of `packages/gateway/src/config.ts`.\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_root_evidence call jait_gateway directly through 7 focused checks in module(s) config_ts; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-root.json. Worker note: TS defaults/precedence pinned literally: empty-env defaults, dotenv parsing + CLI marker gate, LLM provider precedence and verbatim passthrough, node-only truthiness with primary-gateway fallback, numeric env fallbacks, trim idioms and generated secrets, context-window override with model inference. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_root_evidence passed (code 0) on receipt contract-runs/run-hljia0 (contract-parallel/run-mfex0O, overall passed:true) run 2026-12-18 against the current snapshot; reference_sha256 refreshed to the current reference file and remaining cleared.",
-      "reviewed_at": "2026-12-18",
-      "evidence": "contract-runs/run-hljia0",
-      "remaining": "Reference changed since the recorded review. Revalidate the current behavior before restoring credit. "
+      "review": "Verified provider selection with missing, empty and explicit settings, including the local fallback. Compared environment, dotenv and command-line precedence, inferred versus explicitly configured context windows, voice hints, number parsing and generated secret stability.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "contract-runs/run-7pgmXe · gateway_rust_root_evidence",
+        "cargo-runs/run-ZGzRQH · app_config::tests::",
+        "reference-14.log · packages/gateway/src/config.test.ts (14 tests)"
+      ],
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/crypto-polyfill.ts",
@@ -2890,8 +2896,8 @@
     },
     {
       "reference": "packages/gateway/src/providers/todo-result.ts",
-      "reference_sha256": "e6b46a723a38db4b8cf95728e3c207b806650d091a7f8752d31813a0ed9b33fc",
-      "status": "partial",
+      "reference_sha256": "0382b0ec231356a54c893a028e8c93517def7673d83626ddf5f44f8ea717de7a",
+      "status": "verified",
       "native": [
         "packages/gateway-rust/src/providers/todo_result.rs"
       ],
@@ -2903,10 +2909,14 @@
       "targets": [
         "gateway_rust_context"
       ],
-      "review": "Native UTF-16 estimates and provider todo normalization with real TypeScript comparisons and restored mutations; see native-context review. Typed JSON/scalar strings define the native boundary.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Reference changed since the recorded review. Revalidate the current behavior before restoring credit. "
+      "review": "Compared provider todo extraction with the reference for status mapping, nullish fields, empty arrays, invalid rows, whitespace in run labels and fallback to valid steps when the first representation is unusable.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "contract-runs/run-x3ncXS · gateway_rust_context",
+        "reference-2.log · providers/todo-result.test.ts (4 tests)",
+        "contract-runs/run-Xd0DYR · gateway_rust_context · provider_todos_accept_run_whitespace_and_fall_back_to_valid_steps"
+      ],
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/providers/tool-surface.ts",
@@ -4565,23 +4575,34 @@
     },
     {
       "reference": "packages/gateway/src/security/path-guard.ts",
-      "reference_sha256": "3a0c26de772b9ffb48a69f0d524b39d466ecf2d0a2c63800c979072b3d077715",
-      "status": "partial",
+      "reference_sha256": "c041e88013af9470fb92ec59eb508ad70208cf94e4aa4fc4e95987bdfcc951e2",
+      "status": "verified",
       "native": [
-        "packages/gateway-rust/crates/security/src/path_guard.rs"
+        "packages/gateway-rust/crates/security/src/path_guard.rs",
+        "packages/gateway-rust/src/runtime/primary_link/files.rs",
+        "packages/gateway-rust/src/security/scoped_file.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_diagrams.rs",
         "tests/contract/drivers/nativediagrams.ts",
-        "tests/contract/reviews/native-diagrams.md"
+        "tests/contract/reviews/native-diagrams.md",
+        "packages/gateway-rust/src/runtime/primary_link/files.rs",
+        "packages/gateway-rust/crates/security/src/path_guard.rs"
       ],
       "targets": [
-        "gateway_rust_diagrams"
+        "gateway_rust_diagrams",
+        "runtime::primary_link::files::tests::device_paths_recheck_aliases_and_keep_descriptor_protections",
+        "path_guard::tests::"
       ],
-      "review": "Linux path normalization, traversal, denied paths and final-entry symlink behavior including error metadata. | 2026-12-18 orchestrator re-verification: contract target(s) gateway_rust_diagrams passed (code 0) on serial receipt contract-runs/run-b2kaov (overall exit 0) run 2026-12-18 against the current snapshot, satisfying the rerun-differential-contracts clause; reference_sha256 refreshed to the current reference file and remaining cleared.",
-      "reviewed_at": "2026-12-18",
-      "evidence": "contract-runs/run-b2kaov",
-      "remaining": "Reference changed since the recorded review. Revalidate the current behavior before restoring credit. "
+      "review": "Compared ordinary path checks, denied names, enabled and disabled link checks and strict canonical roots against TypeScript. Retained the reviewed component-aware treatment of contained names beginning with two dots. The device checks moved roots and rejects links without weakening its directory handles.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "contract-runs/run-x3ncXS · gateway_rust_diagrams",
+        "cargo-runs/run-ZGzRQH · runtime::primary_link::files::tests::device_paths_recheck_aliases_and_keep_descriptor_protections path_guard::tests::",
+        "path-reference.log · TypeScript trusted path check passed",
+        "storage-reference.log · security/path-guard.test.ts (1 test)"
+      ],
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/security/preview-token.ts",
@@ -4980,23 +5001,29 @@
     },
     {
       "reference": "packages/gateway/src/services/attention.ts",
-      "reference_sha256": "c6fc4909818c16860099cf71fd93319e1a9de0c1c302e6992ee0efe2a02262d4",
-      "status": "partial",
+      "reference_sha256": "bdeab81f549f5662e9f9f8d29d28e02f65780ebf335640895b295e710b00e38b",
+      "status": "verified",
       "native": [
         "packages/gateway-rust/src/services/attention.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_attention.rs",
         "tests/contract/drivers/nativeattention.ts",
-        "tests/contract/reviews/native-attention.md"
+        "tests/contract/reviews/native-attention.md",
+        "packages/gateway-rust/src/services/attention.rs"
       ],
       "targets": [
-        "gateway_rust_attention"
+        "gateway_rust_attention",
+        "services::attention::tests::"
       ],
-      "review": "Full stable-key attention lifecycle, user/surface targeting, ordered replacement, action helpers and best-effort sink fanout with duplicate-identity unsubscribe. Six differential and five native tests, fourteen original tests, four restored mutations caught by both suites. Typed immutable ownership and actual authorized transport/task-spawner activation are documented boundaries. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_attention passed (code 0, 12/12 tests) on receipt contract-runs/run-4c1o1y (contract-parallel/run-OtXgdk) run 2026-12-18 against the current snapshot; reference_sha256 refreshed to the current reference file and remaining cleared. That receipt's overall exit was 1 because gateway_rust_routes_evidence failed; sibling targets cancelled by the abort were not credited.",
-      "reviewed_at": "2026-12-18",
-      "evidence": "contract-runs/run-4c1o1y",
-      "remaining": "Reference changed since the recorded review. Revalidate the current behavior before restoring credit. "
+      "review": "Compared delivery and replacement of optional agent identity, clearing, deduplication, per-user visibility, ordering and sink error isolation. Replacing an item without agent metadata does not inherit the previous identity.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "contract-runs/run-x3ncXS · gateway_rust_attention",
+        "cargo-runs/run-ZGzRQH · services::attention::tests::",
+        "reference-2.log · services/attention.test.ts (15 tests)"
+      ],
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/services/audit.ts",
@@ -5037,19 +5064,24 @@
     },
     {
       "reference": "packages/gateway/src/services/backend-usage.ts",
-      "reference_sha256": "ee786ec38a0be6f5d228cc0cbea5ac3d71c53e309a65a6e6ff9352080b872c1d",
-      "status": "partial",
+      "reference_sha256": "3609833ea0a745e29da5ebd57e8b09168d8f7da8659c72c34c4845413bdae8a9",
+      "status": "verified",
       "native": [
         "packages/gateway-rust/src/services/backend_usage.rs",
         "packages/gateway-rust/src/services/ollama_device_auth.rs",
         "packages/gateway-rust/src/services/provider_quota_fetchers.rs",
         "packages/gateway-rust/src/providers/db_accounts.rs",
         "packages/gateway-rust/src/runtime/auto_provider.rs",
-        "packages/gateway-rust/src/services/provider_usage.rs"
+        "packages/gateway-rust/src/services/provider_usage.rs",
+        "packages/gateway-rust/crates/providers/src/services/subscription_usage_fetchers.rs",
+        "packages/gateway-rust/crates/providers/src/services/usage_refresh_cache.rs",
+        "packages/gateway-rust/src/runtime/auto_provider/router_usage.rs"
       ],
       "contracts": [
         "packages/gateway-rust/src/services/backend_usage.rs",
-        "packages/gateway-rust/src/services/provider_usage.rs"
+        "packages/gateway-rust/src/services/provider_usage.rs",
+        "tests/contract/tests/gateway_rust_feedback.rs",
+        "tests/contract/drivers/nativefeedback.ts"
       ],
       "targets": [
         "services::backend_usage::tests::ollama_cloud_urls_require_https_ollama_origin",
@@ -5059,12 +5091,18 @@
         "services::provider_quota_fetchers::tests::probe_reports_rate_limit_retry_after",
         "services::provider_quota_fetchers::tests::probe_reads_account_fields",
         "services::backend_usage::tests::refreshers_share_cached_observations_for_one_usage_service",
-        "services::provider_usage::orchestration_tests::synthetic_backend_quotas_require_the_owner_and_selected_id"
+        "services::provider_usage::orchestration_tests::synthetic_backend_quotas_require_the_owner_and_selected_id",
+        "gateway_rust_feedback",
+        "services::backend_usage::tests::"
       ],
-      "review": "Native Ollama and OpenCode Go refreshes share cache entries between the provider usage summary and Auto routing. Entries are scoped by backend profile and credential digest. The summary reads only the selected backend quota rows for the authenticated owner. The port reuses native Ollama account and device-auth checks, keeps Retry-After information, and mirrors the reference credential selection and errors. | 2026-12-18 orchestrator re-verification: all listed lib unit-test targets passed (ok) on lib receipt cargo-runs/run-wjqGVh (cargo test --lib via packages/gateway-rust/run.mjs, overall exit 0, 35 passed) run 2026-12-18 against the current snapshot; reference_sha256 refreshed to the current reference file and remaining cleared.",
-      "reviewed_at": "2026-12-18",
-      "evidence": "cargo-runs/run-wjqGVh",
-      "remaining": "Review OpenRouter key usage, response validation, rate-limit backoff and shared transient refresh behavior against Rust. Rerun the listed contracts on the current reference."
+      "review": "Reviewed the OpenRouter and OpenCode Go response paths, owner and key separation, nullable usage fields, forced refreshes, retry delays, shared requests and transient observations. Reviewed the Ollama Cloud origin restriction and quota probe failures. Comparisons exercise the reference through local scripted responses.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "contract-runs/run-x3ncXS · gateway_rust_feedback",
+        "cargo-runs/run-ZGzRQH · services::backend_usage::tests:: services::provider_quota_fetchers::tests::probe_reports_rate_limit_retry_after services::provider_quota_fetchers::tests::probe_reads_account_fields services::provider_usage::orchestration_tests::synthetic_backend_quotas_require_the_owner_and_selected_id",
+        "usage-routing-reference.log · 21 passed"
+      ],
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/services/background-command-continuation.ts",
@@ -5476,8 +5514,8 @@
     },
     {
       "reference": "packages/gateway/src/services/chat-traces.ts",
-      "reference_sha256": "432eb25e08f25cac3268099182fbcd8e24d40b2c14bcc5be2ece6774ac6eb6f5",
-      "status": "partial",
+      "reference_sha256": "be83c75454b12f3f03820052f13c002ebed8f2910d93db1b89806b98ffc52e2d",
+      "status": "verified",
       "native": [
         "packages/gateway-rust/src/services/chat_traces.rs"
       ],
@@ -5488,10 +5526,14 @@
       "targets": [
         "gateway_rust_history"
       ],
-      "review": "Read-only SQLite traces: session and independent thread owner filtering (including empty/unowned IDs), missing-resource responses, chronological recent message/activity limits/defaults/floors/caps, optional context/thinking/tool fields, omitted malformed JSON versus explicit parsed null, and visible query failures. Owner-filter mutation fails the same isolation assertion and restoration passes. Focused persisted JSON fields cover finite numbers and well-formed Unicode; legacy overflow literals and lone-surrogate JSON parsing remain unverified. Run on the bounded database worker.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Reference changed since the recorded review. Revalidate the current behavior before restoring credit. "
+      "review": "Checked live database traces, direct thread selection, team room hints, ownership, activity ordering, nullable fields, read limits and uniform missing-chat responses. Foreign thread IDs cannot disclose an owner’s records.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "contract-runs/run-x3ncXS · gateway_rust_history",
+        "voice-services-reference.log · services/chat-traces.test.ts (2 tests)",
+        "contract-runs/run-Xd0DYR · gateway_rust_history · direct_thread_ids_and_team_room_hints_are_visible_only_to_the_owner"
+      ],
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/services/chat-usage-history.ts",
@@ -6358,18 +6400,29 @@
     {
       "reference": "packages/gateway/src/services/loop-progress.ts",
       "reference_sha256": "9fbebcb59b457209ca2c2c644602a443558cd8ba00ba6bcbdc39f02edc4e8e3d",
-      "status": "partial",
+      "status": "verified",
       "native": [
-        "packages/gateway-rust/src/services/chat_loops/progress.rs"
+        "packages/gateway-rust/src/services/chat_loops/progress.rs",
+        "packages/gateway-rust/src/services/chat_loops.rs",
+        "packages/gateway-rust/src/routes/chat_loop_dispatch.rs"
       ],
-      "contracts": [],
+      "contracts": [
+        "packages/gateway-rust/src/services/chat_loops/progress/tests.rs",
+        "packages/gateway-rust/src/services/chat_loops/progress.rs",
+        "packages/gateway-rust/src/services/chat_loops.rs"
+      ],
       "targets": [
-        "services::chat_loops::progress::progress_sources"
+        "services::chat_loops::progress::progress_sources",
+        "services::chat_loops::progress::",
+        "services::chat_loops::gate_plan_tests::automatic_progress_survives_restart_without_a_revision_change"
       ],
-      "review": "2026-12-18 inventory expansion: Rust has a progress-source reader and a focused test. Lifecycle and observation parity still need review.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Review progress observation, broadcast and tracker lifecycle parity and run focused contract evidence."
+      "review": "Compared JSON count conditions and current, stale and error sequences to the live observer. Verified initial scan, atomic file replacement, unchanged observations, retry, owner-only updates, revision stability, local project and node boundaries, pause, restart and stop using a real SQLite session.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "cargo-runs/run-ZGzRQH · services::chat_loops::progress:: services::chat_loops::gate_plan_tests::automatic_progress_survives_restart_without_a_revision_change",
+        "loop-progress-reference.log · TypeScript progress observations current#1 current#1 stale#2 stale#2 current#3 stale#4"
+      ],
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/services/maintenance.ts",
@@ -6829,25 +6882,27 @@
     {
       "reference": "packages/gateway/src/services/orchestration/inert-workspaces.ts",
       "reference_sha256": "906daa70780fa5a0c645a04e7ebcd2d0fb6cf913f73b0491e6cd3abdb7109f42",
-      "status": "partial",
+      "status": "verified",
       "native": [
         "packages/gateway-rust/tests/plans/inert_workspaces.rs"
       ],
       "contracts": [
-        "packages/gateway-rust/tests/plans/inert_workspaces.rs"
+        "packages/gateway-rust/tests/plans/inert_workspaces.rs",
+        "tests/contract/tests/gateway_rust_workspace_fixtures.rs",
+        "packages/gateway-rust/tests/binary_plans_routes.rs",
+        "packages/gateway/src/services/orchestration/orchestrator-recovery.test.ts"
       ],
       "targets": [
-        "binary_plans_routes"
+        "binary_plans_routes",
+        "gateway_rust_workspace_fixtures"
       ],
-      "review": "The test-only native workspace provider matches the TypeScript double. Independent callers receive fresh placeholder locations and scope results, and integration never merges changes.",
-      "reviewed_at": "2026-12-28",
+      "review": "Compared host checks, read and write locations, scope reports, independent callers and no-op integration with the live TypeScript double over repeated scheduling and recovery attempts, with and without a repository. Only test harnesses use this fixture. Real plan workers still use the owned workspace implementation.",
+      "reviewed_at": "2026-12-29",
       "evidence": [
-        "Offline TypeScript workspace-double reference and frozen Rust fixture logs: .jait/artifacts/gateway-rust/inert-workspaces-frozen-evidence-TOfrki",
-        "Exact isolated Rust case passed in Jait terminal execution 06880862-56de-4030-abfb-799e95d1ed14.",
-        "Network-isolated TypeScript comparison, terminal execution 21754eb5-38ef-4d82-b85b-0a725558c417: .jait/artifacts/gateway-rust/cycle-154-inert-reference-enO3JE/reviewed-evidence.sha256",
-        "Frozen native workspace fixture regressions, terminal execution 768ba638-a700-41d7-98a1-be3d18e0c039: .jait/artifacts/gateway-rust/cycle-154-inert-native-GOoXeU/reviewed-evidence.sha256"
+        "contract-runs/run-7pgmXe · gateway_rust_workspace_fixtures",
+        "reference-14.log · packages/gateway/src/services/orchestration/orchestrator-recovery.test.ts (7 tests)"
       ],
-      "remaining": "Test-only mapping for scheduling fixtures. Production owned-Git workspace behavior is verified through its own scope and integration tests."
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/services/orchestration/json-schema-lite.ts",
@@ -6985,16 +7040,28 @@
     {
       "reference": "packages/gateway/src/services/orchestration/state-machine.ts",
       "reference_sha256": "4c453a5b39008b772b2af49ae53aaec41f8ddcf23c79fbf2ef31e2f23dcdd7aa",
-      "status": "partial",
+      "status": "verified",
       "native": [
-        "packages/gateway-rust/src/services/plan_runs.rs"
+        "packages/gateway-rust/src/services/plan_runs.rs",
+        "packages/gateway-rust/src/services/plan_runs/state_machine.rs"
       ],
-      "contracts": [],
-      "targets": [],
-      "review": "Guarded SQL transactions implement native attempts, dependency blocking, retries, terminal decisions, cancellation and recovery.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Differentially test every reference transition including interruptions at the integration boundary."
+      "contracts": [
+        "packages/gateway-rust/src/services/plan_runs/state_machine.rs",
+        "packages/gateway-rust/src/services/plan_runs/transition_tests.rs"
+      ],
+      "targets": [
+        "services::plan_runs::state_machine::tests::",
+        "services::plan_runs::transition_tests::successful_settlement_requires_both_edges_and_current_attempt",
+        "services::plan_runs::transition_tests::recovery_during_verification_requires_inspection_and_rejects_late_reports",
+        "services::plan_runs::plan_worker_selection_tests::plan_dispatch_still_honors_halt_cancel_and_restart_review"
+      ],
+      "review": "Compared all 81 from/to pairs, failure messages, active markers and 512 state sets to the live reference. Checked guarded claim, verifying and success writes, lost-attempt rollback and restart during verification on migrated SQLite.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "cargo-runs/run-ZGzRQH · services::plan_runs::state_machine::tests:: services::plan_runs::transition_tests::successful_settlement_requires_both_edges_and_current_attempt services::plan_runs::transition_tests::recovery_during_verification_requires_inspection_and_rejects_late_reports services::plan_runs::plan_worker_selection_tests::plan_dispatch_still_honors_halt_cancel_and_restart_review",
+        "plan-reference.log · services/orchestration/state-machine.test.ts (6 tests)"
+      ],
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/services/orchestration/store.ts",
@@ -7592,8 +7659,8 @@
     },
     {
       "reference": "packages/gateway/src/services/session-state.ts",
-      "reference_sha256": "d1a4a382345571df4fc1f4c80792bf8bf5998c6ecd8317e93ecec3f8228396c0",
-      "status": "partial",
+      "reference_sha256": "5cab9f31f441ffe0818cc75445f11c45b551407569a7beebdf3872645939cc7e",
+      "status": "verified",
       "native": [
         "packages/gateway-rust/src/services/json_state.rs"
       ],
@@ -7604,17 +7671,23 @@
         "tests/contract/drivers/nativeuistate.ts",
         "tests/contract/reviews/native-session-ui.md",
         "tests/contract/tests/gateway_rust_session_http.rs",
-        "tests/contract/drivers/nativesessionhttp.ts"
+        "tests/contract/drivers/nativesessionhttp.ts",
+        "packages/gateway-rust/src/services/json_state.rs"
       ],
       "targets": [
         "gateway_rust_state",
         "gateway_rust_ui_state",
-        "gateway_rust_session_http"
+        "gateway_rust_session_http",
+        "services::json_state::tests::repro_chat_reliability_session_state_prunes_delivered_steers"
       ],
-      "review": "Real SQLite reads/upserts/deletes, per-session and optional-key isolation, cross-session key lookup, primitive/nested JSON, empty/invalid/nullable stored JSON and proto-key JSON behavior. Repository boundary has no route authority; HTTP adapters must authorize access. Extended exact stored-text, numeric key ordering, inherited legacy state, partial-failure and native database reopening contracts. Canonical implementation consolidated in json_state; no additional component credit. | 2026-12-18 orchestrator re-verification (Batch 17 follow-up): contract targets gateway_rust_state, gateway_rust_ui_state, gateway_rust_session_http passed (code 0) on serial receipt contract-runs/run-Bie5yq (overall exit 0) run 2026-12-18 against the current snapshot. The updatedAt clause is settled by inspection on that receipt: native get_by_key returns updatedAt (packages/gateway-rust/src/services/json_state.rs:300) matching the current TS reference shape exercised differentially by the suites. reference_sha256 refreshed and remaining cleared.",
-      "reviewed_at": "2026-12-18",
-      "evidence": "contract-runs/run-Bie5yq",
-      "remaining": "Reference changed since the recorded review. Revalidate the current behavior before restoring credit. "
+      "review": "Compared SQLite CRUD, filtering, malformed legacy JSON, session isolation, persistence after reopen and retained state after a failed batch. Delivered steering receipts are removed without deleting pending messages.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "contract-runs/run-7pgmXe · gateway_rust_state, gateway_rust_ui_state, gateway_rust_session_http",
+        "cargo-runs/run-ZGzRQH · services::json_state::tests::repro_chat_reliability_session_state_prunes_delivered_steers",
+        "contract-runs/run-Xd0DYR · gateway_rust_ui_state · session_queue_filters_saved_ids_and_steering_receipts_per_session"
+      ],
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/services/session-title.ts",
@@ -7852,21 +7925,31 @@
     },
     {
       "reference": "packages/gateway/src/services/thread-router.ts",
-      "reference_sha256": "d98fd82a73d98aaa6799c33ad9d7028b9571ad1859bc681f28ec29df9446106d",
-      "status": "partial",
+      "reference_sha256": "f8d6cf2e22f8644003f1951fbf2ac20350421385c9ba74e6d0a9883e5d76a045",
+      "status": "verified",
       "native": [
-        "packages/gateway-rust/src/services/thread_router.rs"
+        "packages/gateway-rust/src/services/thread_router.rs",
+        "packages/gateway-rust/src/services/thread_router/core_skills.rs"
       ],
       "contracts": [
-        "tests/contract/tests/gateway_rust_services_evidence.rs"
+        "tests/contract/tests/gateway_rust_services_evidence.rs",
+        "packages/gateway-rust/tests/thread_router_contract.rs",
+        "packages/gateway-rust/src/services/thread_router.rs",
+        "tests/contract/core-skill-routing.json"
       ],
       "targets": [
-        "gateway_rust_services_evidence"
+        "gateway_rust_services_evidence",
+        "services::thread_router::tests::",
+        "thread_router_contract"
       ],
-      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Pure native routing policy. Recommendations carry no execution authority.\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_services_evidence call jait_gateway directly through 9 focused checks in module(s) thread_router; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-services.json. Worker note: classify_intent weighting + word-boundary matching, strict score>bestScore and general/0.3 fallback, match_skills explicit-first/threshold>=2/top-2 cap, routed_at dedup, reason strings, 3-item coding delegation and prompt short-circuit. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_services_evidence passed (code 0) on serial receipt contract-runs/run-Wy76I0 run 2026-12-18 against the current snapshot; reference_sha256 refreshed to the current reference file and remaining cleared. That receipt's overall exit was 101 because gateway_rust_catalog and gateway_rust_platform_evidence_b failed; those rows were not flipped.",
-      "reviewed_at": "2026-12-18",
-      "evidence": "contract-runs/run-Wy76I0",
-      "remaining": "Revalidate native parity after the core skill routing and discovery changes. The recorded evidence covers the previous reference."
+      "review": "Compared live TypeScript and Rust intent classification, explicit commands, pinned lists, core workflow priority, skill matching and delegation. Checked that a plugin sharing a core name cannot take over a core command or be selected by its arguments.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "contract-runs/run-7pgmXe · gateway_rust_services_evidence",
+        "cargo-runs/run-ZGzRQH · services::thread_router::tests::, thread_router_contract",
+        "reference-13.log · packages/gateway/src/services/thread-router.test.ts (184 tests)"
+      ],
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/services/thread-title.ts",
@@ -7928,25 +8011,33 @@
     },
     {
       "reference": "packages/gateway/src/services/usage-summary.ts",
-      "reference_sha256": "218f9fbd7bde4d31ef27391f0ba0aef3baa56607597fa815d4aca744b53057cc",
-      "status": "partial",
+      "reference_sha256": "b464d926aaa327f91999325e1c09fd77f9059675df7e4faf2276a5e86a03b542",
+      "status": "verified",
       "native": [
         "packages/gateway-rust/crates/providers/src/services/usage_summary.rs",
-        "packages/gateway-rust/crates/core/src/time.rs"
+        "packages/gateway-rust/crates/core/src/time.rs",
+        "packages/gateway-rust/src/services/backend_usage.rs",
+        "packages/gateway-rust/crates/providers/src/services/subscription_usage_fetchers.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_feedback.rs",
         "tests/contract/drivers/nativefeedback.ts",
         "tests/contract/vectors/native-feedback.json",
-        "tests/contract/reviews/native-feedback.md"
+        "tests/contract/reviews/native-feedback.md",
+        "packages/gateway-rust/src/services/backend_usage.rs"
       ],
       "targets": [
-        "gateway_rust_feedback"
+        "gateway_rust_feedback",
+        "services::backend_usage::tests::"
       ],
-      "review": "Ordered account/backend/quota aggregation with provider labels, first truthy plan, location, backend metadata, error precedence and prototype-named JSON-visible legacy properties. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target(s) gateway_rust_feedback passed (code 0) on serial receipt contract-runs/run-bp4Czd (overall exit 0) run 2026-12-18 against the current snapshot; reference_sha256 refreshed to the current reference file and remaining cleared.",
-      "reviewed_at": "2026-12-18",
-      "evidence": "contract-runs/run-bp4Czd",
-      "remaining": "Review the OpenRouter key usage response field against Rust and rerun the listed contracts on the current reference."
+      "review": "Compared ordered quota windows, vendor labels, plan precedence and public error fields. OpenRouter responses preserve finite usage and finite or null remaining limits. Checked transient owner-scoped refreshes and invalid or expired key replies without real credentials.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "contract-runs/run-x3ncXS · gateway_rust_feedback",
+        "cargo-runs/run-ZGzRQH · services::backend_usage::tests::",
+        "voice-services-reference.log · services/usage-summary.test.ts (3 tests)"
+      ],
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/services/user-notifications.ts",
@@ -8035,9 +8126,11 @@
     {
       "reference": "packages/gateway/src/services/worker-skills.ts",
       "reference_sha256": "5d020704eedf6ce153a9d68a92ea59cab1cb850b89aa0c5de370750d39411520",
-      "status": "partial",
+      "status": "verified",
       "native": [
-        "packages/gateway-rust/src/runtime/skills_mount.rs"
+        "packages/gateway-rust/src/runtime/skills_mount.rs",
+        "packages/gateway-rust/src/integrations/skills/mod.rs",
+        "packages/gateway-rust/src/services/thread_router/core_skills.rs"
       ],
       "contracts": [
         "packages/gateway/src/services/worker-skills.test.ts",
@@ -8046,12 +8139,13 @@
       "targets": [
         "runtime::skills_mount::worker_skill_tests::"
       ],
-      "review": "The worker reads enabled bundled workflows inside the owned thread and profile scope. Pinned lists and the allowed skill root constrain selection.",
+      "review": "Checked owned, running thread and profile bindings, root constraints, ignored disabled or untrusted entries, explicit empty pins and selected skills. Only trusted bundled core instructions are loaded eagerly. Other selected skills appear in discovery without reading their content.",
       "reviewed_at": "2026-12-29",
       "evidence": [
-        "TypeScript worker scope and bundled instruction tests, terminal 840b0d21-ee79-4f2d-a544-11885cf4d2ac"
+        "cargo-runs/run-ZGzRQH · runtime::skills_mount::worker_skill_tests::",
+        "reference-2.log · services/worker-skills.test.ts (3 tests)"
       ],
-      "remaining": "Verify worker instruction delivery and discovery of selected non-core skills against the current TypeScript worker."
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/sessions/contracts.ts",
@@ -8076,21 +8170,27 @@
     },
     {
       "reference": "packages/gateway/src/skills/index.ts",
-      "reference_sha256": "b26c0b6395b2049b3c7f1d96c0d5fb1c281c84ef3a85d16b96b503aab7bbf246",
-      "status": "partial",
+      "reference_sha256": "6662c0319b07815df73ab780924ca6e1400c56fc0b931f639aa0aaf5b3be4e58",
+      "status": "verified",
       "native": [
         "packages/gateway-rust/src/integrations/skills/mod.rs"
       ],
       "contracts": [
-        "tests/contract/tests/gateway_rust_platform_evidence_b.rs"
+        "tests/contract/tests/gateway_rust_platform_evidence_b.rs",
+        "packages/gateway-rust/src/integrations/skills/mod.rs"
       ],
       "targets": [
-        "gateway_rust_platform_evidence_b"
+        "gateway_rust_platform_evidence_b",
+        "integrations::skills::tests::"
       ],
-      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Native skill discovery and registry. Filesystem entrypoints are synchronous:\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_platform_evidence_b call jait_gateway directly through 5 focused checks in module(s) skills_index; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-platform.json. Worker note: User skills dir resolution (absolute override required), frontmatter name/description required, YAML alias not expanded, hidden/malformed dirs skipped, byte budget, discovery prompt shape. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_platform_evidence_b (37/37) passed on serial receipt contract-runs/run-LprTgS (overall exit 0) run 2026-12-18 against the current snapshot; reference_sha256 refreshed and remaining cleared. Fix in this batch: os.screenshot error interpolates an absent exit code as undefined like TS (was null).",
-      "reviewed_at": "2026-12-18",
-      "evidence": "contract-runs/run-LprTgS",
-      "remaining": "Revalidate native parity after the core skill routing and discovery changes. The recorded evidence covers the previous reference."
+      "review": "Checked registry scans, hidden and malformed entries, enabled discovery, bounded frontmatter and prompt rendering. Core identities remain bound to trusted bundled skills across plugin collisions and legitimate registry refreshes.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "contract-runs/run-x3ncXS · gateway_rust_platform_evidence_b",
+        "cargo-runs/run-ZGzRQH · integrations::skills::tests::",
+        "reference-2.log · skills/index.test.ts (5 tests)"
+      ],
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/skills/install.ts",
@@ -8749,8 +8849,8 @@
     },
     {
       "reference": "packages/gateway/src/tools/chat-modes.ts",
-      "reference_sha256": "473d93736b10adb1188eddfb5a20210b3b102f16762e53a692a37e2febf324ec",
-      "status": "partial",
+      "reference_sha256": "b475353e0cce7c67718aab5dc5eb5f4d2b38d1afefd1979018c703cf75b8b785",
+      "status": "verified",
       "native": [
         "packages/gateway-rust/src/tools/chat_modes.rs",
         "packages/gateway-rust/src/tools/chat-modes-assets.json",
@@ -8764,19 +8864,23 @@
       "targets": [
         "gateway_rust_chat_modes"
       ],
-      "review": "Full source-export policy/prompt comparisons, native roster formatting/dispatch, TypeScript-compiler-bound plan declarations and four caught/restored mutations. Policy enforcement in the agent loop receives no duplicate credit; native runtime has no JS worker. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_chat_modes passed (code 0, 8/8) on serial receipt contract-runs/run-cjuOjQ (overall exit 0) run 2026-12-18 against the current snapshot, satisfying the rerun-differential-contracts clause; reference_sha256 refreshed and remaining cleared. Native data fix in this batch: added missing \"browser.profiles\" to mutatingTools in chat-modes-assets.json (TS MUTATING_TOOLS order preserved).",
-      "reviewed_at": "2026-12-18",
-      "evidence": "contract-runs/run-cjuOjQ",
-      "remaining": "Reference changed since the recorded review. Revalidate the current behavior before restoring credit. "
+      "review": "Compared tool availability, mutating worker actions, planning contract variants, mode validation, roster defaults, empty rosters and custom Unicode descriptions with the current reference and native assets.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "contract-runs/run-7pgmXe · gateway_rust_chat_modes",
+        "reference-14.log · packages/gateway/src/tools/chat-modes.test.ts (4 tests)"
+      ],
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/tools/chat-traces-tools.ts",
-      "reference_sha256": "68c21b83e277a59277ed1d332ba2af83d9962fec2e2d3874f562a6b20df35071",
-      "status": "partial",
+      "reference_sha256": "9176cd7313ee643bef155fe12ae179b1b8371313e37db8bd4dbc35d312d5074b",
+      "status": "verified",
       "native": [
         "packages/gateway-rust/src/tools/conversation.rs",
         "packages/gateway-rust/src/tools/conversation-metadata.json",
-        "packages/gateway-rust/src/tools/list_preview.rs"
+        "packages/gateway-rust/src/tools/list_preview.rs",
+        "packages/gateway-rust/src/services/chat_traces.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_conversation_tools.rs",
@@ -8786,10 +8890,14 @@
       "targets": [
         "gateway_rust_conversation_tools"
       ],
-      "review": "Exact tool metadata and schema-valid native SQLite trace execution; context owner/missing/unowned filters, inclusion flags/limits, exact counts and first-six-thread previews, empty-model formatting and query failures. Missing context owner mutation fails. Registry/consent dispatch integration remains separate.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Reference changed since the recorded review. Revalidate the current behavior before restoring credit. "
+      "review": "Compared trace tool metadata, owner-scoped thread IDs and room hints, optional fields, summaries, inclusion flags and missing-session messages through the real conversation tool. Caller-supplied scope cannot override the current owner.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "contract-runs/run-x3ncXS · gateway_rust_conversation_tools",
+        "voice-services-reference.log · services/chat-traces.test.ts (2 tests)",
+        "contract-runs/run-Xd0DYR · gateway_rust_conversation_tools · trace_tool_keeps_thread_summaries_and_room_guidance_scoped_to_the_context"
+      ],
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/tools/code-graph-tools.ts",
@@ -8886,8 +8994,8 @@
     },
     {
       "reference": "packages/gateway/src/tools/context-evidence.ts",
-      "reference_sha256": "7c29aaa855d264ac4e9b06aadce27d22abd0f41e4deed1c2e5d2d186b54b9d41",
-      "status": "partial",
+      "reference_sha256": "8dc655db99e34613179c1bbd996e8989382aa9b377f72ba5192735222949c57c",
+      "status": "verified",
       "native": [
         "packages/gateway-rust/src/tools/context_evidence.rs"
       ],
@@ -8900,10 +9008,13 @@
       "targets": [
         "gateway_rust_context_budget"
       ],
-      "review": "Factory metadata, scoped UTF-16 evidence projection/pagination, ownership and expiry, bounded ledgers and real SQLite session-state restoration/accounting. Canonical tool records remain untouched. Feature-level parity and a combined native flow are mandatory. TypeScript loop/MCP acceptance is separately labeled reference-runtime evidence. See tests/contract/reviews/native-context-budget.md; source-bound validation is required. 2026-10-24 tool UX refresh: Optional bounded literal search preserves scope/expiry and returns match offsets and context after reload; search and diagnostic recovery contracts pass. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_context_budget passed (code 0, 25/25) on serial receipt contract-runs/run-ksi1Bp (overall exit 0) run 2026-12-18 against the current snapshot; reference_sha256 refreshed and remaining cleared. Fixes in this batch: test compare() chunks driver calls under the 64 KiB harness limit; native fit_request_context now clears schemas on final failed fit, matching TS fitWithTools keeping keep(0).",
-      "reviewed_at": "2026-12-18",
-      "evidence": "contract-runs/run-ksi1Bp",
-      "remaining": "Reference changed since the recorded review. Revalidate the current behavior before restoring credit. "
+      "review": "Compared authorization, persisted reloads, expiry, recovery pages, attachments and search. Checked separate guidance for unavailable storage and for items exceeding the UTF-16 limit. Failed persistence leaves no new recoverable entry.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "contract-runs/run-7pgmXe · gateway_rust_context_budget",
+        "reference-14.log · packages/gateway/src/tools/context-evidence.test.ts (4 tests)"
+      ],
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/tools/contracts.ts",
@@ -9370,27 +9481,36 @@
     {
       "reference": "packages/gateway/src/tools/input-redaction.ts",
       "reference_sha256": "00d17420772c8ae977948881a4e7db03d90a02cf0d52c3f0db4379679083efd1",
-      "status": "partial",
+      "status": "verified",
       "native": [
-        "packages/gateway-rust/src/tools/registry.rs"
+        "packages/gateway-rust/src/tools/registry.rs",
+        "packages/gateway-rust/src/runtime/utcp.rs",
+        "packages/gateway-rust/src/runtime/utcp/discovery/openapi.rs",
+        "packages/gateway-rust/src/runtime/utcp/discovery/shorthand.rs"
       ],
       "contracts": [
         "packages/gateway-rust/tests/utcp_audit_input.rs",
-        "tests/contract/tests/gateway_rust_tool_registry.rs"
+        "tests/contract/tests/gateway_rust_tool_registry.rs",
+        "packages/gateway-rust/src/tools/registry/input_redaction_tests.rs"
       ],
       "targets": [
         "utcp_audit_input",
-        "gateway_rust_tool_registry"
+        "gateway_rust_tool_registry",
+        "tools::registry::input_redaction_tests::",
+        "tools::registry::utcp_audit_redacts_nested_inputs_without_mutating_execution",
+        "runtime::utcp::tests::utcp_intake_stored_credentials",
+        "runtime::utcp::discovery::openapi::utcp_query_inputs_never_advertise_sensitive_keys"
       ],
-      "review": "Cycle 166 verified the UTCP audit copy against the TypeScript helper using synthetic inputs. Rust redacts compact proxy authorization keys that TypeScript leaves visible. The exact execution input, unrelated identifier fields, and stored-config and OpenAPI classifications retain their existing behavior.",
+      "review": "Compared the TypeScript key classifier and copied audit output across ordinary and nested header fields, arrays, identifiers and deeply nested inputs. Reviewed the registry, vault template handling and discovery callers. The native implementation also masks compact proxy authorization keys and prevents them from being accepted as query arguments. Execution retains the original inputs.",
       "reviewed_at": "2026-12-29",
       "evidence": [
-        "cycle-166-audit-compatibility-jiTEIn",
-        "cycle-166-audit-reference-hczN8y",
-        "cycle-166-audit-scoped-native-n1n2wj",
-        "cycle-166-scoped-registry-w7ImQ4"
+        "contract-runs/run-7pgmXe · gateway_rust_tool_registry",
+        "cargo-runs/run-ZGzRQH · tools::registry::input_redaction_tests:: tools::registry::utcp_audit_redacts_nested_inputs_without_mutating_execution runtime::utcp::tests::utcp_intake_stored_credentials runtime::utcp::discovery::openapi::utcp_query_inputs_never_advertise_sensitive_keys, utcp_audit_input",
+        "audit-reference.log · Classifier and vault cases 41 []",
+        "reference-13.log · packages/gateway/src/tools/registry.test.ts (23 tests)",
+        "reference-17.log · packages/gateway/src/tools/utcp-bridge.test.ts (16 tests)"
       ],
-      "remaining": "Complete matched review of the exported key classifier and its use by all TypeScript callers before claiming full source coverage."
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/tools/link-tools.ts",
@@ -9782,7 +9902,7 @@
     },
     {
       "reference": "packages/gateway/src/tools/persona-agent-tools.ts",
-      "reference_sha256": "d7c097798362c70c8e405b51eb56323a82959ae80586448987a3c8f04a61e51c",
+      "reference_sha256": "d9db7f1e8f899d44d6121740815bc6d3fcb17f60cda886376a0efc4e5d5d0fbd",
       "status": "verified",
       "native": [
         "packages/gateway-rust/src/tools/persona_agents.rs",
@@ -9795,9 +9915,11 @@
       "targets": [
         "gateway_rust_persona_tools"
       ],
-      "review": "Actual TypeScript factory comparisons of full metadata, ordered owner/identity/service arguments, successful and failed dispatch, validation/defaults and caught/uncaught errors; isolated regressions caught and restored. See tests/contract/reviews/native-persona-tools.md. Explicit service ports retain engine policy and grant no service or production activation credit. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_persona_tools passed (code 0, 12/12) on serial receipt contract-runs/run-yDtEhD run 2026-12-18 against the current snapshot; reference_sha256 refreshed and remaining cleared. Fixes in this batch: persona-agent-metadata.json description synced to TS (independent-agent/approval/network sentences); create result now carries the TS message suffix, changeFields=Object.keys(profile), and data.destinationLinks (agents.profile, using the local destination id); shared-schema validator moved to zod-v4 wording (Invalid input: expected X, received Y; Too small/Too big string+array lengths; Invalid option enum text) and counts string length in Unicode code points like zod 4 (manual id-length check stays UTF-16).",
-      "reviewed_at": "2026-12-18",
-      "evidence": "contract-runs/run-yDtEhD",
+      "review": "Actual TypeScript factory comparisons of full metadata, ordered owner/identity/service arguments, successful and failed dispatch, validation/defaults and caught/uncaught errors; isolated regressions caught and restored. See tests/contract/reviews/native-persona-tools.md. Explicit service ports retain engine policy and grant no service or production activation credit. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. | 2026-12-18 orchestrator re-verification: contract target gateway_rust_persona_tools passed (code 0, 12/12) on serial receipt contract-runs/run-yDtEhD run 2026-12-18 against the current snapshot; reference_sha256 refreshed and remaining cleared. Fixes in this batch: persona-agent-metadata.json description synced to TS (independent-agent/approval/network sentences); create result now carries the TS message suffix, changeFields=Object.keys(profile), and data.destinationLinks (agents.profile, using the local destination id); shared-schema validator moved to zod-v4 wording (Invalid input: expected X, received Y; Too small/Too big string+array lengths; Invalid option enum text) and counts string length in Unicode code points like zod 4 (manual id-length check stays UTF-16). | 2026-12-29 Compared the owner-scoped check history read and service call order against the current inspection tool. Missing profiles, unauthenticated callers and management reads return no history. This tool comparison uses a scripted service port. Database ownership and history bounds have separate gateway tests.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "contract-runs/run-Xd0DYR · gateway_rust_persona_tools"
+      ],
       "remaining": null
     },
     {
@@ -10247,8 +10369,8 @@
     },
     {
       "reference": "packages/gateway/src/tools/prompts/shared-sections.ts",
-      "reference_sha256": "55202f4ccc13b6be997081aa06e921ba975a365c7b99d2a6042677b90b809277",
-      "status": "partial",
+      "reference_sha256": "20270560d869ef71e5ff32ff1471d80759c2ca5a914ce0c6bf7269d8ad6a267c",
+      "status": "verified",
       "native": [
         "packages/gateway-rust/crates/prompts/src/lib.rs",
         "packages/gateway-rust/crates/prompts/src/assets.json"
@@ -10266,10 +10388,13 @@
         "gateway_rust_prompts",
         "gateway_rust_terminal_execution"
       ],
-      "review": "Native model/mode selection and context assembly; exact embedded immutable prose, metadata, reminders and shared sections; custom registration order, real file precedence, UTF-8 recovery and UTF-16 truncation. See native-prompts review. Responsive execution: session/execution scoped snapshots, cancellation, bounded retention, deadlines, short waits and live tool acceptance; see docs/terminal-execution.md. No terminal engine credit. Catalog/context-evidence prose freshness: shortened catalog/lite instructions match regenerated embedded assets; all 12 prompt-target checks pass (2026-10-23), no new component credit. Browser handoff prose freshness: reviewed the single added shared instruction and its verbatim propagation to 14 embedded text fields; native selection and assembly remain unchanged. Regenerated assets and all 12 gateway_rust_prompts checks passed (2026-10-23); existing credit only. 2026-10-24 tool UX refresh: Browser project guidance now uses the canonical browser tool family; prompt and terminal contracts pass. 2026-10-25 navigation prose refresh: reviewed description-only source drift, regenerated native immutable assets; focused prompt, utility and terminal-execution targets pass. No added component credit. reconciled 2026-02-14: prompts/assets.json adds LIVE_BROWSER_UPDATE_INSTRUCTIONS and mod.rs appends it to the LITE section only, matching upstream. | 2026-12-18 orchestrator re-verification: contract targets gateway_rust_prompts (12/12) and gateway_rust_terminal_execution (6/6) passed on serial receipt contract-runs/run-v45h5H (overall exit 0) run 2026-12-18 against the current snapshot; reference_sha256 refreshed and remaining cleared. Prior remaining clause was the generic revalidation-after-reference-change sentence, settled by this passing receipt (prompts assets synced in Batch 41).",
-      "reviewed_at": "2026-12-18",
-      "evidence": "contract-runs/run-v45h5H",
-      "remaining": "Reference changed since the recorded review. Revalidate the current behavior before restoring credit. "
+      "review": "Checked generated prompt assets byte for byte and compared assembled sections, tool guidance, modes, model templates, reminder text, instruction ordering and terminal wait policy with TypeScript.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "contract-runs/run-7pgmXe · gateway_rust_prompts, gateway_rust_terminal_execution",
+        "reference-16.log · packages/gateway/src/tools/prompts/shared-sections.test.ts (8 tests)"
+      ],
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/tools/prompts/xai-prompt.ts",
@@ -10686,24 +10811,30 @@
     },
     {
       "reference": "packages/gateway/src/tools/skill-discovery-tools.ts",
-      "reference_sha256": "33af04ce6d5f9d151038f4bb780820f272761175490dc622ff5f870b118f5ab9",
-      "status": "partial",
+      "reference_sha256": "584b1aa73c39270f87c2fc8e40cfc92c1229f938c466486e9a87058883376478",
+      "status": "verified",
       "native": [
         "packages/gateway-rust/src/tools/skill_discovery.rs",
-        "packages/gateway-rust/src/tools/skill-discovery-metadata.json"
+        "packages/gateway-rust/src/tools/skill-discovery-metadata.json",
+        "packages/gateway-rust/src/services/thread_router/core_skills.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_skill_discovery.rs",
         "tests/contract/drivers/nativeskilldiscovery.ts",
-        "tests/contract/reviews/native-skill-discovery.md"
+        "tests/contract/reviews/native-skill-discovery.md",
+        "packages/gateway-rust/src/tools/skill_discovery.rs"
       ],
       "targets": [
-        "gateway_rust_skill_discovery"
+        "gateway_rust_skill_discovery",
+        "tools::skill_discovery::tests::"
       ],
-      "review": "Installed enabled search/read tool pair with complete metadata, Unicode scoring/lowercase, exact limit and UTF-16 description semantics, trusted registry-only file lookup, UTF-8 replacement and exact POSIX dirname spelling. Ten differential tests against real registry/tools/files, six native checks and four restored mutations caught by both suites. Registry, locale/Windows, Unicode version and production activation boundaries documented.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Revalidate native parity after the core skill routing and discovery changes. The recorded evidence covers the previous reference."
+      "review": "Compared metadata, explicit identifiers, core matches, token scores, limits, Unicode clipping and enabled registry reads against the current TypeScript tools. Checked that core topics take priority while explicit choices and disabled entries retain the reference behavior.",
+      "reviewed_at": "2026-12-29",
+      "evidence": [
+        "contract-runs/run-7pgmXe · gateway_rust_skill_discovery",
+        "cargo-runs/run-ZGzRQH · tools::skill_discovery::tests::"
+      ],
+      "remaining": null
     },
     {
       "reference": "packages/gateway/src/tools/skill-tools.ts",
@@ -11293,5 +11424,5 @@
       "remaining": "The composition root mounts WebSocket transport, owner snapshots and paired-device operations. Replay current client flows with concurrent users, cancellation and reconnects before claiming full event parity."
     }
   ],
-  "updated_at": "2026-12-29T08:52:14.806Z"
+  "updated_at": "2026-12-29T17:06:08.269Z"
 }

@@ -38808,32 +38808,42 @@ fn tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_29_3() {
     );
 }
 
-// packages/gateway/src/tools/persona-agent-tools.test.ts:37:3: rejects foreign profiles, missing identity, unavailable providers, and invalid nested configuration
+// packages/gateway/src/tools/persona-agent-tools.test.ts:37:3: only exposes recent self-checks on an owner's individual inspection
 #[test]
 fn tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_37_3() {
     tail_assertions::check(
         r#"gateway-src-tools-persona-agent-tools-test-aae0c62b"#,
         r#"tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_37_3"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toEqual","negate":false,"expected":[11,10,9,8,7,6,5,4,3,2]},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toMatch","negate":false,"expected":{"__jait_matcher":"textPattern","expr":{"id":23,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"a"},{"id":1,"kind":"char","value":"g"},{"id":2,"kind":"char","value":"e"},{"id":3,"kind":"char","value":"n"},{"id":4,"kind":"char","value":"t"},{"id":5,"kind":"char","value":" "},{"id":6,"kind":"char","value":"p"},{"id":7,"kind":"char","value":"r"},{"id":8,"kind":"char","value":"o"},{"id":9,"kind":"char","value":"f"},{"id":10,"kind":"char","value":"i"},{"id":11,"kind":"char","value":"l"},{"id":12,"kind":"char","value":"e"},{"id":13,"kind":"char","value":" "},{"id":14,"kind":"char","value":"n"},{"id":15,"kind":"char","value":"o"},{"id":16,"kind":"char","value":"t"},{"id":17,"kind":"char","value":" "},{"id":18,"kind":"char","value":"f"},{"id":19,"kind":"char","value":"o"},{"id":20,"kind":"char","value":"u"},{"id":21,"kind":"char","value":"n"},{"id":22,"kind":"char","value":"d"}]},"flags":"i"}},{"matcher":"toHaveProperty","negate":true,"expected":"agent"},{"matcher":"toContain","negate":true,"expected":"checkHistory"},{"matcher":"toContain","negate":true,"expected":"checkHistory"},{"matcher":"toHaveProperty","negate":true,"expected":"checkHistory"}]"#,
+    );
+}
+
+// packages/gateway/src/tools/persona-agent-tools.test.ts:59:3: rejects foreign profiles, missing identity, unavailable providers, and invalid nested configuration
+#[test]
+fn tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_59_3() {
+    tail_assertions::check(
+        r#"gateway-src-tools-persona-agent-tools-test-aae0c62b"#,
+        r#"tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_59_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":"Developer"}]"#,
     );
 }
 
-// packages/gateway/src/tools/persona-agent-tools.test.ts:50:3: validates reporting lines and detaches reports and threads on deletion
+// packages/gateway/src/tools/persona-agent-tools.test.ts:72:3: validates reporting lines and detaches reports and threads on deletion
 #[test]
-fn tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_50_3() {
+fn tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_72_3() {
     tail_assertions::check(
         r#"gateway-src-tools-persona-agent-tools-test-aae0c62b"#,
-        r#"tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_50_3"#,
+        r#"tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_72_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBeNull","negate":false},{"matcher":"toBeNull","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/tools/persona-agent-tools.test.ts:64:3: keeps inspection read-only and mutations outside Ask mode
+// packages/gateway/src/tools/persona-agent-tools.test.ts:86:3: keeps inspection read-only and mutations outside Ask mode
 #[test]
-fn tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_64_3() {
+fn tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_86_3() {
     tail_assertions::check(
         r#"gateway-src-tools-persona-agent-tools-test-aae0c62b"#,
-        r#"tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_64_3"#,
+        r#"tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_86_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }

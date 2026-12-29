@@ -158,7 +158,7 @@
     {
       "path": "packages/gateway/src/services/session-state.ts",
       "sha256": "5cab9f31f441ffe0818cc75445f11c45b551407569a7beebdf3872645939cc7e",
-      "review": "Regression comparison only. Queue filtering by consumed IDs needs new comparison cases. Real SQLite reads/upserts/deletes, per-session and optional-key isolation, cross-session key lookup, primitive/nested JSON, empty/invalid/nullable stored JSON and proto-key JSON behavior. Repository boundary has no route authority; HTTP adapters must authorize access. Extended exact stored-text, numeric key ordering, inherited legacy state, partial-failure and native database reopening contracts. Canonical implementation consolidated in json_state; no additional component credit.",
+      "review": "Compared session queue filtering on reads and writes for saved IDs, trimmed aliases and stored steering events. Checked isolation between sessions and deletion of a fully consumed queue. This comparison covers separate receipt and queue writes within the supported history bound. Native stream event handling is covered separately. Real SQLite reads/upserts/deletes, per-session and optional-key isolation, cross-session key lookup, primitive/nested JSON, empty/invalid/nullable stored JSON and proto-key JSON behavior. Repository boundary has no route authority; HTTP adapters must authorize access. Extended exact stored-text, numeric key ordering, inherited legacy state, partial-failure and native database reopening contracts. Canonical implementation consolidated in json_state; no additional component credit.",
       "cases": [
         {
           "id": "trust_thresholds_reverts_resets_and_action_isolation_match_in_memory_and_sqlite",
@@ -334,9 +334,13 @@
           "id": "title_normalization_matches_reference_utf16_and_word_boundaries",
           "source": "tests/contract/tests/gateway_rust_session_http.rs",
           "target": "gateway_rust_session_http"
+        },
+        {
+          "id": "session_queue_filters_saved_ids_and_steering_receipts_per_session",
+          "source": "tests/contract/tests/gateway_rust_ui_state.rs",
+          "target": "gateway_rust_ui_state"
         }
-      ],
-      "comparison_only": "partial"
+      ]
     },
     {
       "path": "packages/gateway/src/services/project-state.ts",
@@ -863,7 +867,7 @@
     {
       "path": "packages/gateway/src/services/chat-traces.ts",
       "sha256": "be83c75454b12f3f03820052f13c002ebed8f2910d93db1b89806b98ffc52e2d",
-      "review": "Regression comparison only. Direct thread lookup and team room hints need additional coverage. Read-only SQLite traces: session and independent thread owner filtering (including empty/unowned IDs), missing-resource responses, chronological recent message/activity limits/defaults/floors/caps, optional context/thinking/tool fields, omitted malformed JSON versus explicit parsed null, and visible query failures. Owner-filter mutation fails the same isolation assertion and restoration passes. Focused persisted JSON fields cover finite numbers and well-formed Unicode; legacy overflow literals and lone-surrogate JSON parsing remain unverified. Run on the bounded database worker.",
+      "review": "Compared direct thread selection with and without activities and confirmed that foreign thread IDs and team room hints stay private. Read-only SQLite traces: session and independent thread owner filtering (including empty/unowned IDs), missing-resource responses, chronological recent message/activity limits/defaults/floors/caps, optional context/thinking/tool fields, omitted malformed JSON versus explicit parsed null, and visible query failures. Owner-filter mutation fails the same isolation assertion and restoration passes. Focused persisted JSON fields cover finite numbers and well-formed Unicode; legacy overflow literals and lone-surrogate JSON parsing remain unverified. Run on the bounded database worker.",
       "cases": [
         {
           "id": "traces_enforce_session_and_thread_owner_filters_and_report_missing_chat_uniformly",
@@ -919,9 +923,13 @@
           "id": "search_activity_kind_whitelist_and_database_failures_are_visible",
           "source": "tests/contract/tests/gateway_rust_history.rs",
           "target": "gateway_rust_history"
+        },
+        {
+          "id": "direct_thread_ids_and_team_room_hints_are_visible_only_to_the_owner",
+          "source": "tests/contract/tests/gateway_rust_history.rs",
+          "target": "gateway_rust_history"
         }
-      ],
-      "comparison_only": "partial"
+      ]
     },
     {
       "path": "packages/gateway/src/services/session-search.ts",
@@ -1107,7 +1115,7 @@
     {
       "path": "packages/gateway/src/tools/chat-traces-tools.ts",
       "sha256": "9176cd7313ee643bef155fe12ae179b1b8371313e37db8bd4dbc35d312d5074b",
-      "review": "Regression comparison only. Thread summaries, updated metadata and missing-resource hints need additional coverage. Exact tool metadata and schema-valid native SQLite trace execution; context owner/missing/unowned filters, inclusion flags/limits, exact counts and first-six-thread previews, empty-model formatting and query failures. Missing context owner mutation fails. Registry/consent dispatch integration remains separate.",
+      "review": "Compared thread summaries and missing-resource hints with owner and foreign contexts. The metadata test also checks the two native selectors for an exact tool call. Exact tool metadata and schema-valid native SQLite trace execution; context owner/missing/unowned filters, inclusion flags/limits, exact counts and first-six-thread previews, empty-model formatting and query failures. Missing context owner mutation fails. Registry/consent dispatch integration remains separate.",
       "cases": [
         {
           "id": "preview_text_uses_ecmascript_whitespace_utf16_and_all_budget_boundaries",
@@ -1143,9 +1151,13 @@
           "id": "query_failures_escape_tool_adapter_without_fabricating_success",
           "source": "tests/contract/tests/gateway_rust_conversation_tools.rs",
           "target": "gateway_rust_conversation_tools"
+        },
+        {
+          "id": "trace_tool_keeps_thread_summaries_and_room_guidance_scoped_to_the_context",
+          "source": "tests/contract/tests/gateway_rust_conversation_tools.rs",
+          "target": "gateway_rust_conversation_tools"
         }
-      ],
-      "comparison_only": "partial"
+      ]
     },
     {
       "path": "packages/gateway/src/services/chat-notifications.ts",
@@ -1798,7 +1810,7 @@
     {
       "path": "packages/gateway/src/providers/todo-result.ts",
       "sha256": "0382b0ec231356a54c893a028e8c93517def7673d83626ddf5f44f8ea717de7a",
-      "review": "Regression comparison only. Additional tool aliases and steps payloads need new normalization cases. Native UTF-16 estimates and provider todo normalization with real TypeScript comparisons and restored mutations; see native-context review. Typed JSON/scalar strings define the native boundary.",
+      "review": "Compared aliases, whitespace after run, invalid todo inputs, fallback steps and precedence of an empty todo list. Native UTF-16 estimates and provider todo normalization with real TypeScript comparisons and restored mutations; see native-context review. Typed JSON/scalar strings define the native boundary.",
       "cases": [
         {
           "id": "token_estimates_count_utf16_text_json_and_ceiling_boundaries",
@@ -1829,9 +1841,13 @@
           "id": "undefined_json_and_empty_requests_have_the_source_zero_costs",
           "source": "tests/contract/tests/gateway_rust_context.rs",
           "target": "gateway_rust_context"
+        },
+        {
+          "id": "provider_todos_accept_run_whitespace_and_fall_back_to_valid_steps",
+          "source": "tests/contract/tests/gateway_rust_context.rs",
+          "target": "gateway_rust_context"
         }
-      ],
-      "comparison_only": "partial"
+      ]
     },
     {
       "path": "packages/gateway/src/providers/provider-snapshot.ts",

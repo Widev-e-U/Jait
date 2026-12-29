@@ -112,6 +112,57 @@ fn session_crud_filters_and_cross_session_lookup_use_real_storage() {
     assert_eq!(v["rows"].as_array().unwrap().len(), 1);
 }
 #[test]
+fn session_queue_filters_saved_ids_and_steering_receipts_per_session() {
+    let events = r#"
+        INSERT INTO users(id,username,password_hash,created_at,updated_at)
+            VALUES('u','u','test','now','now');
+        INSERT INTO sessions(id,user_id,created_at,last_active_at,status)
+            VALUES('a','u','now','now','active'),('b','u','now','now','active');
+        INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES
+            ('a',1,'steering','{"queuedMessageId":"received"}',0),
+            ('b',1,'steering','{"queuedMessageId":"other"}',0),
+            ('a',2,'steering','invalid',0);
+    "#;
+    let queue = json!([
+        {"id":" already "},
+        {"id":"alias","steerQueuedMessageId":"already"},
+        {"id":"legacy","steerQueuedMessageId":" received "},
+        {"id":"steer-received"},
+        {"id":"unresolved","steerQueuedMessageId":"other"},
+        {"id":"keep"}
+    ]);
+    let seed = events.to_owned()
+        + &raw(
+            "session",
+            "a",
+            "chat.consumedQueueIds",
+            Some(r#"["already",7]"#),
+        )
+        + &raw("session", "a", "queued_messages", Some(&queue.to_string()));
+    let v = scenario(
+        "session",
+        &seed,
+        json!([
+            {"id":"a","keys":["queued_messages"]},
+            {"op":"set","id":"a","entries":{"queued_messages":queue}},
+            {"id":"a","keys":["queued_messages"]},
+            {"op":"set","id":"b","entries":{"queued_messages":[{"id":"already"}]}},
+            {"id":"b"},
+            {"op":"set","id":"a","entries":{"queued_messages":[{"id":"already"}]}},
+            {"id":"a","keys":["queued_messages"]}
+        ]),
+    );
+    let remaining = json!({"queued_messages":[{"id":"unresolved","steerQueuedMessageId":"other"},{"id":"keep"}]});
+    assert_eq!(v["results"][0], remaining);
+    assert_eq!(v["results"][2], remaining);
+    assert_eq!(
+        v["results"][4],
+        json!({"queued_messages":[{"id":"already"}]})
+    );
+    assert_eq!(v["results"][6], json!({}));
+}
+
+#[test]
 fn legacy_null_invalid_json_scalars_and_updates_match_reference() {
     let mut seed = String::new();
     for (k, v) in [

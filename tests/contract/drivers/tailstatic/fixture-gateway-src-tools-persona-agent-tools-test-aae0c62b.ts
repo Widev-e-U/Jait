@@ -115,6 +115,63 @@ await __jait_hook_736();
 try {
 await (async()=>{
 
+    const { id } = await create(registry, "Developer");
+    const insert = opened.sqlite.prepare("INSERT INTO agent_check_history(user_id,agent_id,outcome) VALUES(?,?,?)");
+    for (let at = 0; at < 12; at++) {
+      insert.run("owner", id, JSON.stringify({ at, trigger: "gateway startup", status: "idle" }));
+    }
+    insert.run("other", id, JSON.stringify({ at: 12, status: "private" }));
+    const inspect = { action: "get", id };
+    const result = await registry.execute("agent.profiles.inspect", inspect, owner);
+    __jait_capture(1, (result.ok));
+    const { agent } = result.data as { agent: { checkHistory: { at: number }[] } };
+    __jait_capture(2, (agent.checkHistory.map(row => row.at)));
+    const foreign = await registry.execute("agent.profiles.inspect", inspect, { ...owner, userId: "other" });
+    __jait_capture(3, (foreign.ok));
+    __jait_capture(4, (foreign.message));
+    __jait_capture(5, (foreign.data));
+    __jait_capture(6, (JSON.stringify(foreign.data)));
+    const listed = await registry.execute("agent.profiles.inspect", { action: "list" }, owner);
+    __jait_capture(7, (JSON.stringify(listed.data)));
+    service.savePersonaAgent("owner", { ...service.getPersonaAgent(id, "owner"), checkHistory: [{ at: 99 }] });
+    __jait_capture(8, (service.getPersonaAgent(id, "owner")));
+
+})();
+
+} finally {
+await __jait_hook_1138();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_59_3": {
+
+
+const owner: ToolContext = { userId: "owner", sessionId: "chat", actionId: "test", requestedBy: "agent", projectRoot: "/tmp" };
+/*__jait_scope_open__*/{
+let opened: Awaited<ReturnType<typeof openDatabase>>;
+let service: ThreadService;
+let registry: ToolRegistry;
+const create = async (r: ToolRegistry, name: string) => {
+    const result = await r.execute("agent.profiles", { action: "create", profile: { name, providerId: "codex", role: "Developer", skillIds: ["coding"] } }, owner);
+    __jait_capture(0, (result.ok));
+    return (result.data as any).agent;
+  };
+const __jait_hook_736 = async () => {
+    opened = await openDatabase(":memory:");
+    migrateDatabase(opened.sqlite);
+    service = new ThreadService(opened.db);
+    registry = new ToolRegistry();
+    const deps = { threadService: service, providerAvailable: (id: string) => id === "codex" };
+    registry.register(createPersonaAgentTool(deps));
+    registry.register(createPersonaAgentInspectTool(deps));
+  };
+const __jait_hook_1138 = () => opened.sqlite.close();
+await __jait_hook_736();
+try {
+await (async()=>{
+
     const agent = await create(registry, "Developer");
     for (const action of ["get", "update", "delete"]) {
       const result = await registry.execute("agent.profiles", { action, id: agent.id, profile: { name: "stolen" } }, { ...owner, userId: "other" });
@@ -136,7 +193,7 @@ await __jait_hook_1138();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_50_3": {
+case "tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_72_3": {
 
 
 const owner: ToolContext = { userId: "owner", sessionId: "chat", actionId: "test", requestedBy: "agent", projectRoot: "/tmp" };
@@ -185,7 +242,7 @@ await __jait_hook_1138();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_64_3": {
+case "tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_86_3": {
 
 
 const owner: ToolContext = { userId: "owner", sessionId: "chat", actionId: "test", requestedBy: "agent", projectRoot: "/tmp" };

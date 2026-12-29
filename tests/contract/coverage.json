@@ -11,10 +11,10 @@
   ],
   "summary": {
     "test_files": 503,
-    "test_declarations": 4461,
+    "test_declarations": 4463,
     "runtime_source_files": 540,
     "source_files_without_direct_test_import": 157,
-    "rust_verified_declarations": 1025,
+    "rust_verified_declarations": 1026,
     "retained_test_files": 2,
     "retained_test_declarations": 2
   },
@@ -64085,7 +64085,7 @@
     },
     {
       "path": "packages/gateway/src/tools/catalog-tools.test.ts",
-      "fingerprint": "7231d3caf846e2bd",
+      "fingerprint": "d12a65a7d667975e",
       "lane": "http-tools-config",
       "direct_source_imports": [
         "packages/gateway/src/routes/mcp-server.ts",
@@ -64093,7 +64093,7 @@
         "packages/gateway/src/tools/contracts.ts",
         "packages/gateway/src/tools/registry.ts"
       ],
-      "declaration_count": 8,
+      "declaration_count": 9,
       "cases": [
         {
           "id": "packages/gateway/src/tools/catalog-tools.test.ts:15:3",
@@ -64141,6 +64141,20 @@
           "id": "packages/gateway/src/tools/catalog-tools.test.ts:55:3",
           "line": 55,
           "column": 3,
+          "name": "finds the account tools for speaker renewal and respects availability",
+          "suite": [
+            "live Jait capability catalog"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/catalog-tools.test.ts:75:3",
+          "line": 75,
+          "column": 3,
           "name": "offers setup links and excludes tool schemas until the account is connected and allowed",
           "suite": [
             "live Jait capability catalog"
@@ -64152,8 +64166,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/catalog-tools.test.ts:79:3",
-          "line": 79,
+          "id": "packages/gateway/src/tools/catalog-tools.test.ts:99:3",
+          "line": 99,
           "column": 3,
           "name": "does not advertise hidden core tools to MCP and attaches trusted page links to results",
           "suite": [
@@ -64166,8 +64180,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/catalog-tools.test.ts:94:3",
-          "line": 94,
+          "id": "packages/gateway/src/tools/catalog-tools.test.ts:114:3",
+          "line": 114,
           "column": 3,
           "name": "paginates live tools and preserves JSON when a tool schema is larger than the MCP limit",
           "suite": [
@@ -64180,8 +64194,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/catalog-tools.test.ts:113:3",
-          "line": 113,
+          "id": "packages/gateway/src/tools/catalog-tools.test.ts:133:3",
+          "line": 133,
           "column": 3,
           "name": "reports tools that no Jait page advertises so coverage gaps stay visible",
           "suite": [
@@ -64194,8 +64208,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/catalog-tools.test.ts:127:3",
-          "line": 127,
+          "id": "packages/gateway/src/tools/catalog-tools.test.ts:147:3",
+          "line": 147,
           "column": 3,
           "name": "drops excess schemas instead of truncating JSON when a payload exceeds the budget",
           "suite": [
@@ -68388,7 +68402,7 @@
     },
     {
       "path": "packages/gateway/src/tools/persona-agent-tools.test.ts",
-      "fingerprint": "e1af141d9128158a",
+      "fingerprint": "a671d71159927e5d",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/db/index.ts",
@@ -68398,7 +68412,7 @@
         "packages/gateway/src/tools/persona-agent-tools.ts",
         "packages/gateway/src/tools/registry.ts"
       ],
-      "declaration_count": 4,
+      "declaration_count": 5,
       "cases": [
         {
           "id": "packages/gateway/src/tools/persona-agent-tools.test.ts:29:3",
@@ -68415,17 +68429,17 @@
             {
               "id": "tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_29_3",
               "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/26143582-1bfe-489e-8306-bab5b86776e3/report.json"
+              "report": ".jait/artifacts/contracts/104ed3fb-fc7e-4736-8515-4caf2db72816/report.json"
             }
           ],
           "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: shares persistence with the page and preserves omitted fields during updates.\nThe original execution body and referenced lexical helper/hook bodies match the fixture after replacing comparisons with semantic assertion signatures. Each original comparison is bound to the same matcher, negation, actual expression and literal/original expected expression. Normalized body SHA-256: 915c32514d51815102dfd1d462ba0bb54cfb9e97b8c256971133bf442f6ed7cc.\n4 source assertion site(s); observed repetition counts by Rust slot: [1, 1, 1, 1]. Every site executed at least once, every repeated comparison passed, and peer completion was observed. Repetitions follow unchanged original loops/callbacks; no new fixed repetition requirement replaces an original predicate.\nOriginal comparisons:\n[0] expect(result.ok).toBe(true)\n[1] expect(changed.ok).toBe(true)\n[2] expect(service.getPersonaAgent(agent.id, \"owner\")).toMatchObject({ name: \"Developer\", role: \"Developer\", skillIds: [\"coding\"], paused: true })\n[3] expect((listed.data as any).agents).toHaveLength(1)\nSetup consists of 5 preserved lexical declaration/effect(s), in matched initialization order. 2 hook(s) retain their original callbacks, awaited setup order and finally cleanup. beforeAll/afterAll run once for this isolated declaration. Original setup text and hashes are in the structural review. Module imports and bindings match; bare package imports resolve from the original test workspace. Type-only imports are distinguished from runtime imports. Every expected operand is a source literal preserved in Rust; the peer captures actual operands only.\nTransport/domain review: structural comparisons are exercised on guarded plain data, ordered dense arrays and primitives; unsupported prototypes, getters, custom JSON, marker collisions and symbol keys are excluded. Dynamic identity cases remain pending. Static object/array/string-containing and primitive-constructor predicates preserve their source asymmetric matcher expressions; constructors cannot be locally shadowed. Promise resolution/rejection mode and original module location are retained. Simple regex literals are separately checked against their finite ASCII text-pattern language, with flags preserved; broader regex operators remain pending. Exception comparisons in this batch are limited to observed throwing/message semantics; unsupported exception representations remain pending. Type/definedness-only captures retain only the information their source predicate needs.\nReal Vitest and the Rust comparator agree on every observation and reject an opposing counterexample per observation (wire-summary.json). Fixture mocks reuse @vitest/spy, clocks use the shared Sinon adapter, and no module mocks/hoisted factories receive blanket credit. The existing injected-response shim supplies Node-compatible Fastify writableEnded semantics.\nEvidence: .jait/artifacts/parity-setup/focused-runs/tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_29_3/result.json and fresh full source-bound translated report. This is reference-test predicate equivalence for reviewed fixture domains, not independent application correctness or a Rust gateway runtime port."
+          "parity_review": "Compared an update and a subsequent list with persisted profile fields, including omitted skills and role. The fixture executes the TypeScript registry and service on a disposable SQLite database. Rust checks the recorded values in the original order. This mapping covers the reference test assertions only."
         },
         {
           "id": "packages/gateway/src/tools/persona-agent-tools.test.ts:37:3",
           "line": 37,
           "column": 3,
-          "name": "rejects foreign profiles, missing identity, unavailable providers, and invalid nested configuration",
+          "name": "only exposes recent self-checks on an owner's individual inspection",
           "suite": [
             "Agents-page tools"
           ],
@@ -68436,15 +68450,36 @@
             {
               "id": "tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_37_3",
               "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/26143582-1bfe-489e-8306-bab5b86776e3/report.json"
+              "report": ".jait/artifacts/contracts/104ed3fb-fc7e-4736-8515-4caf2db72816/report.json"
             }
           ],
           "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: rejects foreign profiles, missing identity, unavailable providers, and invalid nested configuration.\nThe original execution body and referenced lexical helper/hook bodies match the fixture after replacing comparisons with semantic assertion signatures. Each original comparison is bound to the same matcher, negation, actual expression and literal/original expected expression. Normalized body SHA-256: f20f068a49c798647ed58a6beb8eead9b4c116c858a99759e119371a3d4f80c1.\n5 source assertion site(s); observed repetition counts by Rust slot: [1, 3, 1, 4, 1]. Every site executed at least once, every repeated comparison passed, and peer completion was observed. Repetitions follow unchanged original loops/callbacks; no new fixed repetition requirement replaces an original predicate.\nOriginal comparisons:\n[0] expect(result.ok).toBe(true)\n[1] expect(result.ok).toBe(false)\n[2] expect((await registry.execute(\"agent.profiles.inspect\", { action: \"list\" }, { ...owner, userId: undefined })).ok).toBe(false)\n[3] expect(result.ok).toBe(false)\n[4] expect(service.getPersonaAgent(agent.id, \"owner\")?.name).toBe(\"Developer\")\nSetup consists of 5 preserved lexical declaration/effect(s), in matched initialization order. 2 hook(s) retain their original callbacks, awaited setup order and finally cleanup. beforeAll/afterAll run once for this isolated declaration. Original setup text and hashes are in the structural review. Module imports and bindings match; bare package imports resolve from the original test workspace. Type-only imports are distinguished from runtime imports. Every expected operand is a source literal preserved in Rust; the peer captures actual operands only.\nTransport/domain review: structural comparisons are exercised on guarded plain data, ordered dense arrays and primitives; unsupported prototypes, getters, custom JSON, marker collisions and symbol keys are excluded. Dynamic identity cases remain pending. Static object/array/string-containing and primitive-constructor predicates preserve their source asymmetric matcher expressions; constructors cannot be locally shadowed. Promise resolution/rejection mode and original module location are retained. Simple regex literals are separately checked against their finite ASCII text-pattern language, with flags preserved; broader regex operators remain pending. Exception comparisons in this batch are limited to observed throwing/message semantics; unsupported exception representations remain pending. Type/definedness-only captures retain only the information their source predicate needs.\nReal Vitest and the Rust comparator agree on every observation and reject an opposing counterexample per observation (wire-summary.json). Fixture mocks reuse @vitest/spy, clocks use the shared Sinon adapter, and no module mocks/hoisted factories receive blanket credit. The existing injected-response shim supplies Node-compatible Fastify writableEnded semantics.\nEvidence: .jait/artifacts/parity-setup/focused-runs/tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_37_3/result.json and fresh full source-bound translated report. This is reference-test predicate equivalence for reviewed fixture domains, not independent application correctness or a Rust gateway runtime port."
+          "parity_review": "Checked the ten most recent entries in reverse order with twelve owner entries and one foreign entry. Verified missing-profile behavior, omission of history from lists and rejection of caller-supplied history during persistence. The fixture executes the TypeScript registry and service on a disposable SQLite database. Rust checks the recorded values in the original order. This mapping covers the reference test assertions only."
         },
         {
-          "id": "packages/gateway/src/tools/persona-agent-tools.test.ts:50:3",
-          "line": 50,
+          "id": "packages/gateway/src/tools/persona-agent-tools.test.ts:59:3",
+          "line": 59,
+          "column": 3,
+          "name": "rejects foreign profiles, missing identity, unavailable providers, and invalid nested configuration",
+          "suite": [
+            "Agents-page tools"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "verified",
+          "rust_cases": [
+            {
+              "id": "tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_59_3",
+              "source": "tests/contract/tests/tail_static.rs",
+              "report": ".jait/artifacts/contracts/104ed3fb-fc7e-4736-8515-4caf2db72816/report.json"
+            }
+          ],
+          "boundary": "public-behavior-or-isolated-protocol-fixture",
+          "parity_review": "Checked get, update and delete with a different owner. Compared missing identity, unavailable provider and invalid nested fields, then verified the saved name. The fixture executes the TypeScript registry and service on a disposable SQLite database. Rust checks the recorded values in the original order. This mapping covers the reference test assertions only."
+        },
+        {
+          "id": "packages/gateway/src/tools/persona-agent-tools.test.ts:72:3",
+          "line": 72,
           "column": 3,
           "name": "validates reporting lines and detaches reports and threads on deletion",
           "suite": [
@@ -68455,17 +68490,17 @@
           "status": "verified",
           "rust_cases": [
             {
-              "id": "tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_50_3",
+              "id": "tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_72_3",
               "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/26143582-1bfe-489e-8306-bab5b86776e3/report.json"
+              "report": ".jait/artifacts/contracts/104ed3fb-fc7e-4736-8515-4caf2db72816/report.json"
             }
           ],
           "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: validates reporting lines and detaches reports and threads on deletion.\nThe original execution body and referenced lexical helper/hook bodies match the fixture after replacing comparisons with semantic assertion signatures. Each original comparison is bound to the same matcher, negation, actual expression and literal/original expected expression. Normalized body SHA-256: 97fefd27b2a2b532e12ecd6c0185a07672e51d87b6718180fd89f1dcf124d007.\n8 source assertion site(s); observed repetition counts by Rust slot: [2, 1, 1, 1, 1, 1, 1, 1]. Every site executed at least once, every repeated comparison passed, and peer completion was observed. Repetitions follow unchanged original loops/callbacks; no new fixed repetition requirement replaces an original predicate.\nOriginal comparisons:\n[0] expect(result.ok).toBe(true)\n[1] expect((await setManager(worker.id, lead.id)).ok).toBe(true)\n[2] expect((await setManager(lead.id, worker.id)).ok).toBe(false)\n[3] expect((await setManager(worker.id, worker.id)).ok).toBe(false)\n[4] expect((await setManager(worker.id, null)).ok).toBe(true)\n[5] expect((await registry.execute(\"agent.profiles\", { action: \"delete\", id: lead.id }, owner)).ok).toBe(true)\n[6] expect(service.getPersonaAgent(worker.id, \"owner\")?.reportsToId).toBeNull()\n[7] expect(service.getById(thread.id)?.personaAgentId).toBeNull()\nSetup consists of 5 preserved lexical declaration/effect(s), in matched initialization order. 2 hook(s) retain their original callbacks, awaited setup order and finally cleanup. beforeAll/afterAll run once for this isolated declaration. Original setup text and hashes are in the structural review. Module imports and bindings match; bare package imports resolve from the original test workspace. Type-only imports are distinguished from runtime imports. Every expected operand is a source literal preserved in Rust; the peer captures actual operands only.\nTransport/domain review: structural comparisons are exercised on guarded plain data, ordered dense arrays and primitives; unsupported prototypes, getters, custom JSON, marker collisions and symbol keys are excluded. Dynamic identity cases remain pending. Static object/array/string-containing and primitive-constructor predicates preserve their source asymmetric matcher expressions; constructors cannot be locally shadowed. Promise resolution/rejection mode and original module location are retained. Simple regex literals are separately checked against their finite ASCII text-pattern language, with flags preserved; broader regex operators remain pending. Exception comparisons in this batch are limited to observed throwing/message semantics; unsupported exception representations remain pending. Type/definedness-only captures retain only the information their source predicate needs.\nReal Vitest and the Rust comparator agree on every observation and reject an opposing counterexample per observation (wire-summary.json). Fixture mocks reuse @vitest/spy, clocks use the shared Sinon adapter, and no module mocks/hoisted factories receive blanket credit. The existing injected-response shim supplies Node-compatible Fastify writableEnded semantics.\nEvidence: .jait/artifacts/parity-setup/focused-runs/tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_50_3/result.json and fresh full source-bound translated report. This is reference-test predicate equivalence for reviewed fixture domains, not independent application correctness or a Rust gateway runtime port."
+          "parity_review": "Compared manager changes, reporting cycles, self-reporting and detachment of both a report and a thread on deletion. The fixture executes the TypeScript registry and service on a disposable SQLite database. Rust checks the recorded values in the original order. This mapping covers the reference test assertions only."
         },
         {
-          "id": "packages/gateway/src/tools/persona-agent-tools.test.ts:64:3",
-          "line": 64,
+          "id": "packages/gateway/src/tools/persona-agent-tools.test.ts:86:3",
+          "line": 86,
           "column": 3,
           "name": "keeps inspection read-only and mutations outside Ask mode",
           "suite": [
@@ -68476,13 +68511,13 @@
           "status": "verified",
           "rust_cases": [
             {
-              "id": "tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_64_3",
+              "id": "tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_86_3",
               "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/0e0a08a4-4a92-4717-ac72-fc6e7d5e378f/report.json"
+              "report": ".jait/artifacts/contracts/104ed3fb-fc7e-4736-8515-4caf2db72816/report.json"
             }
           ],
           "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: keeps inspection read-only and mutations outside Ask mode.\nThe original execution body and referenced lexical helper/hook bodies match the fixture after replacing comparisons with semantic assertion signatures. Each original comparison is bound to the same matcher, negation, actual expression and literal/original expected expression. Normalized body SHA-256: 461837a1bef6b54a12f5ae7d4b80778b3476a1a3c2849aa04ec34ce5d3ef9d5e.\n5 source assertion site(s); observed repetition counts by Rust slot: [0, 1, 1, 1, 1]. Every reachable site executed at least once, every observed comparison passed, and peer completion was observed. Zero-count optional slots belong exclusively to lexically unreferenced helpers, proven by unused-assertion-helpers.mjs: identifier references retain aliases, callback arguments, lifecycle hooks, initialization effects and exports; ambiguous scopes and dynamic lookup fail closed. Each omitted slot and its enclosing helper source range are recorded in combined-selected.json. This does not certify an unexecuted conditional assertion in a reachable function. Repetitions follow unchanged original loops/callbacks; no new fixed repetition requirement replaces an original predicate.\nOriginal comparisons:\n[0] expect(result.ok).toBe(true)\n[1] expect(ASK_MODE_TOOLS.has(\"agent.profiles.inspect\")).toBe(true)\n[2] expect(ASK_MODE_TOOLS.has(\"agent.profiles\")).toBe(false)\n[3] expect(MUTATING_TOOLS.has(\"agent.profiles\")).toBe(true)\n[4] expect((await registry.execute(\"agent.profiles.inspect\", { action: \"delete\", id: \"x\" }, owner)).ok).toBe(false)\nSetup consists of 5 preserved lexical declaration/effect(s), in matched initialization order. 2 hook(s) retain their original callbacks, awaited setup order and finally cleanup. beforeAll/afterAll run once for this isolated declaration. Original setup text and hashes are in the structural review. Module imports and bindings match; bare package imports resolve from the original test workspace. Type-only imports are distinguished from runtime imports. Every expected operand is a source literal preserved in Rust; the peer captures actual operands only.\nTransport/domain review: structural comparisons are exercised on guarded plain data, ordered dense arrays and primitives; unsupported prototypes, getters, custom JSON, marker collisions and symbol keys are excluded. Dynamic object identity cases remain pending. Type-only declarations have no runtime execution. Temporary-root substitutions are allowed only for unshadowed node:os tmpdir() calls in unshadowed node:path join/resolve positions; the peer fixture root is verified to be the project artifact fixture directory. This review preserves filesystem behavior relative to the disposable root; it does not establish equivalence of distinct filesystems or host-wide temporary-directory permissions. Static object/array/string-containing and primitive-constructor predicates preserve their source asymmetric matcher expressions; constructors cannot be locally shadowed. Promise resolution/rejection mode and original module location are retained. Simple regex literals are separately checked against their finite ASCII text-pattern language, with flags preserved; broader regex operators remain pending. Exception comparisons in this batch are limited to observed throwing/message semantics; unsupported exception representations remain pending. Type/definedness-only captures retain only the information their source predicate needs.\nReal Vitest and the Rust comparator agree on every observation and reject an opposing counterexample per observation (wire-summary.json). Fixture mocks reuse @vitest/spy, clocks use the shared Sinon adapter, and no module mocks/hoisted factories receive blanket credit. The existing injected-response shim supplies Node-compatible Fastify writableEnded semantics.\nEvidence: .jait/artifacts/parity-resume/focused-runs/tailstatic_packages_gateway_src_tools_persona_agent_tools_test_ts_64_3/result.json and fresh full source-bound translated report. This is reference-test predicate equivalence for reviewed fixture domains, not independent application correctness or a Rust gateway runtime port."
+          "parity_review": "Checked the read-only and mutating tool sets and verified that inspection rejects deletion. The fixture executes the TypeScript registry and service on a disposable SQLite database. Rust checks the recorded values in the original order. This mapping covers the reference test assertions only."
         }
       ]
     },
@@ -80444,7 +80479,7 @@
     },
     {
       "path": "packages/gateway/src/db/migrations.ts",
-      "fingerprint": "c1ed8c8efaea045a",
+      "fingerprint": "bde47c0a4ae7a326",
       "lane": "storage-scheduler",
       "direct_test_references": [
         "packages/gateway/src/db/onboarding.test.ts",
@@ -90138,7 +90173,7 @@
     },
     {
       "path": "packages/gateway/src/services/threads.ts",
-      "fingerprint": "652b92db31c964e3",
+      "fingerprint": "035fbb636196fece",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/pr-state.test.ts",
@@ -92758,7 +92793,7 @@
     },
     {
       "path": "packages/gateway/src/tools/persona-agent-tools.ts",
-      "fingerprint": "d3d3efa0e45131fc",
+      "fingerprint": "52853ebbaff0b0a0",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/tools/persona-agent-tools.test.ts"
@@ -92768,30 +92803,30 @@
         {
           "id": "internal.sourcereview.persona-tool-read-and-inspect",
           "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/contracts/source-review-2e92b851-90d7-4b5b-9791-fb9d66f27f90/report.json"
+          "report": ".jait/artifacts/contracts/source-review-9b172d6f-eb88-43dd-82c7-40830d983f1b/report.json"
         },
         {
           "id": "internal.sourcereview.persona-tool-id-and-shape-validation",
           "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/contracts/source-review-2e92b851-90d7-4b5b-9791-fb9d66f27f90/report.json"
+          "report": ".jait/artifacts/contracts/source-review-9b172d6f-eb88-43dd-82c7-40830d983f1b/report.json"
         },
         {
           "id": "internal.sourcereview.persona-tool-create-defaults-and-update-preservation",
           "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/contracts/source-review-2e92b851-90d7-4b5b-9791-fb9d66f27f90/report.json"
+          "report": ".jait/artifacts/contracts/source-review-9b172d6f-eb88-43dd-82c7-40830d983f1b/report.json"
         },
         {
           "id": "internal.sourcereview.persona-tool-delete-and-provider-denial",
           "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/contracts/source-review-2e92b851-90d7-4b5b-9791-fb9d66f27f90/report.json"
+          "report": ".jait/artifacts/contracts/source-review-9b172d6f-eb88-43dd-82c7-40830d983f1b/report.json"
         },
         {
           "id": "internal.sourcereview.persona-tool-save-failure",
           "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/contracts/source-review-2e92b851-90d7-4b5b-9791-fb9d66f27f90/report.json"
+          "report": ".jait/artifacts/contracts/source-review-9b172d6f-eb88-43dd-82c7-40830d983f1b/report.json"
         }
       ],
-      "gap": "Existing direct imports do not establish Rust behavioral parity.",
+      "gap": "Reviewed reference runtime behavior; native migration and wider acceptance gates remain separate.",
       "parity_review": "Checks authenticated per-user list/get/delete, read-only inspect gating, missing/oversized IDs, shared schema rejection, create defaults and server-owned ID, omitted-field preservation and explicit null clearing, provider denial and save errors. Profile persistence/relationships and actual provider availability remain service boundaries; no real profile is changed. Executable review: tests/contract/source-reviews.json; Rust-owned cases and assertion-failing source mutation with restored pass: tests/contract/tests/source_review.rs. Reference source runtime coverage only; native implementation and broader migration acceptance remain separate."
     },
     {
