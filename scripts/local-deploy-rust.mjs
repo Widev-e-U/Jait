@@ -21,7 +21,7 @@ import {
   readFileSync,
   realpathSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
+import { availableParallelism, freemem, homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validatePackage, waitForVersion } from '../packages/gateway/bin/safe-update.mjs';
@@ -46,11 +46,10 @@ import {
   userSystemdConfigDir,
 } from './local-deploy.mjs';
 import { readGatewayIdentity, verifyGatewayIdentity } from './local-deploy-identity.mjs';
-import { rustBuildCommand, rustcQueueEnv } from '../packages/gateway-rust/tooling/rust-build-queue.mjs';
+import { ownerCheckout, rustBuildCommand, rustcQueueEnv } from '../packages/gateway-rust/tooling/rust-build-queue.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const DEPLOY_DIR = join(ROOT, '.jait/artifacts/local-deploy');
-const RUST_TARGET_DIR = join(ROOT, '.jait/artifacts/gateway-rust-target');
 const IGNORED = new Set(['.git', '.jait', 'node_modules']);
 const RUST_BIN_REL = RUST_RELEASE_BINARY;
 const FRONTEND_WATCH_PATHS = Object.freeze([
@@ -475,21 +474,58 @@ export function rustBuildCargoArgs(manifest, env = process.env) {
   return { args, profile, cargoEnv: { CARGO_INCREMENTAL: '1' } };
 }
 
-async function buildRustGatewayBinary(workspace, runDir, stagedPath) {
-  await fs.mkdir(RUST_TARGET_DIR, { recursive: true });
+export function rustDeployJobs(cpus = availableParallelism(), bytes = process.availableMemory?.() ?? freemem()) {
+  // Reserve 7 GiB for jait_gateway and budget 1 GiB per dependency worker.
+  return Math.max(1, Math.min(8, cpus - 1, Math.floor(bytes / 2 ** 30) - 7));
+}
+
+export function rustDeployCache(root, env = process.env) {
+  // Share intermediates under the same owner as the build queue. Keep Cargo's
+  // final output checkout-local so another build cannot replace it before staging.
+  return {
+    CARGO_TARGET_DIR: join(root, '.jait/artifacts/gateway-rust-target'),
+    CARGO_BUILD_BUILD_DIR: join(ownerCheckout(root, {}), '.jait/artifacts/local-deploy/cargo-build'),
+    CARGO_BUILD_JOBS: env.CARGO_BUILD_JOBS ?? String(rustDeployJobs()),
+  };
+}
+
+// A checkout-local timestamp history can make a changed file look older
+// than another worktree's build. Keep snapshot and build order identical.
+export async function lockRustDeployInputs(root) {
+  const directory = dirname(rustDeployCache(root).CARGO_BUILD_BUILD_DIR);
+  await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+  const lock = await fs.open(join(directory, 'cargo-inputs.lock'), 'a', 0o600);
+  try {
+    // Linux flock remains attached to our open descriptor after flock exits.
+    execFileSync('flock', ['-n', '-E', '73', '3'], {
+      stdio: ['ignore', 'ignore', 'pipe', lock.fd],
+    });
+    return {
+      cacheManifest: join(directory, 'cargo-inputs.json'),
+      release: () => lock.close(),
+    };
+  } catch (error) {
+    await lock.close();
+    if (error.status === 73) throw new Error('Another Rust deployment is preparing or building this repository');
+    throw error;
+  }
+}
+
+export async function buildRustGatewayBinary(workspace, runDir, stagedPath) {
+  const cache = rustDeployCache(ROOT);
+  await fs.mkdir(cache.CARGO_TARGET_DIR, { recursive: true });
   const cargo = resolveCargoBinary();
   const manifest = join(workspace, 'packages/gateway-rust/Cargo.toml');
   const logPath = join(runDir, 'rust-gateway-build.log');
   const { args: cargoArgs, profile, cargoEnv } = rustBuildCargoArgs(manifest, process.env);
-  console.log(`[local-deploy-rust] rust-gateway-build (cargo ${profile}, incremental=${cargoEnv.CARGO_INCREMENTAL}); log: ${logPath}`);
+  console.log(`[local-deploy-rust] rust-gateway-build (cargo ${profile}, incremental=${cargoEnv.CARGO_INCREMENTAL}, jobs=${cache.CARGO_BUILD_JOBS}); log: ${logPath}`);
 
   const baseEnv = {
     ...process.env,
     PATH: `${join(homedir(), '.cargo/bin')}:${process.env.PATH ?? ''}`,
     JAIT_RUST_BUILD_QUEUE_ROOT: ROOT,
-    CARGO_TARGET_DIR: RUST_TARGET_DIR,
+    ...cache,
     ...cargoEnv,
-    CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? '2',
     CARGO_TERM_PROGRESS_WHEN: 'never',
     CARGO_TERM_COLOR: 'never',
   };
@@ -1091,6 +1127,7 @@ export async function main(argv = process.argv.slice(2)) {
     });
   };
 
+  let inputs;
   try {
     const unit = 'jait-gateway.service';
     const service = await serviceInfo(unit);
@@ -1112,9 +1149,8 @@ export async function main(argv = process.argv.slice(2)) {
     const baseRuntime = resolveBaseRuntime(service);
     await fs.rm(workspace, { recursive: true, force: true });
     const cache = join(BASE, 'verification-cache');
-    const provenance = await snapshotSource(ROOT, workspace, {
-      cacheManifest: join(cache, 'source-snapshot.json'),
-    });
+    inputs = await lockRustDeployInputs(ROOT);
+    const provenance = await snapshotSource(ROOT, workspace, { cacheManifest: inputs.cacheManifest });
     try {
       await fs.rename(cache, join(workspace, '.jait'));
     } catch (e) {
@@ -1136,6 +1172,8 @@ export async function main(argv = process.argv.slice(2)) {
 
     const stagedRustBin = join(runDir, 'staged-jait-gateway');
     const rustBinarySha256 = await buildRustGatewayBinary(workspace, runDir, stagedRustBin);
+    await inputs.release();
+    inputs = undefined;
 
     let proof;
     await verifyRustBuild({
@@ -1266,6 +1304,7 @@ export async function main(argv = process.argv.slice(2)) {
         console.error(`[local-deploy-rust] Cache cleanup: ${e.message}`);
       }
     }
+    await inputs?.release();
     if (!handedOff) await fs.rm(join(BASE, 'lock'), { recursive: true, force: true });
   }
 }

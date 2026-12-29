@@ -10,6 +10,23 @@ It records a local build ID, original commit and source fingerprint instead.
 
 With Rust running on Linux, use `./scripts/deploy-rust.sh --restart-rust`.
 Local Rust deployments default to debug for faster rebuilds. Set `JAIT_RUST_BUILD_PROFILE=release` for an optimized binary. Both profiles force `CARGO_INCREMENTAL=1` even if your shell disables it. Each profile warms its own cache.
+
+Linked Git worktrees share Cargo intermediates in the main checkout’s
+`.jait/artifacts/local-deploy/cargo-build`. Each worktree keeps its own output
+binary. The build queue still serializes heavy gateway builds. By default the
+deploy script leaves one CPU free, reserves 7 GiB for the gateway and allows
+one worker per remaining GiB, with a minimum of one and a maximum of eight.
+Set `CARGO_BUILD_JOBS` to override the worker count.
+
+The first deployment records file hashes, modes and timestamps in
+`cargo-inputs.json` beside `cargo-build`. Later deployments restore timestamps
+for unchanged files, even in a new linked checkout. Cargo decides which
+packages and dependents to rebuild. A web-only edit can reuse the Rust binary.
+Changes to compiler settings, profiles, symlinks or embedded assets can trigger
+more work. Removing the history or cache makes the next build slower.
+Only one linked deployment can prepare and build at a time. If another is
+busy, retry after staging finishes. Verification still runs on every deploy.
+
 The build runs online. A detached activation stops the gateway briefly for
 the isolated Rust health check, then activates the verified build. If the
 check fails before publication, the previous service starts again. After

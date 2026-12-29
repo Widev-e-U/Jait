@@ -14,11 +14,14 @@ import {
   publishStagedRustRelease,
   runtimeTreeDigestExcludingBinary,
   rustBuildCargoArgs,
+  lockRustDeployInputs,
+  rustDeployCache,
+  rustDeployJobs,
   rustVerificationSteps,
   sha256File,
   verifyRustBuild,
 } from './local-deploy-rust.mjs';
-import { runLogged } from './local-deploy.mjs';
+import { runLogged, snapshotSource } from './local-deploy.mjs';
 import {
   GatewaySwitchController,
   RUST_RELEASE_BINARY,
@@ -33,6 +36,81 @@ async function fixture(t) {
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   return root;
 }
+
+test('Rust deploy concurrency respects CPU and memory headroom', () => {
+  const GiB = 2 ** 30;
+  assert.equal(rustDeployJobs(1, 32 * GiB), 1);
+  assert.equal(rustDeployJobs(16, 6 * GiB), 1);
+  assert.equal(rustDeployJobs(16, 12 * GiB), 5);
+  assert.equal(rustDeployJobs(4, 32 * GiB), 3);
+  assert.equal(rustDeployJobs(64, 128 * GiB), 8);
+});
+
+test('linked deployments share compiler intermediates and stage separate binaries', async (t) => {
+  const root = await fs.realpath(await fixture(t));
+  const linked = join(root, 'linked');
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+  git('init', '-q');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+    'commit', '--no-gpg-sign', '--allow-empty', '-qm', 'fixture');
+  git('worktree', 'add', '-q', '--detach', linked, 'HEAD');
+  const main = rustDeployCache(root, {});
+  const other = rustDeployCache(linked, { CARGO_BUILD_JOBS: '2' });
+  assert.equal(other.CARGO_BUILD_JOBS, '2');
+  assert.equal(main.CARGO_BUILD_BUILD_DIR, join(root, '.jait/artifacts/local-deploy/cargo-build'));
+  assert.equal(other.CARGO_BUILD_BUILD_DIR, main.CARGO_BUILD_BUILD_DIR);
+  assert.notEqual(other.CARGO_TARGET_DIR, main.CARGO_TARGET_DIR);
+  const unrelated = await fixture(t);
+  assert.notEqual(rustDeployCache(unrelated).CARGO_BUILD_BUILD_DIR, main.CARGO_BUILD_BUILD_DIR);
+});
+
+test('linked Rust snapshots reuse local packages and detect backdated edits', {
+  skip: process.platform !== 'linux',
+}, async (t) => {
+  const base = await fs.realpath(await fixture(t));
+  const repo = join(base, 'repo'), linked = join(base, 'linked');
+  await fs.mkdir(join(repo, 'src'), { recursive: true });
+  await fs.mkdir(join(repo, 'helper/src'), { recursive: true });
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  git('init', '-q');
+  await fs.writeFile(join(repo, '.gitignore'), '.jait/\n');
+  await fs.writeFile(join(repo, 'Cargo.toml'),
+    '[package]\nname="app"\nversion="0.1.0"\nedition="2021"\n[dependencies]\nhelper={path="helper"}\n');
+  await fs.writeFile(join(repo, 'helper/Cargo.toml'), '[package]\nname="helper"\nversion="0.1.0"\nedition="2021"\n');
+  await fs.writeFile(join(repo, 'helper/src/lib.rs'), 'pub const VALUE: u32 = 1;');
+  const program = n => 'fn main(){println!("{}", helper::VALUE + ' + n + ');}';
+  await fs.writeFile(join(repo, 'src/main.rs'), program(0));
+  git('add', '.');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+    'commit', '--no-gpg-sign', '-qm', 'fixture');
+  git('worktree', 'add', '-q', '--detach', linked, 'HEAD');
+  const build = async root => {
+    const inputs = await lockRustDeployInputs(root);
+    try {
+      await assert.rejects(lockRustDeployInputs(linked), /Another Rust deployment/);
+      const cwd = await fs.mkdtemp(join(base, 'snapshot-'));
+      await snapshotSource(root, cwd, { cacheManifest: inputs.cacheManifest });
+      const output = execFileSync('cargo', ['build', '--offline', '--message-format=json'], {
+        cwd, encoding: 'utf8', timeout: 30000, stdio: 'pipe',
+        env: { ...process.env, ...rustDeployCache(root), CARGO_INCREMENTAL: '1' },
+      });
+      const records = output.trim().split('\n').map(line => JSON.parse(line));
+      const app = records.find(r => r.executable);
+      const helper = records.find(r => r.target?.name === 'helper');
+      return [helper.fresh, app.fresh, execFileSync(app.executable, { encoding: 'utf8' }).trim()];
+    } finally {
+      await inputs.release();
+    }
+  };
+  assert.deepEqual(await build(repo), [false, false, '1']);
+  await fs.writeFile(join(linked, 'web.txt'), 'web edit');
+  assert.deepEqual(await build(linked), [true, true, '1']);
+  const edited = join(linked, 'src/main.rs');
+  await fs.writeFile(edited, program(1));
+  await fs.utimes(edited, 1, 1);
+  assert.deepEqual(await build(linked), [true, false, '2']);
+  assert.deepEqual(await build(repo), [true, false, '1']);
+});
 
 test('local Rust builds default to debug and always enable incremental compilation', () => {
   const manifest = '/repo/packages/gateway-rust/Cargo.toml';
