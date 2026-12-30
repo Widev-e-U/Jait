@@ -1019,6 +1019,7 @@ export async function main(argv = process.argv.slice(2)) {
             'join compatible Rust deployments or wait for build admission',
             'frozen source snapshot (node + git)',
             'stage JS/web runtime assets without Bun (optional pure-Node Vite web rebuild)',
+            ...(stageRust ? [] : ['build and check terminal chat and the outbound node client (node)']),
             'rust jait-gateway binary build (cargo)',
           ],
           checks: rustVerificationSteps(skipTests).map(([id, command, args]) => ({ id, command, args })),
@@ -1123,6 +1124,11 @@ async function deployRust(BASE, runDir, freeze, { skipTests, keepActive, stageRu
       await rebuildWebWithNode(workspace, runDir, runStep);
     } else {
       console.log('[local-deploy-rust] Frontend sources unchanged; reusing verified web-dist (pass --rebuild-web to force).');
+    }
+
+    // A previous deployment may have copied older clients even when its sources match.
+    if (!stageRust) {
+      await runStep('terminal-clients', process.execPath, ['scripts/build-terminal-clients.mjs']);
     }
 
     const stagedRustBin = join(runDir, 'staged-jait-gateway');

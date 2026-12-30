@@ -1,0 +1,3 @@
+Use Node and the build tools already staged with the web client. Rebuild both entry points on every full deployment because even an unchanged source tree can contain a stale copy of the previous build. Keep the node modules in their original relative layout so that package metadata, shell assets and update helpers still resolve. Limit compilation to the client and the modules it imports at runtime. Keep the server entry point and the previous release untouched.
+
+Run the build inside the frozen workspace before recording the runtime fingerprint. A missing input, build error or incompatible entry point must stop preparation. Exercise the resulting clients with isolated local state, without connecting to a gateway, enabling startup or using a real account.

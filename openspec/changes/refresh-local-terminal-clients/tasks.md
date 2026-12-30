@@ -1,0 +1,4 @@
+- [x] Reproduce stale terminal settings and missing node methods in a copied runtime.
+- [x] Rebuild and check both clients during full local Rust preparation.
+- [x] Cover stale inputs, invalid clients and backend-only staging with deployment tests.
+- [x] Validate the specification, deployment checks and packaged terminal interaction.

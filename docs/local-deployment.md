@@ -79,6 +79,14 @@ updates `90-jait-local.conf` to point the switch
 supervisor at the newly built Rust binary, verifies `/health` and the live service,
 and recovers on TypeScript if activation fails.
 
+A full Rust deployment always rebuilds terminal chat and the outbound node
+client from the frozen source, even when it reuses the web app. It uses
+the existing Vite toolchain and checks both entry points with temporary
+local state before activation. A failed build or check leaves the service
+running on its previous release. See `terminal-clients.log` in the run
+directory. This updates the local runtime only. Paired computers keep
+their installed clients.
+
 Once this switcher is installed with a regular local deployment, `--stage-rust`
 verifies the Rust backend with the installed web assets and publishes it without
 restarting the running gateway. The [switch page](/_jait/gateway) shows the

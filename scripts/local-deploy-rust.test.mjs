@@ -179,6 +179,67 @@ test('local Rust builds default to debug and always enable incremental compilati
   );
 });
 
+test('full Rust preparation replaces stale chat and node code using only the snapshot', async t => {
+  const root = await fixture(t);
+  const write = async (path, text) => {
+    await fs.mkdir(dirname(join(root, path)), { recursive: true });
+    await fs.writeFile(join(root, path), text);
+  };
+  const entry = 'scripts/build-terminal-clients.mjs';
+  await write(entry, await fs.readFile(new URL('./build-terminal-clients.mjs', import.meta.url)));
+  await write('apps/web/package.json', '{}');
+  await fs.symlink(fileURLToPath(new URL('../apps/web/node_modules', import.meta.url)), join(root, 'apps/web/node_modules'), 'dir');
+  await write('packages/gateway/package.json', JSON.stringify({ type: 'module', version: '1.2.3' }));
+  const dist = 'packages/gateway/dist/';
+  const previous = join(root, 'previous.js');
+  await write('previous.js', 'throw Error("old client")');
+  await fs.mkdir(join(root, dist));
+  await fs.link(previous, join(root, dist, 'terminal-chat.js'));
+  await write(dist + 'node-runner.js', 'throw Error("old node")');
+  await write(dist + 'services/link.js', 'throw Error("old dependency")');
+  await write(dist + 'index.js', 'throw Error("server must stay idle")');
+  await write('packages/cli/src/commands/chat.ts', [
+    'export { menu as runChat } from "../menu.js";',
+    'export function createTerminalPrompts() {}',
+    'export function canUseTerminalTui() {}',
+    'export function createChatCommand() {}',
+  ].join('\n'));
+  await write('packages/cli/src/menu.ts', 'export function menu(): string { return "current settings"; }');
+  await write('packages/gateway/src/node-runner.ts', [
+    'export { prepareNode } from "./services/link.js";',
+    'export function getStateDirectory() { return process.env.JAIT_STATE_DIR; }',
+  ].join('\n'));
+  const link = 'packages/gateway/src/services/link.ts';
+  await write(link, [
+    'import { createRequire } from "node:module";',
+    'const { version } = createRequire(import.meta.url)("../../package.json");',
+    'if (version !== "1.2.3") throw Error("wrong module layout");',
+    'export function prepareNode() { return {',
+    '  terminalChatCredential() {}, setTerminalChatProjectRoot() {}, setTerminalChatProjectRoots() {},',
+    '  start() { throw Error("must stay offline"); }, stop() {},',
+    '}; }',
+  ].join('\n'));
+  const build = () => execFileSync(process.execPath, [join(root, entry)], {
+    cwd: root, timeout: 20_000, stdio: 'pipe',
+    env: { ...process.env, HOME: root, JAIT_STATE_DIR: join(root, 'state') },
+  });
+  build();
+  assert.match(await fs.readFile(join(root, dist, 'terminal-chat.js'), 'utf8'), /current settings/);
+  assert.match(await fs.readFile(join(root, dist, 'services/link.js'), 'utf8'), /setTerminalChatProjectRoots/);
+  assert.equal(await fs.readFile(join(root, dist, 'index.js'), 'utf8'), 'throw Error("server must stay idle")');
+  assert.equal(await fs.readFile(previous, 'utf8'), 'throw Error("old client")');
+
+  const services = join(root, dist, 'services');
+  await fs.rename(services, join(root, 'previous-services'));
+  await fs.symlink(join(root, 'previous-services'), services, 'dir');
+  assert.throws(build, /Unexpected symlink/);
+  await fs.unlink(services);
+  await write(link, 'export function prepareNode() { return { stop() {} }; }');
+  assert.throws(build, /terminalChatCredential|setTerminalChatProjectRoots/);
+  await fs.unlink(join(root, link));
+  assert.throws(build, /Could not resolve/);
+});
+
 test('Rust deployment checks staged files and probes only Rust', async () => {
   const source = await fs.readFile(new URL('./local-deploy-rust.mjs', import.meta.url), 'utf8');
   assert.match(source, /await validatePackageFiles\(gateway\)/);
@@ -369,6 +430,9 @@ test('deploy-rust.sh and local-deploy.sh dispatch --plan cleanly without Bun', (
   );
   assert.equal(rustPlan.runtimeTarget, 'rust');
   assert.equal(rustPlan.usesBun, false);
+  assert(rustPlan.preparation.some(step => step.includes('terminal chat')));
+  const stage = JSON.parse(execFileSync('bash', [deployRustSh, '--stage-rust', '--plan'], { encoding: 'utf8' }));
+  assert(!stage.preparation.some(step => step.includes('terminal chat')));
   assert.match(rustPlan.activation, /isolated Rust health check/);
   assert.equal(rustPlan.activationTarget, 'rust');
   assert(rustPlan.checks.every((check) => check.command === 'node'));
