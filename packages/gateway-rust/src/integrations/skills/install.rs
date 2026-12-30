@@ -381,6 +381,7 @@ impl SkillStore {
             file_path: self.root.join(id).join("SKILL.md"),
             source: SkillSource::User,
             enabled: true,
+            disable_model_invocation: fm.disable_model_invocation,
             requires: fm.requires,
             install: fm.install,
         })
@@ -724,6 +725,7 @@ mod tests {
             file_path: "/s/SKILL.md".into(),
             source: SkillSource::User,
             enabled: true,
+            disable_model_invocation: false,
             requires: None,
             install: None,
         };
@@ -782,6 +784,7 @@ mod tests {
             file_path: "/s/SKILL.md".into(),
             source: SkillSource::User,
             enabled: true,
+            disable_model_invocation: false,
             requires: None,
             install: Some(vec![super::super::SkillInstallSpec {
                 kind: Some("node".into()),

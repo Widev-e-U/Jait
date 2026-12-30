@@ -1259,6 +1259,19 @@ impl AcpModel {
                             guidance.push(chat.session.clone());
                         }
                     }
+                    // A follow-up can request a visual without restarting the
+                    // agent or resending the project and durable transcript.
+                    if let (Some(lease), Some(chat), Some(message)) = (
+                        mcp_lease.as_ref(),
+                        self.instructions.as_ref(),
+                        messages.last(),
+                    ) && message["role"] == "user"
+                        && message["synthetic"] != true
+                    {
+                        let request =
+                            crate::tools::agent_loop::conversation_text(&message["content"]);
+                        guidance.extend(lease.turn_details(chat.workflow_tools, &request));
+                    }
                     // Goals can change on every turn, including live follow-ups.
                     if let Some(goal) = self
                         .instructions

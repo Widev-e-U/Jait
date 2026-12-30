@@ -284,6 +284,20 @@ impl Lease {
         }
     }
 
+    /// These examples may change between requests in the same live session.
+    /// Always consult the current turn lease, including after reuse.
+    pub(crate) fn turn_details(
+        &self,
+        tools: super::chat_instructions::WorkflowTools,
+        request: &str,
+    ) -> Option<String> {
+        let grant = self.grants.lookup(&self.token)?;
+        if !grant.project_tools() || !grant.attachments {
+            return None;
+        }
+        tools.details(request)
+    }
+
     pub(crate) fn instructions(
         &self,
         provider: &str,
@@ -477,6 +491,7 @@ mod tests {
             for provider in ["codex", "opencode", "future-provider"] {
                 let tools = super::super::chat_instructions::WorkflowTools {
                     terminal: true,
+                    file_stat: true,
                     screenshot: true,
                     record: true,
                     task: true,
@@ -495,6 +510,13 @@ mod tests {
                     assert_eq!(prompt.contains(hint), allowed, "{provider}: {hint}");
                 }
                 assert!(prompt.contains("<openUI>"));
+                assert!(lease.turn_details(tools, "fix a parser").is_none());
+                let follow_up = lease.turn_details(tools, "show a GIF in the browser");
+                assert_eq!(follow_up.is_some(), allowed);
+                if let Some(details) = follow_up {
+                    assert!(details.contains("Before showing visual evidence"));
+                    assert!(!details.contains("<projectContext>"));
+                }
             }
             assert_eq!(
                 session_tool(

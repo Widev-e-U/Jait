@@ -677,6 +677,7 @@ struct Model {
     reasoning_effort: Option<String>,
     /// The turn's system prompt, which carries the response style the user chose.
     system: String,
+    workflow: Option<chat_instructions::WorkflowTools>,
     reminder: Option<String>,
 }
 impl Model {
@@ -919,7 +920,24 @@ impl TurnProvider for Model {
             });
             let current_prompt = prompts.current.min(messages.len()) + 1;
             let prior_prompt = prompts.prior.map(|index| index + 1);
-            messages.insert(0, json!({"role":"system","content":self.system}));
+            // Only consult the current user's request. Never scan recovered history,
+            // tool output or private project instructions for presentation cues.
+            let extra = self.workflow.and_then(|workflow| {
+                let message = messages.get(prompts.current)?;
+                if message["role"] != "user" || message["synthetic"] == true {
+                    return None;
+                }
+                workflow.details(&crate::tools::agent_loop::conversation_text(
+                    &message["content"],
+                ))
+            });
+            let mut system = self.system.clone();
+            if let Some(extra) = extra {
+                system.push_str("\n\n");
+                system.push_str(&extra);
+            }
+            // Include the additional guidance in the actual request budget.
+            messages.insert(0, json!({"role":"system","content":system}));
             let (window, scale) = self.context_capacity();
             let window_budget = if window > 0.0 {
                 (window * INPUT_WINDOW_SHARE).floor()
@@ -1598,6 +1616,9 @@ impl ChatFactory for SettingsChatFactory {
                     .then(|| selection.reasoning_effort.clone())
                     .flatten(),
                 system,
+                workflow: initial_tool_names
+                    .as_ref()
+                    .map(|_| chat_instructions::WorkflowTools::from_tools(&tools)),
                 reminder: if interactive
                     && mode == "agent"
                     && allowed_tools.is_none()
@@ -1636,6 +1657,7 @@ impl ChatFactory for SettingsChatFactory {
                         let mut model = template.clone();
                         model.system = format!("{child_system}\n\n{project}");
                         model.reminder = None;
+                        model.workflow = None;
                         model.cache_route["sessionId"] = json!(sub_agent_id);
                         Arc::new(model) as Arc<dyn super::chat_turn::TurnProvider>
                     });
@@ -1768,6 +1790,7 @@ mod tests {
             context_identity: uuid::Uuid::new_v4().to_string(),
             reasoning_effort: None,
             system: "Review context".into(),
+            workflow: None,
             reminder: None,
         };
         let tool_call = |id: &str| {
@@ -1982,6 +2005,7 @@ mod tests {
             context_identity: uuid::Uuid::new_v4().to_string(),
             reasoning_effort: None,
             system: "Export assistant".into(),
+            workflow: None,
             reminder: None,
         };
         let context = ToolExecutionContext {
@@ -2223,6 +2247,7 @@ mod tests {
                 context_identity: uuid::Uuid::new_v4().to_string(),
                 reasoning_effort: None,
                 system: "Export assistant".into(),
+                workflow: None,
                 reminder: None,
             };
             let current = "Export the full inventory.";

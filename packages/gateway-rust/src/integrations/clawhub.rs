@@ -2127,6 +2127,7 @@ pub mod store_adapter {
                     file_path: root.join("example/SKILL.md"),
                     source: SkillSource::User,
                     enabled: true,
+                    disable_model_invocation: false,
                     requires: None,
                     install: None,
                 })

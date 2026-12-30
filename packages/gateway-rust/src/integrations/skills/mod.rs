@@ -55,6 +55,8 @@ pub struct Skill {
     pub file_path: PathBuf,
     pub source: SkillSource,
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disable_model_invocation: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requires: Option<SkillRequirements>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -62,6 +64,8 @@ pub struct Skill {
 }
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct SkillFrontmatter {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub disable_model_invocation: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -149,6 +153,15 @@ fn tool_metadata(
     }
     (requires, install)
 }
+// Do not turn a quoted restriction or a malformed non-boolean flag into
+// permission. Only an absent flag or an explicit false enables matching.
+fn manual_only(value: &str) -> bool {
+    !value
+        .trim()
+        .trim_matches(['\'', '"'])
+        .eq_ignore_ascii_case("false")
+}
+
 /// Real YAML first, then the reference's top-level scalar fallback. Input and
 /// expanded YAML output are bounded; malformed/recursive YAML cannot escape this API.
 pub fn parse_frontmatter(content: &str) -> SkillResult<SkillFrontmatter> {
@@ -171,6 +184,10 @@ pub fn parse_frontmatter(content: &str) -> SkillResult<SkillFrontmatter> {
     if !restricted && let Ok(parsed) = serde_saphyr::from_str::<Value>(block) {
         let (requires, install) = tool_metadata(&parsed, 0);
         let result = SkillFrontmatter {
+            disable_model_invocation: parsed.get("disable-model-invocation").is_some_and(|v| {
+                v.as_bool()
+                    .unwrap_or_else(|| manual_only(v.as_str().unwrap_or_default()))
+            }),
             name: parsed["name"].as_str().map(str::to_owned),
             description: parsed["description"].as_str().map(str::to_owned),
             homepage: parsed["homepage"].as_str().map(str::to_owned),
@@ -190,6 +207,12 @@ pub fn parse_frontmatter(content: &str) -> SkillResult<SkillFrontmatter> {
     let re = regex::Regex::new(r#"^(\w+):\s*"?(.+?)"?\s*$"#).map_err(|e| e.to_string())?;
     let mut result = SkillFrontmatter::default();
     for line in block.lines() {
+        if let Some((key, value)) = line.split_once(':')
+            && key.trim_end() == "disable-model-invocation"
+        {
+            result.disable_model_invocation |=
+                manual_only(value.split('#').next().unwrap_or_default());
+        }
         if let Some(c) = re.captures(line) {
             let v = Some(c[2].to_owned());
             match &c[1] {
@@ -250,6 +273,7 @@ pub fn scan_skill_dir(
             file_path: root.join(&name).join("SKILL.md"),
             source,
             enabled: true,
+            disable_model_invocation: fm.disable_model_invocation,
             requires: fm.requires,
             install: fm.install,
         });
@@ -410,7 +434,7 @@ impl SkillLookup for SkillRegistry {
     fn list_enabled(&self) -> Vec<InstalledSkill> {
         self.skills
             .iter()
-            .filter(|s| s.enabled)
+            .filter(|s| s.enabled && !s.disable_model_invocation)
             .map(discovery_skill)
             .collect()
     }
@@ -572,6 +596,32 @@ pub fn format_skills_for_prompt(skills: &[Skill]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn manual_flag_survives_yaml_and_restricted_scalar_fallback() {
+        for (flag, expected) in [
+            ("", false),
+            ("disable-model-invocation: false", false),
+            ("disable-model-invocation: true", true),
+            ("disable-model-invocation: 'true'", true),
+            (
+                "disable-model-invocation: true # manual\nunsupported: [",
+                true,
+            ),
+            (
+                "disable-model-invocation: false # allowed\nunsupported: [",
+                false,
+            ),
+            ("metadata:\n  disable-model-invocation: true", false),
+        ] {
+            let text = format!("---\nname: Fixture\ndescription: Check\n{flag}\n---\nbody");
+            assert_eq!(
+                parse_frontmatter(&text).unwrap().disable_model_invocation,
+                expected,
+                "{flag}"
+            );
+        }
+    }
+
     #[test]
     fn nested_yaml_and_fallback() {
         let fm = parse_frontmatter("---\nname: Agent\ndescription: |\n  Handle tools.\nmetadata:\n  openclaw:\n    requires:\n      anyBins: [claude, ' codex ', 4]\n    install:\n      - id: cli\n        kind: node\n        package: '@example/cli'\n---\nbody").unwrap();
